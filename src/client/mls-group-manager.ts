@@ -152,6 +152,38 @@ export function mlsGroupRecordId(groupId: Uint8Array): string {
   return `group:${toBase64Url(groupId)}`;
 }
 
+/** Derives the same opaque MLS Group ID on every device for one SKY conversation. */
+export function mlsConversationGroupId(conversationId: string): Uint8Array {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  return new TextEncoder().encode(
+    `SKY-MESSENGER|MLS-CONVERSATION|v1|${conversationId.toLowerCase()}`,
+  );
+}
+
+/** Stable encrypted-vault record key corresponding to a SKY conversation. */
+export function mlsConversationGroupRecordId(conversationId: string): string {
+  return mlsGroupRecordId(mlsConversationGroupId(conversationId));
+}
+
+/** Creates the inviter's initial MLS group using the conversation-derived ID. */
+export function createMlsConversationGroup(
+  manager: Pick<MlsGroupManager, "createGroup">,
+  conversationId: string,
+): Promise<MlsGroupSession> {
+  const groupId = mlsConversationGroupId(conversationId);
+  return manager.createGroup(groupId, mlsGroupRecordId(groupId));
+}
+
+/** Loads a conversation's previously joined or created MLS group, without creating one. */
+export function loadMlsConversationGroup(
+  manager: Pick<MlsGroupManager, "loadGroup">,
+  conversationId: string,
+): Promise<MlsGroupSession | null> {
+  return manager.loadGroup(mlsConversationGroupRecordId(conversationId));
+}
+
 function decodeBase64Url(value: string): Uint8Array {
   if (!/^[A-Za-z0-9_-]+$/u.test(value) || value.length % 4 === 1) throw new Error("Invalid MLS outbox wire bytes");
   const base64 = value.replace(/-/gu, "+").replace(/_/gu, "/");

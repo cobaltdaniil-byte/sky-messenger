@@ -7,7 +7,13 @@ import {
   wireformats,
 } from "ts-mls";
 import { createAccountKeyMaterial, decryptMlsQueueBytes } from "../.test-build/src/client/key-envelopes.js";
-import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import {
+  createMlsConversationGroup,
+  createMlsGroupManager,
+  loadMlsConversationGroup,
+  mlsConversationGroupId,
+  mlsConversationGroupRecordId,
+} from "../.test-build/src/client/mls-group-manager.js";
 import { decodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
@@ -329,11 +335,14 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "publishing after a manager restart must reuse the exact same public KeyPackage bytes");
     for (const attempt of keyPackagePublishAttempts) attempt.bytes.fill(0);
 
-    const groupId = encoder.encode("sky-group-manager-integration");
     const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+    const groupId = mlsConversationGroupId(conversationId);
+    const groupRecordId = mlsConversationGroupRecordId(conversationId);
     const keyPackageId = "723e4567-e89b-42d3-a456-426614174006";
     const memberDelivery = { conversationId, recipientPublicId: accountB, keyPackageId };
-    groupA = await managerA.createGroup(groupId);
+    groupA = await createMlsConversationGroup(managerA, conversationId);
+    assert.equal(groupA.recordId, groupRecordId);
+    assert.deepEqual(groupId, mlsConversationGroupId(conversationId));
     assert.equal(groupA.epoch, 0n);
 
     const parallelManagerA = createMlsGroupManager({
@@ -455,8 +464,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "a lost Welcome ACK must not undo the locally committed group state",
     );
     const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId);
-    groupB = await managerB.loadGroup(joinedRecordId);
+    groupB = await loadMlsConversationGroup(managerB, conversationId);
     assert.ok(groupB);
+    assert.equal(joinedRecordId, groupRecordId);
+    assert.equal(groupB.recordId, groupRecordId);
     assert.equal(groupB.epoch, groupA.epoch);
     assert.equal(joinedRecordId, groupA.recordId);
     assert.equal(deliveryAcknowledged, true);
@@ -825,4 +836,17 @@ test("application MLS group manager exposes KeyPackage discovery and claim throu
   } finally {
     session.dispose();
   }
+});
+
+
+test("conversation-derived MLS Group IDs are stable, domain-separated and validated", async () => {
+  const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+  const uppercaseId = conversationId.toUpperCase();
+  const groupId = mlsConversationGroupId(conversationId);
+  assert.deepEqual(groupId, mlsConversationGroupId(uppercaseId));
+  assert.equal(mlsConversationGroupRecordId(conversationId), mlsConversationGroupRecordId(uppercaseId));
+  assert.equal(Buffer.from(groupId).toString("utf8"),
+    `SKY-MESSENGER|MLS-CONVERSATION|v1|${conversationId}`);
+  assert.throws(() => mlsConversationGroupId("not-a-conversation-uuid"), /Invalid MLS conversation ID/u);
+  assert.throws(() => mlsConversationGroupRecordId("not-a-conversation-uuid"), /Invalid MLS conversation ID/u);
 });
