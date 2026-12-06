@@ -59,6 +59,7 @@ export async function createDeviceKeyPackage(
 
   const signedCredential = generated.publicPackage.leafNode.credential;
   if (
+    !("identity" in signedCredential) ||
     signedCredential.credentialType !== defaultCredentialTypes.basic ||
     !equalBytes(signedCredential.identity, credentialIdentity)
   ) {
