@@ -1,5 +1,6 @@
 import { mnemonicToSeedWebcrypto } from "@scure/bip39";
 import { validateRecoveryPhrase } from "./recovery.js";
+import { deriveRecoveryAuthPublicKeyFromSeed } from "./recovery-auth.js";
 import type { EncryptedEnvelope } from "../auth/validation.js";
 
 const MASTER_KEY_BYTES = 32;
@@ -36,6 +37,8 @@ export interface AccountKeyMaterial {
   passwordKeyEnvelope: EncryptedEnvelope;
   recoveryKeyEnvelope: EncryptedEnvelope;
   privateProfileEnvelope: EncryptedEnvelope;
+  /** Public Ed25519 recovery verifier; private signing seed is never returned. */
+  recoveryPublicKey: string;
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -343,12 +346,14 @@ export async function createAccountKeyMaterial(
     );
     const masterKey = await importMasterKey(masterKeyBytes);
     const privateProfileEnvelope = await encryptWithMasterKey(masterKey, profileBytes, "private-profile");
+    const recoveryPublicKey = await deriveRecoveryAuthPublicKeyFromSeed(seedBytes);
 
     return {
       masterKey,
       passwordKeyEnvelope,
       recoveryKeyEnvelope,
       privateProfileEnvelope,
+      recoveryPublicKey,
     };
   } finally {
     exportKeyBytes.fill(0);
