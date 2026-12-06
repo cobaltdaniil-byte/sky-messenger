@@ -1,0 +1,486 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const account = {
+  accountUuid: "account-uuid",
+  publicId: "123456789",
+  displayName: "Test",
+};
+const conversationId = "123e4567-e89b-42d3-a456-426614174000";
+const deviceId = "123e4567-e89b-42d3-a456-426614174001";
+const packageId = "123e4567-e89b-42d3-a456-426614174002";
+
+function baseHeaders(extra = {}) {
+  return new Headers({
+    Origin: "https://sky.test",
+    Cookie: `__Host-sky_session=${"s".repeat(43)}`,
+    ...extra,
+  });
+}
+
+function makeRequest(path, options = {}) {
+  const headers = baseHeaders(options.headers);
+  if (options.origin) headers.set("Origin", options.origin);
+  return new Request("https://sky.test" + path, {
+    method: options.method ?? "GET",
+    headers,
+    ...(options.body === undefined ? {} : { body: options.body }),
+  });
+}
+
+class MemoryTransportDb {
+  constructor() {
+    this.authenticated = true;
+    this.members = new Set([conversationId + ":" + account.accountUuid]);
+    this.device = null;
+    this.packages = new Map();
+    this.deliveries = new Map();
+    this.receipts = new Map();
+    this.rates = new Map();
+  }
+
+  prepare(query) {
+    const sql = query.replace(/\s+/g, " ").trim();
+    let values = [];
+    const db = this;
+    return {
+      bind(...args) {
+        values = args;
+        return this;
+      },
+      async first() {
+        if (sql.includes("FROM sessions")) {
+          return db.authenticated ? {
+            account_uuid: account.accountUuid,
+            public_id: account.publicId,
+            display_name: account.displayName,
+          } : null;
+        }
+        if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
+          return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
+        }
+        if (sql.includes("SELECT signing_public_key FROM account_devices")) {
+          return db.device && db.device.deviceId === values[0] &&
+            db.device.accountUuid === values[1] && db.device.active
+            ? { signing_public_key: db.device.publicKey }
+            : null;
+        }
+        if (sql.includes("SELECT COUNT(*) AS total FROM mls_key_packages")) {
+          const total = [...db.packages.values()].filter((item) =>
+            item.deviceId === values[0] &&
+            item.claimedAt === null &&
+            item.expiresAt > values[1]
+          ).length;
+          return { total };
+        }
+        if (sql.includes("SELECT delivery_uuid, payload_sha256, created_at FROM mls_deliveries")) {
+          const [senderUuid, clientMessageId] = values;
+          const found = [...db.deliveries.values()].find((item) =>
+            item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
+          );
+          return found ? {
+            delivery_uuid: found.deliveryId,
+            payload_sha256: found.digest,
+            created_at: found.createdAt,
+          } : null;
+        }
+        if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
+          const [conversation, wantedPackage, claimer, now] = values;
+          const item = db.packages.get(wantedPackage);
+          if (!item || item.claimedBy !== claimer || item.expiresAt <= now ||
+              !db.members.has(conversation + ":" + claimer) ||
+              !db.members.has(conversation + ":" + item.accountUuid) ||
+              !item.activeDevice) return null;
+          return {
+            payload: item.payload,
+            payload_sha256: item.digest,
+            created_at: item.createdAt,
+            expires_at: item.expiresAt,
+            owner_public_id: item.ownerPublicId,
+          };
+        }
+        if (sql.includes("SELECT delivered_at FROM mls_delivery_receipts")) {
+          const [deliveryId, accountUuid, conversation] = values;
+          const receipt = db.receipts.get(deliveryId + ":" + accountUuid);
+          const delivery = db.deliveries.get(deliveryId);
+          if (!receipt || !delivery || delivery.conversationId !== conversation ||
+              delivery.expiresAt <= values[3]) return null;
+          return receipt.deliveredAt === null ? null : { delivered_at: receipt.deliveredAt };
+        }
+        return null;
+      },
+      async all() {
+        if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.delivered_at IS NULL")) {
+          const [conversation, accountUuid, now, afterAt, sameAt, afterId, limit] = values;
+          return {
+            results: [...db.deliveries.values()]
+              .filter((item) => {
+                const receipt = db.receipts.get(item.deliveryId + ":" + accountUuid);
+                const after = item.createdAt > afterAt ||
+                  (item.createdAt === sameAt && item.deliveryId > afterId);
+                return item.conversationId === conversation &&
+                  receipt && receipt.deliveredAt === null &&
+                  item.expiresAt > now && after;
+              })
+              .sort((a, b) => a.createdAt - b.createdAt || a.deliveryId.localeCompare(b.deliveryId))
+              .slice(0, limit)
+              .map((item) => ({
+                delivery_uuid: item.deliveryId,
+                client_message_id: item.clientMessageId,
+                packet_type: item.packetType,
+                payload: item.payload,
+                payload_sha256: item.digest,
+                created_at: item.createdAt,
+                expires_at: item.expiresAt,
+                sender_public_id: account.publicId,
+              })),
+          };
+        }
+        return { results: [] };
+      },
+      async run() {
+        if (sql.startsWith("INSERT INTO mls_rate_limits")) {
+          const [accountUuid, action, windowStart, limit] = values;
+          const key = accountUuid + ":" + action + ":" + windowStart;
+          const hits = db.rates.get(key) ?? 0;
+          if (hits >= limit) return { success: true, meta: { changes: 0 } };
+          db.rates.set(key, hits + 1);
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_rate_limits")) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_key_packages")) {
+          const [id, accountUuid, deviceUuid, payload, digest, signature, createdAt, expiresAt] = values;
+          if (db.packages.has(id)) throw new Error("duplicate key package");
+          db.packages.set(id, {
+            packageId: id,
+            accountUuid,
+            deviceId: deviceUuid,
+            payload: new Uint8Array(payload),
+            digest,
+            signature,
+            createdAt,
+            expiresAt,
+            claimedBy: null,
+            claimedAt: null,
+            activeDevice: true,
+            ownerPublicId: account.publicId,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
+          const [claimer, claimedAt, id, now, excludedAccount, conversation, requester, ownerConversation] = values;
+          const item = db.packages.get(id);
+          const canClaim = item &&
+            item.claimedAt === null &&
+            item.expiresAt > now &&
+            item.accountUuid !== excludedAccount &&
+            requester === claimer &&
+            ownerConversation === conversation &&
+            db.members.has(conversation + ":" + requester) &&
+            db.members.has(conversation + ":" + item.accountUuid) &&
+            item.activeDevice;
+          if (!canClaim) return { success: true, meta: { changes: 0 } };
+          item.claimedBy = claimer;
+          item.claimedAt = claimedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_deliveries")) {
+          const [deliveryId, conversation, sender, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
+          if ([...db.deliveries.values()].some((item) =>
+            item.senderUuid === sender && item.clientMessageId === clientMessageId
+          )) throw new Error("duplicate idempotency key");
+          db.deliveries.set(deliveryId, {
+            deliveryId,
+            conversationId: conversation,
+            senderUuid: sender,
+            clientMessageId,
+            packetType,
+            payload: new Uint8Array(payload),
+            digest,
+            createdAt,
+            expiresAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_delivery_receipts")) {
+          const [deliveryId, conversation] = values;
+          for (const key of db.members) {
+            const [memberConversation, memberAccount] = key.split(":");
+            if (memberConversation === conversation) {
+              db.receipts.set(deliveryId + ":" + memberAccount, { deliveredAt: null });
+            }
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_delivery_receipts SET delivered_at")) {
+          const [now, deliveryId, accountUuid, conversation, expiresAt] = values;
+          const delivery = db.deliveries.get(deliveryId);
+          const receipt = db.receipts.get(deliveryId + ":" + accountUuid);
+          if (delivery && receipt && delivery.conversationId === conversation &&
+              delivery.expiresAt > expiresAt) {
+            receipt.deliveredAt ??= now;
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        throw new Error("Unexpected SQL in test database: " + sql);
+      },
+    };
+  }
+
+  async batch(statements) {
+    const result = [];
+    for (const statement of statements) result.push(await statement.run());
+    return result;
+  }
+}
+
+async function makeDevice() {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateKey = pair.privateKey;
+  const publicKey = Buffer.from(publicKeyBytes).toString("base64url");
+  return { privateKey, publicKey };
+}
+
+async function attestationFor(privateKey, rawPayload) {
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", rawPayload)).toString("base64url");
+  const payload = encoder.encode([
+    "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+    account.publicId,
+    deviceId,
+    packageId,
+    digest,
+  ].join("\n"));
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, payload));
+  return { digest, signature: Buffer.from(signature).toString("base64url") };
+}
+
+test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {
+  const db = new MemoryTransportDb();
+  const signing = await makeDevice();
+  db.device = {
+    deviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  const payload = Uint8Array.from([1, 2, 3, 4, 5]);
+  const signed = await attestationFor(signing.privateKey, payload);
+  const headers = {
+    "Content-Type": "application/octet-stream",
+    "X-SKY-Package-ID": packageId,
+    "X-SKY-Device-ID": deviceId,
+    "X-SKY-Attestation": signed.signature,
+  };
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers,
+    body: payload,
+  });
+  const response = await handleMlsTransportRequest(
+    request,
+    new URL(request.url),
+    { DB: db },
+  );
+
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.packageId, packageId);
+  assert.equal(result.digest, signed.digest);
+  assert.equal(db.packages.size, 1);
+  assert.deepEqual(db.packages.get(packageId).payload, payload);
+
+  const invalidHeaders = {
+    ...headers,
+    "X-SKY-Package-ID": "123e4567-e89b-42d3-a456-426614174099",
+    "X-SKY-Attestation": Buffer.alloc(64).toString("base64url"),
+  };
+  const invalidRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: invalidHeaders,
+    body: payload,
+  });
+  const invalidResponse = await handleMlsTransportRequest(
+    invalidRequest,
+    new URL(invalidRequest.url),
+    { DB: db },
+  );
+  assert.equal(invalidResponse.status, 401);
+  assert.equal(db.packages.size, 1);
+});
+
+test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {
+  const db = new MemoryTransportDb();
+  const oversized = new Uint8Array(256 * 1024 + 1);
+  const packageRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": deviceId,
+      "X-SKY-Attestation": "A".repeat(86),
+    },
+    body: oversized,
+  });
+  const packageResponse = await handleMlsTransportRequest(
+    packageRequest,
+    new URL(packageRequest.url),
+    { DB: db },
+  );
+  assert.equal(packageResponse.status, 413);
+
+  const deliveryRequest = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-oversized",
+    },
+    body: oversized,
+  });
+  const deliveryResponse = await handleMlsTransportRequest(
+    deliveryRequest,
+    new URL(deliveryRequest.url),
+    { DB: db },
+  );
+  assert.equal(deliveryResponse.status, 413);
+});
+
+const CONVERSATION_PREFIX = "/api/v1/conversations/";
+
+test("MLS delivery send is idempotent and polling returns the exact opaque bytes until acknowledged", async () => {
+  const db = new MemoryTransportDb();
+  const payload = Uint8Array.from([7, 9, 11, 13]);
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const send = () => makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-0001",
+    },
+    body: payload,
+  });
+
+  const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(first.status, 201);
+  const firstBody = await first.json();
+  assert.equal(firstBody.duplicate, false);
+  assert.equal(db.deliveries.size, 1);
+
+  const repeated = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).duplicate, true);
+  assert.equal(db.deliveries.size, 1);
+
+  const conflictRequest = makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-0001",
+    },
+    body: Uint8Array.from([99, 98, 97]),
+  });
+  const conflict = await handleMlsTransportRequest(
+    conflictRequest,
+    new URL(conflictRequest.url),
+    { DB: db },
+  );
+  assert.equal(conflict.status, 409);
+
+  const pollRequest = makeRequest(path + "?limit=10");
+  const polled = await handleMlsTransportRequest(
+    pollRequest,
+    new URL(pollRequest.url),
+    { DB: db },
+  );
+  assert.equal(polled.status, 200);
+  const pollBody = await polled.json();
+  assert.equal(pollBody.deliveries.length, 1);
+  assert.deepEqual(
+    Buffer.from(pollBody.deliveries[0].payload, "base64url"),
+    Buffer.from(payload),
+  );
+
+  const deliveryId = pollBody.deliveries[0].deliveryId;
+  const ackPath = `${path}/${deliveryId}/ack`;
+  const ackRequest = makeRequest(ackPath, { method: "POST", body: "{}" });
+  const ack = await handleMlsTransportRequest(
+    ackRequest,
+    new URL(ackRequest.url),
+    { DB: db },
+  );
+  assert.equal(ack.status, 200);
+
+  const afterAck = await handleMlsTransportRequest(
+    makeRequest(path),
+    new URL("https://sky.test" + path),
+    { DB: db },
+  );
+  assert.equal((await afterAck.json()).deliveries.length, 0);
+});
+
+test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
+  const db = new MemoryTransportDb();
+  const crossOrigin = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`, {
+    method: "POST",
+    origin: "https://attacker.example",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-0001",
+    },
+    body: Uint8Array.from([1]),
+  });
+  const rejectedOrigin = await handleMlsTransportRequest(
+    crossOrigin,
+    new URL(crossOrigin.url),
+    { DB: db },
+  );
+  assert.equal(rejectedOrigin.status, 403);
+
+  db.authenticated = false;
+  const unauthenticated = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`);
+  const rejectedSession = await handleMlsTransportRequest(
+    unauthenticated,
+    new URL(unauthenticated.url),
+    { DB: db },
+  );
+  assert.equal(rejectedSession.status, 401);
+});
+
+test("KeyPackage claim is one-time and a repeated claim is idempotent for the same recipient", async () => {
+  const db = new MemoryTransportDb();
+  const bytes = Uint8Array.from([5, 6, 7]);
+  const now = Date.now();
+  db.members.add(conversationId + ":owner-account");
+  db.packages.set(packageId, {
+    packageId,
+    accountUuid: "owner-account",
+    payload: bytes,
+    digest: "a".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: null,
+    claimedAt: null,
+    activeDevice: true,
+    ownerPublicId: "987654321",
+  });
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/key-packages/${packageId}/claim`;
+  const claim = () => makeRequest(path, { method: "POST", body: "{}" });
+  const first = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(first.status, 200);
+  const payload = await first.json();
+  assert.equal(payload.keyPackage.ownerPublicId, "987654321");
+  assert.deepEqual(Buffer.from(payload.keyPackage.payload, "base64url"), Buffer.from(bytes));
+
+  const repeated = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(repeated.status, 200);
+});
