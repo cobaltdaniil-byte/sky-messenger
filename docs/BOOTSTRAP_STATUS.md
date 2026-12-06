@@ -953,3 +953,15 @@
 - Эти изменения пока являются persistence primitives: orchestration и group-manager ещё не подключены, автоматическое восстановление операций ещё не реализовано. Следующий шаг — tests для encryption/vault, затем атомарно связать `addMember` с committed ledger и добавить list/recover API в manager/service.
 - CI документационного checkpoint `29e490110eae759cb8d7815958674cd0f521d823` завершился SUCCESS (run 47690404649); Typecheck/tests/Worker dry-run job прошёл. Текущие три кодовых коммита ожидают собственного CI после следующего checkpoint.
 - Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
+
+
+## Durable MLS invitation ledger integration — 7 декабря 2026 г.
+
+- Ledger подключён к реальному пути `MlsGroupSession.addMember()`: после создания Commit/Welcome менеджер кодирует committed operation и атомарно сохраняет новый MLS ClientState, оба неизменяемых outbox-пакета и encrypted ledger entry через один IndexedDB `putBatch`.
+- `prepareMlsConversationInvitation()` теперь создаёт durable prepared operation до сетевого claim; operation ID можно передать явно, а если вкладка завершилась до возврата результата — UI может восстановить записи через `listMlsConversationInvitationOperations()`. Повтор операции с тем же ID/KeyPackage безопасен; committed запись возвращается без повторного claim или `addMember`.
+- Защита от stale-write: prepared ledger entry намеренно не перезаписывается после claim. Device ID переносится только в in-memory payload; committed запись появляется атомарно вместе с MLS epoch и outbox. Это не позволяет параллельному старому запросу затереть уже committed статус.
+- Внутри group session повторный вызов для уже committed operation ID блокируется до `processKeyPackage/createCommit`. Существующий retry транспортных пакетов остаётся отдельным действием и использует сохранённые точные ciphertext bytes.
+- Добавлены проверки codec, отдельного криптографического purpose, encrypted vault save/load/list, service-level recovery без повторного claim, фильтрации записей и интеграционный тест, проверяющий committed ledger + оба outbox-пакета после одного атомарного добавления участника.
+- CI run 47691281504 выявил TypeScript ошибку отсутствующего импорта `mlsConversationGroupRecordId`; исправление внесено в `e501d254279a5c5be436318fe0f6e7b1b0e57128`. Следующий CI должен подтвердить исправление и полный набор тестов; до успешного CI код не считается проверенным.
+- Текущий кодовый HEAD перед этим checkpoint: `e2e85317cafa6e993d1620f61743d64d78a4bf7c`; текущая правка импорта находится в `e501d254279a5c5be436318fe0f6e7b1b0e57128`. PR #1 остаётся Draft; merge и production deploy не выполнялись.
+- Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings не менялись.
