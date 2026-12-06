@@ -271,3 +271,11 @@ input::placeholder { color: #a4b5c1; }
 .invitation-recovery h3 { margin: 0; color: #486477; font-size: .9rem; }
 .invitation-recovery-item { gap: 6px; }
 .invitation-recovery-item .small-action { width: fit-content; }
+
+.mls-setup-panel { display: grid; gap: 10px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdff; }
+.mls-setup-panel h4 { margin: 0; color: #486477; font-size: .86rem; }
+.mls-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mls-setup-actions .small-action { margin: 0; }
+.mls-key-package-option { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+.mls-key-package-option .small-action { margin: 0; }
+@media (max-width: 440px) { .mls-setup-actions { display: grid; grid-template-columns: 1fr; } .mls-key-package-option { align-items: stretch; flex-direction: column; } }
