@@ -108,6 +108,14 @@ export interface PendingMlsWelcome {
   expiresAt: number;
 }
 
+/** A Welcome addressed to a different device in the same account. */
+export class MlsWelcomeKeyPackageNotFoundError extends Error {
+  constructor() {
+    super("This device does not own the KeyPackage targeted by the Welcome");
+    this.name = "MlsWelcomeKeyPackageNotFoundError";
+  }
+}
+
 export interface MlsGroupManager {
   saveInvitationOperation(recordId: string, payload: Uint8Array): Promise<void>;
   loadInvitationOperation(recordId: string): Promise<Uint8Array | null>;
@@ -1195,8 +1203,11 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         publicLease = await vault.loadPublicKeyPackage(
           masterKey, accountPublicId, mlsPublicKeyPackageRecordId(delivery.keyPackageId),
         );
+        if (!privateLease && !publicLease) {
+          throw new MlsWelcomeKeyPackageNotFoundError();
+        }
         if (!privateLease || !publicLease) {
-          throw new Error("Local private/public KeyPackage pair for this Welcome was not found");
+          throw new Error("Local private/public KeyPackage pair for this Welcome is incomplete");
         }
 
         const credential = publicLease.value.leafNode.credential;
