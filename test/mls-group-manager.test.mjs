@@ -279,7 +279,9 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const outgoingFrame = encodeMlsWireMessage(outgoing);
     const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
     const outboundRecords = [...store.records.values()].filter(
-      (record) => record.kind === "transport-outbox" && record.accountPublicId === accountA,
+      (record) => record.kind === "transport-outbox" &&
+        record.accountPublicId === accountA &&
+        record.recordId.startsWith(`outbox:${groupA.recordId}:`),
     );
     assert.equal(outboundRecords.length, 1, "send must durably queue exactly one outbound packet");
     const outboundRecord = outboundRecords[0];
