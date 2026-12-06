@@ -283,6 +283,23 @@ receipt_state = connection.execute(
 ).fetchone()
 assert receipt_state == (1, 1, 1), "Delivery and read states must be recorded for the recipient"
 
+# The message-history projection exposes aggregate states without recipient identifiers.
+projected_receipts = connection.execute(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM message_receipts r
+        WHERE r.message_uuid = encrypted_messages.message_uuid
+          AND r.delivered_at IS NOT NULL) AS delivered_count,
+      (SELECT COUNT(*) FROM message_receipts r
+        WHERE r.message_uuid = encrypted_messages.message_uuid
+          AND r.read_at IS NOT NULL) AS read_count
+    FROM encrypted_messages
+    WHERE message_uuid = ?
+    """,
+    ("message-one",),
+).fetchone()
+assert projected_receipts == (1, 1), "Message history must return delivery and read aggregates"
+
 try:
     connection.execute(
         """
