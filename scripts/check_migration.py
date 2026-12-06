@@ -684,9 +684,9 @@ delivery_bytes = b"\x03\x04opaque-mls-application"
 connection.execute(
     """
     INSERT INTO mls_deliveries (
-        delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
         packet_type, payload, payload_sha256, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
         "delivery-mls-test",
@@ -718,6 +718,7 @@ try:
             "delivery-not-member",
             "conversation-mls-test",
             "missing-account",
+            None,
             "client-message-id-0002",
             "application",
             sqlite3.Binary(b"x"),
@@ -743,6 +744,7 @@ try:
             "delivery-duplicate-id",
             "conversation-mls-test",
             "owner-account",
+            None,
             "client-message-id-0001",
             "application",
             sqlite3.Binary(b"different"),
@@ -755,6 +757,96 @@ except sqlite3.IntegrityError:
     pass
 else:
     raise AssertionError("Duplicate sender/client message ID must be rejected")
+
+# MLS Welcome deliveries are strictly recipient-scoped.
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "welcome-missing-recipient",
+            "conversation-mls-test",
+            "owner-account",
+            None,
+            "welcome-without-recipient",
+            "welcome",
+            sqlite3.Binary(b"welcome"),
+            "e" * 43,
+            challenge_now,
+            challenge_now + 60_000,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("MLS Welcome must have an explicit recipient")
+
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+        packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "welcome-targeted",
+        "conversation-mls-test",
+        "owner-account",
+        "regular-account",
+        "welcome-targeted-0001",
+        "welcome",
+        sqlite3.Binary(b"targeted-welcome"),
+        "f" * 43,
+        challenge_now,
+        challenge_now + 60_000,
+    ),
+)
+
+connection.execute(
+    """
+    INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
+    SELECT ?, account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+      AND account_uuid <> ?
+      AND (? IS NULL OR account_uuid = ?)
+    """,
+    ("welcome-targeted", "conversation-mls-test", "owner-account", "regular-account", "regular-account"),
+)
+assert connection.execute(
+    "SELECT account_uuid FROM mls_delivery_receipts WHERE delivery_uuid = ?",
+    ("welcome-targeted",),
+).fetchall() == [("regular-account",)], "Welcome receipt must target only the new member"
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "welcome-to-outsider",
+            "conversation-mls-test",
+            "owner-account",
+            "missing-account",
+            "welcome-outsider-0001",
+            "welcome",
+            sqlite3.Binary(b"invalid"),
+            "g" * 43,
+            challenge_now,
+            challenge_now + 60_000,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("MLS Welcome recipient must be a conversation member")
 
 # Receipts are account-scoped and limited to conversation participants.
 connection.execute(

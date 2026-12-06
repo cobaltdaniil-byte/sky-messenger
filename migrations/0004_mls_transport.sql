@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS mls_deliveries (
   delivery_uuid TEXT PRIMARY KEY,
   conversation_uuid TEXT NOT NULL REFERENCES conversations(conversation_uuid) ON DELETE CASCADE,
   sender_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  recipient_uuid TEXT REFERENCES accounts(account_uuid) ON DELETE CASCADE,
   client_message_id TEXT NOT NULL
     CHECK (
       length(client_message_id) BETWEEN 16 AND 80
@@ -65,6 +66,12 @@ CREATE TABLE IF NOT EXISTS mls_deliveries (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   CHECK (expires_at > created_at AND expires_at <= created_at + 2592000000),
+  CHECK (
+    (packet_type = 'welcome' AND recipient_uuid IS NOT NULL)
+    OR
+    (packet_type <> 'welcome' AND recipient_uuid IS NULL)
+  ),
+  CHECK (recipient_uuid IS NULL OR recipient_uuid <> sender_uuid),
   UNIQUE(sender_uuid, client_message_id)
 );
 
@@ -84,6 +91,19 @@ WHEN NOT EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'MLS delivery sender is not a conversation member');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mls_deliveries_require_conversation_recipient
+BEFORE INSERT ON mls_deliveries
+WHEN NEW.recipient_uuid IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM conversation_members m
+    WHERE m.conversation_uuid = NEW.conversation_uuid
+      AND m.account_uuid = NEW.recipient_uuid
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'MLS delivery recipient is not a conversation member');
 END;
 
 CREATE TABLE IF NOT EXISTS mls_delivery_receipts (

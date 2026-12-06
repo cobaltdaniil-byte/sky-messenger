@@ -435,9 +435,30 @@ async function sendDelivery(
 
   const clientMessageId = request.headers.get("Idempotency-Key");
   const packetType = request.headers.get("X-SKY-MLS-Type");
+  const recipientPublicId = request.headers.get("X-SKY-Recipient-ID");
   if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
       !packetType || !PACKET_TYPES.has(packetType)) {
     return json({ error: "invalid_delivery_headers" }, 400);
+  }
+
+  let recipientUuid: string | null = null;
+  if (packetType === "welcome") {
+    if (!recipientPublicId || !validId(recipientPublicId)) {
+      return json({ error: "welcome_recipient_required" }, 400);
+    }
+    const recipient = await db.prepare(`
+      SELECT a.account_uuid
+      FROM accounts a
+      INNER JOIN conversation_members m ON m.account_uuid = a.account_uuid
+      WHERE m.conversation_uuid = ?
+        AND a.public_id = ?
+        AND a.account_uuid <> ?
+    `).bind(conversationId, recipientPublicId, account.accountUuid)
+      .first<{ account_uuid: string }>();
+    if (!recipient) return json({ error: "welcome_recipient_not_found" }, 404);
+    recipientUuid = recipient.account_uuid;
+  } else if (recipientPublicId !== null) {
+    return json({ error: "recipient_only_allowed_for_welcome" }, 400);
   }
 
   const body = await readBoundedBody(request, MAX_OPAQUE_PAYLOAD_BYTES);
@@ -453,7 +474,7 @@ async function sendDelivery(
   const digest = await digestBytes(body.bytes);
 
   const existing = await db.prepare(`
-    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type
+    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid
     FROM mls_deliveries
     WHERE sender_uuid = ? AND client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
@@ -461,6 +482,7 @@ async function sendDelivery(
     if (
       existing.conversation_uuid !== conversationId ||
       existing.packet_type !== packetType ||
+      existing.recipient_uuid !== recipientUuid ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -480,13 +502,14 @@ async function sendDelivery(
     await db.batch([
       db.prepare(`
         INSERT INTO mls_deliveries (
-          delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+          delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
           packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         deliveryId,
         conversationId,
         account.accountUuid,
+        recipientUuid,
         clientMessageId,
         packetType,
         body.bytes,
@@ -500,7 +523,14 @@ async function sendDelivery(
         FROM conversation_members
         WHERE conversation_uuid = ?
           AND account_uuid <> ?
-      `).bind(deliveryId, conversationId, account.accountUuid),
+          AND (? IS NULL OR account_uuid = ?)
+      `).bind(
+        deliveryId,
+        conversationId,
+        account.accountUuid,
+        recipientUuid,
+        recipientUuid,
+      ),
     ]);
   } catch {
     // A concurrent retry may have won the unique idempotency key.
@@ -513,6 +543,7 @@ async function sendDelivery(
     if (
       raced.conversation_uuid !== conversationId ||
       raced.packet_type !== packetType ||
+      raced.recipient_uuid !== recipientUuid ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);

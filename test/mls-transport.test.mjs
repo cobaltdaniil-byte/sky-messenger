@@ -34,12 +34,16 @@ function makeRequest(path, options = {}) {
 class MemoryTransportDb {
   constructor() {
     this.authenticated = true;
-    this.members = new Set([conversationId + ":" + account.accountUuid]);
+    this.members = new Set([
+      conversationId + ":" + account.accountUuid,
+      conversationId + ":recipient-uuid",
+    ]);
     this.device = null;
     this.packages = new Map();
     this.deliveries = new Map();
     this.receipts = new Map();
     this.rates = new Map();
+    this.publicIds = new Map([["987654321", "recipient-uuid"]]);
   }
 
   prepare(query) {
@@ -87,6 +91,8 @@ class MemoryTransportDb {
             created_at: found.createdAt,
             conversation_uuid: found.conversationId,
             packet_type: found.packetType,
+            recipient_uuid: found.recipientUuid ?? null,
+            recipient_uuid: found.recipientUuid ?? null,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -211,7 +217,7 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_deliveries")) {
-          const [deliveryId, conversation, sender, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
+          const [deliveryId, conversation, sender, recipientUuid, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
           if ([...db.deliveries.values()].some((item) =>
             item.senderUuid === sender && item.clientMessageId === clientMessageId
           )) throw new Error("duplicate idempotency key");
@@ -219,6 +225,7 @@ class MemoryTransportDb {
             deliveryId,
             conversationId: conversation,
             senderUuid: sender,
+            recipientUuid,
             clientMessageId,
             packetType,
             payload: new Uint8Array(payload),
@@ -229,10 +236,13 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_delivery_receipts")) {
-          const [deliveryId, conversation, senderUuid] = values;
+          const [deliveryId, conversation, senderUuid, recipientUuid, recipientUuidAgain] = values;
           for (const key of db.members) {
             const [memberConversation, memberAccount] = key.split(":");
-            if (memberConversation === conversation && memberAccount !== senderUuid) {
+            if (memberConversation === conversation &&
+                memberAccount !== senderUuid &&
+                (recipientUuid === null || memberAccount === recipientUuid) &&
+                recipientUuid === recipientUuidAgain) {
               db.receipts.set(deliveryId + ":" + memberAccount, { deliveredAt: null });
             }
           }
@@ -467,6 +477,40 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
     { DB: db },
   );
   assert.equal((await afterAck.json()).deliveries.length, 0);
+});
+
+test("MLS Welcome deliveries require and fan out only to the intended conversation member", async () => {
+  const db = new MemoryTransportDb();
+  const payload = Uint8Array.from([1, 3, 5, 7]);
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const missingRecipient = makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "welcome",
+      "Idempotency-Key": "welcome-message-id-0001",
+    },
+    body: payload,
+  });
+  const missing = await handleMlsTransportRequest(missingRecipient, new URL(missingRecipient.url), { DB: db });
+  assert.equal(missing.status, 400);
+
+  const request = makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "welcome",
+      "X-SKY-Recipient-ID": "987654321",
+      "Idempotency-Key": "welcome-message-id-0002",
+    },
+    body: payload,
+  });
+  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(db.receipts.has(body.deliveryId + ":" + account.accountUuid), false);
+  assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), true);
+  assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, "recipient-uuid");
 });
 
 test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
