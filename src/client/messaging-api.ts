@@ -1,0 +1,88 @@
+import type { EncryptedEnvelope } from "../auth/validation.js";
+
+export interface ContactEntry {
+  requester_uuid: string;
+  recipient_uuid: string;
+  status: "pending" | "accepted" | "blocked";
+  created_at: number;
+  other_public_id: string;
+  other_display_name: string;
+  direction: "incoming" | "outgoing";
+}
+
+export interface ConversationEntry {
+  conversation_uuid: string;
+  kind: "direct" | "group";
+  created_at: number;
+  other_public_id: string | null;
+  other_display_name: string | null;
+  latest_envelope: string | null;
+  latest_message_at: number | null;
+}
+
+export interface StoredMessage {
+  message_uuid: string;
+  sender_uuid: string;
+  client_message_id: string;
+  envelope_json: string;
+  created_at: number;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  headers.set("Cache-Control", "no-store");
+  if (init.body !== undefined) headers.set("Content-Type", "application/json; charset=utf-8");
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  let payload: unknown;
+  try { payload = await response.json(); }
+  catch { throw new Error("Сервер вернул некорректный ответ."); }
+  if (!response.ok) {
+    const error = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+    const message = typeof error.message === "string" ? error.message :
+      response.status === 401 ? "Сессия завершена. Войди снова." : "Не удалось выполнить запрос.";
+    throw new Error(message);
+  }
+  return payload as T;
+}
+
+export const messagingApi = {
+  async contacts(): Promise<ContactEntry[]> {
+    const result = await request<{ contacts: ContactEntry[] }>("/api/v1/contacts");
+    return result.contacts;
+  },
+  async requestContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/request", { method: "POST", body: JSON.stringify({ publicId }) });
+  },
+  async acceptContact(publicId: string): Promise<string> {
+    const result = await request<{ conversationId: string }>("/api/v1/contacts/accept", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+    return result.conversationId;
+  },
+  async conversations(): Promise<ConversationEntry[]> {
+    const result = await request<{ conversations: ConversationEntry[] }>("/api/v1/conversations");
+    return result.conversations;
+  },
+  async messages(conversationId: string): Promise<StoredMessage[]> {
+    const result = await request<{ messages: StoredMessage[] }>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+    );
+    return result.messages;
+  },
+  async sendEncryptedMessage(
+    conversationId: string,
+    clientMessageId: string,
+    envelope: EncryptedEnvelope,
+  ): Promise<{ messageId: string; createdAt: number }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { method: "POST", body: JSON.stringify({ clientMessageId, envelope }) },
+    );
+  },
+};
