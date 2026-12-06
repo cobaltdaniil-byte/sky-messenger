@@ -23,7 +23,7 @@ test("registration stays closed until D1 and OPAQUE secrets are configured", asy
         ownerBootstrapToken: "not-a-real-token",
       }),
     ),
-    {},
+    { AUTH_ENABLED: "true" },
   );
 
   assert.equal(response.status, 503);
