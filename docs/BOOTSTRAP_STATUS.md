@@ -70,15 +70,15 @@
 ## Checkpoint после восстановления статических ресурсов — 6 декабря 2026 г.
 
 - Текущая ветка: `feature/account-registration`.
-- Текущий сохранённый commit на момент записи: `f1c661eccb4ad17aa16258c9a8f287f803c5deb8`.
+- Текущий подтверждённый commit на момент записи: `439f776830353071164ed183035861de8a85d51a`.
 - PR #1 остаётся открытым черновиком; base — `main`; слияния не было.
 - Commit `f3a8cd7` удалил `public/index.html`, а `70c20f1` удалил `public/favicon.svg`; вместо них Vite-клиент в дереве ветки не появился.
 - Commit `f1c661e` восстановил эти два статических файла из `main`, чтобы Worker снова имел корректный assets directory. Это временная стартовая страница, не PWA и не экран регистрации.
-- GitHub Actions run #8 (`47650169017`) завершился успешно: TypeScript, 10 тестов, D1/SQLite migration check и Wrangler dry-run.
+- GitHub Actions run #9 (`47650292490`) для commit `439f776830353071164ed183035861de8a85d51a` завершился успешно: TypeScript, 10 тестов, D1/SQLite migration check и Wrangler dry-run.
 - Предыдущий run #7 завершился ошибкой из-за отсутствующей папки `public`; эта конкретная причина устранена восстановлением каталога.
-- Check `Workers Builds: sky-messenger` для PR по-прежнему завершился ошибкой. Доступный GitHub check не содержит причины; до выяснения не считать Cloudflare preview/build подтверждённым.
+- Check `Workers Builds: sky-messenger` для commit `439f776830353071164ed183035861de8a85d51a` завершился ошибкой 6 декабря 2026 г. в 12:38:33 UTC (check run `146084939202`). В доступном GitHub check нет лога/аннотаций с причиной; до выяснения не считать Cloudflare preview/build подтверждённым. Это отдельный статус от успешного GitHub Actions run #9.
 - Production `main` и его Worker не изменялись этим восстановлением; PR не слит и deployment-команда не запускалась.
-- Ветка содержит серверную OPAQUE-основу и миграцию D1. Реального PWA-клиента, Vite-конфигурации, client-side OPAQUE public-key pinning, локального шифрования key envelopes и 12-словного восстановления в текущем дереве нет.
+- Ветка содержит серверную OPAQUE-основу, миграцию D1 и восстановленную стартовую страницу `public/`. Реального PWA-клиента, Vite-конфигурации, client-side OPAQUE public-key pinning, локального шифрования key envelopes и 12-словного восстановления в текущем дереве нет.
 - D1 binding и Worker Secrets не создавались; регистрация намеренно остаётся выключенной.
 
 ### Следующий незавершённый этап
