@@ -418,6 +418,24 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.ok(reloadedB);
     assert.equal(await reloadedB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
       "inbox marker must survive a fresh group-session restore");
+    const secondDeliveryId = "623e4567-e89b-42d3-a456-426614174005";
+    deliveryAcknowledged = false;
+    polledDelivery = {
+      deliveryId: secondDeliveryId,
+      clientMessageId: "incoming-client-message-0002",
+      type: "application",
+      senderPublicId: accountA,
+      digest: "B".repeat(43),
+      bytes: encodeMlsWireMessage(conflictingMessage),
+      message: conflictingMessage,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    };
+    const freshSync = await reloadedB.syncInbox(conversationId);
+    assert.deepEqual(freshSync, { processed: 1, acknowledged: 1, nextCursor: null },
+      "syncInbox must persist a fresh delivery before acknowledging it");
+    assert.ok(store.records.has(`${accountB}:inbox:${groupA.recordId}:${secondDeliveryId}`),
+      "fresh syncInbox processing must leave a durable inbox marker");
     const reply = await reloadedB.send(encoder.encode("reply after reload"));
     const replyFrame = encodeMlsWireMessage(reply);
     const decodedReply = decodeMlsWireMessage(replyFrame);

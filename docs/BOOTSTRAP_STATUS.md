@@ -767,3 +767,10 @@
 - Добавлен тест с потерянным ACK-ответом: первая обработка уже зафиксирована локально, вторая доставка дедуплицируется и подтверждается без повторного ratchet.
 - Транспортная интеграция пока является явным API уровня group session; автоматический scheduler/background worker и UI wiring ещё не включены.
 - Только feature/account-registration; main, production Worker/D1 и secrets/bindings не изменялись.
+
+
+## syncInbox fresh-delivery coverage — 6 декабря 2026 г.
+
+- Run 47680024873 для commit ebf22f48a95aebecea96d1b85e3e6c36b2f4e190 завершился **SUCCESS**.
+- Дополнительный тест проверяет fresh delivery через `syncInbox()`: метод обрабатывает MLS message, сохраняет encrypted inbox marker и только затем ACK-ает серверную доставку.
+- Сценарий также проверяет, что после предыдущего ACK retry новый пакет под другим deliveryId корректно проходит через ту же загруженную группу.
