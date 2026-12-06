@@ -7,6 +7,8 @@ import {
   decryptDeviceSigningKey,
   decryptPrivateProfile,
   encryptDeviceSigningKey,
+  encryptMlsInvitationOperationBytes,
+  decryptMlsInvitationOperationBytes,
   encryptPrivateProfile,
   restoreMasterKeyFromPassword,
   restoreMasterKeyFromRecovery,
@@ -210,4 +212,29 @@ test("MLS device signing material rejects tampering, malformed metadata and anot
     signingPublicKey,
     signingPrivateKey,
   }));
+});
+
+
+test("MLS invitation operation records use a dedicated encrypted purpose and account/record binding", async () => {
+  const account = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const binding = { accountPublicId: "123456789", recordId: "invitation:123e4567-e89b-42d3-a456-426614174000" };
+  const payload = new TextEncoder().encode(JSON.stringify({
+    version: 1,
+    operationId: "123e4567-e89b-42d3-a456-426614174000",
+    status: "prepared",
+    conversationId: "523e4567-e89b-42d3-a456-426614174104",
+    recipientPublicId: "987654321",
+    keyPackageId: "723e4567-e89b-42d3-a456-426614174105",
+    createdAt: 1_800_000_000_000,
+  }));
+  const envelope = await encryptMlsInvitationOperationBytes(account.masterKey, binding, payload);
+  assert.notEqual(envelope.ciphertext, Buffer.from(payload).toString("base64url"));
+  const restored = await decryptMlsInvitationOperationBytes(account.masterKey, binding, envelope);
+  assert.deepEqual(restored, payload);
+  restored.fill(0);
+  await assert.rejects(() => decryptMlsInvitationOperationBytes(account.masterKey,
+    { ...binding, recordId: "invitation:other" }, envelope));
+  const wrongPurpose = await encryptPrivateProfile(account.masterKey, privateProfile);
+  await assert.rejects(() => decryptMlsInvitationOperationBytes(account.masterKey, binding, wrongPurpose));
+  payload.fill(0);
 });
