@@ -355,6 +355,11 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       item.className = mine ? "message-placeholder is-mine" : "message-placeholder";
       appendText(item, "strong", mine ? "Ты · зашифровано" : "Собеседник · зашифровано");
       appendText(item, "span", new Date(message.created_at).toLocaleString(), "item-meta");
+      if (mine) {
+        const receipt = message.read_count > 0 ? "Прочитано" :
+          message.delivered_count > 0 ? "Доставлено" : "Отправлено";
+        appendText(item, "span", receipt, "item-meta");
+      }
       messageHistory.append(item);
     }
   } catch (error) {
