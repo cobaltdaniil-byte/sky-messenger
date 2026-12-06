@@ -532,8 +532,14 @@ async function syncActiveMlsConversation(): Promise<void> {
   try {
     synced = await syncMlsConversation(manager, conversation.conversation_uuid);
     if (activeConversationId !== conversation.conversation_uuid) return;
-    if (synced.acceptedWelcomes.length > 0) {
+    if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
+      mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
+        ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
+    } else if (synced.acceptedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
+    } else if (synced.skippedWelcomes.length > 0) {
+      mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
+        synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
     } else if (synced.processed > 0 || synced.acknowledged > 0) {
       mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
         synced.processed + ", подтверждено: " + synced.acknowledged + ".";
