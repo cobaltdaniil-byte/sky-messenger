@@ -379,3 +379,22 @@
 - Important limitation: this is an installable PWA preview, not yet a working messenger backend. The Worker still reports authentication features disabled until D1 binding, OPAQUE server setup, dummy registration record, HMAC secret, owner bootstrap token and matching public-key pin are configured. No such secrets were added to Render or Git.
 - No D1 database or paid infrastructure was created; no Cloudflare deployment was made; `main` and production remain unchanged.
 - Remaining blocker to real account creation/login: configure Cloudflare D1 + Worker secrets and a matching Vite OPAQUE public-key pin, then deploy/test the Worker. Remaining blocker to actual messaging: implement and verify contacts, message persistence, device key handling and end-to-end encrypted message exchange.
+
+## Checkpoint: verified feature branch, CI and Render preview — 6 December 2026
+
+- Рабочая ветка: `feature/account-registration`; PR #1 открыт как draft против `main`, merge не выполнялся.
+- Проверенный HEAD: `ee229c1ed49116b7d067cc8636898f91b4d49007` (`fix: pass owned buffers to Ed25519 verifier`).
+- GitHub Actions run #88 (`47659902258`) для этого exact HEAD завершился `success`. Job `Typecheck, tests and Worker dry-run bundle` завершён успешно.
+- Отдельный Cloudflare Workers Builds check `146114932056` для того же HEAD завершился `failure`; доступная GitHub запись не содержит build logs/annotations с причиной. Не считать Cloudflare build/deploy успешным и не пытаться автоматически деплоить.
+- Render static preview `sky-messenger-preview` (`srv-dcamc4m7bikc73d0gne0`) отслеживает только `feature/account-registration`; последний deploy `dep-dcamsljbc2fs73emg0gg` для commit `ee229c1` подтверждён как `live`. URL: https://sky-messenger-preview.onrender.com.
+- На feature branch реализованы OPAQUE auth foundation и PWA shell; Worker API для контактов, принятия запросов, личных переписок, истории ciphertext и агрегированных delivery/read receipts; UI списка контактов/переписок; автоматическое обновление открытого чата.
+- Добавлен тестовый MLS прототип: двухучастниковый обмен, сериализация и восстановление состояния проверены интеграционными тестами. `ts-mls` остаётся в devDependencies; тестовый `unsafeTestingAuthenticationService` запрещён в production source. Это не production MLS integration и не доказательство E2EE на реальных устройствах.
+- Добавлена основа per-device identity: D1 schema для Ed25519 public keys/fingerprints, авторизованный 5-минутный challenge и подписанная регистрация устройства; подпись связывает SKY public ID, UUID устройства, public key и challenge. Приватный ключ в БД не хранится.
+- Реальная регистрация/вход всё ещё fail-closed: D1 binding, OPAQUE Worker Secrets и matching `VITE_OPAQUE_SERVER_PUBLIC_KEY` не настроены. Тестовые аккаунты и полноценная регистрация на preview не подтверждены.
+- Не завершены: production binding MLS Credential к подтверждённому аккаунту/устройству, безопасное хранение/восстановление MLS ClientState, реальный обмен между двумя устройствами, клиентское шифрование/расшифровка текста и проверка полного сценария на физических устройствах.
+- Render здесь выдаёт статическую PWA-сборку; он не заменяет Cloudflare Worker API и не является backend. API остаётся закрытым до отдельной настройки Cloudflare.
+- `main` (HEAD на момент проверки: `16ac1d585d3ec10473827c672263cfa67d96c4c7`) и production Worker не изменялись. D1, Worker Secrets и новые платные ресурсы не создавались.
+
+### Следующий безопасный шаг
+
+Продолжать на `feature/account-registration` с проверяемой привязки зарегистрированного Ed25519 device identity к MLS Credential/учётной записи; добавить тесты, что неизвестное, отозванное или чужое устройство не может получить/использовать MLS membership. Не подключать тестовый authentication service в production. До настройки D1/Worker Secrets не включать регистрацию и не заявлять, что реальная переписка уже работает.
