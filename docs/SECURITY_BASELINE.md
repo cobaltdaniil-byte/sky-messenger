@@ -17,4 +17,7 @@
 15. Никакая криптографическая функция не объявляется production-ready до тестов и независимого review.
 16. Любая будущая E2EE должна быть проверена на Android, iPhone, серверных хранилищах и логах.
 
-Текущая основа авторизации не является независимым аудитом, а клиентская защита и восстановление ещё не реализованы.
+17. PWA CSP оставляет `script-src 'self'` и разрешает только узкий `'wasm-unsafe-eval'`, необходимый для OPAQUE WebAssembly. Не добавлять общий `'unsafe-eval'` или `'unsafe-inline'` ради криптографической библиотеки.
+18. OPAQUE browser runtime, зашифрованные key envelopes и локальная зашифрованная device identity должны проходить Chromium E2E; пароль, телефон и recovery phrase не должны попадать в API request bodies.
+
+Текущая защита клиентских ключей и вход проверены частично end-to-end на Chromium, включая locked reload и device-key restore после пароля. Это не заменяет полное восстановление после потери всех устройств, Android/iPhone native testing, threat-model review и независимый security audit.
