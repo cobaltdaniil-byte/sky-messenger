@@ -193,6 +193,26 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     });
     assert.equal(groupB.epoch, groupA.epoch);
 
+    const stateAForComparison = await vault.loadClientState(
+      masterA.masterKey, accountA, groupA.recordId,
+    );
+    const stateBForComparison = await vault.loadClientState(
+      masterB.masterKey, accountB, groupA.recordId,
+    );
+    assert.ok(stateAForComparison);
+    assert.ok(stateBForComparison);
+    assert.deepEqual(
+      stateAForComparison.value.keySchedule.senderDataSecret,
+      stateBForComparison.value.keySchedule.senderDataSecret,
+      "both persisted group members must derive the same sender-data secret",
+    );
+    assert.deepEqual(
+      stateAForComparison.value.groupContext.treeHash,
+      stateBForComparison.value.groupContext.treeHash,
+    );
+    stateAForComparison.dispose();
+    stateBForComparison.dispose();
+
     assert.equal(
       await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId),
       null,
