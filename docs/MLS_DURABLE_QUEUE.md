@@ -172,3 +172,17 @@ The outbox payload contains the exact serialized MLS wire packet and its idempot
 The conversation ID is intentionally an explicit third argument to `send()`. Client/UI code that omits it still gets durable ciphertext retry behavior, but it does not create an outgoing local history entry. Callers must clear returned plaintext and authenticated-data buffers after rendering/processing.
 
 Regression checks cover outbound record round-trip, recovery after group-session reload, retention after server acceptance, and the absence of plaintext in raw IndexedDB envelopes and outbox JSON.
+
+## Conversation-level orchestration
+
+The new `src/client/mls-conversation-service.ts` module centralizes the application-level sequence used by a conversation UI:
+
+- `prepareMlsConversationInvitation(manager, conversationId, recipientPublicId, packageId)` claims one explicitly selected device KeyPackage first, then loads or creates the deterministic conversation group and atomically queues its Commit + targeted Welcome. The caller must display/select one package from `listKeyPackages()`; this helper does not silently select a device.
+- `acceptPendingMlsWelcomes()` accepts targeted Welcome deliveries by delivery ID before an ordinary inbox sync.
+- `flushMlsConversationOutbox()` retries already persisted ciphertext. After an uncertain network send, use this function rather than repeating an epoch-changing `addMember()` or resending message plaintext.
+- `sendMlsConversationMessage()` calls conversation-bound `send()` so outgoing plaintext is retained in the encrypted local history, then attempts outbox delivery.
+- `syncMlsConversation()` accepts pending Welcomes, syncs ordinary deliveries, and returns decrypted local history. Returned plaintext buffers are caller-owned and must be cleared after display/processing.
+
+Every helper that opens a group session closes it in a `finally` block so the cross-tab Web Lock is released even when transport or MLS processing fails. Network delivery remains separate from the durable epoch-changing invitation step.
+
+The orchestration service is not yet connected to the PWA DOM. Before enabling invitation UI, add a durable invitation-operation ledger so a browser crash after `addMember()` commits the new epoch but before the UI receives its result can be recovered without creating another MLS Commit/Welcome. Also retain explicit per-device selection; one invocation targets one KeyPackage/device.

@@ -909,3 +909,15 @@
 - GitHub Actions run 47688908120 для code HEAD `9349d7a1ecd348e57905290f04b423de8a777163` завершился **SUCCESS** 6 декабря 2026 г. в 19:03:01 UTC: TypeScript, 111/111 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688908120.
 - Дополнительный security assertion commit `530162ca84883cca0b71a34a78126b61bb1bd833` прошёл run 47689044165: **111/111 tests, SUCCESS**. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47689044165.
 - Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не менялись.
+
+## Conversation-level MLS orchestration service — 6 декабря 2026 г.
+
+- Добавлен `src/client/mls-conversation-service.ts` — единый прикладной слой поверх `MlsGroupManager`: `prepareMlsConversationInvitation`, `acceptPendingMlsWelcomes`, `flushMlsConversationOutbox`, `sendMlsConversationMessage` и `syncMlsConversation`.
+- Приглашение принимает конкретный заранее выбранный `packageId`; helper сначала выполняет claim, затем открывает/создаёт conversation-bound группу, атомарно ставит Commit + Welcome в очередь и закрывает group session в `finally`. Выбор устройства/пакета остаётся явным решением вызывающего UI.
+- Сетевой flush отделён от epoch-changing шага приглашения. После неопределённой ошибки доставки нужно вызывать `flushMlsConversationOutbox`, не повторяя `addMember`. При неопределённом результате самого claim можно повторить claim с тем же `packageId`: сервер поддерживает идемпотентный повтор тем же получателем.
+- `syncMlsConversation` принимает pending Welcomes по delivery ID до обычного inbox sync, затем возвращает локальную историю. Plaintext buffers принадлежат вызывающему коду и должны быть очищены после отображения.
+- Добавлено 7 service-level тестов на порядок операций, отсутствие KeyPackage, последовательное принятие Welcome, освобождение group lock при ошибке flush, отправку/flush, sync и валидацию.
+- GitHub Actions run 47689600460 для commit `796d74ce7c71370f2b91255ce3fc51dbfaaa6cd2` завершился **SUCCESS**: 118/118 Node tests, TypeScript, migration checks, Vite build и Wrangler Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47689600460.
+- Claim-order correction commit `5aebdcef4c034049060a0fc43b5496ee977e15ea` также прошёл run 47689796746: **118/118 tests, SUCCESS**. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47689796746.
+- Ограничение следующего этапа: сервис ещё не подключён к PWA UI. Также пока нет отдельного durable invitation-operation ledger для восстановления исхода, если вкладка аварийно завершится ровно после сохранения `addMember`, но до возврата результата UI; production UI нужно подключать после отдельного решения этой идемпотентности.
+- Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не менялись.
