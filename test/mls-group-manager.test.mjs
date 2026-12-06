@@ -17,6 +17,7 @@ import {
 import { decodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import { encodeMlsInvitationOperation, mlsInvitationOperationRecordId, decodeMlsInvitationOperation } from "../.test-build/src/client/mls-invitation-ledger.js";
 import {
   decodeMlsWireMessage,
   encodeMlsWireMessage,
@@ -339,7 +340,18 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const groupId = mlsConversationGroupId(conversationId);
     const groupRecordId = mlsConversationGroupRecordId(conversationId);
     const keyPackageId = "723e4567-e89b-42d3-a456-426614174006";
-    const memberDelivery = { conversationId, recipientPublicId: accountB, keyPackageId };
+    const invitationOperationId = "823e4567-e89b-42d3-a456-426614174006";
+    const invitationRecordId = mlsInvitationOperationRecordId(invitationOperationId);
+    const invitationCreatedAt = Date.now();
+    const preparedInvitation = {
+      version: 1, operationId: invitationOperationId, status: "prepared", conversationId,
+      recipientPublicId: accountB, keyPackageId, deviceId: sessionB.deviceId, groupRecordId,
+      createdAt: invitationCreatedAt, updatedAt: invitationCreatedAt, committedAt: null, epoch: null,
+      commitQueueRecordId: null, welcomeQueueRecordId: null,
+    };
+    const invitationPayload = encodeMlsInvitationOperation(preparedInvitation);
+    await managerA.saveInvitationOperation(invitationRecordId, invitationPayload);
+    const memberDelivery = { conversationId, recipientPublicId: accountB, keyPackageId, invitationOperation: { recordId: invitationRecordId, payload: invitationPayload } };
     groupA = await createMlsConversationGroup(managerA, conversationId);
     assert.equal(groupA.recordId, groupRecordId);
     assert.deepEqual(groupId, mlsConversationGroupId(conversationId));
@@ -435,6 +447,21 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const added = await groupA.addMember(decodedKeyPackage.keyPackage, memberDelivery);
     assert.ok(added.welcome);
     assert.equal(added.epoch, 1n);
+    const committedInvitationBytes = await managerA.loadInvitationOperation(invitationRecordId);
+    assert.ok(committedInvitationBytes);
+    const committedInvitation = decodeMlsInvitationOperation(committedInvitationBytes);
+    committedInvitationBytes.fill(0);
+    assert.equal(committedInvitation.status, "committed");
+    assert.equal(committedInvitation.epoch, "1");
+    assert.ok(committedInvitation.committedAt >= invitationCreatedAt);
+    assert.ok(committedInvitation.commitQueueRecordId);
+    assert.ok(committedInvitation.welcomeQueueRecordId);
+    assert.equal(store.records.get(`${accountA}:${committedInvitation.commitQueueRecordId}`).kind, "transport-outbox");
+    assert.equal(store.records.get(`${accountA}:${committedInvitation.welcomeQueueRecordId}`).kind, "transport-outbox");
+    assert.equal(store.records.get(`${accountA}:${invitationRecordId}`).kind, "invitation-operation");
+    const committedRaw = JSON.stringify(store.records.get(`${accountA}:${invitationRecordId}`));
+    assert.equal(committedRaw.includes(invitationOperationId), false, "IndexedDB must contain only the encrypted ledger payload");
+    invitationPayload.fill(0);
 
     const welcomeFrame = encodeMlsWireMessage(added.welcome);
     const decodedWelcome = decodeMlsWireMessage(welcomeFrame);
