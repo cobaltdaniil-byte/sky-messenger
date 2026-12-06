@@ -7,7 +7,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
-import { flushMlsConversationOutbox, listMlsInvitationOperations, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -300,6 +300,7 @@ const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-
 const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
 const mlsRefreshPackagesButton = document.querySelector<HTMLButtonElement>("#mls-refresh-key-packages");
 const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox");
+let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
 
 function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
   const element = document.createElement(tag);
@@ -319,6 +320,10 @@ async function refreshMessenger(): Promise<void> {
       messagingApi.contacts(),
       messagingApi.conversations(),
     ]);
+    acceptedContactDirections = new Map(
+      contacts.filter((contact) => contact.status === "accepted")
+        .map((contact) => [contact.other_public_id, contact.direction]),
+    );
     renderContacts(contacts);
     renderConversations(conversations);
   } catch (error) {
