@@ -165,6 +165,7 @@ test("MLS device signing material is encrypted under a separate master-key purpo
   const deviceId = "123e4567-e89b-42d3-a456-426614174000";
 
   const envelope = await encryptDeviceSigningKey(account.masterKey, {
+    accountPublicId: "123456789",
     deviceId,
     signingPublicKey,
     signingPrivateKey,
@@ -174,7 +175,7 @@ test("MLS device signing material is encrypted under a separate master-key purpo
   assert.notEqual(envelope.ciphertext, Buffer.from(signingPrivateKey).toString("base64url"));
   assert.deepEqual(
     await decryptDeviceSigningKey(account.masterKey, envelope),
-    { deviceId, signingPublicKey, signingPrivateKey },
+    { accountPublicId: "123456789", deviceId, signingPublicKey, signingPrivateKey },
   );
   await assert.rejects(() => decryptPrivateProfile(account.masterKey, envelope));
 });
@@ -190,6 +191,7 @@ test("MLS device signing material rejects tampering, malformed metadata and anot
   const signingPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
   const signingPrivateKey = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
   const envelope = await encryptDeviceSigningKey(account.masterKey, {
+    accountPublicId: "123456789",
     deviceId: "123e4567-e89b-42d3-a456-426614174000",
     signingPublicKey,
     signingPrivateKey,
@@ -201,6 +203,7 @@ test("MLS device signing material rejects tampering, malformed metadata and anot
     ciphertext: `A${envelope.ciphertext.slice(1)}`,
   }));
   await assert.rejects(() => encryptDeviceSigningKey(account.masterKey, {
+    accountPublicId: "123456789",
     deviceId: "not-a-device-id",
     signingPublicKey,
     signingPrivateKey,
