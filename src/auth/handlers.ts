@@ -189,17 +189,6 @@ async function requireAuthEnvironment(env: Env): Promise<
     };
   }
 
-  if (env.AUTH_ENABLED !== "true") {
-    return {
-      ok: false,
-      response: errorResponse(
-        503,
-        "authentication_disabled",
-        "Регистрация и вход отключены для этого окружения.",
-      ),
-    };
-  }
-
   try {
     await ensureOpaqueReady();
     return {
