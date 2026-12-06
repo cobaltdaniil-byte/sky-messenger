@@ -280,6 +280,135 @@ async function createOpaqueServerMaterial() {
   return { serverSetup, serverPublicKey, dummyRecord };
 }
 
+async function runPwaBrowserE2E(baseUrl: string, login: string, password: string, phoneNumber: string) {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  const requestBodies: string[] = [];
+  const pageErrors: string[] = [];
+
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return;
+    try {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/v1/")) {
+        const body = request.postData();
+        if (body) requestBodies.push(body);
+      }
+    } catch {
+      // Ignore non-URL browser requests; they are outside the authenticated API.
+    }
+  });
+
+  let recoveryPhrase = "";
+  try {
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await page.locator("#tab-register").click();
+    await page.locator("#register-submit").waitFor({ state: "visible" });
+    await page.waitForFunction(
+      () => {
+        const button = document.querySelector<HTMLButtonElement>("#register-submit");
+        return button !== null && !button.disabled;
+      },
+      null,
+      { timeout: 15000 },
+    );
+
+    await page.locator("#register-name").fill("SKY Browser User");
+    await page.locator("#register-login").fill(login);
+    await page.locator("#register-phone").fill(phoneNumber);
+    await page.locator("#register-password").fill(password);
+    await page.locator("#register-submit").click();
+
+    await page.locator("#recovery-root .recovery-word strong").first().waitFor({
+      state: "visible",
+      timeout: 15000,
+    });
+    const recoveryWords = await page.locator("#recovery-root .recovery-word strong").allTextContents();
+    assert.equal(recoveryWords.length, 12, "PWA must display twelve recovery words");
+    recoveryPhrase = recoveryWords.join(" ");
+
+    await page.getByRole("button", { name: "Я записал слова" }).click();
+    await page.locator('input[name="recovery-word-3"]').fill(recoveryWords[2] ?? "");
+    await page.locator('input[name="recovery-word-5"]').fill(recoveryWords[4] ?? "");
+    await page.locator('input[name="recovery-word-11"]').fill(recoveryWords[10] ?? "");
+    await page.getByRole("button", { name: "Подтвердить" }).click();
+
+    await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    const createdAccountText = await page.locator("#account-copy").textContent();
+    assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
+    const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
+    assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
+
+    await page.waitForFunction(
+      () => document.querySelector("#server-status")?.textContent
+        ?.toLowerCase().includes("устройство подтверждено") === true,
+      null,
+      { timeout: 30000 },
+    );
+
+    const registeredCookies = await context.cookies(baseUrl);
+    const registrationCookie = registeredCookies.find((cookie) => cookie.name === "__Host-sky_session");
+    assert.ok(registrationCookie, "PWA registration must establish a session cookie");
+    assert.equal(registrationCookie.httpOnly, true);
+    assert.equal(registrationCookie.secure, true);
+    assert.equal(registrationCookie.sameSite, "Strict");
+
+    // Reload intentionally returns to the locked login UI: the master key is not
+    // persisted as an extractable value or silently restored from the cookie.
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await page.locator("#account-panel").isVisible(), false);
+    assert.equal(await page.locator("#panel-login").isVisible(), true);
+
+    await page.locator("#login-identifier").fill(login);
+    await page.locator("#login-password").fill("incorrect-browser-password");
+    await page.locator("#login-submit").click();
+    await page.waitForFunction(
+      () => (document.querySelector("#login-message")?.textContent ?? "").trim().length > 0,
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await page.locator("#account-panel").isVisible(), false);
+
+    // Correct password must restore the same account master key and the locally
+    // encrypted IndexedDB device identity, then re-authenticate the device.
+    await page.locator("#login-password").fill(password);
+    await page.locator("#login-submit").click();
+    await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    const loggedInText = await page.locator("#account-copy").textContent();
+    assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
+    await page.waitForFunction(
+      () => document.querySelector("#server-status")?.textContent
+        ?.toLowerCase().includes("устройство подтверждено") === true,
+      null,
+      { timeout: 30000 },
+    );
+
+    await page.locator("#logout-button").click();
+    await page.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
+    const cookiesAfterLogout = await context.cookies(baseUrl);
+    assert.equal(
+      cookiesAfterLogout.some((cookie) => cookie.name === "__Host-sky_session"),
+      false,
+      "Logout must remove the browser session cookie",
+    );
+
+    const allRequestBodies = requestBodies.join("\\n");
+    assert.equal(allRequestBodies.includes(password), false, "Password must not appear in PWA API request bodies");
+    assert.equal(allRequestBodies.includes(phoneNumber), false, "Phone number must not appear in PWA API request bodies");
+    assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
+    assert.equal(pageErrors.length, 0, pageErrors.join("; "));
+    console.log(
+      "Local Chromium PWA E2E passed: registration form, twelve-word recovery confirmation, device registration, locked reload, wrong-password rejection, password login, device-key restore and logout.",
+    );
+  } finally {
+    recoveryPhrase = "";
+    await context.close();
+    await browser.close();
+  }
+}
+
 async function main() {
   const wranglerRoot = join(root, ".wrangler");
   await mkdir(wranglerRoot, { recursive: true });
@@ -530,10 +659,15 @@ async function main() {
     await loginClient.api.logout();
     await secondClient.api.logout();
 
+    const browserLogin = "sky-browser-" + randomBytes(4).toString("hex");
+    const browserPassword = "SKY-browser-password-for-local-e2e-2026!";
+    const browserPhone = "+33600000003";
+    await runPwaBrowserE2E(baseUrl, browserLogin, browserPassword, browserPhone);
+
     ownerRegistration.masterKey = null;
     loggedIn.masterKey = null;
     console.log(
-      "Local Worker + D1 OPAQUE E2E passed: owner bootstrap, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login.",
+      "Local Worker + D1 OPAQUE E2E passed: owner bootstrap, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login; Chromium PWA browser flow passed.",
     );
   } finally {
     await stopWorker(worker);
