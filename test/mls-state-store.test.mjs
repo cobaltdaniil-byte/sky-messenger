@@ -362,7 +362,7 @@ test("MLS vault stores, lists and restores invitation operations only as purpose
   assert.equal(listed[0].recordId, recordId);
   assert.deepEqual(listed[0].payload, payload);
   listed[0].payload.fill(0);
-  await assert.rejects(() => vault.loadInvitationOperation(keyMaterial.masterKey, "987654321", recordId));
+  assert.equal(await vault.loadInvitationOperation(keyMaterial.masterKey, "987654321", recordId), null);
   await vault.remove("123456789", recordId);
   assert.equal(await vault.loadInvitationOperation(keyMaterial.masterKey, "123456789", recordId), null);
   payload.fill(0);
