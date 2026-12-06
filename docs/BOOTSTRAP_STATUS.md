@@ -827,3 +827,13 @@
 - Это закрывает зависимость Welcome доставки от out-of-band ratchet tree; автоматическое получение Welcome и локального KeyPackage ещё остаётся отдельным следующим шагом.
 - Изменения только в feature/account-registration; production не менялся.
 - CI для checkpoint будет записан после завершения GitHub Actions.
+
+
+## MLS Welcome poll KeyPackage reference — 6 декабря 2026 г.
+
+- Poll API возвращает `keyPackageId` для targeted Welcome и `null` для application/commit/proposal; поле берётся из server-side `mls_deliveries.key_package_uuid`.
+- Клиент проверяет обязательный UUID для Welcome и запрещает KeyPackage routing metadata у остальных типов пакетов.
+- Server/client transport tests покрывают targeted Welcome poll mapping и отсутствие metadata у обычных deliveries.
+- Это позволяет после перезапуска сопоставить Welcome с локальным KeyPackage record; приватные ключи серверу не передаются. Полный join/bootstrap будет следующим этапом.
+- Только feature/account-registration; production не менялся.
+- CI для checkpoint будет записан после завершения GitHub Actions.

@@ -109,3 +109,14 @@ MLS Credential validation остаётся независимой обязате
 - правила one-time claim и допустимое количество опубликованных KeyPackages на устройство.
 
 До подтверждения этих решений документ не является разрешением на production configuration или создание платных ресурсов.
+
+
+### Welcome poll metadata
+
+The authenticated delivery poll response includes `keyPackageId` for Welcome
+deliveries and `null` for all other packet types. This is the server-side
+routing reference already bound to the targeted receipt and claimed KeyPackage.
+The client rejects a Welcome without a valid UUID or a non-Welcome packet that
+carries KeyPackage routing metadata. The metadata lets the receiving device
+select the matching local private/public KeyPackage pair without exposing any
+private key material to the Worker.

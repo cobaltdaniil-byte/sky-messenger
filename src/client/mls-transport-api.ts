@@ -31,6 +31,7 @@ export interface PolledMlsDelivery {
   clientMessageId: string;
   type: MlsPacketType;
   senderPublicId: string;
+  keyPackageId: string | null;
   digest: string;
   bytes: Uint8Array;
   message: MlsMessage;
@@ -370,6 +371,9 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
             typeof value.clientMessageId !== "string" ||
             typeof value.type !== "string" || !PACKET_TYPES.has(value.type as MlsPacketType) ||
             typeof value.senderPublicId !== "string" ||
+            (value.type === "welcome"
+              ? typeof value.keyPackageId !== "string" || !UUID_PATTERN.test(value.keyPackageId)
+              : value.keyPackageId !== null) ||
             typeof value.digest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.digest) ||
             typeof value.payload !== "string" ||
             typeof value.createdAt !== "number" || typeof value.expiresAt !== "number") {
@@ -389,6 +393,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
           clientMessageId: value.clientMessageId,
           type: value.type as MlsPacketType,
           senderPublicId: value.senderPublicId,
+          keyPackageId: value.keyPackageId as string | null,
           digest: value.digest,
           bytes,
           message,

@@ -612,7 +612,8 @@ async function pollDeliveries(
 
   const rows = await db.prepare(`
     SELECT d.delivery_uuid, d.client_message_id, d.packet_type, d.payload,
-      d.payload_sha256, d.created_at, d.expires_at, sender.public_id AS sender_public_id
+      d.payload_sha256, d.created_at, d.expires_at, d.key_package_uuid,
+      sender.public_id AS sender_public_id
     FROM mls_deliveries d
     INNER JOIN mls_delivery_receipts receipt
       ON receipt.delivery_uuid = d.delivery_uuid
@@ -648,6 +649,7 @@ async function pollDeliveries(
       clientMessageId: row.client_message_id,
       type: row.packet_type,
       senderPublicId: row.sender_public_id,
+      keyPackageId: row.key_package_uuid ?? null,
       digest: row.payload_sha256,
       payload: toBase64Url(payload),
       createdAt: row.created_at,

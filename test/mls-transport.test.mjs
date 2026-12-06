@@ -158,6 +158,7 @@ class MemoryTransportDb {
                 payload_sha256: item.digest,
                 created_at: item.createdAt,
                 expires_at: item.expiresAt,
+                key_package_uuid: item.keyPackageUuid ?? null,
                 sender_public_id: account.publicId,
               })),
           };
@@ -478,6 +479,8 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
   assert.equal(polled.status, 200);
   const pollBody = await polled.json();
   assert.equal(pollBody.deliveries.length, 1);
+  assert.equal(pollBody.deliveries[0].keyPackageId, null,
+    "non-Welcome deliveries have no KeyPackage routing metadata");
   assert.deepEqual(
     Buffer.from(pollBody.deliveries[0].payload, "base64url"),
     Buffer.from(payload),
@@ -549,6 +552,22 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
   assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), true);
   assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, "recipient-uuid");
   assert.equal(db.deliveries.get(body.deliveryId).keyPackageUuid, packageId);
+
+  db.currentAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const polled = await handleMlsTransportRequest(
+    makeRequest(path),
+    new URL("https://sky.test" + path),
+    { DB: db },
+  );
+  assert.equal(polled.status, 200);
+  const pollBody = await polled.json();
+  assert.equal(pollBody.deliveries.length, 1);
+  assert.equal(pollBody.deliveries[0].keyPackageId, packageId,
+    "only the targeted Welcome poll carries its claimed KeyPackage ID");
 });
 
 test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {

@@ -262,6 +262,39 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       packageId,
     );
     assert.equal(result.deliveryId, deliveryId);
+
+    const welcomePollApi = createMlsTransportApi(async () => new Response(JSON.stringify({
+      deliveries: [{
+        deliveryId,
+        clientMessageId: "welcome-client-message-0003",
+        type: "welcome",
+        senderPublicId: "123456789",
+        keyPackageId: packageId,
+        digest: await digest(welcomeBytes),
+        payload: Buffer.from(welcomeBytes).toString("base64url"),
+        createdAt: 100,
+        expiresAt: 200,
+      }],
+      nextCursor: null,
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const welcomePoll = await welcomePollApi.pollDeliveries(conversationId);
+    assert.equal(welcomePoll.deliveries[0].keyPackageId, packageId);
+    assert.equal(welcomePoll.deliveries[0].type, "welcome");
+
+    const missingKeyPackageApi = createMlsTransportApi(async () => new Response(JSON.stringify({
+      deliveries: [{
+        deliveryId,
+        clientMessageId: "welcome-client-message-0003",
+        type: "welcome",
+        senderPublicId: "123456789",
+        digest: await digest(welcomeBytes),
+        payload: Buffer.from(welcomeBytes).toString("base64url"),
+        createdAt: 100,
+        expiresAt: 200,
+      }],
+      nextCursor: null,
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    await assert.rejects(() => missingKeyPackageApi.pollDeliveries(conversationId), /delivery item is malformed/u);
     assert.equal(calls.length, 1);
   } finally {
     session.dispose();
@@ -316,6 +349,7 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
             clientMessageId: "client-message-id-0001",
             type: "application",
             senderPublicId: "123456789",
+            keyPackageId: null,
             digest: hash,
             payload: Buffer.from(bytes).toString("base64url"),
             createdAt: 100,
