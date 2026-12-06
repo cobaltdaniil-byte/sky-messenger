@@ -40,7 +40,7 @@ function decodeRecoveryBase64Url(value: unknown, expectedBytes: number): Uint8Ar
   return decoded;
 }
 
-export function isRecoveryPublicKey(value: unknown): boolean {
+export function isRecoveryPublicKey(value: unknown): value is string {
   const decoded = decodeRecoveryBase64Url(value, PUBLIC_KEY_BYTES);
   if (!decoded) return false;
   decoded.fill(0);
