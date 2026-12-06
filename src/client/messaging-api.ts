@@ -14,7 +14,6 @@ export interface ConversationEntry {
   created_at: number;
   other_public_id: string | null;
   other_display_name: string | null;
-  latest_envelope: string | null;
   latest_message_at: number | null;
 }
 
