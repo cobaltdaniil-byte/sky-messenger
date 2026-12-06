@@ -93,6 +93,7 @@ app.innerHTML = `
 `;
 
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
+const tabList = document.querySelector<HTMLElement>(".tab-list");
 const panels = {
   login: document.querySelector<HTMLElement>("#panel-login"),
   register: document.querySelector<HTMLElement>("#panel-register"),
@@ -117,9 +118,11 @@ let canLogin = false;
 let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
+let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
+  if (tabList) tabList.hidden = false;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
 
@@ -157,6 +160,7 @@ function setAvailability(registration: boolean, authentication: boolean): void {
 }
 
 function showAccount(name: string, id: string, message: string): void {
+  if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
@@ -296,17 +300,22 @@ registerForm?.addEventListener("submit", async (event) => {
       throw new Error("Не удалось открыть мастер восстановления.");
     }
 
+    if (tabList) tabList.hidden = true;
     activeRecoveryDispose?.();
+    disposePendingRegistration = () => pending.dispose();
     activeRecoveryDispose = mountRecoverySetup({
       container: recoveryRoot,
       onComplete: async (phrase) => {
         const completed = await pending.complete(phrase);
         accountMasterKey = completed.masterKey;
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
         showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
         setStatus("Регистрация завершена. Закрой приложение только после сохранения кода восстановления.", "online");
       },
       onCancel: () => {
         pending.dispose();
+        disposePendingRegistration = null;
         activeRecoveryDispose = null;
         showTab("register");
       },
@@ -324,6 +333,9 @@ registerForm?.addEventListener("submit", async (event) => {
 function pendingCleanup(): void {
   activeRecoveryDispose?.();
   activeRecoveryDispose = null;
+  disposePendingRegistration?.();
+  disposePendingRegistration = null;
+  if (recoveryRoot) recoveryRoot.hidden = true;
 }
 
 logoutButton?.addEventListener("click", async () => {
@@ -342,6 +354,8 @@ logoutButton?.addEventListener("click", async () => {
     setAvailability(canRegister, canLogin);
   }
 });
+
+window.addEventListener("pagehide", pendingCleanup);
 
 void refreshAuthAvailability();
 
