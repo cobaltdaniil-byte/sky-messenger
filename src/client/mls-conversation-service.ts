@@ -54,7 +54,7 @@ export async function prepareMlsConversationInvitation(
   conversationId: string,
   recipientPublicId: string,
   packageId: string,
-  operationId = crypto.randomUUID(),
+  operationId: string = crypto.randomUUID(),
 ): Promise<PreparedMlsConversationInvitation> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
   if (!SKY_ID_PATTERN.test(recipientPublicId)) throw new Error("Invalid recipient SKY ID");
