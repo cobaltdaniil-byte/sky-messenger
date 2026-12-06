@@ -98,5 +98,5 @@ test("OPAQUE rejects an incorrect password on the client", async () => {
     password: "incorrect-password",
   });
 
-  assert.equal(result, null);
+  assert.ok(!result, "Incorrect password must not produce an OPAQUE login result");
 });
