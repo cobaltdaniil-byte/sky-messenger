@@ -14,7 +14,7 @@ test("device registration rejects an invalid account identifier before touching 
   });
 
   await assert.rejects(
-    () => manager.ensureRegistered("invalid", {} as CryptoKey),
+    () => manager.ensureRegistered("invalid", {}),
     /Идентификатор аккаунта некорректен/,
   );
   assert.equal(touched, false);
