@@ -409,7 +409,7 @@ async function main() {
       const diagnostics = worker?.output?.slice(-10000) || "No local Worker diagnostics were captured.";
       throw new Error(
         "Local OPAQUE owner registration failed: " + reason +
-        "\\nSanitized local Worker output:\\n" + diagnostics,
+        "\nSanitized local Worker output:\n" + diagnostics,
       );
     }
     assert.equal(ownerRegistration.account.id, "1");
@@ -419,7 +419,7 @@ async function main() {
     const ownerCookie = ownerClient.network.setCookies.at(-1) ?? "";
     assert.match(ownerCookie, /;\s*Secure(?:;|$)/iu);
     assert.match(ownerCookie, /;\s*HttpOnly(?:;|$)/iu);
-    assert.match(ownerCookie, /;\s*SameSite=Lax(?:;|$)/iu);
+    assert.match(ownerCookie, /;\s*SameSite=Strict(?:;|$)/iu);
 
     const ownerStoredMaterial = ownerClient.getLatestKeyMaterial();
     assert.ok(ownerStoredMaterial);
