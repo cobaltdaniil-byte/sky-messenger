@@ -57,6 +57,12 @@ const defaultDependencies: DeviceRegistrationDependencies = {
   generateKeyPair: generateSignatureKeyPair,
 };
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
+
 function isAccountPublicId(value: string): boolean {
   return /^(?:1|[0-9]{9})$/u.test(value);
 }
@@ -214,7 +220,7 @@ export function createDeviceRegistrationManager(
         }
 
         const device = asRecord(registration.body.device);
-        const expectedDigest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+        const expectedDigest = await crypto.subtle.digest("SHA-256", toArrayBuffer(signatureKeyPair.publicKey));
         const expectedFingerprint = toBase64Url(new Uint8Array(expectedDigest));
         if (
           registration.body.ok !== true ||
