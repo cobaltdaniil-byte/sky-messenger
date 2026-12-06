@@ -1,0 +1,31 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  // Permanent local-only Worker + D1 environment.
+  // This ID is a local persistence namespace, not a Cloudflare database ID.
+  // Use only Wrangler commands with --local for this config; never deploy it.
+  "name": "sky-messenger-local",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-12-06",
+  "workers_dev": false,
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/health", "/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sky-auth-local",
+      "database_id": "00000000-0000-4000-8000-000000000001",
+      "migrations_dir": "../migrations"
+    }
+  ],
+  "secrets": {
+    "required": [
+      "OPAQUE_SERVER_SETUP",
+      "OPAQUE_DUMMY_REGISTRATION_RECORD",
+      "AUTH_INDEX_SECRET",
+      "OWNER_BOOTSTRAP_TOKEN"
+    ]
+  }
+}
