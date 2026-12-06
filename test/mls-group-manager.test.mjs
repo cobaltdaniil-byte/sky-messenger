@@ -177,6 +177,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   const masterB = await makeMasterKey(0x52);
   const transportAttempts = [];
   let transportAttempt = 0;
+  const keyPackagePublishAttempts = [];
+  let keyPackagePublishAttempt = 0;
   let polledDelivery = null;
   let deliveryAcknowledged = false;
   let ackAttempt = 0;
@@ -191,6 +193,30 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       ackAttempt += 1;
       if (ackAttempt === 1) throw new Error("simulated lost ACK response");
       deliveryAcknowledged = true;
+    },
+    async publishKeyPackage(packageId, activeSession, publicPackage) {
+      const bytes = encodeMlsWireMessage({
+        version: protocolVersions.mls10,
+        wireformat: wireformats.mls_key_package,
+        keyPackage: publicPackage,
+      });
+      keyPackagePublishAttempts.push({
+        packageId, deviceId: activeSession.deviceId, bytes: bytes.slice(),
+      });
+      keyPackagePublishAttempt += 1;
+      try {
+        if (keyPackagePublishAttempt === 1) {
+          throw new Error("simulated lost KeyPackage publication response");
+        }
+        return {
+          packageId,
+          digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))),
+          createdAt: 1_800_000_000_000,
+          expiresAt: 1_800_604_800_000,
+        };
+      } finally {
+        bytes.fill(0);
+      }
     },
     async sendDelivery(conversationId, type, bytes, clientMessageId, recipientPublicId, keyPackageId) {
       transportAttempts.push({
@@ -235,6 +261,47 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   let reloadedA;
   let reloadedB;
   try {
+    const publishedPackageId = "823e4567-e89b-42d3-a456-426614174007";
+    await assert.rejects(
+      () => managerA.publishKeyPackage(publishedPackageId),
+      /simulated lost KeyPackage publication response/u,
+      "a lost publication response must retain the exact locally encrypted key pair",
+    );
+    const privatePackageRecordId = `key-package:${publishedPackageId}`;
+    const publicPackageRecordId = `public-key-package:${publishedPackageId}`;
+    const persistedPrivate = store.records.get(`${accountA}:${privatePackageRecordId}`);
+    const persistedPublic = store.records.get(`${accountA}:${publicPackageRecordId}`);
+    assert.equal(persistedPrivate.kind, "private-key-package");
+    assert.equal(persistedPublic.kind, "public-key-package");
+    const restoredPublic = await vault.loadPublicKeyPackage(masterA.masterKey, accountA, publicPackageRecordId);
+    assert.ok(restoredPublic);
+    assert.deepEqual(
+      encodeMlsWireMessage({
+        version: protocolVersions.mls10,
+        wireformat: wireformats.mls_key_package,
+        keyPackage: restoredPublic.value,
+      }),
+      keyPackagePublishAttempts[0].bytes,
+      "the encrypted public KeyPackage must be the same exact package offered before the lost response",
+    );
+    restoredPublic.dispose();
+
+    const managerAAfterRestart = createMlsGroupManager({
+      session: sessionA,
+      masterKey: masterA.masterKey,
+      vault,
+      locks,
+      fetcher: createRegistryFetch(registry),
+      transport: testTransport,
+    });
+    const publication = await managerAAfterRestart.publishKeyPackage(publishedPackageId);
+    assert.equal(publication.packageId, publishedPackageId);
+    assert.equal(keyPackagePublishAttempts.length, 2);
+    assert.equal(keyPackagePublishAttempts[0].deviceId, keyPackagePublishAttempts[1].deviceId);
+    assert.deepEqual(keyPackagePublishAttempts[0].bytes, keyPackagePublishAttempts[1].bytes,
+      "publishing after a manager restart must reuse the exact same public KeyPackage bytes");
+    for (const attempt of keyPackagePublishAttempts) attempt.bytes.fill(0);
+
     const groupId = encoder.encode("sky-group-manager-integration");
     const conversationId = "523e4567-e89b-42d3-a456-426614174004";
     const keyPackageId = "723e4567-e89b-42d3-a456-426614174006";

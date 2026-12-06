@@ -837,3 +837,14 @@
 - Это позволяет после перезапуска сопоставить Welcome с локальным KeyPackage record; приватные ключи серверу не передаются. Полный join/bootstrap будет следующим этапом.
 - Только feature/account-registration; production не менялся.
 - GitHub Actions run 47684335076 для commit 6283fd2a52d7840250519c168a8ee5dd80401592 завершился SUCCESS: TypeScript, тесты, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47684335076.
+
+
+## Durable local KeyPackage pair and idempotent publication — 6 декабря 2026 г.
+
+- Added a distinct `mls-public-key-package` encryption purpose and `public-key-package` IndexedDB record kind; the public and private halves are separately authenticated under account/record AAD.
+- `MlsStateVault.saveKeyPackagePair()` writes the private and public KeyPackage records in one IndexedDB batch transaction; each half can be independently reloaded and wiped through its decoded lease.
+- `MlsGroupManager.publishKeyPackage(packageId)` creates the pair only once, persists it before network publication, and restores the same pair on retry after an uncertain HTTP response or manager restart. A partial pair fails closed rather than generating replacement keys.
+- Worker KeyPackage publication now recognizes the exact same package ID + device + digest + Ed25519 attestation and returns the original metadata with `duplicate: true`; reusing the ID for different bytes/device/attestation remains a 409 conflict.
+- Tests cover purpose/AAD separation, atomic pair storage, encrypted-at-rest private and public bytes, manager restart and byte-identical publication retry, and server idempotency vs changed-payload conflict.
+- Только feature/account-registration; main, production Worker/D1, secrets/bindings и deploy не менялись.
+- CI для checkpoint будет записан после завершения GitHub Actions.

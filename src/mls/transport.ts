@@ -227,9 +227,9 @@ async function publishKeyPackage(
 
   const now = Date.now();
   await db.prepare("DELETE FROM mls_key_packages WHERE expires_at <= ?").bind(now).run();
-  if (!(await consumeRateLimit(db, account.accountUuid, "key-package-publish", 20, 60 * 60 * 1000, now))) {
-    return json({ error: "rate_limited" }, 429);
-  }
+  const publishRateAllowed = await consumeRateLimit(
+    db, account.accountUuid, "key-package-publish", 20, 60 * 60 * 1000, now,
+  );
 
   const device = await db.prepare(`
     SELECT signing_public_key
@@ -248,6 +248,25 @@ async function publishKeyPackage(
     digest,
   );
   if (!validSignature) return json({ error: "invalid_key_package_attestation" }, 401);
+
+  const existing = await db.prepare(`
+    SELECT account_uuid, device_uuid, payload_sha256, attestation_signature, created_at, expires_at
+    FROM mls_key_packages
+    WHERE package_uuid = ?
+  `).bind(packageId).first<OpaqueRow>();
+  if (existing) {
+    if (existing.account_uuid === account.accountUuid &&
+        existing.device_uuid === deviceId &&
+        constantTimeEqual(String(existing.payload_sha256), digest) &&
+        constantTimeEqual(String(existing.attestation_signature), attestation)) {
+      return json({
+        ok: true, packageId, digest,
+        createdAt: existing.created_at, expiresAt: existing.expires_at, duplicate: true,
+      });
+    }
+    return json({ error: "key_package_already_exists" }, 409);
+  }
+  if (!publishRateAllowed) return json({ error: "rate_limited" }, 429);
 
   const count = await db.prepare(`
     SELECT COUNT(*) AS total

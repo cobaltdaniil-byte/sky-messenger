@@ -87,6 +87,18 @@ class MemoryTransportDb {
             ? { signing_public_key: db.device.publicKey }
             : null;
         }
+        if (sql.includes("SELECT account_uuid, device_uuid, payload_sha256, attestation_signature") &&
+            sql.includes("FROM mls_key_packages WHERE package_uuid")) {
+          const item = db.packages.get(values[0]);
+          return item ? {
+            account_uuid: item.accountUuid,
+            device_uuid: item.deviceId,
+            payload_sha256: item.digest,
+            attestation_signature: item.signature,
+            created_at: item.createdAt,
+            expires_at: item.expiresAt,
+          } : null;
+        }
         if (sql.includes("SELECT COUNT(*) AS total FROM mls_key_packages")) {
           const total = [...db.packages.values()].filter((item) =>
             item.deviceId === values[0] &&
@@ -361,6 +373,38 @@ test("KeyPackage publishing requires an active registered device and a valid Ed2
   );
   assert.equal(invalidResponse.status, 401);
   assert.equal(db.packages.size, 1);
+
+  const repeatedRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers,
+    body: payload,
+  });
+  const repeatedResponse = await handleMlsTransportRequest(
+    repeatedRequest,
+    new URL(repeatedRequest.url),
+    { DB: db },
+  );
+  assert.equal(repeatedResponse.status, 200);
+  const repeated = await repeatedResponse.json();
+  assert.equal(repeated.duplicate, true);
+  assert.equal(repeated.packageId, packageId);
+  assert.equal(repeated.digest, signed.digest);
+  assert.equal(db.packages.size, 1, "an exact retry must not create another package");
+
+  const changedPayload = Uint8Array.from([5, 4, 3, 2, 1]);
+  const changedSignature = await attestationFor(signing.privateKey, changedPayload);
+  const changedRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: { ...headers, "X-SKY-Attestation": changedSignature.signature },
+    body: changedPayload,
+  });
+  const changedResponse = await handleMlsTransportRequest(
+    changedRequest,
+    new URL(changedRequest.url),
+    { DB: db },
+  );
+  assert.equal(changedResponse.status, 409);
+  assert.deepEqual(db.packages.get(packageId).payload, payload);
 });
 
 test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {

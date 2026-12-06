@@ -8,6 +8,7 @@ import {
   zeroOutUint8Array,
   type ClientState,
   type KeyPackage,
+  type PrivateKeyPackage,
   type MlsContext,
   type MlsFramedMessage,
   type MlsWelcomeMessage,
@@ -95,6 +96,7 @@ export interface MlsGroupSession {
 
 export interface MlsGroupManager {
   prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
+  publishKeyPackage(packageId: string): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
   joinGroup(input: JoinMlsGroupInput): Promise<MlsGroupSession>;
   loadGroup(recordId: string): Promise<MlsGroupSession | null>;
@@ -105,7 +107,8 @@ export interface MlsGroupManagerOptions {
   masterKey: CryptoKey;
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
-  transport?: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery">;
+  transport?: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
+    Partial<Pick<MlsTransportApi, "publishKeyPackage">>;
   /** Optional Web Locks implementation for deterministic tests; browsers use navigator.locks. */
   locks?: LockManager;
 }
@@ -118,6 +121,16 @@ function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
+}
+
+export function mlsPrivateKeyPackageRecordId(packageId: string): string {
+  if (!DELIVERY_ID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+  return `key-package:${packageId}`;
+}
+
+export function mlsPublicKeyPackageRecordId(packageId: string): string {
+  if (!DELIVERY_ID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+  return `public-key-package:${packageId}`;
 }
 
 /** Stable, opaque IndexedDB key for one MLS group. */
@@ -652,7 +665,9 @@ function createGroupSession(
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
-  const transport = options.transport ?? createMlsTransportApi(options.fetcher ?? fetch);
+  const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch);
+  const transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> = options.transport ?? defaultTransport;
+  const publishKeyPackageTransport = options.transport?.publishKeyPackage ?? defaultTransport.publishKeyPackage;
   const context: MlsContext = {
     cipherSuite: session.cipherSuite,
     authService: createMlsAuthenticationService(options.fetcher ?? fetch),
@@ -695,6 +710,77 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         // session and must remain live for signing.
         generated.privatePackage.initPrivateKey.fill(0);
         generated.privatePackage.hpkePrivateKey.fill(0);
+      }
+    },
+
+    async publishKeyPackage(packageId) {
+      if (!DELIVERY_ID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+      const privateRecordId = mlsPrivateKeyPackageRecordId(packageId);
+      const publicRecordId = mlsPublicKeyPackageRecordId(packageId);
+      const packageLock = await acquireMlsGroupLock(
+        lockManager, accountPublicId, `key-package:${packageId}`,
+      );
+      let privateLease: DecryptedMlsState<PrivateKeyPackage> | null = null;
+      let publicLease: DecryptedMlsState<KeyPackage> | null = null;
+      try {
+        privateLease = await vault.loadPrivateKeyPackage(masterKey, accountPublicId, privateRecordId);
+        publicLease = await vault.loadPublicKeyPackage(masterKey, accountPublicId, publicRecordId);
+        if (Boolean(privateLease) !== Boolean(publicLease)) {
+          throw new Error("Stored MLS KeyPackage pair is incomplete; refusing to generate replacement keys");
+        }
+        if (!privateLease && !publicLease) {
+          const generated = await createDeviceKeyPackage(session);
+          try {
+            await vault.saveKeyPackagePair(
+              masterKey, accountPublicId, privateRecordId,
+              generated.privatePackage, publicRecordId, generated.publicPackage,
+            );
+          } finally {
+            generated.privatePackage.initPrivateKey.fill(0);
+            generated.privatePackage.hpkePrivateKey.fill(0);
+          }
+          privateLease = await vault.loadPrivateKeyPackage(masterKey, accountPublicId, privateRecordId);
+          publicLease = await vault.loadPublicKeyPackage(masterKey, accountPublicId, publicRecordId);
+          if (!privateLease || !publicLease) {
+            throw new Error("Persisted MLS KeyPackage pair could not be restored");
+          }
+        }
+
+        const credential = publicLease!.value.leafNode.credential;
+        if (!("identity" in credential) || !(credential.identity instanceof Uint8Array)) {
+          throw new Error("Stored MLS KeyPackage has no Basic Credential identity");
+        }
+        let identity: unknown;
+        try {
+          identity = JSON.parse(new TextDecoder().decode(credential.identity));
+        } catch {
+          throw new Error("Stored MLS KeyPackage Credential identity is malformed");
+        }
+        const identityRecord = identity && typeof identity === "object" && !Array.isArray(identity)
+          ? identity as Record<string, unknown> : null;
+        const actualFingerprint = toBase64Url(new Uint8Array(
+          await crypto.subtle.digest("SHA-256", publicLease!.value.leafNode.signaturePublicKey),
+        ));
+        if (!identityRecord || identityRecord.version !== 1 ||
+            identityRecord.accountPublicId !== accountPublicId ||
+            identityRecord.deviceId !== session.deviceId ||
+            identityRecord.signingKeyFingerprint !== session.fingerprint ||
+            actualFingerprint !== session.fingerprint ||
+            toBase64Url(publicLease!.value.leafNode.signaturePublicKey) !==
+              toBase64Url(session.signatureKeyPair.publicKey)) {
+          throw new Error("Stored MLS KeyPackage does not belong to the active registered device");
+        }
+
+        privateLease!.dispose();
+        privateLease = null;
+        return await publishKeyPackageTransport(packageId, session, publicLease!.value);
+      } finally {
+        try {
+          privateLease?.dispose();
+          publicLease?.dispose();
+        } finally {
+          await packageLock.release();
+        }
       }
     },
 
