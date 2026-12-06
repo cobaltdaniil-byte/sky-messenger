@@ -221,7 +221,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
             "X-SKY-Device-ID": session.deviceId,
             "X-SKY-Attestation": signature,
           },
-          body: bytes,
+          body: toArrayBuffer(bytes),
         });
       } catch {
         throw new Error("mls_transport_unavailable");
@@ -257,10 +257,10 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
         { method: "POST", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
       );
       const payload = await readJson(response);
-      if (!isRecord(payload.keyPackage) || typeof payload.keyPackage.payload !== "string") {
+      const keyPackagePayload = payload.keyPackage;
+      if (!isRecord(keyPackagePayload) || typeof keyPackagePayload.payload !== "string") {
         throw new Error("MLS KeyPackage claim response is malformed");
       }
-      const keyPackagePayload = payload.keyPackage;
       const raw = parsePackageMetadata(keyPackagePayload);
       if (raw.packageId !== packageId) {
         throw new Error("MLS KeyPackage claim response is malformed");
@@ -305,7 +305,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
             "X-SKY-MLS-Type": type,
             "Idempotency-Key": clientMessageId,
           },
-          body: bytes,
+          body: toArrayBuffer(bytes),
         },
       );
       const payload = await readJson(response);
