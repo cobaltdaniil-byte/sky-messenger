@@ -417,6 +417,28 @@ function createGroupSession(
           throw new Error("Invalid MLS invitation operation binding");
         }
 
+        if (delivery.invitationOperation) {
+          const stored = await vault.loadInvitationOperation(masterKey, accountPublicId, delivery.invitationOperation.recordId);
+          if (stored) {
+            try {
+              const operation = decodeMlsInvitationOperation(stored);
+              const requested = decodeMlsInvitationOperation(delivery.invitationOperation.payload);
+              if (operation.operationId !== requested.operationId ||
+                  operation.conversationId !== delivery.conversationId ||
+                  operation.recipientPublicId !== delivery.recipientPublicId ||
+                  operation.keyPackageId !== delivery.keyPackageId ||
+                  operation.groupRecordId !== recordId) {
+                throw new Error("MLS invitation operation identity conflicts with the durable ledger");
+              }
+              if (operation.status === "committed") {
+                throw new Error("MLS_INVITATION_ALREADY_COMMITTED");
+              }
+            } finally {
+              stored.fill(0);
+            }
+          }
+        }
+
         // Stable IDs are generated before advancing the MLS group state.
         const createdAt = Date.now();
         const commitQueueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
