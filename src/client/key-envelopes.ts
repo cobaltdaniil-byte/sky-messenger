@@ -283,18 +283,22 @@ export async function createAccountKeyMaterial(
   privateProfile: Record<string, unknown>,
 ): Promise<AccountKeyMaterial> {
   const exportKeyBytes = decodeOpaqueExportKey(opaqueExportKey);
-  const seed = await recoverySeed(recoveryPhrase);
-  const masterKeyBytes = getRandomBytes(MASTER_KEY_BYTES);
+  let seedBytes: Uint8Array | null = null;
+  let masterKeyBytes: Uint8Array | null = null;
+  let profileBytes: Uint8Array | null = null;
 
   try {
-    const profileBytes = serializePrivateProfile(privateProfile);
+    seedBytes = await recoverySeed(recoveryPhrase);
+    masterKeyBytes = getRandomBytes(MASTER_KEY_BYTES);
+    profileBytes = serializePrivateProfile(privateProfile);
+
     const passwordKeyEnvelope = await encryptWithBytes(
       exportKeyBytes,
       "password-key",
       masterKeyBytes,
     );
     const recoveryKeyEnvelope = await encryptWithBytes(
-      seed,
+      seedBytes,
       "recovery-key",
       masterKeyBytes,
     );
@@ -309,8 +313,9 @@ export async function createAccountKeyMaterial(
     };
   } finally {
     exportKeyBytes.fill(0);
-    seed.fill(0);
-    masterKeyBytes.fill(0);
+    seedBytes?.fill(0);
+    masterKeyBytes?.fill(0);
+    profileBytes?.fill(0);
   }
 }
 
@@ -353,7 +358,12 @@ export async function encryptPrivateProfile(
   masterKey: CryptoKey,
   privateProfile: Record<string, unknown>,
 ): Promise<EncryptedEnvelope> {
-  return encryptWithMasterKey(masterKey, serializePrivateProfile(privateProfile));
+  const plaintext = serializePrivateProfile(privateProfile);
+  try {
+    return await encryptWithMasterKey(masterKey, plaintext);
+  } finally {
+    plaintext.fill(0);
+  }
 }
 
 /** Decrypts and parses a private profile locally. Authentication failures throw. */

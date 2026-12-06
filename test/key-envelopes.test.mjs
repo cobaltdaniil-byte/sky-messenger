@@ -1,4 +1,6 @@
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import * as opaque from "@serenity-kit/opaque";
 import assert from "node:assert/strict";
 import {
   createAccountKeyMaterial,
@@ -87,4 +89,65 @@ test("private profile can be re-encrypted with a fresh nonce and opens only unde
     { phoneNumber: "+18888888888" },
   );
   await assert.rejects(() => decryptPrivateProfile(unrelated.masterKey, second));
+});
+
+
+test("envelope wrapping works with the actual OPAQUE exportKey from registration and login", async () => {
+  await opaque.ready;
+
+  const serverSetup = opaque.server.createSetup();
+  const serverPublicKey = opaque.server.getPublicKey(serverSetup);
+  const userIdentifier = randomUUID();
+  const password = "SKY-envelope-OPAQUE-integration-test";
+  const registration = opaque.client.startRegistration({
+    password,
+    keyStretching: "memory-constrained",
+  });
+  const registrationResponse = opaque.server.createRegistrationResponse({
+    serverSetup,
+    userIdentifier,
+    registrationRequest: registration.registrationRequest,
+  });
+  const registered = opaque.client.finishRegistration({
+    clientRegistrationState: registration.clientRegistrationState,
+    registrationResponse: registrationResponse.registrationResponse,
+    password,
+  });
+
+  assert.equal(registered.serverStaticPublicKey, serverPublicKey);
+  assert.ok(registered.exportKey.length > 10);
+
+  const material = await createAccountKeyMaterial(
+    registered.exportKey,
+    validPhrase,
+    privateProfile,
+  );
+
+  const login = opaque.client.startLogin({
+    password,
+    keyStretching: "memory-constrained",
+  });
+  const loginServer = opaque.server.startLogin({
+    serverSetup,
+    userIdentifier,
+    registrationRecord: registered.registrationRecord,
+    startLoginRequest: login.startLoginRequest,
+  });
+  const loggedIn = opaque.client.finishLogin({
+    clientLoginState: login.clientLoginState,
+    loginResponse: loginServer.loginResponse,
+    password,
+  });
+
+  assert.ok(loggedIn);
+  assert.equal(loggedIn.exportKey, registered.exportKey);
+
+  const restored = await restoreMasterKeyFromPassword(
+    loggedIn.exportKey,
+    material.passwordKeyEnvelope,
+  );
+  assert.deepEqual(
+    await decryptPrivateProfile(restored, material.privateProfileEnvelope),
+    privateProfile,
+  );
 });
