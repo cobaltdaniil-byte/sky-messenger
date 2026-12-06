@@ -105,7 +105,7 @@ test("device registration API remains closed when D1 is not configured", async (
       "POST",
       { Origin: "https://sky-messenger.test" },
     ),
-    {},
+    { AUTH_ENABLED: "true" },
   );
 
   assert.equal(response.status, 503);
