@@ -162,6 +162,16 @@ async function validateKeyPackageIdentity(
   }
 }
 
+function packetWireFormatMatches(type: MlsPacketType, message: MlsMessage): boolean {
+  const format = message.wireformat;
+  if (type === "welcome") return format === wireformats.mls_welcome;
+  if (type === "application") return format === wireformats.mls_private_message;
+  // MLS handshake proposals/commits may be encoded as PublicMessage or
+  // encrypted PrivateMessage; the receiver authenticates the actual content.
+  return format === wireformats.mls_public_message ||
+    format === wireformats.mls_private_message;
+}
+
 function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
   if (!isRecord(value) ||
       typeof value.packageId !== "string" || !UUID_PATTERN.test(value.packageId) ||
@@ -293,6 +303,10 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
           bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
         throw new Error("Invalid or oversized MLS delivery payload");
       }
+      const decoded = decodeMlsWireMessage(bytes);
+      if (!packetWireFormatMatches(type, decoded)) {
+        throw new Error("MLS delivery type does not match the serialized wire format");
+      }
       const response = await fetcher(
         conversationPath(conversationId, "deliveries"),
         {
@@ -352,6 +366,10 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
           throw new Error("MLS delivery payload is invalid or oversized");
         }
         if (await digestBytes(bytes) !== value.digest) throw new Error("MLS delivery digest mismatch");
+        const message = decodeMlsWireMessage(bytes);
+        if (!packetWireFormatMatches(value.type as MlsPacketType, message)) {
+          throw new Error("MLS delivery type does not match the serialized wire format");
+        }
         deliveries.push({
           deliveryId: value.deliveryId,
           clientMessageId: value.clientMessageId,
@@ -359,7 +377,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
           senderPublicId: value.senderPublicId,
           digest: value.digest,
           bytes,
-          message: decodeMlsWireMessage(bytes),
+          message,
           createdAt: value.createdAt,
           expiresAt: value.expiresAt,
         });

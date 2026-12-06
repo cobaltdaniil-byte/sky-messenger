@@ -499,7 +499,8 @@ async function sendDelivery(
         SELECT ?, account_uuid
         FROM conversation_members
         WHERE conversation_uuid = ?
-      `).bind(deliveryId, conversationId),
+          AND account_uuid <> ?
+      `).bind(deliveryId, conversationId, account.accountUuid),
     ]);
   } catch {
     // A concurrent retry may have won the unique idempotency key.
@@ -548,6 +549,8 @@ async function pollDeliveries(
   }
 
   const now = Date.now();
+  await db.prepare("DELETE FROM mls_deliveries WHERE conversation_uuid = ? AND expires_at <= ?")
+    .bind(conversationId, now).run();
   if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }

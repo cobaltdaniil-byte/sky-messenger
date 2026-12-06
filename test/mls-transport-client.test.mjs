@@ -179,11 +179,28 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
   const { session } = await makeSession();
   try {
     const generated = await createDeviceKeyPackage(session);
-    const bytes = encodeMlsWireMessage({
-      version: protocolVersions.mls10,
-      wireformat: wireformats.mls_key_package,
+    const context = {
+      cipherSuite: session.cipherSuite,
+      authService: {
+        batchSize: 32,
+        async validateCredentialBatch() { return { kind: "ok" }; },
+      },
+    };
+    const group = await (await import("ts-mls")).createGroup({
+      context,
+      groupId: encoder.encode("sky-client-transport-test"),
       keyPackage: generated.publicPackage,
+      privateKeyPackage: generated.privatePackage,
     });
+    const outgoing = await (await import("ts-mls")).createApplicationMessage({
+      context,
+      state: group,
+      message: encoder.encode("opaque transport test"),
+    });
+    const bytes = encodeMlsWireMessage(outgoing.message);
+    for (const item of outgoing.consumed) item.fill(0);
+    generated.privatePackage.initPrivateKey.fill(0);
+    generated.privatePackage.hpkePrivateKey.fill(0);
     const hash = await digest(bytes);
     const calls = [];
     const api = createMlsTransportApi(async (url, init) => {
@@ -231,6 +248,11 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
     );
     assert.equal(sent.deliveryId, deliveryId);
     assert.equal(sent.digest, hash);
+
+    await assert.rejects(
+      () => api.sendDelivery(conversationId, "welcome", bytes, "client-message-id-0002"),
+      /does not match the serialized wire format/u,
+    );
 
     const polled = await api.pollDeliveries(conversationId);
     assert.equal(polled.deliveries.length, 1);

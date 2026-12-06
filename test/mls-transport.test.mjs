@@ -229,10 +229,10 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_delivery_receipts")) {
-          const [deliveryId, conversation] = values;
+          const [deliveryId, conversation, senderUuid] = values;
           for (const key of db.members) {
             const [memberConversation, memberAccount] = key.split(":");
-            if (memberConversation === conversation) {
+            if (memberConversation === conversation && memberAccount !== senderUuid) {
               db.receipts.set(deliveryId + ":" + memberAccount, { deliveredAt: null });
             }
           }
@@ -394,6 +394,11 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
   const firstBody = await first.json();
   assert.equal(firstBody.duplicate, false);
   assert.equal(db.deliveries.size, 1);
+  assert.equal(
+    db.receipts.has(firstBody.deliveryId + ":" + account.accountUuid),
+    false,
+    "sender must not receive their own outgoing delivery",
+  );
 
   const repeated = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
   assert.equal(repeated.status, 200);
