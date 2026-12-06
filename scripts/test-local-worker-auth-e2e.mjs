@@ -401,7 +401,17 @@ async function main() {
       privateProfile: ownerProfile,
     });
     assert.equal(ownerPending.firstAccountSetup, true);
-    const ownerRegistration = await ownerPending.complete(ownerRecoveryPhrase);
+    let ownerRegistration;
+    try {
+      ownerRegistration = await ownerPending.complete(ownerRecoveryPhrase);
+    } catch (error) {
+      const reason = error instanceof Error ? error.name + ": " + error.message : "unknown error";
+      const diagnostics = worker?.output?.slice(-10000) || "No local Worker diagnostics were captured.";
+      throw new Error(
+        "Local OPAQUE owner registration failed: " + reason +
+        "\\nSanitized local Worker output:\\n" + diagnostics,
+      );
+    }
     assert.equal(ownerRegistration.account.id, "1");
     assert.equal(ownerRegistration.account.role, "owner");
     assert.equal(ownerRegistration.account.verified, true);
