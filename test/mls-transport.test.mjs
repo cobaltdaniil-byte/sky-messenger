@@ -704,6 +704,11 @@ test("MLS invitation Commit excludes only the joining account while still reachi
   assert.equal(db.deliveries.size, 1);
   assert.equal(db.exclusions.size, 1);
 
+  db.currentAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Invitee",
+  };
   const recipientPoll = await handleMlsTransportRequest(
     makeRequest(path),
     new URL("https://sky.test" + path),
