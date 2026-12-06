@@ -4,6 +4,7 @@ import {
   acceptPendingMlsWelcomes,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
+  recoverMlsConversationInvitation,
   listMlsConversationInvitationOperations,
   listMlsInvitationOperations,
   sendMlsConversationMessage,
@@ -306,4 +307,41 @@ test("invitation recovery listing reads the local encrypted ledger without a con
   const listed = await listMlsInvitationOperations({ async listInvitationOperations() { return records; } });
   assert.deepEqual(listed.map((item) => item.operationId), entries.map((item) => item.operationId));
   assert.equal(records.every((item) => item.payload.every((byte) => byte === 0)), true);
+});
+
+test("committed invitation recovery only flushes saved outbox and never claims or adds a member", async () => {
+  const calls = [];
+  const committed = { version: 1, operationId, status: "committed", conversationId, recipientPublicId, keyPackageId: packageId, deviceId, groupRecordId: mlsConversationGroupRecordId(conversationId), createdAt: 10, updatedAt: 20, committedAt: 20, epoch: "9", commitQueueRecordId: "outbox:commit", welcomeQueueRecordId: "outbox:welcome" };
+  const group = makeGroup(calls, { async addMember() { throw new Error("committed recovery must not add member"); } });
+  const manager = {
+    async loadGroup(recordId) { calls.push({ operation: "loadGroup", recordId }); return group; },
+    async claimKeyPackage() { throw new Error("committed recovery must not claim"); },
+    async createGroup() { throw new Error("committed recovery must not create group"); },
+    async saveInvitationOperation() { throw new Error("committed recovery must not rewrite ledger"); },
+    async loadInvitationOperation() { throw new Error("committed recovery must not reload operation"); },
+  };
+  const delivered = await recoverMlsConversationInvitation(manager, committed);
+  assert.equal(delivered, 2);
+  assert.deepEqual(calls.map((item) => item.operation), ["loadGroup", "flushOutbox", "close"]);
+});
+
+test("prepared invitation recovery resumes the same operation and then flushes its outbox", async () => {
+  const calls = [];
+  const prepared = { version: 1, operationId, status: "prepared", conversationId, recipientPublicId, keyPackageId: packageId, deviceId: null, groupRecordId: mlsConversationGroupRecordId(conversationId), createdAt: 10, updatedAt: 10, committedAt: null, epoch: null, commitQueueRecordId: null, welcomeQueueRecordId: null };
+  const payload = new TextEncoder().encode(JSON.stringify(prepared));
+  const group = makeGroup(calls);
+  let loadCount = 0;
+  const manager = {
+    async loadInvitationOperation(recordId) { calls.push({ operation: "loadInvitationOperation", recordId }); return payload.slice(); },
+    async claimKeyPackage(id, selectedPackageId) { calls.push({ operation: "claimKeyPackage", id, selectedPackageId }); return { packageId, ownerPublicId: recipientPublicId, deviceId, signingKeyFingerprint: "A".repeat(43), signingPublicKey: "B".repeat(43), digest: "C".repeat(43), createdAt: 1_800_000_000_000, expiresAt: 1_800_604_800_000, publicPackage: { fixture: "public-only" } }; },
+    async loadGroup(recordId) { calls.push({ operation: "loadGroup", recordId }); loadCount += 1; return loadCount === 1 ? null : group; },
+    async createGroup(groupId, recordId) { calls.push({ operation: "createGroup", recordId }); return group; },
+  };
+  const delivered = await recoverMlsConversationInvitation(manager, prepared);
+  assert.equal(delivered, 2);
+  assert.deepEqual(calls.filter((item) => item.operation === "claimKeyPackage").map((item) => item.selectedPackageId), [packageId]);
+  assert.equal(calls.filter((item) => item.operation === "addMember").length, 1);
+  assert.equal(calls.filter((item) => item.operation === "flushOutbox").length, 1);
+  assert.equal(calls.filter((item) => item.operation === "close").length, 2);
+  payload.fill(0);
 });
