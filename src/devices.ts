@@ -90,6 +90,68 @@ export async function handleDeviceRequest(
     );
     if (!verified) return json({ error: "invalid_device_signature" }, 401);
 
+    const existing = await env.DB.prepare(`
+      SELECT account_uuid, signing_public_key, signing_key_fingerprint, revoked_at
+      FROM account_devices
+      WHERE device_uuid = ?
+    `).bind(body.deviceId).first<{
+      account_uuid: string;
+      signing_public_key: string;
+      signing_key_fingerprint: string;
+      revoked_at: number | null;
+    }>();
+
+    if (existing) {
+      // A returning browser proves possession of the existing private key again.
+      // Do not silently replace a key or revive a device that was explicitly revoked.
+      if (
+        existing.account_uuid !== account.accountUuid ||
+        existing.signing_public_key !== body.publicKey ||
+        existing.signing_key_fingerprint !== verified.fingerprint
+      ) {
+        await env.DB.prepare(
+          "DELETE FROM device_registration_challenges WHERE challenge_hash = ? AND account_uuid = ?",
+        ).bind(challengeHash, account.accountUuid).run();
+        return json({ error: "device_key_conflict" }, 409);
+      }
+
+      if (existing.revoked_at !== null) {
+        await env.DB.prepare(
+          "DELETE FROM device_registration_challenges WHERE challenge_hash = ? AND account_uuid = ?",
+        ).bind(challengeHash, account.accountUuid).run();
+        return json({ error: "device_revoked" }, 403);
+      }
+
+      const refreshed = await env.DB.batch([
+        env.DB.prepare(`
+          UPDATE account_devices
+          SET last_seen_at = ?
+          WHERE device_uuid = ?
+            AND account_uuid = ?
+            AND signing_key_fingerprint = ?
+            AND revoked_at IS NULL
+        `).bind(now, body.deviceId, account.accountUuid, verified.fingerprint),
+        env.DB.prepare(`
+          DELETE FROM device_registration_challenges
+          WHERE challenge_hash = ? AND account_uuid = ? AND expires_at > ?
+        `).bind(challengeHash, account.accountUuid, now),
+      ]);
+
+      if (refreshed[0]?.meta.changes !== 1 || refreshed[1]?.meta.changes !== 1) {
+        return json({ error: "device_challenge_replayed" }, 409);
+      }
+
+      return json({
+        ok: true,
+        device: {
+          id: body.deviceId,
+          fingerprint: verified.fingerprint,
+          lastSeenAt: now,
+          existing: true,
+        },
+      });
+    }
+
     try {
       const results = await env.DB.batch([
         env.DB.prepare(`
