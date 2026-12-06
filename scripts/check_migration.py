@@ -675,8 +675,8 @@ claim_values = (
     "regular-account",
     "conversation-mls-test",
 )
-first_claim = connection.execute(claim_sql, claim_values + ("conversation-mls-test",)).rowcount
-second_claim = connection.execute(claim_sql, claim_values + ("conversation-mls-test",)).rowcount
+first_claim = connection.execute(claim_sql, claim_values).rowcount
+second_claim = connection.execute(claim_sql, claim_values).rowcount
 assert first_claim == 1 and second_claim == 0, "MLS KeyPackage may be claimed only once"
 
 # Opaque deliveries are BLOB-only, conversation-scoped and idempotent per sender.
