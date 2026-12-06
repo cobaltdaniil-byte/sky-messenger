@@ -977,3 +977,11 @@
 
 - CI run 47691642161 (run #263) прошёл TypeScript и остальные проверки до Node tests; результат 124/125. Единственный сбой — неверное ожидание в новом тесте: чтение ledger под чужим account ID корректно возвращает `null`, а не ошибку, поскольку составной ключ IndexedDB не находит запись. Исправлено в `c54592f99c13af5d80d760480b5c9c27294db8dd`.
 - Следующий CI на актуальном HEAD должен подтвердить 125/125 тестов, migration checks, Vite build и Worker dry-run; до результата SUCCESS завершение этапа не заявляется.
+
+
+### Durable invitation ledger CI verification — 7 декабря 2026 г.
+
+- GitHub Actions run #265 (`47691763972`) для HEAD `4e2e372230764382ec90ac9f765d4e3e6b08e010` завершился **SUCCESS**.
+- TypeScript typecheck прошёл; Node tests: **125/125 passed, 0 failed**; migration check, Vite build и Wrangler Worker dry-run завершились успешно. Worker не публиковался.
+- Последний исправленный тест подтверждает, что другой account ID не видит чужую invitation-operation запись (возвращается `null` из-за account-scoped IndexedDB key).
+- Текущий результат относится к ветке `feature/account-registration`; PR #1 остаётся Draft против `main`. Merge, production Worker deploy, D1 и Secrets/bindings не менялись.
