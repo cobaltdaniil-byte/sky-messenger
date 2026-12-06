@@ -7,6 +7,7 @@ import {
   recoverMlsConversationInvitation,
   listMlsConversationInvitationOperations,
   listMlsInvitationOperations,
+  queueMlsConversationMessage,
   sendMlsConversationMessage,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
@@ -209,6 +210,25 @@ test("outbox flush opens and closes the conversation group even if delivery fail
   assert.equal(calls.at(-1).operation, "close");
 });
 
+test("queueing a conversation message persists it locally without attempting network delivery", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  await queueMlsConversationMessage({
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return group;
+    },
+  }, conversationId, new Uint8Array([9, 8]), new Uint8Array([7]));
+  assert.deepEqual(calls.map((item) => item.operation), ["loadGroup", "send", "close"]);
+  assert.deepEqual(calls.find((item) => item.operation === "send"), {
+    operation: "send",
+    message: [9, 8],
+    authenticatedData: [7],
+    conversationId,
+  });
+  assert.equal(calls.some((item) => item.operation === "flushOutbox"), false);
+});
+
 test("conversation send is retained and flushed through the stable conversation session", async () => {
   const calls = [];
   const group = makeGroup(calls);
@@ -222,7 +242,9 @@ test("conversation send is retained and flushed through the stable conversation 
     new Uint8Array([7]),
   );
   assert.equal(sent, 2);
-  assert.deepEqual(calls.map((item) => item.operation), ["loadGroup", "send", "flushOutbox", "close"]);
+  assert.deepEqual(calls.map((item) => item.operation), [
+    "loadGroup", "send", "close", "loadGroup", "flushOutbox", "close",
+  ]);
   assert.deepEqual(calls.find((item) => item.operation === "send"), {
     operation: "send",
     message: [9, 8],
@@ -253,6 +275,7 @@ test("conversation sync accepts pending Welcomes before opening its joined group
       return group;
     },
   }, conversationId, { after: "cursor", deliveryLimit: 12, messageLimit: 30 });
+  assert.equal(result.joined, true);
   assert.equal(result.acceptedWelcomes.length, 1);
   assert.deepEqual(result.skippedWelcomes, []);
   assert.equal(result.processed, 1);
@@ -267,6 +290,17 @@ test("conversation sync accepts pending Welcomes before opening its joined group
     "listStoredMessages",
     "close",
   ]);
+});
+
+test("conversation sync reports that this device has not joined when no local group exists", async () => {
+  const result = await syncMlsConversation({
+    async listPendingWelcomes() { return []; },
+    async acceptWelcomeDelivery() { throw new Error("not used"); },
+    async loadGroup() { return null; },
+  }, conversationId);
+  assert.equal(result.joined, false);
+  assert.deepEqual(result.messages, []);
+  assert.equal(result.processed, 0);
 });
 
 test("conversation send rejects an unjoined group and validates identifiers", async () => {
