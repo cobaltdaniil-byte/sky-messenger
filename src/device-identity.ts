@@ -2,6 +2,12 @@ import { toBase64Url } from "./auth/encoding.js";
 
 const encoder = new TextEncoder();
 
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 export function decodeBase64Url(value: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) return null;
   try {
@@ -47,7 +53,7 @@ export async function verifyDeviceRegistration(
       !rawSignature || rawSignature.byteLength !== 64) return null;
 
   try {
-    const key = await crypto.subtle.importKey("raw", rawPublicKey, { name: "Ed25519" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("raw", asArrayBuffer(rawPublicKey), { name: "Ed25519" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
       { name: "Ed25519" },
       key,
@@ -56,7 +62,7 @@ export async function verifyDeviceRegistration(
     );
     if (!valid) return null;
 
-    const digest = await crypto.subtle.digest("SHA-256", rawPublicKey);
+    const digest = await crypto.subtle.digest("SHA-256", asArrayBuffer(rawPublicKey));
     return { fingerprint: toBase64Url(new Uint8Array(digest)) };
   } catch {
     return null;
