@@ -510,7 +510,7 @@ assert connection.execute(
 try:
     connection.execute(
         "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
-        ("R" * 43, "legacy-member-account"),
+        ("R" * 43, "regular-account"),
     )
 except sqlite3.IntegrityError:
     pass
@@ -520,7 +520,7 @@ else:
 try:
     connection.execute(
         "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
-        ("short", "legacy-member-account"),
+        ("short", "regular-account"),
     )
 except sqlite3.IntegrityError:
     pass
