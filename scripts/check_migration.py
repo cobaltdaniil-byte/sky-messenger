@@ -487,6 +487,7 @@ assert "plaintext" not in delivery_columns
 assert "message_text" not in delivery_columns
 
 # Create one direct conversation for migration-level authorization checks.
+insert_account("legacy-member-account", "777777777", "legacy-member-login-hmac")
 connection.execute(
     "INSERT INTO conversations (conversation_uuid, kind, direct_key, created_by, created_at) VALUES (?, 'direct', ?, ?, ?)",
     ("conversation-mls-test", "owner-account:regular-account", "owner-account", challenge_now),
@@ -496,6 +497,7 @@ connection.executemany(
     [
         ("conversation-mls-test", "owner-account", challenge_now),
         ("conversation-mls-test", "regular-account", challenge_now),
+        ("conversation-mls-test", "legacy-member-account", challenge_now),
     ],
 )
 
@@ -848,6 +850,139 @@ assert connection.execute(
     "SELECT account_uuid FROM mls_delivery_receipts WHERE delivery_uuid = ?",
     ("welcome-targeted",),
 ).fetchall() == [("regular-account",)], "Welcome receipt must target only the new member"
+
+# A newly invited member joins the new epoch through Welcome. Its preceding
+# Commit must reach existing members but must not be replayed after the join.
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-with-exclusion",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "commit-exclusion-client-0001",
+        "commit",
+        sqlite3.Binary(b"previous-epoch-commit"),
+        "k" * 43,
+        challenge_now + 10,
+        challenge_now + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_exclusions (
+        delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    ("commit-with-exclusion", "regular-account", "package-welcome-test", challenge_now + 10),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
+    SELECT ?, account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+      AND account_uuid <> ?
+      AND (? IS NULL OR account_uuid = ?)
+      AND (? IS NULL OR account_uuid <> ?)
+    """,
+    (
+        "commit-with-exclusion",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "regular-account",
+        "regular-account",
+    ),
+)
+assert connection.execute(
+    "SELECT account_uuid FROM mls_delivery_receipts WHERE delivery_uuid = ? ORDER BY account_uuid",
+    ("commit-with-exclusion",),
+).fetchall() == [("legacy-member-account",)], (
+    "Commit must skip the new member while preserving delivery to existing conversation members"
+)
+
+# The exclusion trigger rejects a KeyPackage that is not owned by the excluded
+# account and claimed by the sender of this Commit.
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-invalid-exclusion",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "commit-exclusion-client-0002",
+        "commit",
+        sqlite3.Binary(b"invalid-exclusion"),
+        "l" * 43,
+        challenge_now + 20,
+        challenge_now + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_delivery_exclusions (
+            delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
+        ) VALUES (?, ?, ?, ?)
+        """,
+        ("commit-invalid-exclusion", "regular-account", "package-claim-test", challenge_now + 20),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Commit exclusion must use a KeyPackage owned by the excluded member and claimed by the sender")
+
+# A regular Commit without an exclusion still fans out to all non-sending members.
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-normal-broadcast",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "commit-broadcast-client-0001",
+        "commit",
+        sqlite3.Binary(b"normal-broadcast-commit"),
+        "m" * 43,
+        challenge_now + 30,
+        challenge_now + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
+    SELECT ?, account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ? AND account_uuid <> ?
+      AND (? IS NULL OR account_uuid = ?)
+      AND (? IS NULL OR account_uuid <> ?)
+    """,
+    ("commit-normal-broadcast", "conversation-mls-test", "owner-account", None, None, None, None),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_delivery_receipts WHERE delivery_uuid = ?",
+    ("commit-normal-broadcast",),
+).fetchone() == (2,), "Unexcluded Commit must reach every other conversation member"
 
 try:
     connection.execute(
