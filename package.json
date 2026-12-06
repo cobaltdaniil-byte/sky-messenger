@@ -32,7 +32,8 @@
   "dependencies": {
     "@serenity-kit/opaque": "1.1.0",
     "@scure/bip39": "2.4.0",
-    "ts-mls": "2.0.0"
+    "ts-mls": "2.0.0",
+    "@noble/ed25519": "3.2.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
