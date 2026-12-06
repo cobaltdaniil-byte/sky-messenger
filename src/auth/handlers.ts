@@ -624,19 +624,38 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
   const sessionHash = await sha256Base64Url(sessionToken);
 
   try {
+    // Claim the one-time challenge and create the session in the same D1 batch.
+    // The temporary expires_at=0 marker is visible only inside this transaction.
+    // A concurrent/replayed request cannot claim the row after the first batch deletes it.
     const results = await db.batch([
-      db.prepare("DELETE FROM login_challenges WHERE login_id_hash = ?")
-        .bind(loginIdHash),
+      db.prepare(`
+        UPDATE login_challenges
+        SET expires_at = 0
+        WHERE login_id_hash = ? AND expires_at > ?
+      `).bind(loginIdHash, now),
       db.prepare(`
         INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
-        VALUES (?, ?, ?, ?)
+        SELECT ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM login_challenges
+          WHERE login_id_hash = ? AND expires_at = 0
+        )
       `).bind(
         sessionHash,
         challenge.account_uuid,
         now,
         now + SESSION_LIFETIME_SECONDS * 1000,
+        loginIdHash,
       ),
+      db.prepare(`
+        DELETE FROM login_challenges
+        WHERE login_id_hash = ? AND expires_at = 0
+      `).bind(loginIdHash),
     ]);
+
+    if (results[0]?.meta.changes !== 1) {
+      return errorResponse(401, "invalid_credentials", "Неверный логин или пароль.");
+    }
 
     if (results[1]?.meta.changes !== 1) {
       return errorResponse(503, "session_unavailable", "Не удалось создать защищённую сессию.");

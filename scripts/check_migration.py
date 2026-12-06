@@ -127,4 +127,75 @@ connection.execute(
     ("dummy-login-hash", "sky-opaque-dummy-login-v1", "opaque-state", 1, 1, 2),
 )
 
-print("SKY D1 migration checks passed.")
+# Successful OPAQUE login challenges are claimed only once. This mirrors the
+# ordered statements executed by D1Database.batch(), which runs atomically.
+challenge_now = 1_800_000_000_000
+connection.execute(
+    """
+    INSERT INTO login_challenges (
+        login_id_hash, account_uuid, server_login_state,
+        is_dummy, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("single-use-login", "regular-account", "opaque-state", 0, challenge_now, challenge_now + 60_000),
+)
+connection.commit()
+
+
+def consume_login_challenge(login_hash: str, token_hash: str, now: int) -> tuple[int, int]:
+    connection.execute("BEGIN")
+    try:
+        claimed = connection.execute(
+            """
+            UPDATE login_challenges
+            SET expires_at = 0
+            WHERE login_id_hash = ? AND expires_at > ?
+            """,
+            (login_hash, now),
+        ).rowcount
+        created = connection.execute(
+            """
+            INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
+            SELECT ?, ?, ?, ?
+            WHERE EXISTS (
+                SELECT 1 FROM login_challenges
+                WHERE login_id_hash = ? AND expires_at = 0
+            )
+            """,
+            (token_hash, "regular-account", now, now + 1_209_600_000, login_hash),
+        ).rowcount
+        connection.execute(
+            "DELETE FROM login_challenges WHERE login_id_hash = ? AND expires_at = 0",
+            (login_hash,),
+        )
+        connection.commit()
+        return claimed, created
+    except Exception:
+        connection.rollback()
+        raise
+
+
+first_claim = consume_login_challenge("single-use-login", "login-session-one", challenge_now)
+replay_claim = consume_login_challenge("single-use-login", "login-session-two", challenge_now)
+assert first_claim == (1, 1), "The first login request must claim the challenge and create one session"
+assert replay_claim == (0, 0), "A replay must neither claim the challenge nor create a second session"
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid = ?",
+    ("regular-account",),
+).fetchone() == (1,), "A single login challenge must create exactly one session"
+
+connection.execute(
+    """
+    INSERT INTO login_challenges (
+        login_id_hash, account_uuid, server_login_state,
+        is_dummy, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("expired-login", "regular-account", "opaque-state", 0, challenge_now - 60_000, challenge_now - 1),
+)
+connection.commit()
+expired_claim = consume_login_challenge("expired-login", "expired-login-session", challenge_now)
+assert expired_claim == (0, 0), "An expired login challenge must not create a session"
+
+print("SKY login challenge single-use checks passed.")
+
