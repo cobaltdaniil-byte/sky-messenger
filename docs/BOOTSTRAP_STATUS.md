@@ -965,3 +965,11 @@
 - CI run 47691281504 выявил TypeScript ошибку отсутствующего импорта `mlsConversationGroupRecordId`; исправление внесено в `e501d254279a5c5be436318fe0f6e7b1b0e57128`. Следующий CI должен подтвердить исправление и полный набор тестов; до успешного CI код не считается проверенным.
 - Текущий кодовый HEAD перед этим checkpoint: `e2e85317cafa6e993d1620f61743d64d78a4bf7c`; текущая правка импорта находится в `e501d254279a5c5be436318fe0f6e7b1b0e57128`. PR #1 остаётся Draft; merge и production deploy не выполнялись.
 - Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings не менялись.
+
+
+### CI feedback and test-fixture corrections — 7 декабря 2026 г.
+
+- CI run 47691469506 завершился FAILURE после TypeScript/typecheck прохода и выполнения 125 Node tests: 123 passed, 2 failed в новых test fixtures, не в production code path.
+- Причина теста service: mock сохранял ссылку на payload, который корректно обнуляется вызывающим service после завершения операции. Mock теперь копирует bytes до очистки: commit `8deb5d252058cfd14fd4e2060a3fdbdc4b63cacd`.
+- Причина vault test: fake IndexedDB не реализовывал уже используемый реальным store index `by-account`; fixture теперь поддерживает `index().getAll()`: commit `247de623d5f1bb25f7a9e8d7fc053b75b8b4031e`.
+- Следующий CI запускается на обновлённом HEAD; до его SUCCESS задача остаётся непроверенной. Новых изменений в production/Worker нет.
