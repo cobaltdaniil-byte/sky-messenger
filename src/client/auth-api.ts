@@ -76,6 +76,8 @@ export interface LoginFinishResult {
   account: PublicAccount;
   /** Server currently stores the serialized JSON envelope in a TEXT column. */
   passwordKeyEnvelope: string;
+  recoveryKeyEnvelope: string;
+  recoveryConfigured: boolean;
 }
 
 export interface RecoveryStartInput {
@@ -312,6 +314,8 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
         return {
           account: parseAccount(body.account),
           passwordKeyEnvelope: expectString(body, "passwordKeyEnvelope"),
+          recoveryKeyEnvelope: expectString(body, "recoveryKeyEnvelope"),
+          recoveryConfigured: expectBoolean(body, "recoveryConfigured"),
         };
       });
     },
