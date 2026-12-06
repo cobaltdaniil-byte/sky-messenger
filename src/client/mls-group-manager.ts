@@ -19,6 +19,8 @@ import {
 import type { ActiveDeviceSession } from "./device-registration.js";
 import { createDeviceKeyPackage } from "./mls-key-package.js";
 import { createMlsAuthenticationService } from "./mls-authentication.js";
+import { decodeMlsInvitationOperation, encodeMlsInvitationOperation } from "./mls-invitation-ledger.js";
+import type { MlsInvitationOperation } from "./mls-invitation-ledger.js";
 import { mlsStateVault, type MlsQueueRecordInput, type MlsStateVault } from "./mls-vault.js";
 import { encodeMlsWireMessage } from "./mls-wire.js";
 import { createMlsTransportApi, type AvailableMlsKeyPackage, type ClaimedMlsKeyPackage, type MlsPacketType, type MlsTransportApi } from "./mls-transport-api.js";
@@ -72,6 +74,7 @@ export interface MlsAddMemberDelivery {
   conversationId: string;
   recipientPublicId: string;
   keyPackageId: string;
+  invitationOperation?: { recordId: string; payload: Uint8Array };
 }
 
 export interface MlsGroupSession {
@@ -106,6 +109,9 @@ export interface PendingMlsWelcome {
 }
 
 export interface MlsGroupManager {
+  saveInvitationOperation(recordId: string, payload: Uint8Array): Promise<void>;
+  loadInvitationOperation(recordId: string): Promise<Uint8Array | null>;
+  listInvitationOperations(): Promise<Array<{ recordId: string; payload: Uint8Array }>>;
   /** Lists only safe metadata for pending targeted Welcome deliveries; payload bytes stay internal. */
   listPendingWelcomes(conversationId: string, limit?: number): Promise<PendingMlsWelcome[]>;
   /** Lists unclaimed public KeyPackages visible to the active account in a shared conversation. */
@@ -259,6 +265,28 @@ function createGroupSession(
     previous.dispose();
   }
 
+  async function persistAndReplaceWithQueueRecordsAndInvitationOperation(
+    nextState: ClientState,
+    queueRecords: MlsQueueRecordInput[],
+    invitation: { recordId: string; payload: Uint8Array },
+  ): Promise<void> {
+    let nextLease: DecryptedMlsState<ClientState> | null = null;
+    try {
+      await vault.saveClientStateWithQueueRecordsAndInvitationOperation(
+        masterKey, accountPublicId, recordId, nextState, queueRecords, invitation,
+      );
+      nextLease = await vault.loadClientState(masterKey, accountPublicId, recordId);
+      if (!nextLease) throw new Error("Persisted MLS group state could not be restored");
+    } catch (error) {
+      poisoned = true;
+      stateLease.dispose();
+      throw error;
+    }
+    const previous = stateLease;
+    stateLease = nextLease;
+    previous.dispose();
+  }
+
   async function persistAndReplaceWithQueue(
     nextState: ClientState,
     queueRecordId: string,
@@ -383,6 +411,11 @@ function createGroupSession(
             !DELIVERY_ID_PATTERN.test(delivery.keyPackageId)) {
           throw new Error("Invalid MLS member delivery context");
         }
+        if (delivery.invitationOperation &&
+            (!/^invitation:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(delivery.invitationOperation.recordId) ||
+             !(delivery.invitationOperation.payload instanceof Uint8Array))) {
+          throw new Error("Invalid MLS invitation operation binding");
+        }
 
         // Stable IDs are generated before advancing the MLS group state.
         const createdAt = Date.now();
@@ -450,7 +483,36 @@ function createGroupSession(
             { recordId: commitQueueRecordId, kind: "transport-outbox", payload: commitQueuePayload },
             { recordId: welcomeQueueRecordId, kind: "transport-outbox", payload: welcomeQueuePayload },
           ];
-          await persistAndReplaceWithQueueRecords(result.newState, queueRecords);
+          if (delivery.invitationOperation) {
+            const operation = decodeMlsInvitationOperation(delivery.invitationOperation.payload);
+            if (operation.status !== "prepared" || operation.conversationId !== delivery.conversationId ||
+                operation.recipientPublicId !== delivery.recipientPublicId ||
+                operation.keyPackageId !== delivery.keyPackageId || operation.groupRecordId !== recordId ||
+                operation.deviceId === null) {
+              throw new Error("MLS invitation ledger entry does not match the committed group operation");
+            }
+            const committedAt = Date.now();
+            const committed: MlsInvitationOperation = {
+              ...operation,
+              status: "committed",
+              updatedAt: committedAt,
+              committedAt,
+              epoch: (stateLease.value.groupContext.epoch + 1n).toString(),
+              commitQueueRecordId,
+              welcomeQueueRecordId,
+            };
+            const committedPayload = encodeMlsInvitationOperation(committed);
+            try {
+              await persistAndReplaceWithQueueRecordsAndInvitationOperation(
+                result.newState, queueRecords,
+                { recordId: delivery.invitationOperation.recordId, payload: committedPayload },
+              );
+            } finally {
+              committedPayload.fill(0);
+            }
+          } else {
+            await persistAndReplaceWithQueueRecords(result.newState, queueRecords);
+          }
           return {
             commit: commitMessage,
             welcome: welcomeMessage,
@@ -801,6 +863,16 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
   }
 
   return {
+    async saveInvitationOperation(recordId, payload) {
+      await vault.saveInvitationOperation(masterKey, accountPublicId, recordId, payload);
+    },
+    async loadInvitationOperation(recordId) {
+      return vault.loadInvitationOperation(masterKey, accountPublicId, recordId);
+    },
+    async listInvitationOperations() {
+      return vault.listInvitationOperations(masterKey, accountPublicId);
+    },
+
     listKeyPackages(conversationId, limit) {
       return listKeyPackagesTransport(conversationId, limit);
     },
