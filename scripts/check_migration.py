@@ -478,6 +478,190 @@ mls_commit_exclusion_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(mls_commit_exclusion_sql)
 
+recovery_auth_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0006_recovery_auth.sql"
+).read_text(encoding="utf-8")
+connection.executescript(recovery_auth_sql)
+
+recovery_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(accounts)").fetchall()
+}
+assert "recovery_public_key" in recovery_columns
+assert connection.execute(
+    "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
+    ("owner-account",),
+).fetchone() == (None,), "Pre-existing accounts must remain unenrolled instead of receiving fabricated recovery keys"
+
+# New accounts store only a fixed-size public key; the field is unique and nullable
+# so pre-migration accounts can enroll after local phrase verification.
+connection.execute(
+    "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
+    ("R" * 43, "owner-account"),
+)
+connection.execute(
+    "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
+    ("S" * 43, "regular-account"),
+)
+assert connection.execute(
+    "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
+    ("owner-account",),
+).fetchone() == ("R" * 43,)
+
+try:
+    connection.execute(
+        "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
+        ("R" * 43, "legacy-member-account"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A recovery public key must not be shared by multiple accounts")
+
+try:
+    connection.execute(
+        "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ?",
+        ("short", "legacy-member-account"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Recovery public keys must use the fixed 32-byte base64url encoding")
+
+# Dummy recovery challenges deliberately have no account foreign key, preserving
+# an identical start response for unknown logins and legacy accounts without a key.
+connection.execute(
+    """
+    INSERT INTO recovery_challenges (
+        challenge_id_hash, account_uuid, challenge_nonce, is_dummy,
+        created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("D" * 43, "sky-recovery-dummy-v1", "E" * 43, 1, challenge_now, challenge_now + 300_000),
+)
+assert connection.execute(
+    "SELECT is_dummy FROM recovery_challenges WHERE challenge_id_hash = ?",
+    ("D" * 43,),
+).fetchone() == (1,)
+
+connection.execute(
+    """
+    INSERT INTO recovery_challenges (
+        challenge_id_hash, account_uuid, challenge_nonce, is_dummy,
+        created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("F" * 43, "owner-account", "G" * 43, 0, challenge_now, challenge_now + 300_000),
+)
+connection.commit()
+
+
+def consume_recovery_challenge(
+    challenge_hash: str,
+    token_hash: str,
+    account_uuid: str,
+    recovery_public_key: str,
+    now: int,
+) -> tuple[int, int]:
+    connection.execute("BEGIN")
+    try:
+        claimed = connection.execute(
+            """
+            UPDATE recovery_challenges
+            SET consumed_at = ?
+            WHERE challenge_id_hash = ?
+              AND account_uuid = ?
+              AND is_dummy = 0
+              AND consumed_at IS NULL
+              AND expires_at > ?
+              AND EXISTS (
+                SELECT 1 FROM accounts
+                WHERE accounts.account_uuid = recovery_challenges.account_uuid
+                  AND accounts.recovery_public_key = ?
+              )
+            """,
+            (now, challenge_hash, account_uuid, now, recovery_public_key),
+        ).rowcount
+        created = connection.execute(
+            """
+            INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
+            SELECT ?, accounts.account_uuid, ?, ?
+            FROM accounts
+            WHERE accounts.account_uuid = ?
+              AND accounts.recovery_public_key = ?
+              AND EXISTS (
+                SELECT 1 FROM recovery_challenges
+                WHERE challenge_id_hash = ?
+                  AND account_uuid = ?
+                  AND is_dummy = 0
+                  AND consumed_at = ?
+              )
+            """,
+            (
+                token_hash,
+                now,
+                now + 1_209_600_000,
+                account_uuid,
+                recovery_public_key,
+                challenge_hash,
+                account_uuid,
+                now,
+            ),
+        ).rowcount
+        connection.execute(
+            "DELETE FROM recovery_challenges WHERE challenge_id_hash = ? AND consumed_at = ?",
+            (challenge_hash, now),
+        )
+        connection.commit()
+        return claimed, created
+    except Exception:
+        connection.rollback()
+        raise
+
+
+first_recovery = consume_recovery_challenge(
+    "F" * 43, "recovery-session-one", "owner-account", "R" * 43, challenge_now
+)
+replayed_recovery = consume_recovery_challenge(
+    "F" * 43, "recovery-session-two", "owner-account", "R" * 43, challenge_now
+)
+assert first_recovery == (1, 1), "A valid recovery challenge must create one session"
+assert replayed_recovery == (0, 0), "A recovery challenge must be single-use"
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE token_hash LIKE 'recovery-session-%'"
+).fetchone() == (1,), "A recovery challenge must never create two sessions"
+
+connection.execute(
+    """
+    INSERT INTO recovery_challenges (
+        challenge_id_hash, account_uuid, challenge_nonce, is_dummy,
+        created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("H" * 43, "owner-account", "I" * 43, 0, challenge_now - 300_000, challenge_now - 1),
+)
+connection.commit()
+expired_recovery = consume_recovery_challenge(
+    "H" * 43, "expired-recovery-session", "owner-account", "R" * 43, challenge_now
+)
+assert expired_recovery == (0, 0), "An expired recovery challenge must not create a session"
+
+connection.execute(
+    """
+    INSERT INTO recovery_challenges (
+        challenge_id_hash, account_uuid, challenge_nonce, is_dummy,
+        created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("J" * 43, "legacy-member-account", "K" * 43, 0, challenge_now, challenge_now + 300_000),
+)
+connection.commit()
+legacy_recovery = consume_recovery_challenge(
+    "J" * 43, "legacy-recovery-session", "legacy-member-account", "L" * 43, challenge_now
+)
+assert legacy_recovery == (0, 0), "An unenrolled legacy account must not recover with a fabricated key"
+
+print("SKY recovery public key and single-use challenge schema checks passed.")
+
 key_package_columns = {
     row[1]: row[2] for row in connection.execute("PRAGMA table_info(mls_key_packages)").fetchall()
 }
