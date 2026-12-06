@@ -171,11 +171,17 @@ function createGroupSession(
           extraProposals: [proposal],
         });
 
+        // Message objects can retain byte-array views into the prior
+        // ClientState (for example its group ID). Clone them before persistence
+        // replaces and disposes that state's backing buffer.
+        const commitMessage = structuredClone(result.commit);
+        const welcomeMessage = result.welcome ? structuredClone(result.welcome) : undefined;
+
         try {
           await persistAndReplace(result.newState);
           return {
-            commit: result.commit,
-            welcome: result.welcome,
+            commit: commitMessage,
+            welcome: welcomeMessage,
             // The joining device receives this public tree alongside Welcome.
             // ts-mls validates it against the signed GroupInfo tree hash.
             ratchetTree: structuredClone(stateLease.value.ratchetTree),
@@ -202,9 +208,12 @@ function createGroupSession(
           ...(authenticatedData === undefined ? {} : { authenticatedData }),
         });
 
+        // Preserve the wire message independently of the state lease that
+        // persistAndReplace will dispose.
+        const outgoingMessage = structuredClone(result.message);
         try {
           await persistAndReplace(result.newState);
-          return result.message;
+          return outgoingMessage;
         } finally {
           clearConsumed(result.consumed);
         }
@@ -219,21 +228,29 @@ function createGroupSession(
           message,
         });
 
+        // Copy values before replacing/disposal of the old decoded state.
+        const authenticatedData = result.aad.slice();
+        const senderLeafIndex = result.senderLeafIndex;
+        const applicationData =
+          result.kind === "applicationMessage" ? result.message.slice() : undefined;
+        const actionTaken =
+          result.kind === "newState" ? structuredClone(result.actionTaken) : undefined;
+
         try {
           await persistAndReplace(result.newState);
           if (result.kind === "applicationMessage") {
             return {
               kind: "applicationMessage" as const,
-              message: result.message.slice(),
-              authenticatedData: result.aad.slice(),
-              senderLeafIndex: result.senderLeafIndex,
+              message: applicationData!,
+              authenticatedData,
+              senderLeafIndex,
             };
           }
           return {
             kind: "newState" as const,
-            authenticatedData: result.aad.slice(),
-            senderLeafIndex: result.senderLeafIndex,
-            actionTaken: result.actionTaken,
+            authenticatedData,
+            senderLeafIndex,
+            actionTaken,
           };
         } finally {
           clearConsumed(result.consumed);
