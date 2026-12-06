@@ -221,3 +221,23 @@
 2. Создать auth orchestration, связывающий PWA UI, OPAQUE-клиент, envelope helpers и API; формы остаются закрыты, пока pin пустой.
 3. Спроектировать storage abstraction для PWA/Android и отдельно проверить ограничения IndexedDB/WebCrypto и Android Keystore.
 4. После client-side flow завершённого end-to-end теста — D1 binding/Worker Secrets только после отдельного согласования.
+
+
+## Checkpoint: Recovery setup UI component — 6 декабря 2026 г.
+
+- Последний кодовый commit: `1fecfe7b0f9282d2ce1631e6e38dce458c6869a6`.
+- Ветка `feature/account-registration`; PR #1 остаётся draft против `main`; merge не выполнялся.
+- Добавлен reusable компонент `src/client/recovery-setup.ts`: отображает 12 BIP-39 слов, затем убирает сетку со страницы и просит слова №3, №5 и №11.
+- Recovery phrase хранится в short-lived closure; в локальный callback передаётся только для подготовки encrypted recovery envelope. Компонент не делает network requests и не пишет фразу в storage/logs.
+- После успешного callback сессия очищается; при локальной ошибке остаётся доступной для безопасного retry; пользователь может отменить и очистить её.
+- Компонент пока **не подключён** к основному экрану регистрации и не является доступной пользователю регистрацией.
+- GitHub Actions run #28 (`47653548423`) прошёл: 27/27 Node-тестов, TypeScript, миграционные проверки, Vite build и Wrangler dry-run.
+- Production `main`, Cloudflare Worker, D1 и Worker Secrets не менялись. OPAQUE pin пустой, серверный API status сообщает `registration: false`, формы остаются отключёнными.
+
+### Следующий незакрытый этап
+
+1. Создать registration/login orchestration: OPAQUE handshake → закреплённый server key → recovery setup → envelopes → API finish.
+2. Подключить recovery component только к этому orchestration и держать recovery phrase вне сетевого payload.
+3. Отдельно разобрать owner bootstrap token и обязательный phoneSource/частный профиль, не помещая секреты в VITE bundle.
+4. Спроектировать storage abstraction для non-extractable master key; до этого не обещать сохранение master key между перезапусками PWA.
+5. Все реальные формы остаются выключенными до реального OPAQUE pin и настройки D1/Worker Secrets по отдельному согласованию.

@@ -215,3 +215,17 @@ phone_source (manual или android_hint) является заявленным 
 - Отдельный integration test проверяет случайные salt/nonce и неextractable master CryptoKey.
 
 Ограничение: проверка CI — не независимый cryptographic audit. Master key пока in-memory, нет постоянного защищённого хранения; UI не подключён, реальные D1/Worker Secrets и OPAQUE pin ещё не созданы.
+
+
+## 12. Recovery setup UI component
+
+Файл: `src/client/recovery-setup.ts`.
+
+- `createRecoverySetupSession()` создаёт короткоживущую in-memory сессию с 12 словами и проверкой №3/№5/№11.
+- `mountRecoverySetup()` показывает нумерованную фразу, затем прячет её и запрашивает три слова.
+- Фраза передаётся только callback для локальной подготовки encrypted recovery envelope; компонент сам не выполняет запросы и не сериализует phrase в API.
+- После успешного callback сессия очищается best-effort. После ошибки callback разрешён повтор, пока пользователь сам не отменит.
+- Component ещё не смонтирован в `main.ts` и не подключён к регистрации. Не считать его готовым onboarding flow до интеграции и browser-level проверки.
+- UI не может запретить фотографии экрана внешним устройством. Он объясняет хранение офлайн и не предлагает копирование/экспорт.
+
+Последняя проверка: GitHub Actions run `47653548423`, 27/27 тестов, TypeScript и Vite/Worker dry-run.
