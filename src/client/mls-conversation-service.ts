@@ -7,6 +7,12 @@ import type {
   MlsStoredApplicationMessage,
   PendingMlsWelcome,
 } from "./mls-group-manager.js";
+import {
+  decodeMlsInvitationOperation,
+  encodeMlsInvitationOperation,
+  mlsInvitationOperationRecordId,
+} from "./mls-invitation-ledger.js";
+import type { MlsInvitationOperation } from "./mls-invitation-ledger.js";
 
 const CONVERSATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -15,6 +21,7 @@ const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export interface PreparedMlsConversationInvitation {
+  operationId: string;
   conversationId: string;
   recipientPublicId: string;
   deviceId: string;
@@ -40,44 +47,97 @@ export interface SyncedMlsConversation {
  * flushMlsConversationOutbox instead of repeating this epoch-changing step.
  */
 export async function prepareMlsConversationInvitation(
-  manager: Pick<MlsGroupManager, "claimKeyPackage" | "loadGroup" | "createGroup">,
+  manager: Pick<MlsGroupManager,
+    "claimKeyPackage" | "loadGroup" | "createGroup" |
+    "saveInvitationOperation" | "loadInvitationOperation">,
   conversationId: string,
   recipientPublicId: string,
   packageId: string,
+  operationId = crypto.randomUUID(),
 ): Promise<PreparedMlsConversationInvitation> {
-  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
-    throw new Error("Invalid MLS conversation ID");
-  }
-  if (!SKY_ID_PATTERN.test(recipientPublicId)) {
-    throw new Error("Invalid recipient SKY ID");
-  }
-  if (!KEY_PACKAGE_ID_PATTERN.test(packageId)) {
-    throw new Error("Invalid MLS KeyPackage ID");
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  if (!SKY_ID_PATTERN.test(recipientPublicId)) throw new Error("Invalid recipient SKY ID");
+  if (!KEY_PACKAGE_ID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+  const recordId = mlsInvitationOperationRecordId(operationId);
+  const groupRecordId = mlsConversationGroupRecordId(conversationId);
+  let operation: MlsInvitationOperation;
+  const existing = await manager.loadInvitationOperation(recordId);
+  if (existing) {
+    try {
+      operation = decodeMlsInvitationOperation(existing);
+    } finally {
+      existing.fill(0);
+    }
+    if (operation.operationId !== operationId || operation.conversationId !== conversationId ||
+        operation.recipientPublicId !== recipientPublicId || operation.keyPackageId !== packageId ||
+        operation.groupRecordId !== groupRecordId) {
+      throw new Error("MLS invitation operation ID is already bound to different metadata");
+    }
+    if (operation.status === "committed") {
+      return {
+        operationId,
+        conversationId,
+        recipientPublicId,
+        deviceId: operation.deviceId!,
+        keyPackageId: packageId,
+        groupRecordId,
+        epoch: BigInt(operation.epoch!),
+        queuedPacketCount: 2,
+      };
+    }
+  } else {
+    const now = Date.now();
+    operation = {
+      version: 1,
+      operationId,
+      status: "prepared",
+      conversationId,
+      recipientPublicId,
+      keyPackageId: packageId,
+      deviceId: null,
+      groupRecordId,
+      createdAt: now,
+      updatedAt: now,
+      committedAt: null,
+      epoch: null,
+      commitQueueRecordId: null,
+      welcomeQueueRecordId: null,
+    };
+    const initialPayload = encodeMlsInvitationOperation(operation);
+    try {
+      await manager.saveInvitationOperation(recordId, initialPayload);
+    } finally {
+      initialPayload.fill(0);
+    }
   }
 
-  // Claim first: if the response is lost, the caller can retry this exact ID.
+  // Retrying the exact same KeyPackage ID is safe after an uncertain claim response.
   const claimed = await manager.claimKeyPackage(conversationId, packageId);
-  if (claimed.packageId !== packageId || claimed.ownerPublicId !== recipientPublicId) {
+  if (claimed.packageId !== packageId || claimed.ownerPublicId !== recipientPublicId ||
+      !claimed.deviceId) {
     throw new Error("Claimed MLS KeyPackage metadata does not match the selected recipient");
+  }
+  operation = { ...operation, deviceId: claimed.deviceId, updatedAt: Date.now() };
+  const preparedPayload = encodeMlsInvitationOperation(operation);
+  try {
+    await manager.saveInvitationOperation(recordId, preparedPayload);
+  } finally {
+    preparedPayload.fill(0);
   }
 
   const group = await loadMlsConversationGroup(manager, conversationId) ??
     await createMlsConversationGroup(manager, conversationId);
+  const operationPayload = encodeMlsInvitationOperation(operation);
   try {
-    if (claimed.deviceId.length === 0) {
-      throw new Error("Claimed MLS KeyPackage has no device identity");
-    }
-
     const addition = await group.addMember(claimed.publicPackage, {
       conversationId,
       recipientPublicId,
       keyPackageId: claimed.packageId,
+      invitationOperation: { recordId, payload: operationPayload },
     });
-    if (!addition.welcome) {
-      throw new Error("MLS member addition did not produce a targeted Welcome");
-    }
-
+    if (!addition.welcome) throw new Error("MLS member addition did not produce a targeted Welcome");
     return {
+      operationId,
       conversationId,
       recipientPublicId,
       deviceId: claimed.deviceId,
@@ -86,8 +146,59 @@ export async function prepareMlsConversationInvitation(
       epoch: addition.epoch,
       queuedPacketCount: 2,
     };
+  } catch (error) {
+    // The IndexedDB transaction may have committed even if the UI lost the
+    // response. Re-read the ledger before deciding whether the operation failed.
+    const recovered = await manager.loadInvitationOperation(recordId);
+    if (recovered) {
+      try {
+        const committed = decodeMlsInvitationOperation(recovered);
+        if (committed.status === "committed" && committed.operationId === operationId) {
+          return {
+            operationId,
+            conversationId,
+            recipientPublicId,
+            deviceId: committed.deviceId!,
+            keyPackageId: packageId,
+            groupRecordId,
+            epoch: BigInt(committed.epoch!),
+            queuedPacketCount: 2,
+          };
+        }
+      } finally {
+        recovered.fill(0);
+      }
+    }
+    throw error;
   } finally {
+    operationPayload.fill(0);
     await group.close();
+  }
+}
+
+/** Lists validated durable invitation operations for one conversation. */
+export async function listMlsConversationInvitationOperations(
+  manager: Pick<MlsGroupManager, "listInvitationOperations">,
+  conversationId: string,
+): Promise<MlsInvitationOperation[]> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  const records = await manager.listInvitationOperations();
+  const operations: MlsInvitationOperation[] = [];
+  try {
+    for (const record of records) {
+      try {
+        const operation = decodeMlsInvitationOperation(record.payload);
+        if (record.recordId !== mlsInvitationOperationRecordId(operation.operationId)) {
+          throw new Error("MLS invitation ledger record ID does not match its payload");
+        }
+        if (operation.conversationId === conversationId) operations.push(operation);
+      } finally {
+        record.payload.fill(0);
+      }
+    }
+    return operations;
+  } catch (error) {
+    throw error;
   }
 }
 
