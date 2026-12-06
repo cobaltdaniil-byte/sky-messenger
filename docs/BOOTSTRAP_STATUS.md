@@ -870,3 +870,12 @@
 - Run 47687215860 для `25176d71e4e1b170ffcda17e722b7a6f1104af9b` выявил SyntaxError в `test/mls-group-manager.test.mjs`: повторное объявление `publicPackageRecordId`. Исправлено отдельным тестовым commit `d686322c39b66be1d9b89c13122fcc1b88891c55` с раздельным именем для пакета участника.
 - Run 47687350731 для `d686322c39b66be1d9b89c13122fcc1b88891c55` выявил неверное состояние test fixture: после Welcome ACK оставался `deliveryAcknowledged = true`, из-за чего следующая application delivery не проходила через ACK retry. Флаг и счётчик сбрасываются перед отдельным application-сценарием в commit `cb5fb079683d6e906992ef313a0ceada2e09fa69`.
 - GitHub Actions run 47687452697 для HEAD `cb5fb079683d6e906992ef313a0ceada2e09fa69` завершился **SUCCESS** 6 декабря 2026 г. в 18:48:36 UTC: TypeScript, 108/108 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47687452697.
+
+## MLS KeyPackage discovery exposed through group manager — 6 декабря 2026 г.
+
+- `MlsGroupManager.listKeyPackages(conversationId, limit)` открывает клиенту список свободных публичных KeyPackages, доступных через общий conversation.
+- `MlsGroupManager.claimKeyPackage(conversationId, packageId)` предоставляет одноразовый claim через настроенный или default transport; возвращается только публичный `KeyPackage` (private HPKE/init keys остаются в encrypted vault получателя).
+- `MlsGroupManagerOptions.transport` теперь допускает подмену методов list/claim для тестов и контролируемых клиентских окружений; старые transport implementations остаются совместимыми.
+- Добавлен тест делегирования обоих запросов через manager и проверки точных аргументов.
+- GitHub Actions run 47687748956 для HEAD `7542ff08f9e14adc204610347b48249e1b89e2f2` завершился **SUCCESS** 6 декабря 2026 г. в 18:51:26 UTC: TypeScript, 109/109 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47687748956.
+- Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
