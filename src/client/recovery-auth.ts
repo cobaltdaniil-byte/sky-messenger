@@ -79,6 +79,19 @@ export async function deriveRecoveryAuthPublicKey(recoveryPhrase: string): Promi
  * Signs one server-issued, one-time recovery challenge.
  * The phrase and every derived secret remain local to the caller.
  */
+async function deriveRecoverySigningSeed(recoveryPhrase: string): Promise<Uint8Array> {
+  const phrase = normalizeMnemonic(recoveryPhrase);
+  if (!validateRecoveryPhrase(phrase)) {
+    throw new Error("Recovery phrase is invalid");
+  }
+  const bip39Seed = await mnemonicToSeedWebcrypto(phrase);
+  try {
+    return await deriveRecoverySigningSeedFromBip39Seed(bip39Seed);
+  } finally {
+    bip39Seed.fill(0);
+  }
+}
+
 export async function signRecoveryChallenge(
   recoveryPhrase: string,
   challengeId: string,
