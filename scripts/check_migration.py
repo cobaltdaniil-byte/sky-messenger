@@ -473,6 +473,11 @@ mls_transport_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(mls_transport_sql)
 
+mls_commit_exclusion_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0005_mls_commit_delivery_exclusions.sql"
+).read_text(encoding="utf-8")
+connection.executescript(mls_commit_exclusion_sql)
+
 key_package_columns = {
     row[1]: row[2] for row in connection.execute("PRAGMA table_info(mls_key_packages)").fetchall()
 }
@@ -983,6 +988,18 @@ assert connection.execute(
     "SELECT COUNT(*) FROM mls_delivery_receipts WHERE delivery_uuid = ?",
     ("commit-normal-broadcast",),
 ).fetchone() == (2,), "Unexcluded Commit must reach every other conversation member"
+
+# The exclusion is durable after a one-time KeyPackage is consumed or pruned.
+connection.execute(
+    "DELETE FROM mls_key_packages WHERE package_uuid = ?",
+    ("package-welcome-test",),
+)
+assert connection.execute(
+    "SELECT excluded_account_uuid, key_package_uuid FROM mls_delivery_exclusions WHERE delivery_uuid = ?",
+    ("commit-with-exclusion",),
+).fetchone() == ("regular-account", "package-welcome-test"), (
+    "Commit exclusion must survive deletion of the one-time KeyPackage row"
+)
 
 try:
     connection.execute(
