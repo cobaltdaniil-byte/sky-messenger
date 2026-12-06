@@ -666,3 +666,11 @@
 - Новый run 47677236182 для commit 1a1c429c38016be2b16071d03a1ea25dc90fbe54 на момент checkpoint queued.
 - Последовательность реализации: (1) IndexedDB v2 + атомарный multi-store transaction, (2) отдельное шифрование queue envelopes и AAD binding, (3) atomic group-manager send/process, (4) retry/ACK worker, (5) crash/restart и multi-tab tests, (6) UI/two-browser E2E.
 - Все изменения остаются в feature/account-registration; PR #1 открыт как Draft к main. Production Worker и D1 не затрагивались.
+
+## Atomic local MLS storage primitive — 6 декабря 2026 г.
+
+- Commit 3a63cd0689d3e2032729f68414e64575a8cf05e3 adds MlsStateStore.putBatch(records): validates a bounded batch (1–8), rejects duplicate compound keys, and writes encrypted records through one IndexedDB readwrite transaction.
+- Added transport-outbox and transport-inbox record kinds. Added focused test for state + outbox record batch persistence and invalid batch rejection.
+- This is a storage primitive only: no queue payload encryption API, group-manager atomic send/process integration, retry worker, or exactly-once guarantee yet. Existing IndexedDB schema remains version 1 and the current fake IndexedDB test only exercises successful batch persistence; transaction-abort behavior still needs stronger coverage.
+- CI run 47677095976 for afe7014 is confirmed success. Run 47677272198 for design-doc commit 9aee1a2 is/was in progress; run 47677353351 for code commit 3a63cd0 is pending at this checkpoint.
+- Branch remains feature/account-registration; PR #1 remains Draft. main, Cloudflare D1 and production Worker remain untouched.
