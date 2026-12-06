@@ -355,6 +355,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     await assert.rejects(() => groupA.flushOutbox(conversationId), /simulated lost transport response/u);
     assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, outboundRecord.recordId),
       "failed delivery attempt must leave its outbox item available");
+    const groupRecordIdForOutboxRecovery = groupA.recordId;
+    await groupA.close();
+    groupA = await managerA.loadGroup(groupRecordIdForOutboxRecovery);
+    assert.ok(groupA, "group state and pending outbox must be recoverable after a session restart");
     assert.equal(await groupA.flushOutbox(conversationId), 1,
       "retry after an uncertain response must reuse the durable packet");
     assert.equal(transportAttempts.length, 2);

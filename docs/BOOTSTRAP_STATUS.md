@@ -774,3 +774,10 @@
 - Run 47680024873 для commit ebf22f48a95aebecea96d1b85e3e6c36b2f4e190 завершился **SUCCESS**.
 - Дополнительный тест проверяет fresh delivery через `syncInbox()`: метод обрабатывает MLS message, сохраняет encrypted inbox marker и только затем ACK-ает серверную доставку.
 - Сценарий также проверяет, что после предыдущего ACK retry новый пакет под другим deliveryId корректно проходит через ту же загруженную группу.
+
+
+## Outbox recovery after group-session restart — 6 декабря 2026 г.
+
+- Run 47680208485 для commit f04c2b2b761a9e61d73362fd7e2ece1078691d4f завершился **SUCCESS**.
+- Дополнительный сценарий закрывает исходящую MLS-группу после неопределённого результата POST, заново загружает ClientState и повторяет flush из зашифрованной outbox.
+- Проверяется, что retry после reload использует тот же clientMessageId и те же wire bytes; queue item удаляется только после успешного idempotent ответа.
