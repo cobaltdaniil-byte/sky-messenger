@@ -7,7 +7,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
-import { listMlsInvitationOperations, recoverMlsConversationInvitation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, listMlsInvitationOperations, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -295,6 +295,11 @@ const conversationTitle = document.querySelector<HTMLElement>("#conversation-tit
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
 const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-recovery-help");
 const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
+const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
+const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
+const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
+const mlsRefreshPackagesButton = document.querySelector<HTMLButtonElement>("#mls-refresh-key-packages");
+const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox");
 
 function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
   const element = document.createElement(tag);
@@ -421,8 +426,124 @@ function renderConversations(conversations: ConversationEntry[]): void {
 }
 
 let activeConversationId: string | null = null;
+let activeConversation: ConversationEntry | null = null;
+let mlsSyncBusy = false;
+let mlsPackageListBusy = false;
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
+
+async function refreshAvailableMlsKeyPackages(): Promise<void> {
+  const manager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!manager || !conversation || !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy) return;
+  mlsPackageListBusy = true;
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
+  mlsKeyPackageList.replaceChildren();
+  mlsSetupStatus.textContent = "Ищем опубликованные устройства собеседника…";
+  try {
+    const packages = await manager.listKeyPackages(conversation.conversation_uuid, 20);
+    if (activeConversationId !== conversation.conversation_uuid) return;
+    if (!packages.length) {
+      mlsSetupStatus.textContent = "Свободных устройств пока нет. Попроси собеседника опубликовать ключ своего устройства.";
+      return;
+    }
+    mlsSetupStatus.textContent = "Найдено устройств: " + packages.length + ". Выбери устройство, которое нужно пригласить в защищённую переписку.";
+    for (const available of packages) {
+      const item = document.createElement("div");
+      item.className = "mls-key-package-option";
+      const details = document.createElement("div");
+      appendText(details, "strong", "SKY ID " + available.ownerPublicId);
+      appendText(details, "span", "Устройство " + available.deviceId.slice(0, 8) +
+        " · ключ опубликован " + new Date(available.createdAt).toLocaleString(), "item-meta");
+      appendText(details, "span", "Действует до " + new Date(available.expiresAt).toLocaleString(), "item-meta");
+      item.append(details);
+      const invite = appendText(item, "button", "Пригласить устройство", "small-action") as HTMLButtonElement;
+      invite.type = "button";
+      invite.addEventListener("click", async () => {
+        const currentManager = mlsGroupManager;
+        if (!currentManager || activeConversationId !== conversation.conversation_uuid || invite.disabled) return;
+        invite.disabled = true;
+        invite.textContent = "Создаём приглашение…";
+        try {
+          await prepareMlsConversationInvitation(
+            currentManager,
+            conversation.conversation_uuid,
+            available.ownerPublicId,
+            available.packageId,
+          );
+          const delivered = await flushMlsConversationOutbox(currentManager, conversation.conversation_uuid);
+          if (mlsSetupStatus) {
+            mlsSetupStatus.textContent = "Приглашение создано. Commit и Welcome отправлены или оставлены в очереди для безопасного повтора (" + delivered + ").";
+          }
+          await refreshInvitationRecovery();
+          await refreshAvailableMlsKeyPackages();
+        } catch (error) {
+          invite.disabled = false;
+          invite.textContent = "Повторить приглашение";
+          if (mlsSetupStatus) mlsSetupStatus.textContent = "Не удалось завершить приглашение: " + publicError(error);
+        }
+      });
+      mlsKeyPackageList.append(item);
+    }
+  } catch (error) {
+    if (mlsSetupStatus) mlsSetupStatus.textContent = "Не удалось получить список устройств: " + publicError(error);
+  } finally {
+    mlsPackageListBusy = false;
+    if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = false;
+  }
+}
+
+async function publishActiveMlsKeyPackage(): Promise<void> {
+  const manager = mlsGroupManager;
+  if (!manager || !activeConversation || !mlsSetupStatus || !mlsPublishButton || mlsPublishButton.disabled) return;
+  const conversation = activeConversation;
+  mlsPublishButton.disabled = true;
+  mlsSetupStatus.textContent = "Создаём и шифрованно сохраняем одноразовый ключ устройства…";
+  try {
+    const packageId = crypto.randomUUID();
+    const published = await manager.publishKeyPackage(packageId);
+    if (activeConversationId !== conversation.conversation_uuid) return;
+    mlsSetupStatus.textContent = "Ключ этого устройства опубликован. Его смогут получить собеседники, с которыми у тебя есть общая переписка. Срок действия: " +
+      new Date(published.expiresAt).toLocaleString() + ".";
+    mlsPublishButton.textContent = "Опубликовать ещё один ключ";
+  } catch (error) {
+    mlsSetupStatus.textContent = "Не удалось опубликовать ключ устройства: " + publicError(error);
+  } finally {
+    mlsPublishButton.disabled = false;
+  }
+}
+
+async function syncActiveMlsConversation(): Promise<void> {
+  const manager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+      document.visibilityState !== "visible") return;
+  mlsSyncBusy = true;
+  if (mlsSyncButton) mlsSyncButton.disabled = true;
+  try {
+    const result = await syncMlsConversation(manager, conversation.conversation_uuid);
+    if (activeConversationId !== conversation.conversation_uuid) return;
+    if (result.acceptedWelcomes.length > 0) {
+      mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
+    } else if (result.processed > 0 || result.acknowledged > 0) {
+      mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
+        result.processed + ", подтверждено: " + result.acknowledged + ".";
+    } else {
+      mlsSetupStatus.textContent = "Ожидаем приглашение или новые защищённые данные. Проверка завершена.";
+    }
+  } catch (error) {
+    if (activeConversationId === conversation.conversation_uuid) {
+      mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
+    }
+  } finally {
+    mlsSyncBusy = false;
+    if (mlsSyncButton) mlsSyncButton.disabled = false;
+  }
+}
+
+mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
+mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
+mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
 
 async function refreshActiveConversation(): Promise<void> {
   const conversationId = activeConversationId;
@@ -462,13 +583,25 @@ async function refreshActiveConversation(): Promise<void> {
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   activeConversationId = conversation.conversation_uuid;
+  activeConversation = conversation;
   conversationPreview.hidden = false;
   conversationTitle.textContent = conversation.other_display_name || "Переписка";
   messageHistory.replaceChildren();
+  if (mlsSetupStatus) mlsSetupStatus.textContent = mlsGroupManager
+    ? "Готово к подключению устройств. Каждый участник должен опубликовать свой одноразовый ключ."
+    : "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
+  if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
   appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
-  await refreshActiveConversation();
+  await Promise.all([
+    refreshActiveConversation(),
+    refreshAvailableMlsKeyPackages(),
+    syncActiveMlsConversation(),
+  ]);
   if (conversationPoll === null) {
-    conversationPoll = setInterval(() => void refreshActiveConversation(), 5000);
+    conversationPoll = setInterval(() => {
+      void refreshActiveConversation();
+      void syncActiveMlsConversation();
+    }, 5000);
   }
 }
 
