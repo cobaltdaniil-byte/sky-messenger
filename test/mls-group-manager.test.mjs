@@ -179,6 +179,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   let transportAttempt = 0;
   const keyPackagePublishAttempts = [];
   let keyPackagePublishAttempt = 0;
+  const publishedKeyPackages = new Map();
+  const claimedKeyPackages = new Set();
   let polledDelivery = null;
   let deliveryAcknowledged = false;
   let ackAttempt = 0;
@@ -208,15 +210,40 @@ test("application MLS group manager prepares one-time packages, joins, persists 
         if (keyPackagePublishAttempt === 1) {
           throw new Error("simulated lost KeyPackage publication response");
         }
-        return {
+        const metadata = {
           packageId,
+          ownerPublicId: activeSession.accountPublicId,
+          deviceId: activeSession.deviceId,
+          signingKeyFingerprint: activeSession.fingerprint,
+          signingPublicKey: toBase64Url(activeSession.signatureKeyPair.publicKey),
           digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))),
           createdAt: 1_800_000_000_000,
           expiresAt: 1_800_604_800_000,
         };
+        publishedKeyPackages.set(packageId, {
+          metadata,
+          publicPackage: structuredClone(publicPackage),
+        });
+        return metadata;
       } finally {
         bytes.fill(0);
       }
+    },
+    async listKeyPackages(_conversationId, limit = 20) {
+      return [...publishedKeyPackages.values()]
+        .map((item) => structuredClone(item.metadata))
+        .slice(0, limit);
+    },
+    async claimKeyPackage(_conversationId, requestedPackageId) {
+      const item = publishedKeyPackages.get(requestedPackageId);
+      if (!item || claimedKeyPackages.has(requestedPackageId)) {
+        throw new Error("key_package_not_available");
+      }
+      claimedKeyPackages.add(requestedPackageId);
+      return {
+        ...structuredClone(item.metadata),
+        publicPackage: structuredClone(item.publicPackage),
+      };
     },
     async sendDelivery(conversationId, type, bytes, clientMessageId, recipientPublicId, keyPackageId) {
       transportAttempts.push({
@@ -357,20 +384,22 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const packageRecordId = `key-package:${keyPackageId}`;
     const memberPublicPackageRecordId = `public-key-package:${keyPackageId}`;
     await managerB.publishKeyPackage(keyPackageId);
-    const preparedPublicLease = await vault.loadPublicKeyPackage(
-      masterB.masterKey, accountB, memberPublicPackageRecordId,
-    );
-    assert.ok(preparedPublicLease);
-    const preparedB = {
-      recordId: packageRecordId,
-      publicPackage: structuredClone(preparedPublicLease.value),
-    };
-    preparedPublicLease.dispose();
+
+    const availablePackages = await managerA.listKeyPackages(conversationId, 20);
+    const availableB = availablePackages.find((item) => item.packageId === keyPackageId);
+    assert.ok(availableB, "the inviter must discover the invitee's published public KeyPackage");
+    assert.equal(availableB.ownerPublicId, accountB);
+    assert.equal(availableB.deviceId, sessionB.deviceId);
+
+    const claimedB = await managerA.claimKeyPackage(conversationId, availableB.packageId);
+    assert.equal(claimedB.packageId, keyPackageId);
+    assert.equal(claimedB.ownerPublicId, accountB);
+    assert.deepEqual(claimedB.publicPackage, publishedKeyPackages.get(keyPackageId).publicPackage);
 
     const keyPackageFrame = encodeMlsWireMessage({
       version: protocolVersions.mls10,
       wireformat: wireformats.mls_key_package,
-      keyPackage: preparedB.publicPackage,
+      keyPackage: claimedB.publicPackage,
     });
     const decodedKeyPackage = decodeMlsWireMessage(keyPackageFrame);
     assert.equal(decodedKeyPackage.wireformat, wireformats.mls_key_package);
