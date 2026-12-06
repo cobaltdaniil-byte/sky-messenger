@@ -229,6 +229,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
       let exportKey: string | null = opaqueFinish.exportKey;
       let privateProfile: Record<string, unknown> | null = input.privateProfile;
       let keyMaterial: AccountKeyMaterial | null = null;
+      let completing = false;
 
       function dispose(): void {
         active = false;
@@ -247,32 +248,50 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
           if (!active || !registrationTicket || !registrationRecord || !exportKey || !privateProfile) {
             throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
           }
-
-          if (!keyMaterial) {
-            keyMaterial = await dependencies.envelopes.createAccountKeyMaterial(
-              exportKey,
-              recoveryPhrase,
-              privateProfile,
-            );
+          if (completing) {
+            throw new AuthFlowError("registration_in_progress", "Регистрация уже завершается.");
           }
 
-          const result = await dependencies.api.finishRegistration({
-            registrationTicket,
-            registrationRecord,
-            passwordKeyEnvelope: keyMaterial.passwordKeyEnvelope,
-            recoveryKeyEnvelope: keyMaterial.recoveryKeyEnvelope,
-            privateProfileEnvelope: keyMaterial.privateProfileEnvelope,
-            phoneSource: input.phoneSource,
-          });
+          completing = true;
+          try {
+            if (!keyMaterial) {
+              const prepared = await dependencies.envelopes.createAccountKeyMaterial(
+                exportKey,
+                recoveryPhrase,
+                privateProfile,
+              );
+              // Cancellation may happen while the local KDF/encryption work is pending.
+              // Never submit a registration after its owning UI session has been disposed.
+              if (!active || !registrationTicket || !registrationRecord) {
+                throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
+              }
+              keyMaterial = prepared;
+            }
 
-          const masterKey = keyMaterial.masterKey;
-          dispose();
+            if (!active || !registrationTicket || !registrationRecord || !keyMaterial) {
+              throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
+            }
 
-          return {
-            account: result.account,
-            masterKey,
-            message: result.message,
-          };
+            const result = await dependencies.api.finishRegistration({
+              registrationTicket,
+              registrationRecord,
+              passwordKeyEnvelope: keyMaterial.passwordKeyEnvelope,
+              recoveryKeyEnvelope: keyMaterial.recoveryKeyEnvelope,
+              privateProfileEnvelope: keyMaterial.privateProfileEnvelope,
+              phoneSource: input.phoneSource,
+            });
+
+            const masterKey = keyMaterial.masterKey;
+            dispose();
+
+            return {
+              account: result.account,
+              masterKey,
+              message: result.message,
+            };
+          } finally {
+            completing = false;
+          }
         },
 
         dispose,
