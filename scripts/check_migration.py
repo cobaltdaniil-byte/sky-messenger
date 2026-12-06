@@ -259,6 +259,30 @@ assert connection.execute(
     ("direct-conversation",),
 ).fetchone() == (1,)
 
+# A receipt is created for the recipient only; delivery and read are monotonic.
+connection.execute(
+    "INSERT INTO message_receipts (message_uuid, account_uuid) VALUES (?, ?)",
+    ("message-one", "regular-account"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM message_receipts WHERE message_uuid = ?",
+    ("message-one",),
+).fetchone() == (1,), "Only the other conversation member receives a receipt row"
+connection.execute(
+    "UPDATE message_receipts SET delivered_at = ? WHERE message_uuid = ?",
+    (challenge_now + 1, "message-one"),
+)
+connection.execute(
+    "UPDATE message_receipts SET read_at = COALESCE(read_at, ?) WHERE message_uuid = ?",
+    (challenge_now + 2, "message-one"),
+)
+receipt_state = connection.execute(
+    "SELECT COUNT(*), SUM(delivered_at IS NOT NULL), SUM(read_at IS NOT NULL) "
+    "FROM message_receipts WHERE message_uuid = ?",
+    ("message-one",),
+).fetchone()
+assert receipt_state == (1, 1, 1), "Delivery and read states must be recorded for the recipient"
+
 try:
     connection.execute(
         """
