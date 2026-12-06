@@ -45,6 +45,7 @@ export interface RegistrationFinishInput {
   passwordKeyEnvelope: EncryptedEnvelope;
   recoveryKeyEnvelope: EncryptedEnvelope;
   privateProfileEnvelope: EncryptedEnvelope;
+  recoveryPublicKey: string;
   phoneSource: "manual" | "android_hint";
 }
 
