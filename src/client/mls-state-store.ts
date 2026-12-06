@@ -201,7 +201,7 @@ export function createIndexedDbMlsStateStore(factory?: IDBFactory): MlsStateStor
 
     async listByAccount(accountPublicId) {
       if (!isAccountPublicId(accountPublicId)) throw new Error("Invalid MLS account ID");
-      const values = await runStoreOperation<unknown>(
+      const values = await runStoreOperation<MlsStateRecord[]>(
         factory,
         "readonly",
         (objectStore) => objectStore.index("by-account").getAll(accountPublicId),

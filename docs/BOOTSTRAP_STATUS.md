@@ -750,3 +750,10 @@
 - Тест симулирует неопределённый ответ сервера: первая попытка падает, повтор отправляет тот же ID и те же bytes, затем удаляет запись после idempotent duplicate response.
 - Поддерживается flush только application packets. Commit/Welcome/Proposal routing, automatic background scheduler, inbound poll/ACK orchestration и UI wiring остаются следующими этапами.
 - Только feature/account-registration; main, production Worker/D1 и secrets/bindings не изменялись.
+
+
+## Outbox pump typecheck corrections — 6 декабря 2026 г.
+
+- Run 47679626838 для commit 13d994e891daeb1d8080f117ecfbf178604efec0 завершился failure на TypeScript.
+- `loadGroup()` не передавал новый transport dependency в `createGroupSession()`; добавлена передача того же injected/default transport.
+- IndexedDB `getAll()` возвращает `IDBRequest<any[]>`; generic `runStoreOperation` уточнён до `MlsStateRecord[]` вместо `unknown`.

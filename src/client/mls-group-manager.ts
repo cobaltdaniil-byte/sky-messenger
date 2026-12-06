@@ -536,7 +536,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       if (!isRecordId(recordId)) throw new Error("Invalid MLS group state record ID");
       const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
       if (!lease) return null;
-      return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault);
+      return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault, transport);
     },
   };
 }
