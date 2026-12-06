@@ -616,3 +616,27 @@
 - **Код Worker, миграции D1 и клиентский transport не менялись.** `main`, production Worker, D1 bindings, Worker Secrets и платные ресурсы не затрагивались.
 - Следующий этап после согласования продуктовых ограничений: отдельная миграция `0004`, Worker endpoints и негативные/race/idempotency tests на `feature/account-registration`.
 
+
+## Current checkpoint: opaque MLS transport and targeted Welcome routing — 6 декабря 2026 г.
+
+- Рабочая ветка: feature/account-registration.
+- PR #1: открыт, Draft, base main; merge не выполнялся.
+- Кодовый HEAD перед записью этого checkpoint: 41e9c21477b71bbe25442d0c803e5e0dfec2fea4 (test: align MLS non-member fixture with delivery schema).
+- Подтверждённый SHA main на момент checkpoint: 16ac1d585d3ec10473827c672263cfa67d96c4c7.
+- Добавлена отдельная миграция 0004_mls_transport.sql: mls_key_packages, mls_deliveries, mls_delivery_receipts, mls_rate_limits. Payload сохраняется только как BLOB, лимит 256 KiB; KeyPackage TTL 7 дней, delivery TTL 30 дней. Миграция пока не применялась к Cloudflare D1.
+- Worker API подключён в src/mls/transport.ts: публикация KeyPackage, список и одноразовый claim в контексте беседы, отправка/опрос/ACK opaque MLS deliveries. Для публикации KeyPackage проверяется Ed25519 attestation активного устройства. Доставка ограничена участниками беседы, имеет rate limits и идемпотентность по sender/client ID + digest + контексту.
+- Для MLS welcome выделена адресная доставка: обязательны recipient public ID и UUID KeyPackage; Worker проверяет, что именно этот sender ранее забрал KeyPackage у этого получателя и устройство не отозвано. В БД адресат и пакет связаны FK/trigger. Для обычных proposal, commit, application receipts создаются остальным участникам, но не отправителю.
+- Клиентский адаптер src/client/mls-transport-api.ts публикует и получает пакеты, проверяет digest и соответствие device signing key/fingerprint/credential, отправляет и получает сериализованные MLS wire bytes, проверяет размер и wire-format, подтверждает доставку.
+- Добавлены route и client tests, включая подпись KeyPackage, одноразовый claim, идемпотентность, бинарную целостность, отказ cross-origin/unauthenticated, исключение отправителя из receipts и адресный Welcome после claim.
+- Последний запуск для предыдущего HEAD fcdfcfb94c8ff05d687b6b83b84289651c41e922 (47676511155) завершился FAILURE: 96/96 Node-тестов прошли, ошибка была только в SQLite migration fixture (не хватало recipient_uuid и key_package_uuid в одном negative insert). Фикстура исправлена в 41e9c21.
+- GitHub Actions для текущего HEAD 41e9c21 — run 47676722605; на момент записи checkpoint он ещё выполнялся. Поэтому общий CI статус этого checkpoint не подтверждён как зелёный.
+- Последний полностью зелёный набор до targeted-Welcome расширений: run 47675395024 для dd52f536942e48e735694084c85710d1c7865819: 94/94 Node-теста, migration checks и Wrangler Worker dry-run пройдены. Это не включает более позднее изменение адресации Welcome.
+- src/client/mls-transport-api.ts пока является API-слоем: отправка сообщений в пользовательском UI не подключалась. Реальный двухбраузерный round-trip через Worker + D1 ещё не выполнен.
+- main, production Worker, production D1, Worker bindings/secrets и платные ресурсы не изменялись. Реальный Cloudflare deploy не выполнялся.
+
+### Следующий незакрытый этап
+
+1. Получить результат CI run 47676722605; исправлять только конкретные обнаруженные ошибки и снова фиксировать небольшими коммитами.
+2. После зелёного CI проверить гонки/идемпотентность и lifecycle receipts/expiry на реальной тестовой D1, не применяя миграцию к production.
+3. Реализовать надёжную локальную очередь serialized MLS deliveries/retry, чтобы сетевой обрыв не терял пакет и не приводил к повторной обработке ratchet state.
+4. Провести двухбраузерный end-to-end через тестовый Worker + D1 и только затем подключать UI отправки сообщений.
