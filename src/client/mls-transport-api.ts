@@ -1,0 +1,379 @@
+import {
+  protocolVersions,
+  wireformats,
+  type KeyPackage,
+  type MlsMessage,
+} from "ts-mls";
+import { toBase64Url } from "../auth/encoding.js";
+import { decodeBase64Url } from "../device-identity.js";
+import type { ActiveDeviceSession } from "./device-registration.js";
+import { decodeMlsWireMessage, encodeMlsWireMessage } from "./mls-wire.js";
+
+export type MlsPacketType = "proposal" | "commit" | "welcome" | "application";
+
+export interface AvailableMlsKeyPackage {
+  packageId: string;
+  ownerPublicId: string;
+  deviceId: string;
+  signingKeyFingerprint: string;
+  signingPublicKey: string;
+  digest: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
+  publicPackage: KeyPackage;
+}
+
+export interface PolledMlsDelivery {
+  deliveryId: string;
+  clientMessageId: string;
+  type: MlsPacketType;
+  senderPublicId: string;
+  digest: string;
+  bytes: Uint8Array;
+  message: MlsMessage;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface MlsTransportApi {
+  publishKeyPackage(
+    packageId: string,
+    session: ActiveDeviceSession,
+    publicPackage: KeyPackage,
+  ): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
+  listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
+  claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
+  sendDelivery(
+    conversationId: string,
+    type: MlsPacketType,
+    bytes: Uint8Array,
+    clientMessageId: string,
+  ): Promise<{ deliveryId: string; digest: string; createdAt: number; duplicate: boolean }>;
+  pollDeliveries(
+    conversationId: string,
+    after?: string,
+    limit?: number,
+  ): Promise<{ deliveries: PolledMlsDelivery[]; nextCursor: string | null }>;
+  acknowledgeDelivery(conversationId: string, deliveryId: string): Promise<void>;
+}
+
+const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
+const PACKET_TYPES = new Set<MlsPacketType>(["proposal", "commit", "welcome", "application"]);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = bytes.slice();
+  return copy.buffer as ArrayBuffer;
+}
+
+async function digestBytes(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(bytes));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.byteLength !== right.byteLength) return false;
+  let difference = 0;
+  for (let index = 0; index < left.byteLength; index += 1) {
+    difference |= left[index]! ^ right[index]!;
+  }
+  return difference === 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error("Сервер вернул некорректный ответ MLS-транспорта.");
+  }
+  if (!isRecord(payload)) throw new Error("Сервер вернул некорректный ответ MLS-транспорта.");
+  if (!response.ok) {
+    const code = typeof payload.error === "string" ? payload.error : "mls_transport_failed";
+    throw new Error(code);
+  }
+  return payload;
+}
+
+function conversationPath(conversationId: string, suffix: string): string {
+  if (!UUID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  return `/api/v1/conversations/${encodeURIComponent(conversationId)}/mls/${suffix}`;
+}
+
+function keyPackageAttestationPayload(
+  accountPublicId: string,
+  deviceId: string,
+  packageId: string,
+  digest: string,
+): Uint8Array {
+  return encoder.encode([
+    "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+    accountPublicId,
+    deviceId,
+    packageId,
+    digest,
+  ].join("\n"));
+}
+
+function validateKeyPackageIdentity(
+  publicPackage: KeyPackage,
+  ownerPublicId: string,
+  deviceId: string,
+  signingKeyFingerprint: string,
+  signingPublicKey: string,
+): void {
+  const credential = publicPackage.leafNode.credential;
+  if (!("identity" in credential) || !(credential.identity instanceof Uint8Array)) {
+    throw new Error("MLS KeyPackage does not contain a Basic Credential identity");
+  }
+
+  let identity: unknown;
+  try {
+    identity = JSON.parse(decoder.decode(credential.identity));
+  } catch {
+    throw new Error("MLS KeyPackage credential identity is malformed");
+  }
+  if (!isRecord(identity) ||
+      identity.version !== 1 ||
+      identity.accountPublicId !== ownerPublicId ||
+      identity.deviceId !== deviceId ||
+      identity.signingKeyFingerprint !== signingKeyFingerprint) {
+    throw new Error("MLS KeyPackage identity does not match the registered sender device");
+  }
+
+  const expectedPublicKey = decodeBase64Url(signingPublicKey);
+  const actualPublicKey = publicPackage.leafNode.signaturePublicKey;
+  if (!expectedPublicKey || expectedPublicKey.byteLength !== 32 ||
+      !equalBytes(expectedPublicKey, actualPublicKey)) {
+    throw new Error("MLS KeyPackage signing key does not match the registered device");
+  }
+}
+
+function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
+  if (!isRecord(value) ||
+      typeof value.packageId !== "string" || !UUID_PATTERN.test(value.packageId) ||
+      typeof value.ownerPublicId !== "string" ||
+      !/^(?:1|[0-9]{9})$/.test(value.ownerPublicId) ||
+      typeof value.deviceId !== "string" || !UUID_PATTERN.test(value.deviceId) ||
+      typeof value.signingKeyFingerprint !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(value.signingKeyFingerprint) ||
+      typeof value.signingPublicKey !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(value.signingPublicKey) ||
+      typeof value.digest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.digest) ||
+      typeof value.createdAt !== "number" || !Number.isSafeInteger(value.createdAt) ||
+      typeof value.expiresAt !== "number" || !Number.isSafeInteger(value.expiresAt)) {
+    throw new Error("Сервер вернул некорректные данные MLS KeyPackage.");
+  }
+  return {
+    packageId: value.packageId,
+    ownerPublicId: value.ownerPublicId,
+    deviceId: value.deviceId,
+    signingKeyFingerprint: value.signingKeyFingerprint,
+    signingPublicKey: value.signingPublicKey,
+    digest: value.digest,
+    createdAt: value.createdAt,
+    expiresAt: value.expiresAt,
+  };
+}
+
+export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTransportApi {
+  return {
+    async publishKeyPackage(packageId, session, publicPackage) {
+      if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+      const bytes = encodeMlsWireMessage({
+        version: protocolVersions.mls10,
+        wireformat: wireformats.mls_key_package,
+        keyPackage: publicPackage,
+      });
+      if (bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+        throw new Error("MLS KeyPackage exceeds the transport size limit");
+      }
+      const digest = await digestBytes(bytes);
+      const signatureBytes = await session.cipherSuite.signature.sign(
+        session.signatureKeyPair.signKey,
+        keyPackageAttestationPayload(session.accountPublicId, session.deviceId, packageId, digest),
+      );
+      const signature = toBase64Url(signatureBytes);
+
+      let response: Response;
+      try {
+        response = await fetcher("/api/v1/mls/key-packages", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/octet-stream",
+            "X-SKY-Package-ID": packageId,
+            "X-SKY-Device-ID": session.deviceId,
+            "X-SKY-Attestation": signature,
+          },
+          body: bytes,
+        });
+      } catch {
+        throw new Error("mls_transport_unavailable");
+      }
+      const payload = await readJson(response);
+      if (payload.packageId !== packageId || payload.digest !== digest ||
+          typeof payload.createdAt !== "number" || typeof payload.expiresAt !== "number") {
+        throw new Error("MLS KeyPackage publication response mismatch");
+      }
+      return {
+        packageId,
+        digest,
+        createdAt: payload.createdAt,
+        expiresAt: payload.expiresAt,
+      };
+    },
+
+    async listKeyPackages(conversationId, limit = 20) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error("Invalid KeyPackage page size");
+      const response = await fetcher(
+        conversationPath(conversationId, `key-packages?limit=${limit}`),
+        { method: "GET", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
+      );
+      const payload = await readJson(response);
+      if (!Array.isArray(payload.keyPackages)) throw new Error("MLS KeyPackage list response is malformed");
+      return payload.keyPackages.map(parsePackageMetadata);
+    },
+
+    async claimKeyPackage(conversationId, packageId) {
+      if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+      const response = await fetcher(
+        conversationPath(conversationId, `key-packages/${encodeURIComponent(packageId)}/claim`),
+        { method: "POST", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
+      );
+      const payload = await readJson(response);
+      const raw = parsePackageMetadata(payload.keyPackage);
+      if (raw.packageId !== packageId || typeof payload.keyPackage.payload !== "string") {
+        throw new Error("MLS KeyPackage claim response is malformed");
+      }
+      const bytes = decodeBase64Url(payload.keyPackage.payload);
+      if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+        throw new Error("MLS KeyPackage payload is invalid or oversized");
+      }
+      if (await digestBytes(bytes) !== raw.digest) throw new Error("MLS KeyPackage digest mismatch");
+
+      const decoded = decodeMlsWireMessage(bytes);
+      const framed = decoded as unknown as { wireformat: number; keyPackage?: KeyPackage };
+      if (framed.wireformat !== wireformats.mls_key_package || !framed.keyPackage) {
+        throw new Error("Claimed MLS payload is not a KeyPackage");
+      }
+      validateKeyPackageIdentity(
+        framed.keyPackage,
+        raw.ownerPublicId,
+        raw.deviceId,
+        raw.signingKeyFingerprint,
+        raw.signingPublicKey,
+      );
+      return { ...raw, publicPackage: framed.keyPackage };
+    },
+
+    async sendDelivery(conversationId, type, bytes, clientMessageId) {
+      if (!PACKET_TYPES.has(type)) throw new Error("Invalid MLS delivery type");
+      if (!CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId)) throw new Error("Invalid MLS idempotency key");
+      if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 ||
+          bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+        throw new Error("Invalid or oversized MLS delivery payload");
+      }
+      const response = await fetcher(
+        conversationPath(conversationId, "deliveries"),
+        {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/octet-stream",
+            "X-SKY-MLS-Type": type,
+            "Idempotency-Key": clientMessageId,
+          },
+          body: bytes,
+        },
+      );
+      const payload = await readJson(response);
+      if (typeof payload.deliveryId !== "string" || !UUID_PATTERN.test(payload.deliveryId) ||
+          typeof payload.digest !== "string" || typeof payload.createdAt !== "number") {
+        throw new Error("MLS delivery send response is malformed");
+      }
+      return {
+        deliveryId: payload.deliveryId,
+        digest: payload.digest,
+        createdAt: payload.createdAt,
+        duplicate: payload.duplicate === true,
+      };
+    },
+
+    async pollDeliveries(conversationId, after, limit = 25) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("Invalid MLS delivery page size");
+      const query = new URLSearchParams({ limit: String(limit) });
+      if (after !== undefined) query.set("after", after);
+      const response = await fetcher(
+        conversationPath(conversationId, `deliveries?${query.toString()}`),
+        { method: "GET", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
+      );
+      const payload = await readJson(response);
+      if (!Array.isArray(payload.deliveries) ||
+          (payload.nextCursor !== null && typeof payload.nextCursor !== "string")) {
+        throw new Error("MLS delivery poll response is malformed");
+      }
+
+      const deliveries: PolledMlsDelivery[] = [];
+      for (const value of payload.deliveries) {
+        if (!isRecord(value) ||
+            typeof value.deliveryId !== "string" || !UUID_PATTERN.test(value.deliveryId) ||
+            typeof value.clientMessageId !== "string" ||
+            typeof value.type !== "string" || !PACKET_TYPES.has(value.type as MlsPacketType) ||
+            typeof value.senderPublicId !== "string" ||
+            typeof value.digest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.digest) ||
+            typeof value.payload !== "string" ||
+            typeof value.createdAt !== "number" || typeof value.expiresAt !== "number") {
+          throw new Error("MLS delivery item is malformed");
+        }
+        const bytes = decodeBase64Url(value.payload);
+        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+          throw new Error("MLS delivery payload is invalid or oversized");
+        }
+        if (await digestBytes(bytes) !== value.digest) throw new Error("MLS delivery digest mismatch");
+        deliveries.push({
+          deliveryId: value.deliveryId,
+          clientMessageId: value.clientMessageId,
+          type: value.type as MlsPacketType,
+          senderPublicId: value.senderPublicId,
+          digest: value.digest,
+          bytes,
+          message: decodeMlsWireMessage(bytes),
+          createdAt: value.createdAt,
+          expiresAt: value.expiresAt,
+        });
+      }
+      return { deliveries, nextCursor: payload.nextCursor as string | null };
+    },
+
+    async acknowledgeDelivery(conversationId, deliveryId) {
+      if (!UUID_PATTERN.test(deliveryId)) throw new Error("Invalid MLS delivery ID");
+      const response = await fetcher(
+        conversationPath(conversationId, `deliveries/${encodeURIComponent(deliveryId)}/ack`),
+        {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        },
+      );
+      await readJson(response);
+    },
+  };
+}
+
+export const mlsTransportApi = createMlsTransportApi();
