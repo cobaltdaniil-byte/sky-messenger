@@ -1,5 +1,5 @@
 import type { ClientState, PrivateKeyPackage } from "ts-mls";
-import { encryptMlsQueueBytes } from "./key-envelopes.js";
+import { decryptMlsQueueBytes, encryptMlsQueueBytes } from "./key-envelopes.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import {
   decryptClientState,
@@ -35,6 +35,12 @@ export interface MlsStateVault {
     accountPublicId: string,
     recordId: string,
   ): Promise<DecryptedMlsState<ClientState> | null>;
+  /** Reads and decrypts one account-bound transport queue item. */
+  loadQueueRecord(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    queueRecordId: string,
+  ): Promise<{ kind: "transport-outbox" | "transport-inbox"; payload: Uint8Array } | null>;
   /** Atomically persists a new group epoch and its encrypted transport queue item. */
   saveClientStateWithQueueRecord(
     masterKey: CryptoKey,
@@ -103,6 +109,20 @@ export function createMlsStateVault(
         { accountPublicId, recordId },
         record.envelope,
       );
+    },
+
+    async loadQueueRecord(masterKey, accountPublicId, queueRecordId) {
+      const record = await store.get(accountPublicId, queueRecordId);
+      if (!record) return null;
+      if (record.kind !== "transport-outbox" && record.kind !== "transport-inbox") {
+        throw new Error("MLS queue record has the wrong record kind");
+      }
+      const payload = await decryptMlsQueueBytes(
+        masterKey,
+        { accountPublicId, recordId: queueRecordId },
+        record.envelope,
+      );
+      return { kind: record.kind, payload };
     },
 
     async saveClientStateWithQueueRecord(masterKey, accountPublicId, groupRecordId, state, queueRecordId, queueKind, queuePayload) {

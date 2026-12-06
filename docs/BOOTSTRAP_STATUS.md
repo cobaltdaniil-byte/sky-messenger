@@ -715,3 +715,14 @@
 - Run 47678505579 для b7396ccc457a2a187524cabe6ba1906d84f645ad завершился FAILURE из-за оставшейся фикстуры: ранее в том же тесте намеренно сохраняется тестовая outbox-запись `outbox:group-one:message-one`.
 - Выборка теперь дополнительно ограничена префиксом `outbox:${groupA.recordId}:`, чтобы проверять только очередь текущей группы, а не fixture записи.
 - Остальные проверки этого запуска, включая tamper test с гарантированным изменением ciphertext, прошли.
+
+
+## Atomic inbound MLS delivery marker — 6 декабря 2026 г.
+
+- `MlsStateVault.loadQueueRecord()` читает и расшифровывает account-bound inbox/outbox записи с проверкой типа.
+- `MlsGroupSession.processIncomingDelivery(message, deliveryId)` вычисляет SHA-256 digest точных MLS wire bytes и до вызова `processMessage()` проверяет durable inbox marker. Повтор с тем же ID и digest возвращает `null`; тот же ID с другим пакетом отклоняется как collision/corrupt marker.
+- Для новой входящей доставки следующий ClientState и encrypted marker (`deliveryId`, digest, group ID, status=processed) сохраняются одной batch transaction. При ошибке persistence сессия poison-ится.
+- Добавлены integration checks: marker зашифрован и сохранён, duplicate пропускается до ratchet, marker переживает close/reload.
+- Это локальная атомарность и duplicate suppression, не exactly-once network delivery. ACK retry worker и реальный poll/ACK orchestration ещё не подключены.
+- CI run 47678651252 для commit 083ef5ef85c9ab20954db10be7f480a780b370ec завершился SUCCESS; 98/98 Node tests, typecheck, migration checks и Worker dry-run пройдены.
+- Только feature/account-registration; main, production Worker, production D1, bindings/secrets не менялись.

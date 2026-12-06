@@ -23,6 +23,7 @@ import type { DecryptedMlsState } from "./mls-private-state.js";
 
 const MAX_GROUP_ID_BYTES = 256;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
+const DELIVERY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export interface PreparedMlsKeyPackage {
   recordId: string;
@@ -62,6 +63,8 @@ export interface MlsGroupSession {
   }>;
   send(message: Uint8Array, authenticatedData?: Uint8Array): Promise<MlsFramedMessage>;
   processIncoming(message: MlsFramedMessage): Promise<MlsIncomingResult>;
+  /** Processes a server delivery once; null means its durable marker already exists. */
+  processIncomingDelivery(message: MlsFramedMessage, deliveryId: string): Promise<MlsIncomingResult | null>;
   close(): Promise<void>;
 }
 
@@ -176,6 +179,65 @@ function createGroupSession(
     previous.dispose();
   }
 
+  async function processIncomingInternal(
+    message: MlsFramedMessage,
+    deliveryId?: string,
+  ): Promise<MlsIncomingResult | null> {
+    let wireBytes: Uint8Array | null = null;
+    let markerPayload: Uint8Array | null = null;
+    let queueRecordId: string | null = null;
+    let digest: string | null = null;
+    try {
+      if (deliveryId !== undefined) {
+        if (!DELIVERY_ID_PATTERN.test(deliveryId)) throw new Error("Invalid MLS delivery ID");
+        wireBytes = encodeMlsWireMessage(message);
+        const digestInput = new ArrayBuffer(wireBytes.byteLength);
+        new Uint8Array(digestInput).set(wireBytes);
+        digest = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput)));
+        queueRecordId = "inbox:" + recordId + ":" + deliveryId;
+        const existing = await vault.loadQueueRecord(masterKey, accountPublicId, queueRecordId);
+        if (existing) {
+          try {
+            if (existing.kind !== "transport-inbox") throw new Error("MLS delivery ID collides with a non-inbox queue record");
+            const marker = JSON.parse(new TextDecoder().decode(existing.payload)) as Record<string, unknown>;
+            if (marker.version !== 1 || marker.direction !== "inbound" || marker.status !== "processed" ||
+                marker.deliveryId !== deliveryId || marker.digest !== digest) {
+              throw new Error("MLS delivery ID collision or corrupt inbox marker");
+            }
+            return null;
+          } finally {
+            existing.payload.fill(0);
+          }
+        }
+      }
+      const result = await processMessage({ context, state: stateLease.value, message });
+      const authenticatedData = result.aad.slice();
+      const senderLeafIndex = result.senderLeafIndex;
+      const applicationData = result.kind === "applicationMessage" ? result.message.slice() : undefined;
+      const actionTaken = result.kind === "newState" ? structuredClone(result.actionTaken) : undefined;
+      try {
+        if (deliveryId !== undefined && queueRecordId && digest) {
+          markerPayload = new TextEncoder().encode(JSON.stringify({
+            version: 1, direction: "inbound", status: "processed",
+            groupRecordId: recordId, queueRecordId, deliveryId, digest, processedAt: Date.now(),
+          }));
+          await persistAndReplaceWithQueue(result.newState, queueRecordId, "transport-inbox", markerPayload);
+        } else {
+          await persistAndReplace(result.newState);
+        }
+        if (result.kind === "applicationMessage") {
+          return { kind: "applicationMessage" as const, message: applicationData!, authenticatedData, senderLeafIndex };
+        }
+        return { kind: "newState" as const, authenticatedData, senderLeafIndex, actionTaken };
+      } finally {
+        clearConsumed(result.consumed);
+      }
+    } finally {
+      wireBytes?.fill(0);
+      markerPayload?.fill(0);
+    }
+  }
+
   return {
     recordId,
     get epoch() {
@@ -268,41 +330,11 @@ function createGroupSession(
     },
 
     processIncoming(message) {
-      return runExclusive(async () => {
-        const result = await processMessage({
-          context,
-          state: stateLease.value,
-          message,
-        });
+      return runExclusive(() => processIncomingInternal(message));
+    },
 
-        // Copy values before replacing/disposal of the old decoded state.
-        const authenticatedData = result.aad.slice();
-        const senderLeafIndex = result.senderLeafIndex;
-        const applicationData =
-          result.kind === "applicationMessage" ? result.message.slice() : undefined;
-        const actionTaken =
-          result.kind === "newState" ? structuredClone(result.actionTaken) : undefined;
-
-        try {
-          await persistAndReplace(result.newState);
-          if (result.kind === "applicationMessage") {
-            return {
-              kind: "applicationMessage" as const,
-              message: applicationData!,
-              authenticatedData,
-              senderLeafIndex,
-            };
-          }
-          return {
-            kind: "newState" as const,
-            authenticatedData,
-            senderLeafIndex,
-            actionTaken,
-          };
-        } finally {
-          clearConsumed(result.consumed);
-        }
-      });
+    processIncomingDelivery(message, deliveryId) {
+      return runExclusive(() => processIncomingInternal(message, deliveryId));
     },
 
     close() {

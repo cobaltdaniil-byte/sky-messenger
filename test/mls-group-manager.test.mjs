@@ -308,7 +308,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(decodedOutgoing.wireformat, wireformats.mls_private_message);
     let incoming;
     try {
-      incoming = await groupB.processIncoming(decodedOutgoing);
+      incoming = await groupB.processIncomingDelivery(
+        decodedOutgoing,
+        "323e4567-e89b-42d3-a456-426614174002",
+      );
     } catch (error) {
       throw new Error("first manager receive after Welcome failed", { cause: error });
     }
@@ -316,11 +319,36 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     if (incoming.kind === "applicationMessage") {
       assert.equal(decoder.decode(incoming.message), "manager sends securely");
     }
+    const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
+    const inboxRecords = [...store.records.values()].filter(
+      (record) => record.kind === "transport-inbox" &&
+        record.accountPublicId === accountB &&
+        record.recordId === "inbox:" + groupA.recordId + ":" + deliveryId,
+    );
+    assert.equal(inboxRecords.length, 1, "incoming delivery must persist one durable inbox marker");
+    const inboxPayload = await decryptMlsQueueBytes(
+      masterB.masterKey,
+      { accountPublicId: accountB, recordId: inboxRecords[0].recordId },
+      inboxRecords[0].envelope,
+    );
+    try {
+      const marker = JSON.parse(decoder.decode(inboxPayload));
+      assert.equal(marker.direction, "inbound");
+      assert.equal(marker.status, "processed");
+      assert.equal(marker.deliveryId, deliveryId);
+      assert.equal(marker.groupRecordId, groupA.recordId);
+    } finally {
+      inboxPayload.fill(0);
+    }
+    assert.equal(await groupB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
+      "duplicate delivery must be skipped before MLS ratchet processing");
 
     await groupB.close();
     groupB = null;
     reloadedB = await managerB.loadGroup(groupA.recordId);
     assert.ok(reloadedB);
+    assert.equal(await reloadedB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
+      "inbox marker must survive a fresh group-session restore");
     const reply = await reloadedB.send(encoder.encode("reply after reload"));
     const replyFrame = encodeMlsWireMessage(reply);
     const decodedReply = decodeMlsWireMessage(replyFrame);
