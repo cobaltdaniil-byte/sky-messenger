@@ -58,6 +58,7 @@ test("registration finish sends ciphertext envelopes only and never sends the re
     passwordKeyEnvelope: { version: 1, salt: "s".repeat(22), nonce: "n".repeat(16), ciphertext: "c".repeat(48) },
     recoveryKeyEnvelope: { version: 1, salt: "r".repeat(22), nonce: "m".repeat(16), ciphertext: "d".repeat(48) },
     privateProfileEnvelope: { version: 1, salt: "p".repeat(22), nonce: "q".repeat(16), ciphertext: "e".repeat(48) },
+    recoveryPublicKey: "A".repeat(43),
     phoneSource: "manual",
   });
 
@@ -67,6 +68,7 @@ test("registration finish sends ciphertext envelopes only and never sends the re
     "phoneSource",
     "privateProfileEnvelope",
     "recoveryKeyEnvelope",
+    "recoveryPublicKey",
     "registrationRecord",
     "registrationTicket",
   ]);
