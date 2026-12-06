@@ -116,6 +116,16 @@ app.innerHTML = `
           <section class="conversation-preview" id="conversation-preview" hidden>
             <h3 id="conversation-title">Переписка</h3>
             <div id="message-history" class="message-history"></div>
+            <section class="mls-setup-panel" id="mls-setup-panel" aria-label="Защищённое подключение устройств">
+              <h4>Защищённое подключение</h4>
+              <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
+              <div class="mls-setup-actions">
+                <button class="small-action" id="mls-publish-key-package" type="button">Опубликовать ключ моего устройства</button>
+                <button class="small-action" id="mls-refresh-key-packages" type="button">Найти устройства собеседника</button>
+                <button class="small-action" id="mls-sync-inbox" type="button">Проверить приглашения</button>
+              </div>
+              <div class="messenger-list" id="mls-key-package-list"></div>
+            </section>
             <p class="privacy-note">Передача сообщений на сервере хранит только зашифрованный конверт. Обмен ключами между устройствами и расшифровка пока не подключены; отправка отключена до завершения E2EE.</p>
           </section>
         </section>
