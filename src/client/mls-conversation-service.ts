@@ -1,6 +1,7 @@
 import {
   createMlsConversationGroup,
   loadMlsConversationGroup,
+  mlsConversationGroupRecordId,
 } from "./mls-group-manager.js";
 import type {
   MlsGroupManager,
