@@ -23,7 +23,8 @@
     "preview": "npm run build && vite preview --host 0.0.0.0"
   },
   "dependencies": {
-    "@serenity-kit/opaque": "1.1.0"
+    "@serenity-kit/opaque": "1.1.0",
+    "@scure/bip39": "2.4.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
