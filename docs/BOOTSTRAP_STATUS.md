@@ -847,7 +847,7 @@
 - Worker KeyPackage publication now recognizes the exact same package ID + device + digest + Ed25519 attestation and returns the original metadata with `duplicate: true`; reusing the ID for different bytes/device/attestation remains a 409 conflict.
 - Tests cover purpose/AAD separation, atomic pair storage, encrypted-at-rest private and public bytes, manager restart and byte-identical publication retry, and server idempotency vs changed-payload conflict.
 - Только feature/account-registration; main, production Worker/D1, secrets/bindings и deploy не менялись.
-- CI для checkpoint будет записан после завершения GitHub Actions.
+- GitHub Actions run 47686332932 для commit add77fc86ad7a25fa07e447c8b73b4b5ce0548ea завершился SUCCESS: TypeScript, тесты, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47686332932.
 
 
 ## KeyPackage publication typecheck correction — 6 декабря 2026 г.
