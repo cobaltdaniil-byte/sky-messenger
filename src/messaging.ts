@@ -1,5 +1,5 @@
 import type { Env } from "./env.js";
-import { resolveAuthenticatedAccount } from "./auth/handlers.js";
+import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { isEncryptedEnvelope, readJsonObject } from "./auth/validation.js";
 
 const API = "/api/v1/";
@@ -29,6 +29,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     (part) => url.pathname.startsWith(API + part),
   )) return null;
 
+  if (!originIsAllowed(request)) return json({ error: "origin_not_allowed", message: "Запрос отклонён политикой безопасности." }, 403);
   if (!env.DB) return json({ error: "database_not_configured" }, 503);
   const account = await resolveAuthenticatedAccount(request, env);
   if (!account) return json({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
