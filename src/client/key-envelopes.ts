@@ -306,7 +306,7 @@ export async function createAccountKeyMaterial(
       masterKeyBytes,
     );
     const masterKey = await importMasterKey(masterKeyBytes);
-    const privateProfileEnvelope = await encryptWithMasterKey(masterKey, profileBytes);
+    const privateProfileEnvelope = await encryptWithMasterKey(masterKey, profileBytes, "private-profile");
 
     return {
       masterKey,
