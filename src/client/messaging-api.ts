@@ -24,6 +24,8 @@ export interface StoredMessage {
   client_message_id: string;
   envelope_json: string;
   created_at: number;
+  delivered_count: number;
+  read_count: number;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
