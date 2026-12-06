@@ -6,7 +6,7 @@ import {
   protocolVersions,
   wireformats,
 } from "ts-mls";
-import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import { createAccountKeyMaterial, decryptMlsQueueBytes } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
@@ -102,6 +102,13 @@ function createMemoryStore() {
     async put(value) {
       records.set(keyOf(value.accountPublicId, value.recordId), structuredClone(value));
     },
+    async putBatch(values) {
+      if (!Array.isArray(values) || values.length < 1 || values.length > 8) throw new Error("Invalid batch");
+      const keys = values.map((value) => keyOf(value.accountPublicId, value.recordId));
+      if (new Set(keys).size !== keys.length) throw new Error("Duplicate batch key");
+      const copies = values.map((value) => structuredClone(value));
+      for (const value of copies) records.set(keyOf(value.accountPublicId, value.recordId), value);
+    },
     async remove(account, record) {
       records.delete(keyOf(account, record));
     },
@@ -172,6 +179,37 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const groupId = encoder.encode("sky-group-manager-integration");
     groupA = await managerA.createGroup(groupId);
     assert.equal(groupA.epoch, 0n);
+
+    const queuePayload = encoder.encode(JSON.stringify({
+      version: 1,
+      direction: "outbound",
+      clientMessageId: "message-id-00000001",
+      wire: "AQIDBA",
+    }));
+    const groupStateLease = await vault.loadClientState(masterA.masterKey, accountA, groupA.recordId);
+    assert.ok(groupStateLease);
+    await vault.saveClientStateWithQueueRecord(
+      masterA.masterKey,
+      accountA,
+      groupA.recordId,
+      groupStateLease.value,
+      "outbox:group-one:message-one",
+      "transport-outbox",
+      queuePayload,
+    );
+    groupStateLease.dispose();
+    const rawQueueRecord = store.records.get(`${accountA}:outbox:group-one:message-one`);
+    assert.equal(rawQueueRecord.kind, "transport-outbox");
+    assert.equal(rawQueueRecord.envelope.version, 1);
+    assert.equal(rawQueueRecord.envelope.ciphertext.includes("message-id-00000001"), false);
+    const recoveredQueuePayload = await decryptMlsQueueBytes(
+      masterA.masterKey,
+      { accountPublicId: accountA, recordId: "outbox:group-one:message-one" },
+      rawQueueRecord.envelope,
+    );
+    assert.deepEqual(recoveredQueuePayload, queuePayload);
+    recoveredQueuePayload.fill(0);
+    queuePayload.fill(0);
 
     const packageRecordId = "key-package:one-time-device-b";
     const preparedB = await managerB.prepareKeyPackage(packageRecordId);
