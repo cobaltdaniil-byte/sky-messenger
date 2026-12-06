@@ -14,7 +14,7 @@
     "test": "tsc -p tsconfig.test-build.json && node --test",
     "worker:check": "npm run build && wrangler deploy --dry-run --outdir .worker-build",
     "check:migration": "python3 scripts/check_migration.py",
-    "check": "npm run typecheck && npm test && npm run check:migration && npm run worker:check",
+    "check": "npm run typecheck && npm test && npm run check:migration && npm run worker:check && npm run check:local-e2e",
     "cf-typegen": "wrangler types",
     "generate:opaque-setup": "node scripts/generate-opaque-setup.mjs",
     "generate:owner-token": "node scripts/generate-owner-bootstrap-token.mjs",
@@ -25,7 +25,8 @@
     "local:dev": "npm run build && wrangler dev --config local/wrangler.jsonc --persist-to local/.wrangler --ip 127.0.0.1 --port 8787",
     "worker:dev": "npm run build && wrangler dev --port 8787",
     "build": "vite build",
-    "preview": "npm run build && vite preview --host 0.0.0.0"
+    "preview": "npm run build && vite preview --host 0.0.0.0",
+    "check:local-e2e": "node scripts/test-local-worker-mls-e2e.mjs"
   },
   "dependencies": {
     "@serenity-kit/opaque": "1.1.0",
