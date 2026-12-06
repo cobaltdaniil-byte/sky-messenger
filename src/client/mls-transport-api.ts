@@ -54,6 +54,7 @@ export interface MlsTransportApi {
     clientMessageId: string,
     recipientPublicId?: string,
     keyPackageId?: string,
+    excludedRecipientPublicId?: string,
   ): Promise<{ deliveryId: string; digest: string; createdAt: number; duplicate: boolean }>;
   pollDeliveries(
     conversationId: string,
@@ -299,18 +300,30 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
       return { ...raw, publicPackage: framed.keyPackage };
     },
 
-    async sendDelivery(conversationId, type, bytes, clientMessageId, recipientPublicId, keyPackageId) {
+    async sendDelivery(
+      conversationId, type, bytes, clientMessageId,
+      recipientPublicId, keyPackageId, excludedRecipientPublicId,
+    ) {
       if (!PACKET_TYPES.has(type)) throw new Error("Invalid MLS delivery type");
       if (!CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId)) throw new Error("Invalid MLS idempotency key");
       if (type === "welcome") {
         if (typeof recipientPublicId !== "string" || !/^(?:1|[0-9]{9})$/.test(recipientPublicId)) {
           throw new Error("MLS Welcome requires a valid recipient public ID");
         }
-        if (typeof keyPackageId !== "string" || !UUID_PATTERN.test(keyPackageId)) {
-          throw new Error("MLS Welcome requires the claimed KeyPackage ID");
+        if (typeof keyPackageId !== "string" || !UUID_PATTERN.test(keyPackageId) ||
+            excludedRecipientPublicId !== undefined) {
+          throw new Error("MLS Welcome requires the claimed KeyPackage ID and no Commit exclusion");
         }
-      } else if (recipientPublicId !== undefined || keyPackageId !== undefined) {
-        throw new Error("MLS recipient and KeyPackage are supported only for Welcome deliveries");
+      } else if (type === "commit" && excludedRecipientPublicId !== undefined) {
+        if (recipientPublicId !== undefined ||
+            typeof excludedRecipientPublicId !== "string" ||
+            !/^(?:1|[0-9]{9})$/.test(excludedRecipientPublicId) ||
+            typeof keyPackageId !== "string" || !UUID_PATTERN.test(keyPackageId)) {
+          throw new Error("MLS Commit exclusion requires one recipient SKY ID and its claimed KeyPackage ID");
+        }
+      } else if (recipientPublicId !== undefined || keyPackageId !== undefined ||
+                 excludedRecipientPublicId !== undefined) {
+        throw new Error("MLS recipient routing and exclusions are supported only for Welcome or Commit deliveries");
       }
       if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 ||
           bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
@@ -333,6 +346,9 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
             "Idempotency-Key": clientMessageId,
             ...(recipientPublicId === undefined ? {} : { "X-SKY-Recipient-ID": recipientPublicId }),
             ...(keyPackageId === undefined ? {} : { "X-SKY-KeyPackage-ID": keyPackageId }),
+            ...(excludedRecipientPublicId === undefined ? {} : {
+              "X-SKY-Exclude-Recipient-ID": excludedRecipientPublicId,
+            }),
           },
           body: toArrayBuffer(bytes),
         },
