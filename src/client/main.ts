@@ -528,14 +528,15 @@ async function syncActiveMlsConversation(): Promise<void> {
       document.visibilityState !== "visible") return;
   mlsSyncBusy = true;
   if (mlsSyncButton) mlsSyncButton.disabled = true;
+  let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
   try {
-    const result = await syncMlsConversation(manager, conversation.conversation_uuid);
+    synced = await syncMlsConversation(manager, conversation.conversation_uuid);
     if (activeConversationId !== conversation.conversation_uuid) return;
-    if (result.acceptedWelcomes.length > 0) {
+    if (synced.acceptedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
-    } else if (result.processed > 0 || result.acknowledged > 0) {
+    } else if (synced.processed > 0 || synced.acknowledged > 0) {
       mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
-        result.processed + ", подтверждено: " + result.acknowledged + ".";
+        synced.processed + ", подтверждено: " + synced.acknowledged + ".";
     } else {
       mlsSetupStatus.textContent = "Ожидаем приглашение или новые защищённые данные. Проверка завершена.";
     }
@@ -544,6 +545,10 @@ async function syncActiveMlsConversation(): Promise<void> {
       mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
     }
   } finally {
+    for (const message of synced?.messages ?? []) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
     mlsSyncBusy = false;
     if (mlsSyncButton) mlsSyncButton.disabled = false;
   }
