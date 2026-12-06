@@ -3,11 +3,17 @@ import assert from "node:assert/strict";
 import {
   generateSignatureKeyPair,
   getCiphersuiteImpl,
+  protocolVersions,
+  wireformats,
 } from "ts-mls";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import {
+  decodeMlsWireMessage,
+  encodeMlsWireMessage,
+} from "../.test-build/src/client/mls-wire.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -171,24 +177,36 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const preparedB = await managerB.prepareKeyPackage(packageRecordId);
     assert.equal(preparedB.recordId, packageRecordId);
 
+    const keyPackageFrame = encodeMlsWireMessage({
+      version: protocolVersions.mls10,
+      wireformat: wireformats.mls_key_package,
+      keyPackage: preparedB.publicPackage,
+    });
+    const decodedKeyPackage = decodeMlsWireMessage(keyPackageFrame);
+    assert.equal(decodedKeyPackage.wireformat, wireformats.mls_key_package);
+
     const registryKeyB = `${accountB}:${sessionB.deviceId}`;
     const registeredB = registry.get(registryKeyB);
     registry.delete(registryKeyB);
     await assert.rejects(
-      () => groupA.addMember(preparedB.publicPackage),
+      () => groupA.addMember(decodedKeyPackage.keyPackage),
       /Could not validate credential/u,
     );
     registry.set(registryKeyB, registeredB);
 
-    const added = await groupA.addMember(preparedB.publicPackage);
+    const added = await groupA.addMember(decodedKeyPackage.keyPackage);
     assert.ok(added.welcome);
     assert.equal(added.epoch, 1n);
+
+    const welcomeFrame = encodeMlsWireMessage(added.welcome);
+    const decodedWelcome = decodeMlsWireMessage(welcomeFrame);
+    assert.equal(decodedWelcome.wireformat, wireformats.mls_welcome);
 
     groupB = await managerB.joinGroup({
       groupRecordId: groupA.recordId,
       privateKeyPackageRecordId: packageRecordId,
-      keyPackage: preparedB.publicPackage,
-      welcome: added.welcome.welcome,
+      keyPackage: decodedKeyPackage.keyPackage,
+      welcome: decodedWelcome.welcome,
       ratchetTree: added.ratchetTree,
     });
     assert.equal(groupB.epoch, groupA.epoch);
@@ -220,9 +238,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     );
 
     const outgoing = await groupA.send(encoder.encode("manager sends securely"));
+    const outgoingFrame = encodeMlsWireMessage(outgoing);
+    const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
+    assert.equal(decodedOutgoing.wireformat, wireformats.mls_private_message);
     let incoming;
     try {
-      incoming = await groupB.processIncoming(outgoing);
+      incoming = await groupB.processIncoming(decodedOutgoing);
     } catch (error) {
       throw new Error("first manager receive after Welcome failed", { cause: error });
     }
@@ -236,9 +257,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     reloadedB = await managerB.loadGroup(groupA.recordId);
     assert.ok(reloadedB);
     const reply = await reloadedB.send(encoder.encode("reply after reload"));
+    const replyFrame = encodeMlsWireMessage(reply);
+    const decodedReply = decodeMlsWireMessage(replyFrame);
+    assert.equal(decodedReply.wireformat, wireformats.mls_private_message);
     let received;
     try {
-      received = await groupA.processIncoming(reply);
+      received = await groupA.processIncoming(decodedReply);
     } catch (error) {
       throw new Error("manager receive after reloading the joiner failed", { cause: error });
     }
