@@ -11,7 +11,7 @@ export function encodeRecoveryBase64Url(bytes) {
   return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
 }
 
-function decodeRecoveryBase64Url(value, expectedBytes) {
+function decodeRecoveryBase64Url(value: unknown, expectedBytes: number): Uint8Array | null {
   if (
     typeof value !== "string" ||
     !/^[A-Za-z0-9_-]+$/u.test(value) ||
@@ -40,7 +40,7 @@ function decodeRecoveryBase64Url(value, expectedBytes) {
   return decoded;
 }
 
-export function isRecoveryPublicKey(value) {
+export function isRecoveryPublicKey(value: unknown): boolean {
   const decoded = decodeRecoveryBase64Url(value, PUBLIC_KEY_BYTES);
   if (!decoded) return false;
   decoded.fill(0);
@@ -51,7 +51,7 @@ export function isRecoveryPublicKey(value) {
  * Canonical, domain-separated challenge bytes shared by the client signer and
  * the Worker verifier. IDs/nonces are fixed-width canonical base64url values.
  */
-export function buildRecoveryChallengeMessage(challengeId, challengeNonce) {
+export function buildRecoveryChallengeMessage(challengeId: string, challengeNonce: string): Uint8Array {
   const id = decodeRecoveryBase64Url(challengeId, TOKEN_BYTES);
   const nonce = decodeRecoveryBase64Url(challengeNonce, TOKEN_BYTES);
   if (!id || !nonce) {
@@ -68,11 +68,11 @@ export function buildRecoveryChallengeMessage(challengeId, challengeNonce) {
 
 /** Strict RFC 8032 / FIPS 186-5 verification, not the wider ZIP-215 mode. */
 export async function verifyRecoveryChallengeSignature(
-  publicKey,
-  challengeId,
-  challengeNonce,
-  signature,
-) {
+  publicKey: string,
+  challengeId: string,
+  challengeNonce: string,
+  signature: string,
+): Promise<boolean> {
   const keyBytes = decodeRecoveryBase64Url(publicKey, PUBLIC_KEY_BYTES);
   const signatureBytes = decodeRecoveryBase64Url(signature, SIGNATURE_BYTES);
   if (!keyBytes || !signatureBytes) {
