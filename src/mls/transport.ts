@@ -222,6 +222,7 @@ async function publishKeyPackage(
   if (!body.bytes) return json({ error: "empty_or_invalid_payload" }, 400);
 
   const now = Date.now();
+  await db.prepare("DELETE FROM mls_key_packages WHERE expires_at <= ?").bind(now).run();
   if (!(await consumeRateLimit(db, account.accountUuid, "key-package-publish", 20, 60 * 60 * 1000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
@@ -288,6 +289,8 @@ async function listKeyPackages(
   }
 
   const now = Date.now();
+  await db.prepare("DELETE FROM mls_deliveries WHERE conversation_uuid = ? AND expires_at <= ?")
+    .bind(conversationId, now).run();
   if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
@@ -395,7 +398,7 @@ async function claimKeyPackage(
       AND kp.expires_at > ?
   `).bind(conversationId, packageId, account.accountUuid, now).first<OpaqueRow>();
 
-  if (!row || (claimed.meta.changes !== 1 && row === null)) {
+  if (!row) {
     return json({ error: "key_package_not_available" }, 404);
   }
   const payload = asBytes(row.payload);
@@ -442,6 +445,8 @@ async function sendDelivery(
   if (!body.bytes) return json({ error: "empty_or_invalid_payload" }, 400);
 
   const now = Date.now();
+  await db.prepare("DELETE FROM mls_deliveries WHERE conversation_uuid = ? AND expires_at <= ?")
+    .bind(conversationId, now).run();
   if (!(await consumeRateLimit(db, account.accountUuid, "delivery-send", 90, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
@@ -499,7 +504,7 @@ async function sendDelivery(
   } catch {
     // A concurrent retry may have won the unique idempotency key.
     const raced = await db.prepare(`
-      SELECT delivery_uuid, payload_sha256, created_at
+      SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type
       FROM mls_deliveries
       WHERE sender_uuid = ? AND client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();

@@ -85,6 +85,8 @@ class MemoryTransportDb {
             delivery_uuid: found.deliveryId,
             payload_sha256: found.digest,
             created_at: found.createdAt,
+            conversation_uuid: found.conversationId,
+            packet_type: found.packetType,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -151,6 +153,25 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("DELETE FROM mls_rate_limits")) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_key_packages")) {
+          const [now] = values;
+          for (const [id, item] of db.packages) {
+            if (item.expiresAt <= now) db.packages.delete(id);
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_deliveries")) {
+          const [conversation, now] = values;
+          for (const [id, item] of db.deliveries) {
+            if (item.conversationId === conversation && item.expiresAt <= now) {
+              db.deliveries.delete(id);
+              for (const key of db.receipts.keys()) {
+                if (key.startsWith(id + ":")) db.receipts.delete(key);
+              }
+            }
+          }
           return { success: true, meta: { changes: 0 } };
         }
         if (sql.startsWith("INSERT INTO mls_key_packages")) {
@@ -394,6 +415,22 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
     { DB: db },
   );
   assert.equal(conflict.status, 409);
+
+  const wrongType = makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "proposal",
+      "Idempotency-Key": "client-message-id-0001",
+    },
+    body: payload,
+  });
+  const wrongTypeResponse = await handleMlsTransportRequest(
+    wrongType,
+    new URL(wrongType.url),
+    { DB: db },
+  );
+  assert.equal(wrongTypeResponse.status, 409);
 
   const pollRequest = makeRequest(path + "?limit=10");
   const polled = await handleMlsTransportRequest(
