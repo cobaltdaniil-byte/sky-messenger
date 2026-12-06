@@ -45,15 +45,19 @@ function buildTimePinnedKey(): string | null {
     : null;
 }
 
+function requirePinnedKey(): string {
+  const pinned = buildTimePinnedKey();
+  if (!pinned) {
+    throw new Error("OPAQUE server identity is not pinned in this build");
+  }
+  return pinned;
+}
+
 /**
- * Refuses to start OPAQUE unless the application has an independently pinned key.
- * The key is public; it must be set at build time and must never be learned only
- * from the same API response that is being authenticated.
+ * Constant-time comparison of the received public key against an independently
+ * configured pin. This helper never discovers or learns the pin from the API.
  */
-export function assertPinnedOpaqueServerKey(
-  receivedKey: unknown,
-  pinnedKey: string | null = buildTimePinnedKey(),
-): asserts receivedKey is string {
+export function assertPinnedOpaqueServerKey(receivedKey: unknown, pinnedKey: string): asserts receivedKey is string {
   if (
     !pinnedKey ||
     typeof receivedKey !== "string" ||
@@ -88,11 +92,8 @@ export interface OpaqueLoginFinish {
   exportKey: string;
 }
 
-export async function startOpaqueRegistration(
-  password: string,
-  pinnedKey: string | null = buildTimePinnedKey(),
-): Promise<OpaqueRegistrationStart> {
-  assertPinnedOpaqueServerKey(pinnedKey, pinnedKey);
+export async function startOpaqueRegistration(password: string): Promise<OpaqueRegistrationStart> {
+  requirePinnedKey();
   if (!password) throw new Error("A password is required");
 
   await opaque.ready;
@@ -104,9 +105,9 @@ export async function finishOpaqueRegistration(input: {
   clientRegistrationState: unknown;
   registrationResponse: string;
   responseServerStaticPublicKey: string;
-  pinnedKey?: string | null;
 }): Promise<OpaqueRegistrationFinish> {
-  assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, input.pinnedKey ?? buildTimePinnedKey());
+  const pinnedKey = requirePinnedKey();
+  assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, pinnedKey);
   await opaque.ready;
 
   const result = opaque.client.finishRegistration({
@@ -115,7 +116,7 @@ export async function finishOpaqueRegistration(input: {
     password: input.password,
   });
 
-  assertPinnedOpaqueServerKey(result.serverStaticPublicKey, input.pinnedKey ?? buildTimePinnedKey());
+  assertPinnedOpaqueServerKey(result.serverStaticPublicKey, pinnedKey);
 
   if (!result.registrationRecord || !result.exportKey) {
     throw new Error("OPAQUE registration returned incomplete client material");
@@ -127,11 +128,8 @@ export async function finishOpaqueRegistration(input: {
   };
 }
 
-export async function startOpaqueLogin(
-  password: string,
-  pinnedKey: string | null = buildTimePinnedKey(),
-): Promise<OpaqueLoginStart> {
-  assertPinnedOpaqueServerKey(pinnedKey, pinnedKey);
+export async function startOpaqueLogin(password: string): Promise<OpaqueLoginStart> {
+  requirePinnedKey();
   if (!password) throw new Error("A password is required");
 
   await opaque.ready;
@@ -143,9 +141,8 @@ export async function finishOpaqueLogin(input: {
   clientLoginState: unknown;
   loginResponse: string;
   responseServerStaticPublicKey: string;
-  pinnedKey?: string | null;
 }): Promise<OpaqueLoginFinish> {
-  const pinnedKey = input.pinnedKey ?? buildTimePinnedKey();
+  const pinnedKey = requirePinnedKey();
   assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, pinnedKey);
   await opaque.ready;
 
