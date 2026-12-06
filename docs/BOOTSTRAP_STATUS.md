@@ -1008,3 +1008,13 @@
 - GitHub Actions run #274 (`47693800332`) on HEAD `65c4b7c7e97bc4f2dbe161d712426678a23325f8` completed **SUCCESS**: TypeScript, **126/126 Node tests**, migration check, Vite build, and Wrangler Worker dry-run. Worker was not deployed.
 - UI commits: `7302246473a426ccd9fbeeccae3e91a8b9847106` (`main.ts`) and `29226f487bbf9674729c962c3c1487a05e380a6b` (styles). Current branch HEAD before this doc update: `65c4b7c7e97bc4f2dbe161d712426678a23325f8`.
 - PR #1 remains Draft against `main`; no merge. Production Worker, D1, secrets/bindings remain untouched.
+
+
+### Tested invitation recovery orchestration — 7 декабря 2026 г.
+
+- Добавлен `recoverMlsConversationInvitation(manager, operation)`: validates the durable operation record; for `prepared`, resumes the same claim using the original operation ID + KeyPackage ID and then flushes; for `committed`, skips claim/group mutation entirely and only flushes the persisted outbox.
+- PWA recovery buttons now call this shared orchestration helper instead of duplicating state-dependent logic in DOM handlers. The helper returns the number of packets accepted/confirmed by transport for user-visible feedback.
+- Added tests for both branches: committed recovery proves there is no claim/create/addMember and only saved outbox flush occurs; prepared recovery proves the exact original package is claimed once, member is added once, then outbox flushes. Added local-ledger listing test without conversation API dependency.
+- GitHub Actions run #278 (`47694077172`) on code HEAD `c3affe21613297f01334dbb1149b081529d52ffd` completed **SUCCESS**: TypeScript, **128/128 Node tests**, migration check, Vite build and Wrangler Worker dry-run. Worker was not deployed.
+- Commits in this increment: `10b32365aad625fe1b0df27ab6ff861a7536867e` (recovery service helper), `443e9ded050075cb33c7f3697abb349107749e50` (UI uses helper), `c3affe21613297f01334dbb1149b081529d52ffd` (prepared/committed recovery tests). Current branch HEAD before this documentation update: `c3affe21613297f01334dbb1149b081529d52ffd`.
+- PR #1 remains Draft; merge not performed. Only `feature/account-registration` changed; `main`, production Worker, D1 and secrets/bindings remain untouched.
