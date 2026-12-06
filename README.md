@@ -18,7 +18,7 @@ https://sky-messenger.sky-messenger.workers.dev
 - Workers Static Assets — стартовая страница.
 - TypeScript — серверный код.
 - D1 — будущая база аккаунтов; binding пока не создан.
-- `@serenity-kit/opaque` 1.1.1 — протокол парольной аутентификации OPAQUE.
+- `@serenity-kit/opaque` 1.1.0 — протокол парольной аутентификации OPAQUE.
 - Wrangler — локальная разработка, dry-run сборка и деплой.
 - Node.js Test Runner — модульные тесты.
 - GitHub Actions — типы, тесты и проверка сборки Worker.
