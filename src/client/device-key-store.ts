@@ -47,7 +47,7 @@ async function runStoreOperation<T>(
   const database = await openDatabase(factory);
 
   return new Promise((resolve, reject) => {
-    let result: T;
+    let result: T | undefined;
     let settled = false;
     const transaction = database.transaction(STORE_NAME, mode);
 
@@ -76,7 +76,7 @@ async function runStoreOperation<T>(
       if (settled) return;
       settled = true;
       database.close();
-      resolve(result);
+      resolve(result as T);
     };
   });
 }
