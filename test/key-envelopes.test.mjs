@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createAccountKeyMaterial,
+  decryptPrivateProfile,
+  encryptPrivateProfile,
+  restoreMasterKeyFromPassword,
+  restoreMasterKeyFromRecovery,
+} from "../.test-build/src/client/key-envelopes.js";
+import { generateRecoveryPhrase } from "../.test-build/src/client/recovery.js";
+
+const validPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const exportKey = Buffer.alloc(64, 0x42).toString("base64url");
+
+const privateProfile = {
+  phoneNumber: "+10000000000",
+  note: "Local-only test profile",
+};
+
+test("account envelope setup creates independent password, recovery and private-profile ciphertexts", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+
+  for (const envelope of [
+    result.passwordKeyEnvelope,
+    result.recoveryKeyEnvelope,
+    result.privateProfileEnvelope,
+  ]) {
+    assert.equal(envelope.version, 1);
+    assert.equal(envelope.salt.length, 22);
+    assert.equal(envelope.nonce.length, 16);
+    assert.ok(envelope.ciphertext.length >= 22);
+  }
+
+  assert.notEqual(result.passwordKeyEnvelope.salt, result.recoveryKeyEnvelope.salt);
+  assert.notEqual(result.passwordKeyEnvelope.nonce, result.recoveryKeyEnvelope.nonce);
+  assert.notEqual(result.passwordKeyEnvelope.ciphertext, result.recoveryKeyEnvelope.ciphertext);
+  assert.equal(result.masterKey.extractable, false);
+  assert.deepEqual(result.masterKey.usages, ["deriveKey"]);
+});
+
+test("OPAQUE password and BIP-39 recovery restore the same account master key", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+
+  const passwordMasterKey = await restoreMasterKeyFromPassword(exportKey, result.passwordKeyEnvelope);
+  const recoveryMasterKey = await restoreMasterKeyFromRecovery(validPhrase, result.recoveryKeyEnvelope);
+
+  assert.deepEqual(await decryptPrivateProfile(passwordMasterKey, result.privateProfileEnvelope), privateProfile);
+  assert.deepEqual(await decryptPrivateProfile(recoveryMasterKey, result.privateProfileEnvelope), privateProfile);
+});
+
+test("wrong OPAQUE export key and wrong recovery phrase cannot unwrap the master key", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const wrongExportKey = Buffer.alloc(64, 0x24).toString("base64url");
+  const wrongRecoveryPhrase = generateRecoveryPhrase();
+
+  await assert.rejects(() => restoreMasterKeyFromPassword(wrongExportKey, result.passwordKeyEnvelope));
+  await assert.rejects(() => restoreMasterKeyFromRecovery(wrongRecoveryPhrase, result.recoveryKeyEnvelope));
+  await assert.rejects(() => restoreMasterKeyFromRecovery("not a valid phrase", result.recoveryKeyEnvelope));
+});
+
+test("envelope purposes cannot be swapped and authenticated metadata cannot be tampered with", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+
+  await assert.rejects(() => restoreMasterKeyFromPassword(exportKey, result.recoveryKeyEnvelope));
+  await assert.rejects(() => decryptPrivateProfile(result.masterKey, result.recoveryKeyEnvelope));
+
+  const tampered = {
+    ...result.privateProfileEnvelope,
+    ciphertext: `${result.privateProfileEnvelope.ciphertext.slice(0, -1)}A`,
+  };
+  await assert.rejects(() => decryptPrivateProfile(result.masterKey, tampered));
+});
+
+test("private profile can be re-encrypted with a fresh nonce and opens only under the account master key", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const second = await encryptPrivateProfile(result.masterKey, { phoneNumber: "+19999999999" });
+
+  assert.notEqual(second.nonce, result.privateProfileEnvelope.nonce);
+  assert.deepEqual(
+    await decryptPrivateProfile(result.masterKey, second),
+    { phoneNumber: "+19999999999" },
+  );
+
+  const unrelated = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x31).toString("base64url"),
+    generateRecoveryPhrase(),
+    { phoneNumber: "+18888888888" },
+  );
+  await assert.rejects(() => decryptPrivateProfile(unrelated.masterKey, second));
+});
