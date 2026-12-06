@@ -11,6 +11,8 @@ import type {
 const CONVERSATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const SKY_ID_PATTERN = /^(?:1|[0-9]{9})$/u;
+const KEY_PACKAGE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export interface PreparedMlsConversationInvitation {
   conversationId: string;
@@ -31,14 +33,17 @@ export interface SyncedMlsConversation {
 }
 
 /**
- * Claims one device KeyPackage and durably queues its Commit + targeted Welcome.
- * Network delivery is intentionally separate; call flushMlsConversationOutbox
- * so a transient send failure never causes a second MLS epoch update.
+ * Claims the explicitly selected device KeyPackage and durably queues its
+ * Commit + targeted Welcome. The caller first lists available packages and
+ * keeps the selected packageId so an uncertain claim response can be retried
+ * for the same recipient. Network delivery is intentionally separate; call
+ * flushMlsConversationOutbox instead of repeating this epoch-changing step.
  */
 export async function prepareMlsConversationInvitation(
-  manager: Pick<MlsGroupManager, "listKeyPackages" | "claimKeyPackage" | "loadGroup" | "createGroup">,
+  manager: Pick<MlsGroupManager, "claimKeyPackage" | "loadGroup" | "createGroup">,
   conversationId: string,
   recipientPublicId: string,
+  packageId: string,
 ): Promise<PreparedMlsConversationInvitation> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
@@ -46,21 +51,21 @@ export async function prepareMlsConversationInvitation(
   if (!SKY_ID_PATTERN.test(recipientPublicId)) {
     throw new Error("Invalid recipient SKY ID");
   }
+  if (!KEY_PACKAGE_ID_PATTERN.test(packageId)) {
+    throw new Error("Invalid MLS KeyPackage ID");
+  }
 
-  const available = await manager.listKeyPackages(conversationId, 20);
-  const target = available.find((item) => item.ownerPublicId === recipientPublicId);
-  if (!target) {
-    throw new Error("No unclaimed MLS KeyPackage is available for this recipient");
+  // Claim first: if the response is lost, the caller can retry this exact ID.
+  const claimed = await manager.claimKeyPackage(conversationId, packageId);
+  if (claimed.packageId !== packageId || claimed.ownerPublicId !== recipientPublicId) {
+    throw new Error("Claimed MLS KeyPackage metadata does not match the selected recipient");
   }
 
   const group = await loadMlsConversationGroup(manager, conversationId) ??
     await createMlsConversationGroup(manager, conversationId);
   try {
-    const claimed = await manager.claimKeyPackage(conversationId, target.packageId);
-    if (claimed.packageId !== target.packageId ||
-        claimed.ownerPublicId !== recipientPublicId ||
-        claimed.deviceId !== target.deviceId) {
-      throw new Error("Claimed MLS KeyPackage metadata does not match the selected device");
+    if (claimed.deviceId.length === 0) {
+      throw new Error("Claimed MLS KeyPackage has no device identity");
     }
 
     const addition = await group.addMember(claimed.publicPackage, {

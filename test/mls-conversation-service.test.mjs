@@ -57,23 +57,23 @@ function makeGroup(calls, overrides = {}) {
   };
 }
 
-test("conversation invitation claims a listed device and queues a targeted Welcome without network flushing", async () => {
+test("conversation invitation claims the selected device before opening the group and queues Welcome", async () => {
   const calls = [];
   const group = makeGroup(calls);
-  const availableItem = {
-    packageId,
-    ownerPublicId: recipientPublicId,
-    deviceId,
-    signingKeyFingerprint: "A".repeat(43),
-    signingPublicKey: "B".repeat(43),
-    digest: "C".repeat(43),
-    createdAt: 1_800_000_000_000,
-    expiresAt: 1_800_604_800_000,
-  };
   const manager = {
-    async listKeyPackages(id, limit) {
-      calls.push({ operation: "listKeyPackages", conversationId: id, limit });
-      return [availableItem];
+    async claimKeyPackage(id, requestedPackageId) {
+      calls.push({ operation: "claimKeyPackage", conversationId: id, packageId: requestedPackageId });
+      return {
+        packageId,
+        ownerPublicId: recipientPublicId,
+        deviceId,
+        signingKeyFingerprint: "A".repeat(43),
+        signingPublicKey: "B".repeat(43),
+        digest: "C".repeat(43),
+        createdAt: 1_800_000_000_000,
+        expiresAt: 1_800_604_800_000,
+        publicPackage: { fixture: "public-only" },
+      };
     },
     async loadGroup(recordId) {
       calls.push({ operation: "loadGroup", recordId });
@@ -87,15 +87,10 @@ test("conversation invitation claims a listed device and queues a targeted Welco
       });
       return group;
     },
-    async claimKeyPackage(id, requestedPackageId) {
-      calls.push({ operation: "claimKeyPackage", conversationId: id, packageId: requestedPackageId });
-      return {
-        ...availableItem,
-        publicPackage: { fixture: "public-only" },
-      };
-    },
   };
-  const result = await prepareMlsConversationInvitation(manager, conversationId, recipientPublicId);
+  const result = await prepareMlsConversationInvitation(
+    manager, conversationId, recipientPublicId, packageId,
+  );
   assert.deepEqual(result, {
     conversationId,
     recipientPublicId,
@@ -106,28 +101,29 @@ test("conversation invitation claims a listed device and queues a targeted Welco
     queuedPacketCount: 2,
   });
   assert.deepEqual(calls.map((item) => item.operation), [
-    "listKeyPackages",
+    "claimKeyPackage",
     "loadGroup",
     "createGroup",
-    "claimKeyPackage",
     "addMember",
     "close",
   ]);
-  assert.equal(calls.find((item) => item.operation === "addMember").delivery.keyPackageId, packageId);
+  assert.equal(calls.find((item) => item.operation === "claimKeyPackage").packageId, packageId);
   assert.equal(calls.some((item) => item.operation === "flushOutbox"), false);
 });
-
-test("conversation invitation refuses to create a group when the recipient has no available KeyPackage", async () => {
+test("conversation invitation stops before group creation if the selected package claim fails", async () => {
   let createCalled = false;
   const manager = {
-    async listKeyPackages() { return []; },
+    async claimKeyPackage(id, selectedPackageId) {
+      assert.equal(id, conversationId);
+      assert.equal(selectedPackageId, packageId);
+      throw new Error("key_package_not_available");
+    },
     async loadGroup() { throw new Error("must not load a group"); },
     async createGroup() { createCalled = true; throw new Error("must not create a group"); },
-    async claimKeyPackage() { throw new Error("must not claim a package"); },
   };
   await assert.rejects(
-    () => prepareMlsConversationInvitation(manager, conversationId, recipientPublicId),
-    /No unclaimed MLS KeyPackage/u,
+    () => prepareMlsConversationInvitation(manager, conversationId, recipientPublicId, packageId),
+    /key_package_not_available/u,
   );
   assert.equal(createCalled, false);
 });
@@ -238,8 +234,13 @@ test("conversation send rejects an unjoined group and validates identifiers", as
     /Invalid MLS conversation ID/u,
   );
   await assert.rejects(
-    () => prepareMlsConversationInvitation({ async listKeyPackages() { return []; } },
-      conversationId, "not-a-SKY-ID"),
+    () => prepareMlsConversationInvitation({ async claimKeyPackage() { throw new Error("unused"); } },
+      conversationId, "not-a-SKY-ID", packageId),
     /Invalid recipient SKY ID/u,
+  );
+  await assert.rejects(
+    () => prepareMlsConversationInvitation({ async claimKeyPackage() { throw new Error("unused"); } },
+      conversationId, recipientPublicId, "bad-package-id"),
+    /Invalid MLS KeyPackage ID/u,
   );
 });
