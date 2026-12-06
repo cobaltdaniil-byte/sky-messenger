@@ -468,40 +468,45 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       SELECT ?, account_uuid, ?, ?
       FROM accounts
       WHERE account_uuid = ?
+        AND EXISTS (
+          SELECT 1 FROM registration_challenges
+          WHERE ticket_hash = ? AND account_uuid = ?
+            AND accepted = 1 AND expires_at > ?
+        )
     `).bind(
       sessionHash,
       now,
       now + SESSION_LIFETIME_SECONDS * 1000,
       challenge.account_uuid,
+      ticketHash,
+      challenge.account_uuid,
+      now,
     );
 
-    const results = await db.batch([
+    await db.batch([
       insertAccount,
       insertSession,
       db.prepare("DELETE FROM registration_challenges WHERE ticket_hash = ?").bind(ticketHash),
     ]);
 
-    const accountChanges = results[0]?.meta.changes ?? 0;
-    const sessionChanges = results[1]?.meta.changes ?? 0;
-    if (accountChanges !== 1 || sessionChanges !== 1) {
-      console.error("[SKY auth] registration batch row-count mismatch", {
-        accountChanges,
-        sessionChanges,
-      });
+    // D1 local/runtime adapters do not consistently populate meta.changes for batch
+    // statements. Verify the exact session created by this one-time challenge instead.
+    // The session INSERT above is itself gated by the still-live challenge, preventing
+    // a concurrent replay from minting a second session after the first batch commits.
+    const account = await db.prepare(`
+      SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
+      FROM accounts a
+      INNER JOIN sessions s ON s.account_uuid = a.account_uuid
+      WHERE a.account_uuid = ? AND s.token_hash = ? AND s.expires_at > ?
+    `).bind(challenge.account_uuid, sessionHash, now).first<AccountRow>();
+
+    if (!account) {
       return errorResponse(
         409,
         "registration_conflict",
         "Не удалось завершить регистрацию. Начни процесс заново.",
       );
     }
-
-    const account: AccountRow = {
-      account_uuid: challenge.account_uuid,
-      public_id: publicId,
-      display_name: challenge.display_name,
-      role: challenge.is_owner === 1 ? "owner" : "user",
-      is_verified: challenge.is_owner,
-    };
 
     return jsonResponse(
       {
