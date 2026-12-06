@@ -33,6 +33,10 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && PACKAGE_ID_PATTERN.test(value);
 }
 
+function isPublicAccountId(value: unknown): value is string {
+  return typeof value === "string" && /^(?:1|[0-9]{9})$/.test(value);
+}
+
 function asBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -443,7 +447,7 @@ async function sendDelivery(
 
   let recipientUuid: string | null = null;
   if (packetType === "welcome") {
-    if (!recipientPublicId || !validId(recipientPublicId)) {
+    if (!isPublicAccountId(recipientPublicId)) {
       return json({ error: "welcome_recipient_required" }, 400);
     }
     const recipient = await db.prepare(`
