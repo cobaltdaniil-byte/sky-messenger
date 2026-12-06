@@ -630,6 +630,9 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     }
     assert.equal(await groupB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
       "duplicate delivery must be skipped before MLS ratchet processing");
+    // A previous Welcome ACK completed successfully; this is a distinct application delivery.
+    deliveryAcknowledged = false;
+    ackAttempt = 0;
     await assert.rejects(() => groupB.syncInbox(conversationId), /simulated lost ACK response/u);
     const ackRetry = await groupB.syncInbox(conversationId);
     assert.deepEqual(ackRetry, { processed: 0, acknowledged: 1, nextCursor: null });
