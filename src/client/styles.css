@@ -247,3 +247,21 @@ input::placeholder { color: #a4b5c1; }
   .install-panel { grid-template-columns: 1fr; }
   .install-button { width: 100%; }
 }
+
+.messenger-workspace { display: grid; gap: 18px; margin: 22px 0; }
+.contact-add-form { padding: 14px; border: 1px solid var(--line); border-radius: 15px; background: #fbfdff; }
+.contact-add-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.contact-add-row input { min-width: 0; }
+.messenger-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.messenger-columns h3, .conversation-preview h3 { margin: 0 0 9px; color: #486477; font-size: .9rem; }
+.messenger-list { display: grid; gap: 8px; min-width: 0; }
+.messenger-item, .message-placeholder { display: grid; gap: 4px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow-wrap: anywhere; }
+.messenger-item strong, .message-placeholder strong { color: var(--ink); font-size: .82rem; }
+.item-meta { color: var(--muted); font-size: .7rem; }
+.small-action { justify-self: start; margin-top: 5px; padding: 7px 11px; border: 0; border-radius: 9px; color: #fff; background: var(--sky); font-size: .75rem; font-weight: 650; }
+.conversation-button { width: 100%; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); text-align: left; font-size: .82rem; }
+.conversation-button:focus-visible, .small-action:focus-visible { outline: 3px solid rgba(22,143,212,.2); outline-offset: 2px; }
+.empty-state { margin: 0; padding: 12px; color: var(--muted); font-size: .76rem; line-height: 1.5; }
+.conversation-preview { padding: 14px; border: 1px solid var(--line); border-radius: 15px; background: #fafdff; }
+.message-history { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
+@media (max-width: 440px) { .messenger-columns { grid-template-columns: 1fr; } }
