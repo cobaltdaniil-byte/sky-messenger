@@ -109,7 +109,7 @@ test("conversation invitation claims the selected device before opening the grou
   });
   assert.deepEqual(calls.map((item) => item.operation), [
     "loadInvitationOperation", "saveInvitationOperation", "claimKeyPackage",
-    "saveInvitationOperation", "loadGroup", "createGroup", "addMember", "close",
+    "loadGroup", "createGroup", "addMember", "close",
   ]);
   const invitation = calls.find((item) => item.operation === "addMember").delivery.invitationOperation;
   assert.equal(invitation.recordId, mlsInvitationOperationRecordId(operationId));
