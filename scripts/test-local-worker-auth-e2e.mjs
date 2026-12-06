@@ -286,8 +286,23 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
   const page = await context.newPage();
   const requestBodies = [];
   const pageErrors = [];
+  const apiResponses = [];
 
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("response", async (response) => {
+    try {
+      const url = new URL(response.url());
+      if (!url.pathname.startsWith("/api/v1/")) return;
+      let code = "";
+      if (!response.ok()) {
+        const payload = await response.json().catch(() => null);
+        if (payload && typeof payload.error === "string") code = payload.error;
+      }
+      apiResponses.push({ path: url.pathname, status: response.status(), code });
+    } catch {
+      // Only safe route/status metadata is collected for test diagnostics.
+    }
+  });
   page.on("request", (request) => {
     if (request.method() !== "POST") return;
     try {
@@ -321,10 +336,23 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
     await page.locator("#register-password").fill(password);
     await page.locator("#register-submit").click();
 
-    await page.locator("#recovery-root .recovery-word strong").first().waitFor({
-      state: "visible",
-      timeout: 15000,
-    });
+    try {
+      await page.locator("#recovery-root .recovery-word strong").first().waitFor({
+        state: "visible",
+        timeout: 15000,
+      });
+    } catch (error) {
+      const registerError = (await page.locator("#register-message").textContent())?.trim() || "";
+      const serverStatus = (await page.locator("#server-status").textContent())?.trim() || "";
+      throw new Error(
+        "PWA registration did not open recovery setup: " +
+        (error instanceof Error ? error.message : "unknown browser error") +
+        "; formError=" + registerError +
+        "; serverStatus=" + serverStatus +
+        "; apiResponses=" + JSON.stringify(apiResponses) +
+        "; pageErrors=" + JSON.stringify(pageErrors),
+      );
+    }
     const recoveryWords = await page.locator("#recovery-root .recovery-word strong").allTextContents();
     assert.equal(recoveryWords.length, 12, "PWA must display twelve recovery words");
     recoveryPhrase = recoveryWords.join(" ");
