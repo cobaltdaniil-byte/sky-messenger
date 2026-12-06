@@ -473,6 +473,26 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "syncInbox must persist a fresh delivery before acknowledging it");
     assert.ok(store.records.has(`${accountB}:inbox:${groupA.recordId}:${secondDeliveryId}`),
       "fresh syncInbox processing must leave a durable inbox marker");
+    const encryptedInboxRecord = store.records.get(
+      `${accountB}:inbox:${groupA.recordId}:${secondDeliveryId}`,
+    );
+    assert.ok(
+      !JSON.stringify(encryptedInboxRecord).includes("different bytes with reused delivery ID"),
+      "the decrypted body must never appear in plaintext in the local IndexedDB record",
+    );
+    const joinedRecordIdForMessageRecovery = reloadedB.recordId;
+    await reloadedB.close();
+    reloadedB = await managerB.loadGroup(joinedRecordIdForMessageRecovery);
+    assert.ok(reloadedB, "the MLS group must restore after the receiving session restarts");
+    const restoredMessages = await reloadedB.listStoredMessages(conversationId);
+    assert.equal(restoredMessages.length, 1);
+    assert.equal(restoredMessages[0].deliveryId, secondDeliveryId);
+    assert.equal(restoredMessages[0].createdAt, polledDelivery.createdAt);
+    assert.equal(decoder.decode(restoredMessages[0].message), "different bytes with reused delivery ID");
+    for (const item of restoredMessages) {
+      item.message.fill(0);
+      item.authenticatedData.fill(0);
+    }
     const reply = await reloadedB.send(encoder.encode("reply after reload"));
     const replyFrame = encodeMlsWireMessage(reply);
     const decodedReply = decodeMlsWireMessage(replyFrame);

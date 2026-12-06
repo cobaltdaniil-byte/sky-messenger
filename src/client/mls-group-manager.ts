@@ -22,11 +22,13 @@ import { encodeMlsWireMessage } from "./mls-wire.js";
 import { createMlsTransportApi, type MlsTransportApi } from "./mls-transport-api.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import { acquireMlsGroupLock, type MlsGroupLockLease } from "./mls-group-lock.js";
+import { decodeMlsInboxRecord, encodeMlsInboxRecord } from "./mls-inbox-record.js";
 
 const MAX_GROUP_ID_BYTES = 256;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
 const DELIVERY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/u;
+const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export interface PreparedMlsKeyPackage {
   recordId: string;
@@ -55,6 +57,14 @@ export type MlsIncomingResult =
       actionTaken: unknown;
     };
 
+export interface MlsStoredApplicationMessage {
+  deliveryId: string;
+  createdAt: number;
+  message: Uint8Array;
+  authenticatedData: Uint8Array;
+  senderLeafIndex: number | undefined;
+}
+
 export interface MlsGroupSession {
   readonly recordId: string;
   readonly epoch: bigint;
@@ -72,6 +82,8 @@ export interface MlsGroupSession {
   flushOutbox(conversationId: string): Promise<number>;
   /** Polls opaque deliveries, commits MLS state locally, then acknowledges each delivery. */
   syncInbox(conversationId: string, after?: string, limit?: number): Promise<{ processed: number; acknowledged: number; nextCursor: string | null }>;
+  /** Returns locally decrypted application messages recovered from encrypted inbox records. */
+  listStoredMessages(conversationId: string, limit?: number): Promise<MlsStoredApplicationMessage[]>;
   close(): Promise<void>;
 }
 
@@ -202,6 +214,7 @@ function createGroupSession(
   async function processIncomingInternal(
     message: MlsFramedMessage,
     deliveryId?: string,
+    deliveryMetadata?: { conversationId: string; createdAt: number },
   ): Promise<MlsIncomingResult | null> {
     let wireBytes: Uint8Array | null = null;
     let markerPayload: Uint8Array | null = null;
@@ -210,6 +223,11 @@ function createGroupSession(
     try {
       if (deliveryId !== undefined) {
         if (!DELIVERY_ID_PATTERN.test(deliveryId)) throw new Error("Invalid MLS delivery ID");
+        if (deliveryMetadata &&
+            (!CONVERSATION_ID_PATTERN.test(deliveryMetadata.conversationId) ||
+             !Number.isSafeInteger(deliveryMetadata.createdAt) || deliveryMetadata.createdAt < 0)) {
+          throw new Error("Invalid MLS delivery metadata");
+        }
         wireBytes = encodeMlsWireMessage(message);
         const digestInput = new ArrayBuffer(wireBytes.byteLength);
         new Uint8Array(digestInput).set(wireBytes);
@@ -219,12 +237,18 @@ function createGroupSession(
         if (existing) {
           try {
             if (existing.kind !== "transport-inbox") throw new Error("MLS delivery ID collides with a non-inbox queue record");
-            const marker = JSON.parse(new TextDecoder().decode(existing.payload)) as Record<string, unknown>;
-            if (marker.version !== 1 || marker.direction !== "inbound" || marker.status !== "processed" ||
-                marker.deliveryId !== deliveryId || marker.digest !== digest) {
-              throw new Error("MLS delivery ID collision or corrupt inbox marker");
+            const marker = decodeMlsInboxRecord(existing.payload);
+            try {
+              if (marker.header.direction !== "inbound" || marker.header.status !== "processed" ||
+                  marker.header.deliveryId !== deliveryId || marker.header.digest !== digest ||
+                  marker.header.groupRecordId !== recordId || marker.header.queueRecordId !== queueRecordId) {
+                throw new Error("MLS delivery ID collision or corrupt inbox marker");
+              }
+              return null;
+            } finally {
+              marker.applicationMessage?.fill(0);
+              marker.authenticatedData.fill(0);
             }
-            return null;
           } finally {
             existing.payload.fill(0);
           }
@@ -237,10 +261,19 @@ function createGroupSession(
       const actionTaken = result.kind === "newState" ? structuredClone(result.actionTaken) : undefined;
       try {
         if (deliveryId !== undefined && queueRecordId && digest) {
-          markerPayload = new TextEncoder().encode(JSON.stringify({
-            version: 1, direction: "inbound", status: "processed",
-            groupRecordId: recordId, queueRecordId, deliveryId, digest, processedAt: Date.now(),
-          }));
+          markerPayload = encodeMlsInboxRecord({
+            groupRecordId: recordId,
+            queueRecordId,
+            deliveryId,
+            digest,
+            processedAt: Date.now(),
+            messageKind: result.kind,
+            ...(deliveryMetadata ? {
+              conversationId: deliveryMetadata.conversationId,
+              createdAt: deliveryMetadata.createdAt,
+            } : {}),
+            ...(senderLeafIndex === undefined ? {} : { senderLeafIndex }),
+          }, applicationData ?? null, authenticatedData);
           await persistAndReplaceWithQueue(result.newState, queueRecordId, "transport-inbox", markerPayload);
         } else {
           await persistAndReplace(result.newState);
@@ -368,7 +401,10 @@ function createGroupSession(
         let acknowledged = 0;
         for (const delivery of batch.deliveries) {
           try {
-            const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId);
+            const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
+              conversationId,
+              createdAt: delivery.createdAt,
+            });
             if (result !== null) processed += 1;
             // ACK only after the encrypted ClientState + inbox marker commit.
             // If this request fails, a later poll is deduplicated by deliveryId.
@@ -379,6 +415,69 @@ function createGroupSession(
           }
         }
         return { processed, acknowledged, nextCursor: batch.nextCursor };
+      });
+    },
+    listStoredMessages(conversationId, limit = 100) {
+      return runExclusive(async () => {
+        if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+          throw new Error("Invalid stored MLS message page size");
+        }
+
+        const records = await vault.listQueueRecords(masterKey, accountPublicId, "transport-inbox");
+        const prefix = "inbox:" + recordId + ":";
+        const messages: MlsStoredApplicationMessage[] = [];
+        try {
+          for (const record of records) {
+            if (!record.recordId.startsWith(prefix)) continue;
+            const decoded = decodeMlsInboxRecord(record.payload);
+            try {
+              const header = decoded.header;
+              if (header.groupRecordId !== recordId ||
+                  header.queueRecordId !== record.recordId ||
+                  header.direction !== "inbound" ||
+                  header.status !== "processed") {
+                throw new Error("MLS inbox record does not match its encrypted storage key");
+              }
+              if (header.version !== 2 ||
+                  header.messageKind !== "applicationMessage" ||
+                  header.conversationId !== conversationId ||
+                  typeof header.createdAt !== "number" ||
+                  !decoded.applicationMessage) {
+                continue;
+              }
+              messages.push({
+                deliveryId: header.deliveryId,
+                createdAt: header.createdAt,
+                message: decoded.applicationMessage.slice(),
+                authenticatedData: decoded.authenticatedData.slice(),
+                senderLeafIndex: header.senderLeafIndex,
+              });
+            } finally {
+              decoded.applicationMessage?.fill(0);
+              decoded.authenticatedData.fill(0);
+            }
+          }
+          messages.sort((left, right) =>
+            left.createdAt - right.createdAt || left.deliveryId.localeCompare(right.deliveryId),
+          );
+          if (messages.length > limit) {
+            const removed = messages.splice(0, messages.length - limit);
+            for (const item of removed) {
+              item.message.fill(0);
+              item.authenticatedData.fill(0);
+            }
+          }
+          return messages;
+        } catch (error) {
+          for (const item of messages) {
+            item.message.fill(0);
+            item.authenticatedData.fill(0);
+          }
+          throw error;
+        } finally {
+          for (const record of records) record.payload.fill(0);
+        }
       });
     },
     flushOutbox(conversationId) {

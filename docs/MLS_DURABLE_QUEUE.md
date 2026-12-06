@@ -103,3 +103,20 @@ This protects separate tabs in the same browser origin. It does not replace
 server-side device identity checks, and it does not coordinate different
 browsers or devices; MLS cryptographic state remains independently bound to
 each account/device context.
+
+
+## Encrypted inbound message recovery
+
+New inbound application deliveries now store a versioned binary inbox record
+inside the existing purpose-separated AES-GCM queue envelope. The record
+contains the delivery marker, conversation/time metadata, the MLS-authenticated
+application bytes, and authenticated data. The binary codec avoids base64
+expansion of message bodies and enforces the existing 256 KiB encrypted queue
+limit before the ClientState and inbox record are committed atomically.
+
+MlsGroupSession.listStoredMessages(conversationId, limit) reads only the
+current group's encrypted inbox records, validates their account/group/key
+binding and metadata, and returns owned plaintext byte copies to the caller.
+Callers must clear returned message and authenticated-data buffers after use.
+Old version-1 JSON markers remain valid for duplicate suppression, but cannot
+restore message bodies that were never persisted.

@@ -792,3 +792,15 @@
 - Добавлены unit checks для удержания/освобождения lock, изоляции account/group scope и отказа без Web Locks; MLS manager integration test проверяет конфликт второго экземпляра до восстановления после close.
 - Изменения только в feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не затрагивались.
 - GitHub Actions run 47681875095 для commit 3a28d5fee943d0563c12572d4cc3e67abcb94f75 завершился SUCCESS: TypeScript, тесты, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47681875095.
+
+
+## Encrypted MLS inbox message recovery — 6 декабря 2026 г.
+
+- Входящая MLS application delivery теперь сохраняет не только processed-marker, но и расшифрованные application bytes вместе с authenticated data внутри purpose-separated AES-GCM queue envelope.
+- Добавлен бинарный version-2 формат inbox record (magic + bounded JSON header + raw message bytes + raw AAD); base64 для plaintext тела не используется, действует прежний общий лимит 256 KiB.
+- Новое ClientState и полный encrypted inbox record сохраняются одной IndexedDB batch transaction до серверного ACK.
+- MlsGroupSession.listStoredMessages(conversationId, limit) восстанавливает локальную историю только из записей текущей MLS-группы, проверяет storage key/header binding и возвращает caller-owned byte arrays; вызывающая сторона обязана очистить их после использования.
+- Старые version-1 JSON markers продолжают дедуплицировать повторные доставки, но не содержат тела и поэтому не восстанавливают старые сообщения.
+- Добавлены codec tests для binary roundtrip, arbitrary bytes/AAD, legacy marker, malformed/truncated record и size limit; manager integration test проверяет отсутствие plaintext в raw IndexedDB record и восстановление сообщения после close/reload.
+- Изменения только в feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не затрагивались.
+- CI для checkpoint будет записан после завершения GitHub Actions.
