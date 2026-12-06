@@ -7,7 +7,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
-import { flushMlsConversationOutbox, listMlsConversationInvitationOperations, prepareMlsConversationInvitation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -298,6 +298,7 @@ async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
   contactList.replaceChildren();
   conversationList.replaceChildren();
+  await refreshInvitationRecovery();
   try {
     const [contacts, conversations] = await Promise.all([
       messagingApi.contacts(),
@@ -305,14 +306,13 @@ async function refreshMessenger(): Promise<void> {
     ]);
     renderContacts(contacts);
     renderConversations(conversations);
-    await refreshInvitationRecovery(conversations);
   } catch (error) {
     appendText(contactList, "p", publicError(error), "empty-state");
     appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
   }
 }
 
-async function refreshInvitationRecovery(conversations: ConversationEntry[]): Promise<void> {
+async function refreshInvitationRecovery(): Promise<void> {
   if (!invitationRecoveryList || !invitationRecoveryHelp) return;
   invitationRecoveryList.replaceChildren();
   if (!mlsGroupManager) {
@@ -321,21 +321,13 @@ async function refreshInvitationRecovery(conversations: ConversationEntry[]): Pr
   }
   try {
     const manager = mlsGroupManager;
-    const operationsByConversation = await Promise.all(conversations.map(async (conversation) => ({
-      conversation,
-      operations: await listMlsConversationInvitationOperations(manager, conversation.conversation_uuid),
-    })));
-    const operations = operationsByConversation.flatMap(({ conversation, operations }) =>
-      operations.map((operation) => ({ conversation, operation })),
-    );
+    const operations = await listMlsInvitationOperations(manager);
     if (!operations.length) {
       invitationRecoveryHelp.textContent = "Незавершённых приглашений нет.";
       return;
     }
     invitationRecoveryHelp.textContent = "Операции хранятся в зашифрованном локальном журнале. Повтор использует прежний ID и KeyPackage.";
-    for (const entry of operations) {
-      const conversation = entry.conversation;
-      const operation = entry.operation;
+    for (const operation of operations) {
       const item = document.createElement("div");
       item.className = "messenger-item invitation-recovery-item";
       appendText(item, "strong", "Приглашение · SKY ID " + operation.recipientPublicId);
@@ -357,7 +349,7 @@ async function refreshInvitationRecovery(conversations: ConversationEntry[]): Pr
             await prepareMlsConversationInvitation(currentManager, operation.conversationId,
               operation.recipientPublicId, operation.keyPackageId, operation.operationId);
           }
-          await flushMlsConversationOutbox(currentManager, conversation.conversation_uuid);
+          await flushMlsConversationOutbox(currentManager, operation.conversationId);
           if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
             "Сохранённые пакеты отправлены или подтверждены транспортом.";
           await refreshMessenger();
