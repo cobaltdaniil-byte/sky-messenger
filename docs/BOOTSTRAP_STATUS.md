@@ -1046,3 +1046,15 @@
 - Commits for this security hardening: `3f6cf607e7f594b2d3cc0fda3ab367c37f3d0641` (typed not-target-device condition), `8136617832aab1704b0363b7a3a2e2fb69f16fa9` (service skip + surfaced metadata), `cabb9d9164ef73636f223fb7da5a3a9e9cb4f269` (service regression test), `cd76c144cc27931c0ba6d3b4e80c297112770d10` (UI status), `ae3923807bec179d351eae345c340405e82a52ac` (manager-level non-target device test), and `d9d4d159b82395b45e75f13158237cc9ff678984` (plaintext buffer zeroing).
 - Current code HEAD before this documentation commit: `ae3923807bec179d351eae345c340405e82a52ac`. PR #1 remains Draft against `main`; no merge. `main`, production Worker, D1, Secrets/bindings and paid resources remain untouched.
 - Multi-device Welcome isolation is still client-side on an account-scoped receipt API. The full real two-browser / multi-device HTTP test remains a release gate; this does not establish production-ready E2EE.
+
+ 
+### Multi-device Welcome isolation CI checkpoint — 7 декабря 2026 г.
+
+- Added an explicit manager error for a Welcome whose target KeyPackage has no local pair on the current device. A partial private/public pair still fails as corrupted storage and is not silently skipped.
+- Conversation orchestration now keeps such Welcome deliveries unacknowledged and continues processing other pending Welcome items. The intended device can later poll, join and ACK; another device cannot consume or accidentally ACK its package. The PWA reports accepted vs skipped Welcome counts.
+- Added regression coverage at both service and manager levels: service continues after the non-target-device result; a same-account device with no matching pair proves no server ACK is sent.
+- Added explicit wiping of plaintext and authenticated-data buffers returned by MLS sync after the UI consumes status metadata; the text composer remains disabled until message UI work is completed.
+- GitHub Actions run #293 (`47695476523`) for code HEAD `ae3923807bec179d351eae345c340405e82a52ac` completed **SUCCESS**: TypeScript, **130/130 Node tests**, migration checks, Vite build and Wrangler Worker dry-run. No deployment.
+- Latest focused commits: `3f6cf607e7f594b2d3cc0fda3ab367c37f3d0641`, `8136617832aab1704b0363b7a3a2e2fb69f16fa9`, `cabb9d9164ef73636f223fb7da5a3a9e9cb4f269`, `cd76c144cc27931c0ba6d3b4e80c297112770d10`, `ae3923807bec179d351eae345c340405e82a52ac`, `d9d4d159b82395b45e75f13158237cc9ff678984`.
+- Current branch HEAD before this document commit: `16d988d550713fe725a494c749895e1dc582dc1c`. PR #1 remains Draft against `main`; no merge. `main`, production Worker, D1, Secrets/bindings, DNS and paid resources remain untouched.
+- Still not a production-ready E2EE claim: actual two-browser exchanges over the real Worker+D1 transport, MLS application message UI, and testing on real Android/iOS clients remain release gates. Welcome routing remains account-scoped at the server; the client skips non-target device Welcomes without ACK.
