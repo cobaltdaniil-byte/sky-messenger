@@ -90,6 +90,21 @@ function createRegistryFetch(registry) {
   };
 }
 
+function createTestLockManager() {
+  const held = new Set();
+  return {
+    async request(name, _options, callback) {
+      if (held.has(name)) return callback(null);
+      held.add(name);
+      try {
+        return await callback({ name, mode: "exclusive" });
+      } finally {
+        held.delete(name);
+      }
+    },
+  };
+}
+
 function createMemoryStore() {
   const records = new Map();
   const keyOf = (account, record) => `${account}:${record}`;
@@ -153,6 +168,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
 
   const store = createMemoryStore();
   const vault = createMlsStateVault(store);
+  const locks = createTestLockManager();
   const masterA = await makeMasterKey(0x41);
   const masterB = await makeMasterKey(0x52);
   const transportAttempts = [];
@@ -188,6 +204,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     session: sessionA,
     masterKey: masterA.masterKey,
     vault,
+    locks,
     fetcher: createRegistryFetch(registry),
     transport: testTransport,
   });
@@ -195,6 +212,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     session: sessionB,
     masterKey: masterB.masterKey,
     vault,
+    locks,
     fetcher: createRegistryFetch(registry),
     transport: testTransport,
   });
@@ -202,6 +220,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     session: sessionB,
     masterKey: masterA.masterKey,
     vault,
+    locks,
     fetcher: createRegistryFetch(registry),
   });
 
@@ -213,6 +232,20 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const groupId = encoder.encode("sky-group-manager-integration");
     groupA = await managerA.createGroup(groupId);
     assert.equal(groupA.epoch, 0n);
+
+    const parallelManagerA = createMlsGroupManager({
+      session: sessionA,
+      masterKey: masterA.masterKey,
+      vault,
+      locks,
+      fetcher: createRegistryFetch(registry),
+      transport: testTransport,
+    });
+    await assert.rejects(
+      () => parallelManagerA.loadGroup(groupA.recordId),
+      /already open in another tab/u,
+      "a second tab must not load a group while its MLS state lease is active",
+    );
 
     const queuePayload = encoder.encode(JSON.stringify({
       version: 1,

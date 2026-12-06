@@ -1,6 +1,6 @@
 # MLS durable transport queue design
 
-Status: design checkpoint; implementation not yet wired into the group manager or UI.
+Status: encrypted queue persistence and retry primitives are implemented in the group manager; UI wiring remains incomplete.
 
 ## Why this layer is required
 
@@ -87,3 +87,19 @@ Welcome and Commit need their own queue item semantics and atomicity; do not tre
 ## Explicitly out of scope
 
 No D1 schema change, Cloudflare production deployment, UI integration, multi-device synchronization, or claim of exactly-once network delivery in this design phase. The guarantee is durable local state transitions plus idempotent server retries; delivery remains at-least-once across an unreliable network.
+
+
+## Cross-tab group state ownership
+
+The MLS group manager now acquires a browser Web Lock scoped to the authenticated
+account public ID and group record ID before creating, joining, or loading a
+decrypted group session. The exclusive lock remains held until that session is
+closed. A second tab receives a fail-closed conflict instead of opening a
+competing copy of the same ratchet state. If Web Locks is unavailable, group
+state access is disabled rather than silently falling back to unsafe
+concurrency.
+
+This protects separate tabs in the same browser origin. It does not replace
+server-side device identity checks, and it does not coordinate different
+browsers or devices; MLS cryptographic state remains independently bound to
+each account/device context.

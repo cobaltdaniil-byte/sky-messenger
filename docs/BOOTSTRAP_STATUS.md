@@ -781,3 +781,14 @@
 - Run 47680208485 для commit f04c2b2b761a9e61d73362fd7e2ece1078691d4f завершился **SUCCESS**.
 - Дополнительный сценарий закрывает исходящую MLS-группу после неопределённого результата POST, заново загружает ClientState и повторяет flush из зашифрованной outbox.
 - Проверяется, что retry после reload использует тот же clientMessageId и те же wire bytes; queue item удаляется только после успешного idempotent ответа.
+
+
+## Cross-tab MLS group state lock — 6 декабря 2026 г.
+
+- Закрыт следующий риск перед UI wiring: несколько вкладок больше не могут одновременно открыть одну и ту же MLS-группу и независимо продвинуть ratchet state.
+- Добавлен Web Locks guard с ключом, разделённым по account public ID и group record ID. Блокировка берётся до create/join/load и удерживается на всё время жизни decrypted group session.
+- Метод close() освобождает lock только после завершения очереди операций; ошибки создания/восстановления и отсутствие сохранённого состояния также освобождают lock.
+- При отсутствии Web Locks API или занятой группе операция завершается fail-closed. Небезопасного fallback без межвкладочной синхронизации нет.
+- Добавлены unit checks для удержания/освобождения lock, изоляции account/group scope и отказа без Web Locks; MLS manager integration test проверяет конфликт второго экземпляра до восстановления после close.
+- Изменения только в feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не затрагивались.
+- CI для этого checkpoint будет записан после завершения GitHub Actions.
