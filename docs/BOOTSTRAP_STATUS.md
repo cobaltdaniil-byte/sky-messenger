@@ -674,3 +674,11 @@
 - This is a storage primitive only: no queue payload encryption API, group-manager atomic send/process integration, retry worker, or exactly-once guarantee yet. Existing IndexedDB schema remains version 1 and the current fake IndexedDB test only exercises successful batch persistence; transaction-abort behavior still needs stronger coverage.
 - CI run 47677095976 for afe7014 is confirmed success. Run 47677272198 for design-doc commit 9aee1a2 is/was in progress; run 47677353351 for code commit 3a63cd0 is pending at this checkpoint.
 - Branch remains feature/account-registration; PR #1 remains Draft. main, Cloudflare D1 and production Worker remain untouched.
+
+## Encrypted MLS transport queue envelope — 6 декабря 2026 г.
+
+- Commit 9209455cdb677eb83eb2d14df8e881d8fcadf56d adds a distinct MLS envelope purpose `mls-transport-queue`, with HKDF/AES-GCM key separation and AAD bound to accountPublicId + recordId.
+- Added encryptMlsQueueBytes/decryptMlsQueueBytes with a 256 KiB plaintext cap and explicit caller-owned plaintext wiping contract.
+- Added test coverage for encrypt/decrypt round-trip and rejection when the record binding changes. Queue envelope payload remains opaque; metadata/status schema and vault-level atomic API are not yet implemented.
+- Run 47677396207 for b9430f7 completed success. New run for the queue-envelope commit is being scheduled; do not infer test success until GitHub reports completion.
+- Current work remains on feature/account-registration. No production deployment, D1 migration, or main-branch change.
