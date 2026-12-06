@@ -1,4 +1,8 @@
 import "./styles.css";
+import { authApi } from "./auth-api.js";
+import { authFlow } from "./auth-flow.js";
+import { isOpaqueClientConfigured } from "./opaque-client.js";
+import { mountRecoverySetup } from "./recovery-setup.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -34,40 +38,55 @@ app.innerHTML = `
           <input id="login-identifier" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Твой логин" required />
           <label for="login-password">Пароль</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Твой пароль" required />
-          <button class="primary-button" type="submit" disabled>Вход временно отключён</button>
+          <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
+          <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
         </form>
-        <button class="text-button" type="button" data-tab="recovery">Восстановить доступ</button>
+        <button class="text-button" type="button" data-tab="recovery-info">Восстановить доступ</button>
       </section>
 
       <section id="panel-register" class="form-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
         <h2>Создай свой SKY</h2>
-        <p class="section-copy">Для начала подготовь логин и надёжный пароль.</p>
+        <p class="section-copy">Данные аккаунта защищаются на устройстве до передачи серверу.</p>
         <form id="register-form" autocomplete="on">
           <label for="register-name">Имя</label>
           <input id="register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
           <label for="register-login">Логин</label>
           <input id="register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
+          <label for="register-phone">Номер телефона</label>
+          <input id="register-phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" placeholder="+7..." required />
+          <p class="field-help">Номер попадёт только в зашифрованный приватный профиль. Сервер не получит его открытым текстом.</p>
           <label for="register-password">Пароль</label>
-          <input id="register-password" name="new-password" type="password" autocomplete="new-password" placeholder="Придумай пароль" required />
-          <button class="primary-button" type="submit" disabled>Регистрация временно отключена</button>
+          <input id="register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
+          <label for="owner-bootstrap-token">Код первоначальной настройки владельца</label>
+          <input id="owner-bootstrap-token" name="owner-bootstrap-token" type="password" autocomplete="off" placeholder="Заполняется только при создании первого аккаунта" />
+          <p class="field-help">Оставь поле пустым, если создаёшь обычный аккаунт. Код не сохраняется в приложении.</p>
+          <button class="primary-button" id="register-submit" type="submit" disabled>Регистрация временно отключена</button>
+          <p class="form-message" id="register-message" role="status" aria-live="polite"></p>
         </form>
-        <p class="privacy-note">Пароль не должен передаваться серверу в открытом виде. Клиентская криптографическая проверка ещё не завершена.</p>
       </section>
 
-      <section id="panel-recovery" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
+      <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
         <h2>Восстановление доступа</h2>
-        <p class="section-copy">Восстановление будет работать локально на устройстве. Фраза из 12 слов не должна отправляться на сервер.</p>
-        <p class="privacy-note">Экран восстановления появится после реализации и тестирования BIP-39 и шифрования резервной копии.</p>
+        <p class="section-copy">Для восстановления старых ключей нужна полная 12-словная фраза. Она проверяется локально и никогда не отправляется серверу.</p>
+        <p class="privacy-note">Полный сценарий восстановления на новом устройстве ещё не подключён.</p>
         <button class="text-button" type="button" data-tab="login">Вернуться ко входу</button>
+      </section>
+
+      <section id="recovery-root" class="form-panel" hidden></section>
+      <section id="account-panel" class="form-panel" hidden>
+        <h2 id="account-heading">Аккаунт готов</h2>
+        <p class="section-copy" id="account-copy"></p>
+        <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
+        <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
       </section>
 
       <div class="server-status" id="server-status" role="status" aria-live="polite">
         <span class="status-indicator" aria-hidden="true"></span>
-        Проверяем доступность сервера…
+        Проверяем настройки безопасной авторизации…
       </div>
       <footer class="security-footer">
         <span>SKY · защищённое пространство</span>
-        <span>Регистрация пока закрыта</span>
+        <span id="footer-state">Функции включаются после проверки сервера</span>
       </footer>
     </section>
   </main>
@@ -77,10 +96,33 @@ const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]"
 const panels = {
   login: document.querySelector<HTMLElement>("#panel-login"),
   register: document.querySelector<HTMLElement>("#panel-register"),
-  recovery: document.querySelector<HTMLElement>("#panel-recovery"),
+  recoveryInfo: document.querySelector<HTMLElement>("#panel-recovery-info"),
 };
 
-function showTab(name: string): void {
+const loginForm = document.querySelector<HTMLFormElement>("#login-form");
+const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const loginButton = document.querySelector<HTMLButtonElement>("#login-submit");
+const registerButton = document.querySelector<HTMLButtonElement>("#register-submit");
+const loginMessage = document.querySelector<HTMLElement>("#login-message");
+const registerMessage = document.querySelector<HTMLElement>("#register-message");
+const statusElement = document.querySelector<HTMLElement>("#server-status");
+const footerState = document.querySelector<HTMLElement>("#footer-state");
+const recoveryRoot = document.querySelector<HTMLElement>("#recovery-root");
+const accountPanel = document.querySelector<HTMLElement>("#account-panel");
+const accountHeading = document.querySelector<HTMLElement>("#account-heading");
+const accountCopy = document.querySelector<HTMLElement>("#account-copy");
+const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+
+let canLogin = false;
+let canRegister = false;
+let activeRecoveryDispose: (() => void) | null = null;
+let accountMasterKey: CryptoKey | null = null;
+let busy = false;
+
+function showTab(name: "login" | "register" | "recoveryInfo"): void {
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+
   for (const [panelName, panel] of Object.entries(panels)) {
     if (panel) panel.hidden = panelName !== name;
   }
@@ -94,43 +136,214 @@ function showTab(name: string): void {
   }
 }
 
-for (const button of tabButtons) {
-  button.addEventListener("click", () => {
-    const tab = button.dataset.tab;
-    if (tab && tab in panels) showTab(tab);
-  });
+function setStatus(message: string, state: "online" | "offline" | "locked"): void {
+  if (!statusElement) return;
+  statusElement.dataset.state = state;
+  statusElement.textContent = message;
 }
 
-for (const form of document.querySelectorAll<HTMLFormElement>("form")) {
-  form.addEventListener("submit", (event) => event.preventDefault());
-}
+function setAvailability(registration: boolean, authentication: boolean): void {
+  canRegister = registration;
+  canLogin = authentication;
 
-async function checkServer(): Promise<void> {
-  const status = document.querySelector<HTMLElement>("#server-status");
-  if (!status) return;
-
-  try {
-    const response = await fetch("/api/v1/status", {
-      method: "GET",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    });
-
-    if (!response.ok) throw new Error("Server status unavailable");
-
-    const body: unknown = await response.json();
-    if (!body || typeof body !== "object") throw new Error("Invalid status response");
-
-    status.dataset.state = "online";
-    status.textContent = "Сервер SKY отвечает. Авторизация пока закрыта до завершения настройки.";
-  } catch {
-    status.dataset.state = "offline";
-    status.textContent = "Сервер пока недоступен. Интерфейс работает в режиме предварительного просмотра.";
+  if (loginButton) {
+    loginButton.disabled = !canLogin || busy;
+    loginButton.textContent = canLogin ? "Войти" : "Вход временно отключён";
+  }
+  if (registerButton) {
+    registerButton.disabled = !canRegister || busy;
+    registerButton.textContent = canRegister ? "Создать аккаунт" : "Регистрация временно отключена";
   }
 }
 
-void checkServer();
+function showAccount(name: string, id: string, message: string): void {
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = false;
+  if (accountHeading) accountHeading.textContent = message;
+  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
+  if (logoutButton) logoutButton.disabled = false;
+}
+
+function showFormError(target: HTMLElement | null, message: string): void {
+  if (target) target.textContent = message;
+}
+
+function publicError(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Не удалось выполнить операцию. Попробуй ещё раз.";
+}
+
+async function refreshAuthAvailability(): Promise<void> {
+  const opaquePinned = isOpaqueClientConfigured();
+  try {
+    const status = await authApi.getStatus();
+    const ready = status.authenticationConfigured && opaquePinned;
+    const registration = ready && status.features.registration;
+    const authentication = ready && status.features.authentication;
+    setAvailability(registration, authentication);
+
+    if (!opaquePinned) {
+      setStatus("Авторизация закрыта: публичный ключ OPAQUE-сервера ещё не закреплён в сборке.", "locked");
+      if (footerState) footerState.textContent = "Ожидается закрепление ключа сервера";
+      return;
+    }
+
+    if (!status.authenticationConfigured) {
+      setStatus("Сервер авторизации ещё не настроен. Регистрация и вход остаются выключенными.", "locked");
+      if (footerState) footerState.textContent = "Ожидается настройка сервера";
+      return;
+    }
+
+    if (!registration && !authentication) {
+      setStatus("Сервер отвечает, но функции входа и регистрации ещё не включены.", "online");
+      if (footerState) footerState.textContent = "Функции пока закрыты";
+      return;
+    }
+
+    setStatus("Защищённая авторизация настроена.", "online");
+    if (footerState) footerState.textContent = "Авторизация доступна";
+  } catch {
+    setAvailability(false, false);
+    setStatus("Сервер пока недоступен. Интерфейс работает в предварительном режиме.", "offline");
+    if (footerState) footerState.textContent = "Сервер недоступен";
+  }
+}
+
+for (const button of tabButtons) {
+  button.addEventListener("click", () => {
+    const tab = button.dataset.tab;
+    if (tab === "login" || tab === "register" || tab === "recoveryInfo") {
+      showTab(tab);
+    }
+  });
+}
+
+loginForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canLogin || busy) return;
+
+  const login = (document.querySelector<HTMLInputElement>("#login-identifier")?.value ?? "").trim();
+  const passwordInput = document.querySelector<HTMLInputElement>("#login-password");
+  const password = passwordInput?.value ?? "";
+  if (!login || !password) return;
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(loginMessage, "Выполняем защищённый вход…");
+
+  try {
+    const result = await authFlow.login({ login, password });
+    accountMasterKey = result.masterKey;
+    if (passwordInput) passwordInput.value = "";
+    showAccount(result.account.name, result.account.id, "Вход выполнен");
+    setStatus("Аккаунт разблокирован на этом устройстве.", "online");
+  } catch (error) {
+    showFormError(loginMessage, publicError(error));
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+registerForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canRegister || busy) return;
+
+  const nameInput = document.querySelector<HTMLInputElement>("#register-name");
+  const loginInput = document.querySelector<HTMLInputElement>("#register-login");
+  const phoneInput = document.querySelector<HTMLInputElement>("#register-phone");
+  const passwordInput = document.querySelector<HTMLInputElement>("#register-password");
+  const ownerTokenInput = document.querySelector<HTMLInputElement>("#owner-bootstrap-token");
+
+  const displayName = (nameInput?.value ?? "").trim();
+  const login = (loginInput?.value ?? "").trim();
+  const phoneNumber = (phoneInput?.value ?? "").trim();
+  const password = passwordInput?.value ?? "";
+  const ownerBootstrapToken = ownerTokenInput?.value ?? "";
+
+  if (!displayName || !login || !phoneNumber || !password) {
+    showFormError(registerMessage, "Заполни имя, логин, номер телефона и пароль.");
+    return;
+  }
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(registerMessage, "Начинаем защищённую регистрацию…");
+
+  try {
+    const pending = await authFlow.beginRegistration({
+      login,
+      displayName,
+      password,
+      ...(ownerBootstrapToken ? { ownerBootstrapToken } : {}),
+      phoneSource: "manual",
+      privateProfile: { phoneNumber },
+    });
+
+    if (passwordInput) passwordInput.value = "";
+    if (ownerTokenInput) ownerTokenInput.value = "";
+    if (phoneInput) phoneInput.value = "";
+    if (nameInput) nameInput.value = "";
+    if (loginInput) loginInput.value = "";
+
+    for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+    if (accountPanel) accountPanel.hidden = true;
+    if (recoveryRoot) recoveryRoot.hidden = false;
+
+    if (!recoveryRoot) {
+      pending.dispose();
+      throw new Error("Не удалось открыть мастер восстановления.");
+    }
+
+    activeRecoveryDispose?.();
+    activeRecoveryDispose = mountRecoverySetup({
+      container: recoveryRoot,
+      onComplete: async (phrase) => {
+        const completed = await pending.complete(phrase);
+        accountMasterKey = completed.masterKey;
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
+        setStatus("Регистрация завершена. Закрой приложение только после сохранения кода восстановления.", "online");
+      },
+      onCancel: () => {
+        pending.dispose();
+        activeRecoveryDispose = null;
+        showTab("register");
+      },
+    });
+  } catch (error) {
+    showFormError(registerMessage, publicError(error));
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    pendingCleanup();
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+function pendingCleanup(): void {
+  activeRecoveryDispose?.();
+  activeRecoveryDispose = null;
+}
+
+logoutButton?.addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  if (logoutButton) logoutButton.disabled = true;
+  try {
+    await authApi.logout();
+  } catch {
+    // Clear the in-memory key even if session revocation cannot reach the server.
+  } finally {
+    accountMasterKey = null;
+    busy = false;
+    showTab("login");
+    setStatus("Сессия на этом устройстве завершена.", "locked");
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+void refreshAuthAvailability();
 
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {

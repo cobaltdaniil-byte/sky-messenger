@@ -211,3 +211,8 @@ input::placeholder { color: #a4b5c1; }
 .recovery-check-field { display: grid; gap: 6px; }
 .recovery-error { min-height: 1.3em; color: #b94a48; font-size: .8rem; }
 .recovery-success { color: #247e5a; font-size: .9rem; line-height: 1.5; }
+
+
+.form-message { min-height: 1.25em; margin: 4px 0 0; color: #b94a48; font-size: .8rem; line-height: 1.5; }
+.field-help { margin: -3px 0 3px; color: #8299a8; font-size: .74rem; line-height: 1.45; }
+.server-status[data-state="locked"] .status-indicator { background: #d29a51; }
