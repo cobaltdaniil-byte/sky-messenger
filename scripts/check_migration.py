@@ -337,3 +337,131 @@ else:
 
 print("SKY encrypted messaging schema checks passed.")
 
+
+
+# Apply the device-identity migration after the authentication and messaging schemas.
+device_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0003_device_identities.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_sql)
+
+device_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(account_devices)").fetchall()
+}
+assert "signing_public_key" in device_columns
+assert "signing_key_fingerprint" in device_columns
+assert "private_key" not in device_columns
+assert "private_key_material" not in device_columns
+
+# Device identity rows contain only public key material and are account-scoped.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "device-owner-one",
+        "owner-account",
+        "A" * 43,
+        "B" * 43,
+        challenge_now,
+        challenge_now,
+    ),
+)
+assert connection.execute(
+    "SELECT account_uuid, revoked_at FROM account_devices WHERE device_uuid = ?",
+    ("device-owner-one",),
+).fetchone() == ("owner-account", None)
+
+# The same public key cannot be registered twice for one account, and its
+# fingerprint cannot be claimed by another account.
+for values in [
+    ("device-owner-duplicate", "owner-account", "A" * 43, "C" * 43),
+    ("device-user-key-collision", "regular-account", "D" * 43, "B" * 43),
+]:
+    try:
+        connection.execute(
+            """
+            INSERT INTO account_devices (
+                device_uuid, account_uuid, signing_public_key,
+                signing_key_fingerprint, created_at, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (*values, challenge_now, challenge_now),
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("Duplicate device public keys and fingerprints must be rejected")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_devices (
+            device_uuid, account_uuid, signing_public_key,
+            signing_key_fingerprint, created_at, last_seen_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        ("device-bad-key", "owner-account", "short", "E" * 43, challenge_now, challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Device public keys must use the fixed 32-byte base64url encoding")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_devices (
+            device_uuid, account_uuid, signing_public_key,
+            signing_key_fingerprint, created_at, last_seen_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "device-bad-revocation",
+            "owner-account",
+            "F" * 43,
+            "G" * 43,
+            challenge_now,
+            challenge_now,
+            challenge_now - 1,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A device cannot be revoked before it was created")
+
+connection.execute(
+    """
+    INSERT INTO device_registration_challenges (
+        challenge_hash, account_uuid, challenge, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?)
+    """,
+    ("H" * 43, "regular-account", "I" * 43, challenge_now, challenge_now + 300_000),
+)
+assert connection.execute(
+    """
+    SELECT account_uuid, challenge, expires_at
+    FROM device_registration_challenges WHERE challenge_hash = ?
+    """,
+    ("H" * 43,),
+).fetchone() == ("regular-account", "I" * 43, challenge_now + 300_000)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO device_registration_challenges (
+            challenge_hash, account_uuid, challenge, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        ("J" * 43, "missing-account", "K" * 43, challenge_now, challenge_now + 300_000),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Device registration challenges must reference an account")
+
+print("SKY per-device public identity schema checks passed.")
