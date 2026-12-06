@@ -10,7 +10,7 @@ import {
   sendMlsConversationMessage,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
-import { mlsConversationGroupRecordId } from "../.test-build/src/client/mls-group-manager.js";
+import { mlsConversationGroupRecordId, MlsWelcomeKeyPackageNotFoundError } from "../.test-build/src/client/mls-group-manager.js";
 import { mlsInvitationOperationRecordId } from "../.test-build/src/client/mls-invitation-ledger.js";
 
 const conversationId = "523e4567-e89b-42d3-a456-426614174104";
@@ -167,8 +167,31 @@ test("pending Welcomes are accepted one at a time using only delivery IDs", asyn
       calls.push({ operation: "accept", conversationId: id, deliveryId });
     },
   }, conversationId);
-  assert.deepEqual(accepted, welcomes);
+  assert.deepEqual(accepted, { acceptedWelcomes: welcomes, skippedWelcomes: [] });
   assert.deepEqual(calls.map((item) => item.operation), ["list", "accept", "accept"]);
+});
+
+test("Welcome for another device in the same account is left unacknowledged", async () => {
+  const calls = [];
+  const owned = {
+    deliveryId: "323e4567-e89b-42d3-a456-426614174108",
+    senderPublicId: "123456789", keyPackageId: packageId, createdAt: 10, expiresAt: 20,
+  };
+  const otherDevice = {
+    deliveryId: "323e4567-e89b-42d3-a456-426614174109",
+    senderPublicId: "123456789", keyPackageId: "823e4567-e89b-42d3-a456-426614174109",
+    createdAt: 11, expiresAt: 21,
+  };
+  const result = await acceptPendingMlsWelcomes({
+    async listPendingWelcomes() { return [owned, otherDevice]; },
+    async acceptWelcomeDelivery(id, deliveryId) {
+      calls.push(deliveryId);
+      if (deliveryId === otherDevice.deliveryId) throw new MlsWelcomeKeyPackageNotFoundError();
+    },
+  }, conversationId);
+  assert.deepEqual(result.acceptedWelcomes, [owned]);
+  assert.deepEqual(result.skippedWelcomes, [otherDevice]);
+  assert.deepEqual(calls, [owned.deliveryId, otherDevice.deliveryId]);
 });
 
 test("outbox flush opens and closes the conversation group even if delivery fails", async () => {
@@ -231,6 +254,7 @@ test("conversation sync accepts pending Welcomes before opening its joined group
     },
   }, conversationId, { after: "cursor", deliveryLimit: 12, messageLimit: 30 });
   assert.equal(result.acceptedWelcomes.length, 1);
+  assert.deepEqual(result.skippedWelcomes, []);
   assert.equal(result.processed, 1);
   assert.equal(result.acknowledged, 1);
   assert.equal(result.nextCursor, "next-cursor");
