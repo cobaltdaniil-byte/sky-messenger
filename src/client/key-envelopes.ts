@@ -6,10 +6,25 @@ const MASTER_KEY_BYTES = 32;
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
 const MAX_PROFILE_BYTES = 64 * 1024;
+const MAX_MLS_STATE_BYTES = 4 * 1024 * 1024;
+const MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS = 5_600_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
-type EnvelopePurpose = "password-key" | "recovery-key" | "private-profile" | "device-signing-key";
+type EnvelopePurpose =
+  | "password-key"
+  | "recovery-key"
+  | "private-profile"
+  | "device-signing-key"
+  | "mls-private-key-package"
+  | "mls-client-state";
+
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-client-state";
+
+export interface MlsEnvelopeBinding {
+  accountPublicId: string;
+  recordId: string;
+}
 
 export interface AccountKeyMaterial {
   /** Non-extractable HKDF CryptoKey. Keep it in memory until a reviewed secure-storage layer exists. */
@@ -51,8 +66,21 @@ function getRandomBytes(length: number): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(length));
 }
 
-function associatedData(purpose: EnvelopePurpose): Uint8Array {
-  return textEncoder.encode(`SKY-MESSENGER|ENVELOPE|v1|${purpose}`);
+function associatedData(purpose: EnvelopePurpose, binding?: MlsEnvelopeBinding): Uint8Array {
+  const prefix = `SKY-MESSENGER|ENVELOPE|v1|${purpose}`;
+  if (!binding) return textEncoder.encode(prefix);
+  return textEncoder.encode(`${prefix}|${binding.accountPublicId}|${binding.recordId}`);
+}
+
+function validateMlsBinding(binding: MlsEnvelopeBinding): void {
+  if (
+    !binding ||
+    !/^(?:1|[0-9]{9})$/u.test(binding.accountPublicId) ||
+    typeof binding.recordId !== "string" ||
+    !/^[A-Za-z0-9._:-]{1,256}$/u.test(binding.recordId)
+  ) {
+    throw new Error("Invalid MLS envelope binding");
+  }
 }
 
 async function deriveAesKeyFromBytes(
@@ -85,14 +113,15 @@ async function deriveAesKeyFromBytes(
 async function deriveAesKeyFromMaster(
   masterKey: CryptoKey,
   salt: Uint8Array,
-  purpose: "private-profile" | "device-signing-key",
+  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  binding?: MlsEnvelopeBinding,
 ): Promise<CryptoKey> {
   return crypto.subtle.deriveKey(
     {
       name: "HKDF",
       hash: "SHA-256",
       salt: toArrayBuffer(salt),
-      info: toArrayBuffer(associatedData(purpose)),
+      info: toArrayBuffer(associatedData(purpose, binding)),
     },
     masterKey,
     { name: "AES-GCM", length: 256 },
@@ -115,7 +144,7 @@ async function importMasterKey(rawMasterKey: Uint8Array): Promise<CryptoKey> {
   );
 }
 
-function parseEnvelope(envelope: EncryptedEnvelope): {
+function parseEnvelope(envelope: EncryptedEnvelope, maxCiphertextChars = 90_000): {
   salt: Uint8Array;
   nonce: Uint8Array;
   ciphertext: Uint8Array;
@@ -132,7 +161,7 @@ function parseEnvelope(envelope: EncryptedEnvelope): {
     salt.byteLength !== SALT_BYTES ||
     nonce.byteLength !== NONCE_BYTES ||
     ciphertext.byteLength < 16 ||
-    envelope.ciphertext.length > 90_000
+    envelope.ciphertext.length > maxCiphertextChars
   ) {
     throw new Error("Invalid encrypted envelope");
   }
@@ -190,16 +219,17 @@ async function decryptWithBytes(
 async function encryptWithMasterKey(
   masterKey: CryptoKey,
   plaintext: Uint8Array,
-  purpose: "private-profile" | "device-signing-key",
+  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  binding?: MlsEnvelopeBinding,
 ): Promise<EncryptedEnvelope> {
   const salt = getRandomBytes(SALT_BYTES);
   const nonce = getRandomBytes(NONCE_BYTES);
-  const key = await deriveAesKeyFromMaster(masterKey, salt, purpose);
+  const key = await deriveAesKeyFromMaster(masterKey, salt, purpose, binding);
   const ciphertext = await crypto.subtle.encrypt(
     {
       name: "AES-GCM",
       iv: toArrayBuffer(nonce),
-      additionalData: toArrayBuffer(associatedData(purpose)),
+      additionalData: toArrayBuffer(associatedData(purpose, binding)),
       tagLength: 128,
     },
     key,
@@ -217,15 +247,17 @@ async function encryptWithMasterKey(
 async function decryptWithMasterKey(
   masterKey: CryptoKey,
   envelope: EncryptedEnvelope,
-  purpose: "private-profile" | "device-signing-key",
+  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  binding?: MlsEnvelopeBinding,
 ): Promise<Uint8Array> {
-  const parsed = parseEnvelope(envelope);
-  const key = await deriveAesKeyFromMaster(masterKey, parsed.salt, purpose);
+  const maxCiphertextChars = purpose.startsWith("mls-") ? MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS : 90_000;
+  const parsed = parseEnvelope(envelope, maxCiphertextChars);
+  const key = await deriveAesKeyFromMaster(masterKey, parsed.salt, purpose, binding);
   const plaintext = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",
       iv: toArrayBuffer(parsed.nonce),
-      additionalData: toArrayBuffer(associatedData(purpose)),
+      additionalData: toArrayBuffer(associatedData(purpose, binding)),
       tagLength: 128,
     },
     key,
@@ -481,4 +513,47 @@ export async function decryptDeviceSigningKey(
   } finally {
     plaintext.fill(0);
   }
+}
+
+
+/**
+ * Encrypts an already TLS-encoded MLS private object. The purpose and the
+ * account/record binding are included in both HKDF info and AES-GCM AAD.
+ * Public MLS values should not be stored through this private-state path.
+ */
+export async function encryptMlsStateBytes(
+  masterKey: CryptoKey,
+  purpose: MlsEnvelopePurpose,
+  binding: MlsEnvelopeBinding,
+  serialized: Uint8Array,
+): Promise<EncryptedEnvelope> {
+  validateMlsBinding(binding);
+  if (
+    !(serialized instanceof Uint8Array) ||
+    serialized.byteLength === 0 ||
+    serialized.byteLength > MAX_MLS_STATE_BYTES
+  ) {
+    throw new Error("MLS private state exceeds the allowed size");
+  }
+
+  return encryptWithMasterKey(masterKey, serialized, purpose, binding);
+}
+
+/**
+ * Decrypts one account/record-bound MLS state envelope. The caller owns the
+ * returned plaintext buffer and must clear it after decoding or on failure.
+ */
+export async function decryptMlsStateBytes(
+  masterKey: CryptoKey,
+  purpose: MlsEnvelopePurpose,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<Uint8Array> {
+  validateMlsBinding(binding);
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, purpose, binding);
+  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_STATE_BYTES) {
+    plaintext.fill(0);
+    throw new Error("Decrypted MLS private state exceeds the allowed size");
+  }
+  return plaintext;
 }
