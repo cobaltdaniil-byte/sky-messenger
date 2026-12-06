@@ -270,7 +270,7 @@ try:
         (
             "message-two",
             "direct-conversation",
-            "regular-account",
+            "owner-account",
             "client-message-one",
             '{"version":1,"ciphertext":"other"}',
             challenge_now,
