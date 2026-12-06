@@ -4,7 +4,11 @@ import {
   createApplicationMessage,
   createCommit,
   createGroup,
+  clientStateDecoder,
+  clientStateEncoder,
+  decode,
   defaultCredentialTypes,
+  encode,
   generateKeyPackage,
   getCiphersuiteImpl,
   joinGroup,
@@ -33,6 +37,11 @@ test("MLS establishes a two-member group and encrypts an application message", a
     keyPackage: aliceKeys.publicPackage,
     privateKeyPackage: aliceKeys.privatePackage,
   });
+
+  const encodedAliceState = encode(clientStateEncoder, aliceState);
+  const restoredAliceState = decode(clientStateDecoder, encodedAliceState);
+  assert.ok(restoredAliceState, "Alice's MLS state must survive serialization");
+  aliceState = restoredAliceState;
 
   const bobKeys = await generateKeyPackage({
     credential: {
@@ -63,6 +72,11 @@ test("MLS establishes a two-member group and encrypts an application message", a
     privateKeys: bobKeys.privatePackage,
     ratchetTree: aliceState.ratchetTree,
   });
+
+  const encodedBobState = encode(clientStateEncoder, bobState);
+  const restoredBobState = decode(clientStateDecoder, encodedBobState);
+  assert.ok(restoredBobState, "Bob's MLS state must survive serialization");
+  bobState = restoredBobState;
 
   const expected = "SKY MLS encrypted test";
   const sent = await createApplicationMessage({
