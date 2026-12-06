@@ -7,7 +7,7 @@ import * as opaque from "@serenity-kit/opaque";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const localDir = join(root, "local");
 const workerSecretsPath = join(localDir, ".dev.vars");
-const localStatePath = join(root, ".wrangler", "local-state");
+const localStatePath = join(localDir, ".wrangler");
 const viteEnvPath = join(root, ".env.local");
 const requiredSecrets = [
   "OPAQUE_SERVER_SETUP",
