@@ -439,3 +439,27 @@
 2. Реализовать жизненный цикл регистрации/отзыва устройства в клиенте; затем спроектировать отдельную безопасную модель истории ключей для ротации.
 3. Поднять изолированное тестовое окружение с D1 после отдельного согласования и провести end-to-end сценарий двух независимых аккаунтов/устройств.
 4. Не включать отправку сообщений и не заявлять E2EE готовым, пока нет успешного теста полного MLS обмена между двумя устройствами.
+
+
+## Checkpoint: автоматическая регистрация клиентского MLS-устройства — 6 декабря 2026 г.
+
+- Ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `cca912d764a35142fd1d440b0c9b89bc800bf600`.
+- `src/client/key-envelopes.ts` шифрует signing private key MLS-устройства отдельным HKDF/AES-GCM назначением `device-signing-key`, включая account public ID, device UUID и публичный ключ в аутентифицированный ciphertext. Дешифрование проверяет формат и ожидает тот же account ID.
+- `src/client/device-key-store.ts` хранит в IndexedDB только зашифрованный envelope; открытый signing private key в IndexedDB/localStorage не записывается.
+- `src/client/device-registration.ts` восстанавливает или генерирует signing key pair через ts-mls, получает одноразовый challenge, подписывает привязанный к аккаунту/device ID challenge и подтверждает владение через Worker endpoint. При ошибке новый приватный ключ обнуляется; возвращённый session предоставляет dispose() для очистки signing key из памяти.
+- `src/devices.ts` повторная регистрация активного устройства с тем же самым ключом обновляет только `last_seen_at`; попытка заменить ключ или восстановить отозванное устройство отклоняется.
+- `src/client/main.ts` теперь запускает регистрацию/проверку устройства после входа и после завершения регистрации аккаунта; при выходе и pagehide активный signing key очищается из памяти. Если подтверждение устройства не прошло, UI сообщает об этом; MLS-групповые операции ещё не открыты.
+- `ts-mls@2.0.0` перенесён в runtime dependencies PWA, так как клиентский device registration использует его генератор Ed25519 key pair и ciphersuite. Worker entry point остаётся независимым от ts-mls.
+- Добавлен тест повторного входа: менеджер использует тот же зашифрованный ключ из хранилища и не создаёт второе устройство заново.
+- GitHub Actions run #122 (`47666644248`) для `cca912d` завершился SUCCESS: TypeScript, 76/76 тестов, D1/SQLite migration checks, Vite build и Wrangler dry-run. Vite включил клиентский MLS module; Wrangler dry-run прочитал 20 файлов из `dist`; реального Cloudflare deploy не было.
+- Render static preview `sky-messenger-preview` для `cca912d` имеет статус LIVE (deploy `dep-dcanrv4ipgvc73aju4ug`).
+- `main` и production Worker не изменялись. D1 binding и Worker Secrets не создавались; регистрация аккаунтов на сервере остаётся закрытой до отдельной настройки.
+- Ограничение: устройство получает и сохраняет signing identity, но клиентский AuthenticationService ещё не подключён к реальным MLS create/join/commit/process-message операциям; MLS KeyPackage и локальный зашифрованный MLS group/client state пока не реализованы. Это не готовая E2EE-переписка.
+
+### Следующий незакрытый этап
+
+1. Создать KeyPackage с помощью `generateKeyPackageWithKey`, передав тот же сохранённый signing key pair, и проверить совпадение `leafNode.signaturePublicKey` с зарегистрированным fingerprint.
+2. Определить формат безопасного хранения MLS private KeyPackage, group state и ratchet state: только encrypted IndexedDB envelopes под account master key; не сохранять plaintext private state.
+3. Подключить удалённый AuthenticationService к фактическим MLS group lifecycle вызовам и протестировать отказы unknown/revoked device на create/join/commit.
+4. После этого провести двухаккаунтный/двухустройственный MLS handshake + send/receive тест; до успеха не заявлять E2EE готовым и не включать отправку сообщений в UI.
