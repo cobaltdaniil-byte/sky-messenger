@@ -158,7 +158,13 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       const cursor = Number.isFinite(before) ? before : Date.now() + 1;
       const rows = await env.DB.prepare(`
         SELECT message_uuid, client_message_id, envelope_json, created_at,
-          CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self
+          CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self,
+          (SELECT COUNT(*) FROM message_receipts r
+            WHERE r.message_uuid = encrypted_messages.message_uuid
+              AND r.delivered_at IS NOT NULL) AS delivered_count,
+          (SELECT COUNT(*) FROM message_receipts r
+            WHERE r.message_uuid = encrypted_messages.message_uuid
+              AND r.read_at IS NOT NULL) AS read_count
         FROM encrypted_messages
         WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT ?
