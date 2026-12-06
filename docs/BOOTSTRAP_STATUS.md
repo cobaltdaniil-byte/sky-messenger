@@ -816,4 +816,5 @@
 - `flushOutbox()` теперь отправляет application, Commit и Welcome; для Welcome передаёт исходные recipient/claimed-KeyPackage поля. Retry после неопределённого ответа повторяет тот же Commit, затем Welcome.
 - Manager integration test проверяет совместную batch запись state+двух пакетов, точные wire bytes, targeted Welcome routing, retry после закрытия/перезагрузки группы и удаление каждого queue item только после приёма сервером.
 - Только feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не менялись.
-- CI для checkpoint будет записан после завершения GitHub Actions.
+- Первый run 47683588829 для commit a2d54cfb6b3f95575e9910f68be1df3fb4803876 завершился неуспешно только из-за слишком узкого ожидания `mls_public_message` в тесте; библиотека `ts-mls` выдала допустимый PrivateMessage Commit. Проверка исправлена в commit 026a5a739c8792135d5484c1de9f2d5d58f5a425, теперь допускает оба формата, разрешённые transport contract.
+- GitHub Actions run 47683794783 для commit 026a5a739c8792135d5484c1de9f2d5d58f5a425 завершился SUCCESS: TypeScript, 106/106 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47683794783.
