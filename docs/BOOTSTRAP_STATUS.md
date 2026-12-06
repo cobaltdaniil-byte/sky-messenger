@@ -826,7 +826,7 @@
 - Интеграционный тест больше не передаёт ratchetTree через отдельный канал: второй клиент успешно присоединяется по точному сериализованному Welcome и своему KeyPackage.
 - Это закрывает зависимость Welcome доставки от out-of-band ratchet tree; автоматическое получение Welcome и локального KeyPackage ещё остаётся отдельным следующим шагом.
 - Изменения только в feature/account-registration; production не менялся.
-- CI для checkpoint будет записан после завершения GitHub Actions.
+- GitHub Actions run 47684649235 для commit aa8ae262fb1c932e8756a3780a21dc380f40a0d7 завершился SUCCESS: TypeScript, 106/106 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47684649235.
 
 
 ## MLS Welcome poll KeyPackage reference — 6 декабря 2026 г.
@@ -836,4 +836,4 @@
 - Server/client transport tests покрывают targeted Welcome poll mapping и отсутствие metadata у обычных deliveries.
 - Это позволяет после перезапуска сопоставить Welcome с локальным KeyPackage record; приватные ключи серверу не передаются. Полный join/bootstrap будет следующим этапом.
 - Только feature/account-registration; production не менялся.
-- CI для checkpoint будет записан после завершения GitHub Actions.
+- GitHub Actions run 47684335076 для commit 6283fd2a52d7840250519c168a8ee5dd80401592 завершился SUCCESS: TypeScript, тесты, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47684335076.
