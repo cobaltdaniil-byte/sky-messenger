@@ -9,7 +9,7 @@
 
 ## OPAQUE
 
-- Библиотека: @serenity-kit/opaque 1.1.1, MIT.
+- Библиотека: @serenity-kit/opaque 1.1.0, MIT.
 - Клиентский пароль проходит через OPAQUE; Worker не получает пароль открытым текстом.
 - Сервер хранит только OPAQUE registration record.
 - OPAQUE_SERVER_SETUP хранится как Cloudflare Worker Secret и не коммитится.

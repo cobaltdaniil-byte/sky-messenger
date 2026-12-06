@@ -19,7 +19,7 @@
     "generate:owner-token": "node scripts/generate-owner-bootstrap-token.mjs"
   },
   "dependencies": {
-    "@serenity-kit/opaque": "1.1.1"
+    "@serenity-kit/opaque": "1.1.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
