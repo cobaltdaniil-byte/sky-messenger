@@ -355,3 +355,13 @@
 - Изменён `.github/workflows/ci.yml`: добавлен запуск CI на push в `feature/account-registration`, сохранились pull_request для `main` и workflow_dispatch. Это позволяет проверять feature-коммиты до merge.
 - Для commit `84ec8325bb0b04b274012df38bb581399ff23bd2` GitHub Actions run #31 (`47655929022`) найден в состоянии pending; результат и jobs ещё не получены. Поэтому новые тесты пока НЕ считаются прошедшими. Старые успешные runs относятся к старым commit.
 - D1, Worker Secrets, Cloudflare deployment, `main` и production не менялись.
+
+
+### Результат CI после исправления теста — 6 декабря 2026 г.
+
+- Коммит с исправлением изоляции теста отключённого входа: `a71d44b9ab4edc82673adee05f8856cda943ec8c`.
+- GitHub Actions run #33 (`47656047172`) для этого commit завершился успешно.
+- Подтверждено: TypeScript, все 45/45 Node-тестов, миграция SQLite/D1, Vite production build и Wrangler Worker dry-run bundle.
+- Worker dry-run собрал upload bundle размером 462.09 KiB (gzip 162.46 KiB); команда завершилась с `--dry-run`, реальной публикации не было.
+- Run #32 для предыдущего commit завершился ошибкой из-за тестовой настройки OPAQUE pin; причина исправлена только в тесте. Run #31 был отменён concurrency при следующем push и не является результатом проверки.
+- Успешный run #33 подтверждает проверки на commit `a71d44b`; он не подтверждает Cloudflare deployment, реальную регистрацию с D1 или E2EE-переписки.
