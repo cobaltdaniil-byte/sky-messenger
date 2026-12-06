@@ -181,8 +181,10 @@ function createGroupSession(
             epoch: stateLease.value.groupContext.epoch,
           };
         } finally {
+          // consumedOnReject contains key material for the reject/rollback
+          // alternative, including arrays shared with the successful newState.
+          // Wiping it here would corrupt the active epoch's key schedule.
           clearConsumed(result.consumed);
-          clearConsumed(result.consumedOnReject);
         }
       });
     },
