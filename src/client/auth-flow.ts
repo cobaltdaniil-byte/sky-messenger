@@ -79,6 +79,7 @@ interface AuthApiPort {
     passwordKeyEnvelope: EncryptedEnvelope;
     recoveryKeyEnvelope: EncryptedEnvelope;
     privateProfileEnvelope: EncryptedEnvelope;
+    recoveryPublicKey: string;
     phoneSource: "manual" | "android_hint";
   }): Promise<RegistrationFinishResult>;
   startLogin(input: {
@@ -283,6 +284,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
               passwordKeyEnvelope: keyMaterial.passwordKeyEnvelope,
               recoveryKeyEnvelope: keyMaterial.recoveryKeyEnvelope,
               privateProfileEnvelope: keyMaterial.privateProfileEnvelope,
+              recoveryPublicKey: keyMaterial.recoveryPublicKey,
               phoneSource: input.phoneSource,
             });
 
