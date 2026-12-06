@@ -253,9 +253,13 @@ test("application MLS group manager prepares one-time packages, joins, persists 
         publicPackage: structuredClone(item.publicPackage),
       };
     },
-    async sendDelivery(conversationId, type, bytes, clientMessageId, recipientPublicId, keyPackageId) {
+    async sendDelivery(
+      conversationId, type, bytes, clientMessageId,
+      recipientPublicId, keyPackageId, excludedRecipientPublicId,
+    ) {
       transportAttempts.push({
-        conversationId, type, bytes: bytes.slice(), clientMessageId, recipientPublicId, keyPackageId,
+        conversationId, type, bytes: bytes.slice(), clientMessageId,
+        recipientPublicId, keyPackageId, excludedRecipientPublicId,
       });
       transportAttempt += 1;
       if (transportAttempt === 1) throw new Error("simulated lost transport response");
@@ -552,6 +556,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const queuedWelcome = queuedHandshakePayloads.find((payload) => payload.packetType === "welcome");
     assert.ok(queuedCommit && queuedWelcome, "both handshake packet types must be queued");
     assert.equal(queuedCommit.conversationId, conversationId);
+    assert.equal(queuedCommit.excludedRecipientPublicId, accountB);
+    assert.equal(queuedCommit.keyPackageId, keyPackageId);
     assert.equal(queuedWelcome.conversationId, conversationId);
     assert.equal(queuedWelcome.recipientPublicId, accountB);
     assert.equal(queuedWelcome.keyPackageId, keyPackageId);
@@ -586,8 +592,14 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.deepEqual(transportAttempts.map((attempt) => attempt.type), ["commit", "commit", "welcome"]);
     assert.equal(transportAttempts[0].clientMessageId, transportAttempts[1].clientMessageId);
     assert.deepEqual(transportAttempts[0].bytes, transportAttempts[1].bytes);
+    assert.equal(transportAttempts[0].excludedRecipientPublicId, accountB);
+    assert.equal(transportAttempts[1].excludedRecipientPublicId, accountB,
+      "a Commit retry after restart must preserve its new-member exclusion");
+    assert.equal(transportAttempts[0].keyPackageId, keyPackageId);
     assert.equal(transportAttempts[2].recipientPublicId, accountB);
     assert.equal(transportAttempts[2].keyPackageId, keyPackageId);
+    assert.equal(transportAttempts[2].excludedRecipientPublicId, undefined,
+      "the Welcome remains explicitly targeted rather than using Commit exclusion metadata");
     assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[0]), null);
     assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[1]), null);
     for (const attempt of transportAttempts) attempt.bytes.fill(0);
