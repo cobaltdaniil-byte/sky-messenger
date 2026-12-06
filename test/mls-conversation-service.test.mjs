@@ -4,15 +4,18 @@ import {
   acceptPendingMlsWelcomes,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
+  listMlsConversationInvitationOperations,
   sendMlsConversationMessage,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { mlsConversationGroupRecordId } from "../.test-build/src/client/mls-group-manager.js";
+import { mlsInvitationOperationRecordId } from "../.test-build/src/client/mls-invitation-ledger.js";
 
 const conversationId = "523e4567-e89b-42d3-a456-426614174104";
 const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
+const operationId = "423e4567-e89b-42d3-a456-426614174106";
 
 function makeGroup(calls, overrides = {}) {
   return {
@@ -60,7 +63,10 @@ function makeGroup(calls, overrides = {}) {
 test("conversation invitation claims the selected device before opening the group and queues Welcome", async () => {
   const calls = [];
   const group = makeGroup(calls);
+  const ledger = new Map();
   const manager = {
+    async loadInvitationOperation(recordId) { calls.push({ operation: "loadInvitationOperation", recordId }); return ledger.has(recordId) ? ledger.get(recordId).slice() : null; },
+    async saveInvitationOperation(recordId, payload) { calls.push({ operation: "saveInvitationOperation", recordId }); ledger.set(recordId, payload.slice()); },
     async claimKeyPackage(id, requestedPackageId) {
       calls.push({ operation: "claimKeyPackage", conversationId: id, packageId: requestedPackageId });
       return {
@@ -89,9 +95,10 @@ test("conversation invitation claims the selected device before opening the grou
     },
   };
   const result = await prepareMlsConversationInvitation(
-    manager, conversationId, recipientPublicId, packageId,
+    manager, conversationId, recipientPublicId, packageId, operationId,
   );
   assert.deepEqual(result, {
+    operationId,
     conversationId,
     recipientPublicId,
     deviceId,
@@ -101,18 +108,21 @@ test("conversation invitation claims the selected device before opening the grou
     queuedPacketCount: 2,
   });
   assert.deepEqual(calls.map((item) => item.operation), [
-    "claimKeyPackage",
-    "loadGroup",
-    "createGroup",
-    "addMember",
-    "close",
+    "loadInvitationOperation", "saveInvitationOperation", "claimKeyPackage",
+    "saveInvitationOperation", "loadGroup", "createGroup", "addMember", "close",
   ]);
+  const invitation = calls.find((item) => item.operation === "addMember").delivery.invitationOperation;
+  assert.equal(invitation.recordId, mlsInvitationOperationRecordId(operationId));
+  assert.equal(JSON.parse(new TextDecoder().decode(invitation.payload)).status, "prepared");
   assert.equal(calls.find((item) => item.operation === "claimKeyPackage").packageId, packageId);
   assert.equal(calls.some((item) => item.operation === "flushOutbox"), false);
 });
 test("conversation invitation stops before group creation if the selected package claim fails", async () => {
   let createCalled = false;
+  const ledger = new Map();
   const manager = {
+    async loadInvitationOperation(recordId) { return ledger.has(recordId) ? ledger.get(recordId).slice() : null; },
+    async saveInvitationOperation(recordId, payload) { ledger.set(recordId, payload.slice()); },
     async claimKeyPackage(id, selectedPackageId) {
       assert.equal(id, conversationId);
       assert.equal(selectedPackageId, packageId);
@@ -243,4 +253,34 @@ test("conversation send rejects an unjoined group and validates identifiers", as
       conversationId, recipientPublicId, "bad-package-id"),
     /Invalid MLS KeyPackage ID/u,
   );
+});
+
+
+
+test("committed invitation operations recover without claiming a KeyPackage or advancing the epoch again", async () => {
+  const recordId = mlsInvitationOperationRecordId(operationId);
+  const committed = { version: 1, operationId, status: "committed", conversationId, recipientPublicId, keyPackageId: packageId, deviceId, groupRecordId: mlsConversationGroupRecordId(conversationId), createdAt: 10, updatedAt: 20, committedAt: 20, epoch: "9", commitQueueRecordId: "outbox:group:commit", welcomeQueueRecordId: "outbox:group:welcome" };
+  const payload = new TextEncoder().encode(JSON.stringify(committed));
+  const calls = [];
+  const manager = {
+    async loadInvitationOperation(id) { calls.push("load"); assert.equal(id, recordId); return payload.slice(); },
+    async claimKeyPackage() { calls.push("claim"); throw new Error("must not claim again"); },
+    async loadGroup() { calls.push("loadGroup"); throw new Error("must not reopen group"); },
+    async createGroup() { calls.push("createGroup"); throw new Error("must not create group"); },
+  };
+  const result = await prepareMlsConversationInvitation(manager, conversationId, recipientPublicId, packageId, operationId);
+  assert.equal(result.epoch, 9n);
+  assert.equal(result.operationId, operationId);
+  assert.deepEqual(calls, ["load"]);
+  payload.fill(0);
+});
+
+test("invitation ledger listing validates record IDs and filters by conversation", async () => {
+  const first = { version: 1, operationId, status: "prepared", conversationId, recipientPublicId, keyPackageId: packageId, deviceId: null, groupRecordId: mlsConversationGroupRecordId(conversationId), createdAt: 10, updatedAt: 10, committedAt: null, epoch: null, commitQueueRecordId: null, welcomeQueueRecordId: null };
+  const other = { ...first, operationId: "523e4567-e89b-42d3-a456-426614174104", conversationId: "623e4567-e89b-42d3-a456-426614174104" };
+  const records = [first, other].map((item) => ({ recordId: mlsInvitationOperationRecordId(item.operationId), payload: new TextEncoder().encode(JSON.stringify(item)) }));
+  const listed = await listMlsConversationInvitationOperations({ async listInvitationOperations() { return records; } }, conversationId);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].operationId, operationId);
+  assert.equal(records.every((item) => item.payload.every((byte) => byte === 0)), true);
 });
