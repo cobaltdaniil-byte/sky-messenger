@@ -1,6 +1,7 @@
 import type { Env } from "./env.js";
 import { handleMessagingRequest } from "./messaging.js";
 import { handleDeviceRequest } from "./devices.js";
+import { handleMlsRequest } from "./mls/handlers.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -75,6 +76,9 @@ export default {
 
     const deviceResponse = await handleDeviceRequest(request, url, env);
     if (deviceResponse) return deviceResponse;
+
+    const mlsResponse = await handleMlsRequest(request, url, env);
+    if (mlsResponse) return mlsResponse;
 
     const messagingResponse = await handleMessagingRequest(request, url, env);
     if (messagingResponse) return messagingResponse;
