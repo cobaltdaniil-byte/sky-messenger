@@ -773,11 +773,14 @@ logoutButton?.addEventListener("click", async () => {
     mlsGroupManager = null;
     accountMasterKey = null;
     activeConversationId = null;
+    activeConversation = null;
     if (conversationPoll !== null) clearInterval(conversationPoll);
     conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
     if (contactList) contactList.replaceChildren();
     if (conversationList) conversationList.replaceChildren();
+    if (invitationRecoveryList) invitationRecoveryList.replaceChildren();
+    if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
     busy = false;
     showTab("login");
     setStatus(
@@ -792,6 +795,10 @@ logoutButton?.addEventListener("click", async () => {
 
 window.addEventListener("pagehide", () => {
   pendingCleanup();
+  if (conversationPoll !== null) clearInterval(conversationPoll);
+  conversationPoll = null;
+  activeConversationId = null;
+  activeConversation = null;
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
