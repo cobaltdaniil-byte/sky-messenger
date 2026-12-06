@@ -56,6 +56,13 @@ function fakeIndexedDb() {
         oncomplete: null,
         onerror: null,
         onabort: null,
+        pending: 0,
+        addRequest() { this.pending += 1; },
+        finishRequest(error) {
+          this.pending -= 1;
+          if (error) { this.onabort?.({ target: this }); return; }
+          if (this.pending === 0) queueMicrotask(() => this.oncomplete?.({ target: this }));
+        },
         objectStore() {
           const base = stores.get(name);
           return Object.create(base, {
@@ -69,15 +76,17 @@ function fakeIndexedDb() {
   };
 
   function makeRequest(operation, transaction) {
+    transaction.addRequest();
     const request = { result: undefined, error: null, onsuccess: null, onerror: null };
     queueMicrotask(() => {
       try {
         request.result = operation();
         request.onsuccess?.({ target: request });
-        transaction.oncomplete?.({ target: transaction });
+        transaction.finishRequest();
       } catch (error) {
         request.error = error;
         request.onerror?.({ target: request });
+        transaction.finishRequest(error);
         transaction.onerror?.({ target: transaction });
       }
     });
@@ -161,6 +170,32 @@ test("MLS IndexedDB store isolates compound account/record keys and deletes exac
   await store.remove("123456789", "group:one");
   assert.equal(await store.get("123456789", "group:one"), null);
   assert.notEqual(await store.get("987654321", "group:one"), null);
+});
+
+
+test("MLS state store writes multiple encrypted records in one batch", async () => {
+  const fake = fakeIndexedDb();
+  const store = createIndexedDbMlsStateStore(fake.factory);
+  const envelope = {
+    version: 1,
+    salt: "A".repeat(22),
+    nonce: "B".repeat(16),
+    ciphertext: "C".repeat(48),
+  };
+  await store.putBatch([
+    { accountPublicId: "123456789", recordId: "group:one", kind: "client-state", envelope },
+    { accountPublicId: "123456789", recordId: "outbox:group:one:message-1", kind: "transport-outbox", envelope },
+  ]);
+  assert.equal((await store.get("123456789", "group:one")).kind, "client-state");
+  assert.equal((await store.get("123456789", "outbox:group:one:message-1")).kind, "transport-outbox");
+  await assert.rejects(
+    store.putBatch([
+      { accountPublicId: "123456789", recordId: "duplicate", kind: "client-state", envelope },
+      { accountPublicId: "123456789", recordId: "duplicate", kind: "transport-outbox", envelope },
+    ]),
+    /duplicate record keys/u,
+  );
+  await assert.rejects(store.putBatch([]), /between 1 and 8/u);
 });
 
 test("MLS vault stores only encrypted KeyPackage bytes and restores after a fresh read", async () => {

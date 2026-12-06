@@ -5,7 +5,7 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = "mls-records";
 const MAX_CIPHERTEXT_CHARS = 5_600_000;
 
-export type MlsStateRecordKind = "private-key-package" | "client-state";
+export type MlsStateRecordKind = "private-key-package" | "client-state" | "transport-outbox" | "transport-inbox";
 
 export interface MlsStateRecord {
   accountPublicId: string;
@@ -17,6 +17,8 @@ export interface MlsStateRecord {
 export interface MlsStateStore {
   get(accountPublicId: string, recordId: string): Promise<MlsStateRecord | null>;
   put(record: MlsStateRecord): Promise<void>;
+  /** Atomically writes a bounded set of encrypted records in one IndexedDB transaction. */
+  putBatch(records: MlsStateRecord[]): Promise<void>;
   remove(accountPublicId: string, recordId: string): Promise<void>;
 }
 
@@ -29,7 +31,7 @@ function isRecordId(value: unknown): value is string {
 }
 
 function isRecordKind(value: unknown): value is MlsStateRecordKind {
-  return value === "private-key-package" || value === "client-state";
+  return value === "private-key-package" || value === "client-state" || value === "transport-outbox" || value === "transport-inbox";
 }
 
 function isMlsEnvelope(value: unknown): value is EncryptedEnvelope {
@@ -111,6 +113,54 @@ async function runStoreOperation<T>(
   });
 }
 
+
+async function runStoreBatch(
+  factory: IDBFactory | undefined,
+  records: MlsStateRecord[],
+): Promise<void> {
+  const database = await openDatabase(factory);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      database.close();
+      if (error) reject(error instanceof Error ? error : new Error("MLS state batch write failed"));
+      else resolve();
+    };
+    transaction.onabort = () => finish(transaction.error);
+    transaction.onerror = () => finish(transaction.error);
+    transaction.oncomplete = () => finish();
+    try {
+      const store = transaction.objectStore(STORE_NAME);
+      for (const record of records) {
+        store.put({
+          accountPublicId: record.accountPublicId,
+          recordId: record.recordId,
+          kind: record.kind,
+          envelope: record.envelope,
+        });
+      }
+    } catch (error) {
+      try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+      finish(error);
+    }
+  });
+}
+
+function validateRecord(record: MlsStateRecord): void {
+  if (
+    !record ||
+    !isAccountPublicId(record.accountPublicId) ||
+    !isRecordId(record.recordId) ||
+    !isRecordKind(record.kind) ||
+    !isMlsEnvelope(record.envelope)
+  ) {
+    throw new Error("Invalid encrypted MLS state record");
+  }
+}
+
 /**
  * Persists MLS secrets only as account-bound AES-GCM envelopes. Public record
  * IDs and kinds are IndexedDB metadata; the encryption layer authenticates
@@ -149,16 +199,7 @@ export function createIndexedDbMlsStateStore(factory?: IDBFactory): MlsStateStor
     },
 
     async put(record) {
-      if (
-        !record ||
-        !isAccountPublicId(record.accountPublicId) ||
-        !isRecordId(record.recordId) ||
-        !isRecordKind(record.kind) ||
-        !isMlsEnvelope(record.envelope)
-      ) {
-        throw new Error("Invalid encrypted MLS state record");
-      }
-
+      validateRecord(record);
       await runStoreOperation<IDBValidKey>(
         factory,
         "readwrite",
@@ -169,6 +210,18 @@ export function createIndexedDbMlsStateStore(factory?: IDBFactory): MlsStateStor
           envelope: record.envelope,
         }),
       );
+    },
+
+    async putBatch(records) {
+      if (!Array.isArray(records) || records.length < 1 || records.length > 8) {
+        throw new Error("MLS state batch must contain between 1 and 8 records");
+      }
+      for (const record of records) validateRecord(record);
+      const keys = records.map((record) => `${record.accountPublicId}:${record.recordId}`);
+      if (new Set(keys).size !== keys.length) {
+        throw new Error("MLS state batch contains duplicate record keys");
+      }
+      await runStoreBatch(factory, records);
     },
 
     async remove(accountPublicId, recordId) {
