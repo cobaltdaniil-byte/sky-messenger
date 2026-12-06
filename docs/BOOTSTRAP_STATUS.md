@@ -1190,3 +1190,28 @@
 3. Реализовать спроектированный сценарий восстановления на новом устройстве: получение нужного зашифрованного backup envelope после аутентификации, локальная проверка полной BIP-39 фразы и восстановление ключей; recovery phrase не передавать серверу.
 4. После этого продолжить управление устройствами и синхронизацию истории. Отдельно остаются Android/iPhone target testing, threat-model review и независимый security review.
 
+### Chromium PWA authentication E2E и исправление CSP для OPAQUE WebAssembly — 7 декабря 2026 г.
+
+- В CI добавлен pinned Playwright `1.65.2` и установка Chromium через `npx playwright install --with-deps chromium`. Коммиты: `e52f35b3d2cbf7c4e5a1d9affdb46af23a18988d` (package.json) и `7c9bd8b10dde53349b52e11eb307458ee4fbba1a` (CI workflow).
+- `scripts/test-local-worker-auth-e2e.mjs` теперь собирает реальный Vite PWA с тем же временным `VITE_OPAQUE_SERVER_PUBLIC_KEY`, который использует одноразовый локальный OPAQUE Worker. Browser E2E исполняется на настоящем Chromium и временной локальной D1; production не используется.
+- В браузере проверены реальные пользовательские действия: открыть форму регистрации, создать обычный аккаунт без owner token, показать ровно 12 recovery words, запросить три контрольных слова, завершить регистрацию, создать криптографическое устройство и получить защищённую session cookie.
+- Проверен locked reload: после обновления страницы account UI не восстанавливает master key автоматически из cookie. Пользователь должен повторно войти паролем; это сохраняет master key в памяти только после успешной локальной расшифровки.
+- Проверены отказ неверного пароля, повторный вход верным паролем, восстановление той же локальной зашифрованной device signing identity из IndexedDB, повторное подтверждение устройства и logout с удалением session cookie.
+- Browser runner проверяет, что пароль, номер телефона и полная recovery phrase не встречаются в POST body к API, а также что в браузере не произошло необработанных page errors.
+- Первый Chromium прогон обнаружил отдельный CSP runtime blocker: текущая строгая `script-src 'self'` блокировала `WebAssembly.compile()`, необходимый OPAQUE browser runtime. Исправление ограничено добавлением `'wasm-unsafe-eval'` к `script-src`; общий `'unsafe-eval'` не добавлялся. Commit: `4916f4baf6aeeba75d2ff54fe6f204340c7be2cd`.
+- Добавлен регрессионный тест `test/pwa-csp.test.mjs`, который требует разрешение WebAssembly и явно запрещает общий `unsafe-eval`. Коммиты теста: `6723f2b516d28f43b0deadfe252951d6379a8390` и исправление regex escaping `f492a81a4b9fbac32152cdbe7b065b45da4b9070`.
+- GitHub Actions run #383 (`47703990355`) на HEAD `f492a81a4b9fbac32152cdbe7b065b45da4b9070` завершился **SUCCESS**. Лог явно содержит:
+  - `PWA CSP permits WebAssembly without enabling general JavaScript eval` — unit/regression test passed;
+  - `Local Worker + persistent D1 MLS E2E passed`;
+  - `Local Chromium PWA E2E passed: registration form, twelve-word recovery confirmation, device registration, locked reload, wrong-password rejection, password login, device-key restore and logout.`;
+  - `Local Worker + D1 OPAQUE E2E passed`.
+- Bundle Worker dry-run: 520.08 KiB / gzip 172.76 KiB. Никакого deployment не было.
+- Текущий кодовый HEAD перед этой записью: `f492a81a4b9fbac32152cdbe7b065b45da4b9070`. PR #1 остаётся открытым Draft против `main`; merge не выполнялся. `main`, production Worker/D1, production Secrets/bindings и DNS не изменялись.
+- Это подтверждает браузерный PWA authentication journey, но не закрывает полный account/device recovery after total device loss, transfer from a trusted device, complete history backup/restore, Android/iPhone native testing, calls, stories, bots, admin panel или независимый security review. Продукт не объявляется готовым.
+
+### Следующий незакрытый этап
+
+1. Реализовать полный recovery journey для нового/потерянного устройства: после обычной аутентификации скачать только зашифрованный recovery backup, локально проверить все 12 BIP-39 слов/checksum, восстановить account master key и device identity. Ни фраза, ни seed, ни plaintext ключи не должны отправляться серверу.
+2. Отдельно пройти восстановление в Chromium на чистом профиле/новом browser context, чтобы доказать сценарий без прежнего IndexedDB.
+3. После этого продолжить QR-подтверждение нового устройства доверенным старым устройством, отзыв устройств и безопасную синхронизацию истории. Target Android/iPhone tests и independent security review остаются release gates.
+
