@@ -1,6 +1,6 @@
 # MLS durable transport queue design
 
-Status: encrypted queue persistence and retry primitives are implemented in the group manager; UI wiring remains incomplete.
+Status: encrypted queue persistence, retry primitives, and local inbound/outbound message history are implemented in the group manager; UI wiring remains incomplete.
 
 ## Why this layer is required
 
@@ -10,7 +10,7 @@ The queue must close those gaps before UI integration.
 
 ## Invariants
 
-1. Private MLS ClientState, private KeyPackages, queued wire packets, and stored plaintext inbox contents are encrypted before IndexedDB writes. Public metadata is limited to account/group IDs, queue record IDs, packet type, delivery ID, idempotency ID, timestamps, and queue status.
+1. Private MLS ClientState, private KeyPackages, queued wire packets, and stored inbound/outbound plaintext message history are encrypted before IndexedDB writes. Public metadata is limited to account/group IDs, queue record IDs, packet type, delivery ID, idempotency ID, timestamps, and queue status.
 2. A single IndexedDB read-write transaction commits a new encrypted group ClientState together with its corresponding outbox or inbox record. No network request is made inside an IndexedDB transaction.
 3. An outgoing packet is not eligible for network delivery until its exact serialized bytes and stable client message ID are durably stored in the same transaction as the advanced sender state. Retries send the exact stored bytes with the same idempotency ID; they never regenerate an MLS packet from the newer state.
 4. An inbound delivery is not acknowledged until its ratchet-advanced ClientState and a durable processed-delivery inbox record are committed together. If the same delivery is polled again, the client consults the inbox record and retries ACK without processing the MLS packet again.
@@ -162,3 +162,13 @@ If the ACK response is lost, a repeated call finds the durable marker, verifies
 that its group state is present, retries cleanup and ACK, and does not invoke
 the MLS join/ratchet path again. Regular `syncInbox` rejects Welcome packets
 so they cannot accidentally be processed as ordinary group messages.
+
+## Encrypted local outgoing message history
+
+Conversation-bound `MlsGroupSession.send(message, authenticatedData, conversationId)` writes an encrypted local history record in the same IndexedDB batch as the advanced MLS ClientState and the immutable ciphertext outbox item. The record uses the version-2 binary message codec with `direction: outbound` and `status: sent`, preserving the original application bytes and authenticated data only inside the account/group-bound AES-GCM queue envelope.
+
+The outbox payload contains the exact serialized MLS wire packet and its idempotency ID, not application plaintext. Once the server accepts the packet, only the outbox item is deleted; the encrypted local history record remains available through `MlsGroupSession.listStoredMessages(conversationId)`. The read API returns both inbound and outbound application records and identifies each record with `direction`.
+
+The conversation ID is intentionally an explicit third argument to `send()`. Client/UI code that omits it still gets durable ciphertext retry behavior, but it does not create an outgoing local history entry. Callers must clear returned plaintext and authenticated-data buffers after rendering/processing.
+
+Regression checks cover outbound record round-trip, recovery after group-session reload, retention after server acceptance, and the absence of plaintext in raw IndexedDB envelopes and outbox JSON.

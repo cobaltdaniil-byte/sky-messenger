@@ -898,3 +898,14 @@
 - Добавлен отдельный тест стабильности lowercase/uppercase UUID, domain separation и отказа при невалидном ID.
 - GitHub Actions run 47688321851 для HEAD `cb975772e449d02db8695f229b4dfabd8f441597` завершился **SUCCESS** 6 декабря 2026 г. в 18:57:19 UTC: TypeScript, 110/110 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688321851.
 - Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
+
+## Encrypted local outgoing MLS message history — 6 декабря 2026 г.
+
+- `MlsGroupSession.send(message, authenticatedData, conversationId)` теперь поддерживает conversation-bound history: при переданном `conversationId` исходящие plaintext bytes и authenticated data кодируются как version-2 binary message record с `direction: outbound` и `status: sent`.
+- В одной атомарной vault-транзакции сохраняются новый MLS ClientState, immutable ciphertext outbox и локальная history-запись. Для истории используется тот же account/group-bound AES-GCM queue envelope; plaintext не записывается в IndexedDB.
+- Outbox содержит только точные serialized MLS ciphertext bytes и idempotency ID. После подтверждения сервером удаляется только outbox; local history остаётся и доступна через `listStoredMessages()`.
+- `listStoredMessages()` возвращает входящие и исходящие записи с полем `direction`. Для автоматической фиксации исходящей истории клиент обязан передавать `conversationId` третьим аргументом `send()`.
+- Регрессионные проверки подтверждают восстановление исходящей истории после перезапуска, сохранение после server acceptance, отсутствие исходного plaintext в raw vault envelope и отсутствие plaintext в outbox payload.
+- GitHub Actions run 47688908120 для code HEAD `9349d7a1ecd348e57905290f04b423de8a777163` завершился **SUCCESS** 6 декабря 2026 г. в 19:03:01 UTC: TypeScript, 111/111 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688908120.
+- Дополнительный security assertion commit `530162ca84883cca0b71a34a78126b61bb1bd833` прошёл run 47689044165: **111/111 tests, SUCCESS**. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47689044165.
+- Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не менялись.
