@@ -9,6 +9,10 @@ import {
 } from "./encoding.js";
 import { ensureOpaqueReady, opaque } from "./opaque-runtime.js";
 import {
+  isRecoveryPublicKey,
+  verifyRecoveryChallengeSignature,
+} from "./recovery-proof.js";
+import {
   isEncryptedEnvelope,
   isOpaqueIdentifier,
   normalizeDisplayName,
@@ -22,6 +26,8 @@ const DUMMY_USER_IDENTIFIER = "sky-opaque-dummy-login-v1";
 const SESSION_LIFETIME_SECONDS = 14 * 24 * 60 * 60;
 const REGISTRATION_TTL_MS = 10 * 60 * 1000;
 const LOGIN_TTL_MS = 2 * 60 * 1000;
+const RECOVERY_TTL_MS = 5 * 60 * 1000;
+const RECOVERY_ENROLL_RECENT_AUTH_MS = 10 * 60 * 1000;
 
 interface OwnerStateRow {
   owner_claimed: number;
@@ -35,6 +41,9 @@ interface AccountRow {
   is_verified: number;
   opaque_registration_record?: string;
   password_key_envelope?: string;
+  recovery_key_envelope?: string;
+  private_profile_envelope?: string;
+  recovery_public_key?: string | null;
 }
 
 interface RegistrationChallengeRow {
@@ -51,6 +60,21 @@ interface LoginChallengeRow {
   server_login_state: string;
   is_dummy: number;
   expires_at: number;
+}
+
+interface RecoveryChallengeRow {
+  account_uuid: string;
+  challenge_nonce: string;
+  is_dummy: number;
+  created_at: number;
+  expires_at: number;
+  consumed_at: number | null;
+}
+
+interface RecoveryAccountRow extends AccountRow {
+  recovery_public_key: string;
+  recovery_key_envelope: string;
+  private_profile_envelope: string;
 }
 
 function jsonResponse(body: unknown, status = 200, headers?: HeadersInit): Response {
@@ -378,6 +402,9 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
   const passwordKeyEnvelope = serializeEnvelope(body.passwordKeyEnvelope);
   const recoveryKeyEnvelope = serializeEnvelope(body.recoveryKeyEnvelope);
   const privateProfileEnvelope = serializeEnvelope(body.privateProfileEnvelope);
+  const recoveryPublicKey = isRecoveryPublicKey(body.recoveryPublicKey)
+    ? body.recoveryPublicKey
+    : null;
   const phoneSource = body.phoneSource === "android_hint" ? "android_hint" : body.phoneSource === "manual" ? "manual" : null;
 
   if (
@@ -385,6 +412,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
     !passwordKeyEnvelope ||
     !recoveryKeyEnvelope ||
     !privateProfileEnvelope ||
+    !recoveryPublicKey ||
     !phoneSource
   ) {
     return errorResponse(
@@ -431,9 +459,9 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
         account_uuid, public_id, login_digest, display_name,
         opaque_registration_record, password_key_envelope,
         recovery_key_envelope, private_profile_envelope,
-        phone_source, is_owner, is_verified, role, created_at
+        phone_source, recovery_public_key, is_owner, is_verified, role, created_at
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE EXISTS (
         SELECT 1 FROM registration_challenges
         WHERE ticket_hash = ? AND account_uuid = ?
@@ -453,6 +481,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       recoveryKeyEnvelope,
       privateProfileEnvelope,
       phoneSource,
+      recoveryPublicKey,
       challenge.is_owner,
       challenge.is_owner,
       challenge.is_owner === 1 ? "owner" : "user",
@@ -748,6 +777,272 @@ async function logout(request: Request, env: Env): Promise<Response> {
   );
 }
 
+async function startRecovery(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+
+  const { db, authIndexSecret } = configured;
+  const body = await readJsonObject(request);
+  if (!body) return errorResponse(400, "invalid_request", "Проверь данные запроса.");
+
+  const login = normalizeLogin(body.login);
+  if (!login) return errorResponse(400, "invalid_login", "Проверь логин и попробуй ещё раз.");
+
+  if (!(await consumeRateLimit(db, authIndexSecret, request, "recovery-start", 5))) {
+    return errorResponse(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+
+  const loginDigest = await keyedDigest(authIndexSecret, "sky-login-index-v1", login);
+  const account = await db.prepare(`
+    SELECT account_uuid, recovery_public_key
+    FROM accounts
+    WHERE login_digest = ?
+  `).bind(loginDigest).first<{
+    account_uuid: string;
+    recovery_public_key: string | null;
+  }>();
+
+  // Accounts without an enrolled recovery key deliberately use the same dummy
+  // response shape as unknown logins.
+  const isDummy = !account || !account.recovery_public_key;
+  const accountUuid = account?.account_uuid ?? DUMMY_USER_IDENTIFIER;
+  const challengeId = randomToken();
+  const challengeIdHash = await sha256Base64Url(challengeId);
+  const challengeNonce = randomToken();
+  const now = Date.now();
+
+  try {
+    await db.prepare(`
+      INSERT INTO recovery_challenges (
+        challenge_id_hash, account_uuid, challenge_nonce,
+        is_dummy, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).bind(
+      challengeIdHash,
+      accountUuid,
+      challengeNonce,
+      isDummy ? 1 : 0,
+      now,
+      now + RECOVERY_TTL_MS,
+    ).run();
+
+    return jsonResponse({
+      challengeId,
+      challengeNonce,
+      expiresInSeconds: Math.floor(RECOVERY_TTL_MS / 1000),
+    });
+  } catch {
+    return errorResponse(
+      503,
+      "recovery_unavailable",
+      "Восстановление сейчас недоступно. Попробуй позже.",
+    );
+  }
+}
+
+async function finishRecovery(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+
+  const { db, authIndexSecret } = configured;
+  const body = await readJsonObject(request);
+  if (!body) return errorResponse(400, "invalid_request", "Проверь данные запроса.");
+
+  const challengeId = typeof body.challengeId === "string" ? body.challengeId : "";
+  const signature = typeof body.signature === "string" ? body.signature : "";
+  if (!/^[A-Za-z0-9_-]{43}$/u.test(challengeId) || !/^[A-Za-z0-9_-]{86}$/u.test(signature)) {
+    return errorResponse(400, "invalid_recovery_proof", "Данные восстановления недействительны.");
+  }
+
+  if (!(await consumeRateLimit(db, authIndexSecret, request, "recovery-finish", 10))) {
+    return errorResponse(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+
+  const challengeIdHash = await sha256Base64Url(challengeId);
+  const challenge = await db.prepare(`
+    SELECT account_uuid, challenge_nonce, is_dummy, created_at, expires_at, consumed_at
+    FROM recovery_challenges
+    WHERE challenge_id_hash = ?
+  `).bind(challengeIdHash).first<RecoveryChallengeRow>();
+
+  const now = Date.now();
+  if (!challenge || challenge.expires_at <= now || challenge.consumed_at !== null) {
+    if (challenge) {
+      await db.prepare("DELETE FROM recovery_challenges WHERE challenge_id_hash = ?")
+        .bind(challengeIdHash).run();
+    }
+    return errorResponse(401, "invalid_credentials", "Не удалось восстановить доступ. Проверь логин и recovery phrase.");
+  }
+
+  if (challenge.is_dummy === 1) {
+    await db.prepare("DELETE FROM recovery_challenges WHERE challenge_id_hash = ?")
+      .bind(challengeIdHash).run();
+    return errorResponse(401, "invalid_credentials", "Не удалось восстановить доступ. Проверь логин и recovery phrase.");
+  }
+
+  const account = await db.prepare(`
+    SELECT account_uuid, public_id, display_name, role, is_verified,
+           recovery_public_key, recovery_key_envelope, private_profile_envelope
+    FROM accounts
+    WHERE account_uuid = ?
+  `).bind(challenge.account_uuid).first<RecoveryAccountRow>();
+
+  if (
+    !account ||
+    !account.recovery_public_key ||
+    !(await verifyRecoveryChallengeSignature(
+      account.recovery_public_key,
+      challengeId,
+      challenge.challenge_nonce,
+      signature,
+    ))
+  ) {
+    await db.prepare("DELETE FROM recovery_challenges WHERE challenge_id_hash = ?")
+      .bind(challengeIdHash).run();
+    return errorResponse(401, "invalid_credentials", "Не удалось восстановить доступ. Проверь логин и recovery phrase.");
+  }
+
+  const sessionToken = randomToken();
+  const sessionHash = await sha256Base64Url(sessionToken);
+
+  try {
+    // Atomically consume the challenge and create exactly one new session.
+    // The D1 batch is verified by reading this exact session row afterward;
+    // batch meta.changes is not reliable across local and deployed D1 runtimes.
+    await db.batch([
+      db.prepare(`
+        UPDATE recovery_challenges
+        SET consumed_at = ?
+        WHERE challenge_id_hash = ?
+          AND account_uuid = ?
+          AND is_dummy = 0
+          AND consumed_at IS NULL
+          AND expires_at > ?
+          AND EXISTS (
+            SELECT 1 FROM accounts
+            WHERE accounts.account_uuid = recovery_challenges.account_uuid
+              AND accounts.recovery_public_key = ?
+          )
+      `).bind(
+        now,
+        challengeIdHash,
+        account.account_uuid,
+        now,
+        account.recovery_public_key,
+      ),
+      db.prepare(`
+        INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
+        SELECT ?, accounts.account_uuid, ?, ?
+        FROM accounts
+        WHERE accounts.account_uuid = ?
+          AND accounts.recovery_public_key = ?
+          AND EXISTS (
+            SELECT 1 FROM recovery_challenges
+            WHERE challenge_id_hash = ?
+              AND account_uuid = ?
+              AND is_dummy = 0
+              AND consumed_at = ?
+          )
+      `).bind(
+        sessionHash,
+        now,
+        now + SESSION_LIFETIME_SECONDS * 1000,
+        account.account_uuid,
+        account.recovery_public_key,
+        challengeIdHash,
+        account.account_uuid,
+        now,
+      ),
+      db.prepare(`
+        DELETE FROM recovery_challenges
+        WHERE challenge_id_hash = ? AND consumed_at = ?
+      `).bind(challengeIdHash, now),
+    ]);
+
+    const recovered = await db.prepare(`
+      SELECT a.account_uuid, a.public_id, a.display_name, a.role,
+             a.is_verified, a.recovery_key_envelope, a.private_profile_envelope
+      FROM accounts a
+      INNER JOIN sessions s ON s.account_uuid = a.account_uuid
+      WHERE a.account_uuid = ? AND s.token_hash = ? AND s.expires_at > ?
+    `).bind(account.account_uuid, sessionHash, now).first<RecoveryAccountRow>();
+
+    if (!recovered) {
+      return errorResponse(401, "invalid_credentials", "Не удалось восстановить доступ. Проверь логин и recovery phrase.");
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        account: publicAccount(recovered),
+        recoveryKeyEnvelope: recovered.recovery_key_envelope,
+        privateProfileEnvelope: recovered.private_profile_envelope,
+      },
+      200,
+      { "Set-Cookie": sessionCookie(sessionToken) },
+    );
+  } catch (error) {
+    console.error(
+      "[SKY auth] recovery transaction failed",
+      error instanceof Error ? error.name + ": " + error.message : "unknown error",
+    );
+    return errorResponse(503, "recovery_unavailable", "Не удалось завершить восстановление. Попробуй позже.");
+  }
+}
+
+async function enrollRecoveryKey(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+
+  const body = await readJsonObject(request);
+  if (!body || !isRecoveryPublicKey(body.recoveryPublicKey)) {
+    return errorResponse(400, "invalid_recovery_key", "Публичный recovery key недействителен.");
+  }
+
+  const token = getSessionToken(request);
+  if (!token) return errorResponse(401, "not_authenticated", "Войди в свой аккаунт.");
+
+  const tokenHash = await sha256Base64Url(token);
+  const now = Date.now();
+  const session = await configured.db.prepare(`
+    SELECT a.account_uuid, a.recovery_public_key, s.created_at
+    FROM sessions s
+    INNER JOIN accounts a ON a.account_uuid = s.account_uuid
+    WHERE s.token_hash = ? AND s.expires_at > ?
+  `).bind(tokenHash, now).first<{
+    account_uuid: string;
+    recovery_public_key: string | null;
+    created_at: number;
+  }>();
+
+  if (!session) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
+  if (session.created_at < now - RECOVERY_ENROLL_RECENT_AUTH_MS) {
+    return errorResponse(403, "recent_authentication_required", "Для настройки recovery phrase нужно заново войти в аккаунт.");
+  }
+  if (session.recovery_public_key) {
+    if (session.recovery_public_key === body.recoveryPublicKey) {
+      return jsonResponse({ ok: true, alreadyEnrolled: true });
+    }
+    return errorResponse(409, "recovery_already_enrolled", "Recovery key уже настроен. Для его замены нужна отдельная процедура.");
+  }
+
+  await configured.db.prepare(`
+    UPDATE accounts
+    SET recovery_public_key = ?
+    WHERE account_uuid = ? AND recovery_public_key IS NULL
+  `).bind(body.recoveryPublicKey, session.account_uuid).run();
+
+  const saved = await configured.db.prepare(
+    "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
+  ).bind(session.account_uuid).first<{ recovery_public_key: string | null }>();
+
+  if (saved?.recovery_public_key !== body.recoveryPublicKey) {
+    return errorResponse(409, "recovery_enrollment_conflict", "Не удалось сохранить recovery key. Попробуй войти снова.");
+  }
+
+  return jsonResponse({ ok: true, alreadyEnrolled: false });
+}
+
 export async function handleAuthRequest(
   request: Request,
   url: URL,
@@ -782,6 +1077,24 @@ export async function handleAuthRequest(
   if (endpoint === "login/finish") {
     return request.method === "POST"
       ? finishLogin(request, env)
+      : methodNotAllowed("POST");
+  }
+
+  if (endpoint === "recovery/start") {
+    return request.method === "POST"
+      ? startRecovery(request, env)
+      : methodNotAllowed("POST");
+  }
+
+  if (endpoint === "recovery/finish") {
+    return request.method === "POST"
+      ? finishRecovery(request, env)
+      : methodNotAllowed("POST");
+  }
+
+  if (endpoint === "recovery/enroll") {
+    return request.method === "POST"
+      ? enrollRecoveryKey(request, env)
       : methodNotAllowed("POST");
   }
 
