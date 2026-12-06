@@ -644,7 +644,9 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       if (activeConversationId === conversationId) {
         if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
         if (mlsMessageStatus) mlsMessageStatus.textContent =
-          "Доставлено на транспорт. Отправлено пакетов: " + delivered + ".";
+          "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
+        mlsSendBusy = false;
+        if (mlsMessageSend) mlsMessageSend.disabled = true;
         await syncActiveMlsConversation();
       }
     } catch (deliveryError) {
@@ -680,7 +682,7 @@ mlsOutboxRetry?.addEventListener("click", async () => {
     if (activeConversationId === conversationId) {
       mlsOutboxRetry.hidden = true;
       if (mlsMessageStatus) mlsMessageStatus.textContent =
-        "Сохранённая очередь доставлена на транспорт. Отправлено пакетов: " + delivered + ".";
+        "Сервер принял сохранённые зашифрованные пакеты. Отправлено пакетов: " + delivered + ".";
       await syncActiveMlsConversation();
     }
   } catch (error) {
