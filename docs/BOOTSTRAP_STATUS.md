@@ -803,4 +803,6 @@
 - Старые version-1 JSON markers продолжают дедуплицировать повторные доставки, но не содержат тела и поэтому не восстанавливают старые сообщения.
 - Добавлены codec tests для binary roundtrip, arbitrary bytes/AAD, legacy marker, malformed/truncated record и size limit; manager integration test проверяет отсутствие plaintext в raw IndexedDB record и восстановление сообщения после close/reload.
 - Изменения только в feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не затрагивались.
-- CI для checkpoint будет записан после завершения GitHub Actions.
+- Первый CI run 47682594041 выявил пропущенные в TypeScript-интерфейсе поля длины бинарного заголовка; исправлено в commit 6f5562bdc3a46751c80fbbb2f60efa8f5f26d2ee.
+- Следующий run 47682729885 дошёл до 105/106 успешных тестов и выявил только устаревшую JSON-проверку в manager integration test; проверка переведена на бинарный декодер в commit dc3fe6aacbf64db665c9a9015cf75f93ea8e3bac.
+- GitHub Actions run 47682866899 для commit dc3fe6aacbf64db665c9a9015cf75f93ea8e3bac завершился SUCCESS: TypeScript, все 106 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47682866899.
