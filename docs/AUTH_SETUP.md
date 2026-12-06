@@ -122,7 +122,7 @@ phone_source (manual или android_hint) является заявленным 
 - Build-time pin проверяется до `finishRegistration`/`finishLogin` и сверяется с ключом, вычисленным OPAQUE-библиотекой.
 - Сам публичный ключ ещё не задан ни в `.env.local`, ни в release build; его нельзя заменить ключом, присланным тем же API-ответом.
 - Нет клиентского шифрования key envelopes; KDF/схема обёртки recovery backup key не выбрана.
-- Нет полного password reset / account recovery flow.
+- Нет полного password reset / account recovery flow; BIP-39 helper пока отдельно генерирует и проверяет фразу, но не расшифровывает backup.
 - Нет независимого криптографического аудита.
 
 До закрытия этих пунктов регистрация остаётся отключённой. Не используй эти endpoint с реальными пользовательскими данными.
@@ -161,3 +161,12 @@ phone_source (manual или android_hint) является заявленным 
 `src/client/opaque-client.ts` явно передаёт `keyStretching: "memory-constrained"` в OPAQUE registration/login. Параметры профиля: 64 MiB, 3 итерации, параллелизм 4. Библиотека описывает его как более быстрый, но менее строгий, чем RFC-recommended профиль; последний требует почти 2 GiB памяти и может не подходить браузерам/телефонам. Перед включением регистрации нужно измерить время/память на реальных Android и iPhone и подтвердить, что этот профиль подходит проекту. Не менять его молча ради скорости.
 
 Регистрация/вход через PWA, генерация и отправка envelopes, хранение master key и восстановление пока не подключены.
+
+
+## 8. Последняя проверенная архитектурная точка
+
+- OPAQUE client pin задаётся только через build-time `VITE_OPAQUE_SERVER_PUBLIC_KEY`; при пустом значении handshake заблокирован.
+- `keyStretching: "memory-constrained"` задаётся явно и должен пройти реальные device performance tests до включения пользовательской регистрации.
+- BIP-39 helper не создаёт backup key и не задаёт KDF. Конверты `password_key_envelope`, `recovery_key_envelope` и `private_profile_envelope` ожидают отдельный клиентский криптографический модуль.
+- Recovery phrase никогда не отправляется API. Проверка №3/№5/№11 — только onboarding transcription check; восстановление требует всех 12 слов с checksum.
+- До настройки D1, Worker Secrets и закреплённого реального server public key API остаётся fail-closed.

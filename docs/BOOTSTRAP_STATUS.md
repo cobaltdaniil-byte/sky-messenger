@@ -129,3 +129,25 @@
 2. Спроектировать/проверить схему password, recovery и private-profile envelopes на стандартных HKDF + AES-GCM; не отправлять recovery phrase серверу.
 3. Только после тестов подключать клиентские формы к серверным маршрутам.
 4. После отдельного согласования создать D1 binding и Worker Secrets; затем закрепить реальный публичный OPAQUE key в release build.
+
+
+## Checkpoint: OPAQUE client и Argon2id profile — 6 декабря 2026 г.
+
+- Сохранённый кодовый HEAD перед этим checkpoint: `c37bbd885c330397610913b4ae0e1e9fb77786b4`.
+- Ветка `feature/account-registration`; PR #1 остаётся открытым draft против `main`; merge не выполнялся.
+- В клиенте есть PWA-каркас на Vite 8.4.1 с экраном входа/регистрации и manifest/service worker. Формы пока отключены.
+- Recovery helper `src/client/recovery.ts` использует `@scure/bip39@2.4.0`: 12 английских BIP-39 слов (128-bit entropy), checksum validation, локальная проверка позиций №3, №5 и №11.
+- OPAQUE client реализован в `src/client/opaque-client.ts`. Без `VITE_OPAQUE_SERVER_PUBLIC_KEY` модуль закрыт. Публичный ключ проверяется до завершения handshake и сверяется с ключом, вычисленным библиотекой.
+- OPAQUE registration/login явно задаёт `keyStretching: "memory-constrained"` (64 MiB, 3 iterations, parallelism 4); производительность на реальных телефонах пока не измерялась.
+- Для родительского commit `c37bbd885c330397610913b4ae0e1e9fb77786b4` CI наблюдался в состояниях: [{"id":47652602675,"status":"completed","conclusion":"success","run_number":19}]; check runs: [{"id":146091940561,"name":"Workers Builds: sky-messenger","status":"completed","conclusion":"failure"},{"id":146091797894,"name":"Typecheck, tests and Worker dry-run bundle","status":"completed","conclusion":"success"}]. Эти статусы относятся именно к указанному commit; перед дальнейшим этапом их следует перепроверить.
+- Ранее CI #17 для `80efac1` был успешен: 17/17 тестов, TypeScript, SQLite/D1 checks, Vite build и Wrangler dry-run. Но это не заменяет проверку `c37bbd885c330397610913b4ae0e1e9fb77786b4`.
+- Ветки production: D1 binding и Worker Secrets не создавались; реальный OPAQUE server public key не настроен; формы регистрации/входа выключены.
+- Следующий этап ещё не закоммичен и не реализован: дизайн/реализация password, recovery и private-profile envelopes, с обоснованной KDF и AES-GCM; recovery phrase не должна уходить на сервер.
+- Никаких изменений в `main`, production Worker или Cloudflare ресурсах не выполнялось.
+
+### Контрольная точка для следующего продолжения
+
+1. Сначала получить итоговый CI именно для текущего code HEAD `c37bbd885c330397610913b4ae0e1e9fb77786b4`.
+2. Затем реализовать и протестировать key-envelope helpers отдельно, сохраняя после небольших этапов.
+3. Подключать UI к API только после тестов OPAQUE pin, envelopes и восстановления.
+4. D1/Worker Secrets и production deployment — только после отдельного согласования.
