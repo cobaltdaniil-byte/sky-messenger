@@ -317,3 +317,12 @@
 2. Добавить тестируемую pure UI availability state и проверки payload/no plaintext на границе регистрации.
 3. Реализовать хранение/блокировку master key при перезагрузке, прежде чем обещать восстановление сессии.
 4. После CI и отдельного согласования — D1, OPAQUE secrets/public key pin и тестовая регистрация владельца.
+
+
+## Самая последняя проверка ветки — 6 декабря 2026 г.
+
+- HEAD перед этой записью: `958eefac2dbe61851a3224a0e8137a7b437eaffa`.
+- PR #1: open/draft, base `main`; merge не выполнялся.
+- GitHub Actions workflow `ci.yml` активен, но последний видимый Actions run — #28 (`47653548423`) для старого commit `1fecfe7`. Для текущих auth UI commits новый run не появился; их CI не подтверждён.
+- Cloudflare Workers Builds check для `958eefac2dbe61851a3224a0e8137a7b437eaffa`: `146098984696`, conclusion `failure`; доступная GitHub аннотация не содержит причины.
+- Кодовые изменения auth UI остаются fail-closed: без настоящего `VITE_OPAQUE_SERVER_PUBLIC_KEY` и серверных feature flags вход/регистрация не активируются.
