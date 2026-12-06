@@ -43,6 +43,12 @@ function asBytes(value: unknown): Uint8Array | null {
   if (ArrayBuffer.isView(value)) {
     return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
+  // Cloudflare D1 returns BLOB columns as number[] through its Worker binding API.
+  // Validate every byte before converting so malformed storage fails closed.
+  if (Array.isArray(value) && value.length <= MAX_OPAQUE_PAYLOAD_BYTES &&
+      value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    return Uint8Array.from(value);
+  }
   return null;
 }
 
