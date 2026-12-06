@@ -15,10 +15,12 @@ https://sky-messenger.sky-messenger.workers.dev
 ## Технологии текущего этапа
 
 - Cloudflare Workers — API.
-- Workers Static Assets — стартовая страница.
+- Vite 8.4.1 — сборка PWA-клиента в `dist`.
+- Workers Static Assets — выдача собранного Vite-клиента.
 - TypeScript — серверный код.
 - D1 — будущая база аккаунтов; binding пока не создан.
 - `@serenity-kit/opaque` 1.1.0 — протокол парольной аутентификации OPAQUE.
+- `@scure/bip39` 2.4.0 — локальная генерация и проверка 12-словной recovery phrase.
 - Wrangler — локальная разработка, dry-run сборка и деплой.
 - Node.js Test Runner — модульные тесты.
 - GitHub Actions — типы, тесты и проверка сборки Worker.
@@ -29,8 +31,16 @@ https://sky-messenger.sky-messenger.workers.dev
 
 ```bash
 npm install
+npm run worker:dev
+```
+
+Во втором терминале запусти клиентский dev-сервер:
+
+```bash
 npm run dev
 ```
+
+Vite работает на порту 5173 и проксирует `/api/*` и `/health` к локальному Worker на порту 8787.
 
 Проверки:
 
@@ -38,7 +48,7 @@ npm run dev
 npm run check
 ```
 
-`npm run check` включает TypeScript, тесты OPAQUE и безопасную dry-run сборку Worker. Она не публикует Worker.
+`npm run check` включает TypeScript, тесты OPAQUE и BIP-39, проверку D1/SQLite, Vite production build и безопасную Wrangler dry-run сборку Worker. Проверка не публикует Worker.
 
 Деплой (не выполнять без отдельного согласования):
 
