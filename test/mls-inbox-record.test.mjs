@@ -34,6 +34,29 @@ test("binary MLS inbox record round-trips arbitrary message and authenticated da
   decoded.authenticatedData.fill(0);
 });
 
+test("binary MLS message history record round-trips outbound direction and bytes", () => {
+  const outboundId = "423e4567-e89b-42d3-a456-426614174003";
+  const message = new Uint8Array([9, 0, 8, 0xff]);
+  const aad = new Uint8Array([7, 6, 0]);
+  const encoded = encodeMlsInboxRecord({
+    ...baseHeader,
+    queueRecordId: "inbox:group:sky-test:" + outboundId,
+    deliveryId: outboundId,
+    direction: "outbound",
+    status: "sent",
+    senderLeafIndex: undefined,
+  }, message, aad);
+  const decoded = decodeMlsInboxRecord(encoded);
+  assert.equal(decoded.header.direction, "outbound");
+  assert.equal(decoded.header.status, "sent");
+  assert.equal(decoded.header.deliveryId, outboundId);
+  assert.deepEqual(decoded.applicationMessage, message);
+  assert.deepEqual(decoded.authenticatedData, aad);
+  encoded.fill(0);
+  decoded.applicationMessage?.fill(0);
+  decoded.authenticatedData.fill(0);
+});
+
 test("binary MLS inbox record preserves non-application state markers", () => {
   const encoded = encodeMlsInboxRecord(
     { ...baseHeader, messageKind: "newState" },

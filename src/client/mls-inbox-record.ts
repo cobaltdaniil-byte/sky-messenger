@@ -2,8 +2,8 @@ export type MlsInboxMessageKind = "applicationMessage" | "newState";
 
 export interface MlsInboxRecordHeader {
   version: 2;
-  direction: "inbound";
-  status: "processed";
+  direction: "inbound" | "outbound";
+  status: "processed" | "sent";
   groupRecordId: string;
   queueRecordId: string;
   deliveryId: string;
@@ -20,7 +20,7 @@ export interface MlsInboxRecordHeader {
 export type MlsInboxRecordHeaderInput = Omit<
   MlsInboxRecordHeader,
   "version" | "direction" | "status" | "applicationMessageLength" | "authenticatedDataLength"
->;
+> & Partial<Pick<MlsInboxRecordHeader, "direction" | "status">>;
 
 export interface DecodedMlsInboxRecord {
   header: MlsInboxRecordHeader | {
@@ -59,8 +59,10 @@ function isSafeTimestamp(value: unknown): value is number {
 function validateHeader(value: unknown): asserts value is MlsInboxRecordHeader {
   if (!isRecord(value) ||
       value.version !== 2 ||
-      value.direction !== "inbound" ||
-      value.status !== "processed" ||
+      (value.direction !== "inbound" && value.direction !== "outbound") ||
+      (value.status !== "processed" && value.status !== "sent") ||
+      (value.direction === "inbound" && value.status !== "processed") ||
+      (value.direction === "outbound" && value.status !== "sent") ||
       typeof value.groupRecordId !== "string" || !RECORD_ID_PATTERN.test(value.groupRecordId) ||
       typeof value.queueRecordId !== "string" || !RECORD_ID_PATTERN.test(value.queueRecordId) ||
       typeof value.deliveryId !== "string" || !UUID_PATTERN.test(value.deliveryId) ||
@@ -89,6 +91,9 @@ function validateHeader(value: unknown): asserts value is MlsInboxRecordHeader {
   }
   if (value.messageKind === "newState" && value.applicationMessageLength !== 0) {
     throw new Error("MLS non-application inbox record contains message bytes");
+  }
+  if (value.direction === "outbound" && value.messageKind !== "applicationMessage") {
+    throw new Error("MLS outbound history can contain only application messages");
   }
 }
 
@@ -123,11 +128,13 @@ export function encodeMlsInboxRecord(
     throw new Error("MLS non-application inbox record cannot contain message bytes");
   }
 
+  const direction = header.direction ?? "inbound";
+  const status = header.status ?? (direction === "inbound" ? "processed" : "sent");
   const completeHeader = {
     version: 2,
-    direction: "inbound",
-    status: "processed",
     ...header,
+    direction,
+    status,
     applicationMessageLength: messageLength,
     authenticatedDataLength: authenticatedData.byteLength,
   };

@@ -61,6 +61,7 @@ export type MlsIncomingResult =
 
 export interface MlsStoredApplicationMessage {
   deliveryId: string;
+  direction: "inbound" | "outbound";
   createdAt: number;
   message: Uint8Array;
   authenticatedData: Uint8Array;
@@ -82,7 +83,8 @@ export interface MlsGroupSession {
     ratchetTree: RatchetTree;
     epoch: bigint;
   }>;
-  send(message: Uint8Array, authenticatedData?: Uint8Array): Promise<MlsFramedMessage>;
+  /** Conversation-bound sends are retained in the encrypted local message history. */
+  send(message: Uint8Array, authenticatedData?: Uint8Array, conversationId?: string): Promise<MlsFramedMessage>;
   processIncoming(message: MlsFramedMessage): Promise<MlsIncomingResult>;
   /** Processes a server delivery once; null means its durable marker already exists. */
   processIncomingDelivery(message: MlsFramedMessage, deliveryId: string): Promise<MlsIncomingResult | null>;
@@ -469,10 +471,17 @@ function createGroupSession(
       });
     },
 
-    send(message, authenticatedData) {
+    send(message, authenticatedData, conversationId) {
       return runExclusive(async () => {
         if (!(message instanceof Uint8Array) || message.byteLength === 0) {
           throw new Error("MLS application message must be a non-empty byte array");
+        }
+        if (conversationId !== undefined && !CONVERSATION_ID_PATTERN.test(conversationId)) {
+          throw new Error("Invalid MLS conversation ID");
+        }
+        if (conversationId !== undefined &&
+            message.byteLength + (authenticatedData?.byteLength ?? 0) > 220 * 1024) {
+          throw new Error("MLS application message exceeds the local history size limit");
         }
         const result = await createApplicationMessage({
           context,
@@ -486,12 +495,18 @@ function createGroupSession(
         const outgoingMessage = structuredClone(result.message);
         let wireBytes: Uint8Array | null = null;
         let queuePayload: Uint8Array | null = null;
+        let historyPayload: Uint8Array | null = null;
+        let historyMessage: Uint8Array | null = null;
+        let historyAuthenticatedData: Uint8Array | null = null;
+        let digestInput: Uint8Array | null = null;
+        let digestBytes: Uint8Array | null = null;
         try {
           // Serialize once and atomically persist exact retry bytes with the
           // advanced sender state before exposing the packet to transport.
           wireBytes = encodeMlsWireMessage(outgoingMessage);
           const queueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
           const clientMessageId = crypto.randomUUID();
+          const createdAt = Date.now();
           queuePayload = new TextEncoder().encode(JSON.stringify({
             version: 1,
             direction: "outbound",
@@ -500,16 +515,52 @@ function createGroupSession(
             queueRecordId,
             clientMessageId,
             packetType: "application",
-            createdAt: Date.now(),
+            createdAt,
             wireBytes: toBase64Url(wireBytes),
           }));
-          await persistAndReplaceWithQueue(
-            result.newState, queueRecordId, "transport-outbox", queuePayload,
-          );
+
+          const queueRecords: MlsQueueRecordInput[] = [
+            { recordId: queueRecordId, kind: "transport-outbox", payload: queuePayload },
+          ];
+          if (conversationId !== undefined) {
+            const historyRecordId = `inbox:${recordId}:${clientMessageId}`;
+            digestInput = new Uint8Array(wireBytes.byteLength);
+            digestInput.set(wireBytes);
+            digestBytes = new Uint8Array(await crypto.subtle.digest(
+              "SHA-256", digestInput.buffer as ArrayBuffer,
+            ));
+            historyMessage = message.slice();
+            historyAuthenticatedData = authenticatedData?.slice() ?? new Uint8Array(0);
+            historyPayload = encodeMlsInboxRecord({
+              groupRecordId: recordId,
+              queueRecordId: historyRecordId,
+              deliveryId: clientMessageId,
+              digest: toBase64Url(digestBytes),
+              processedAt: createdAt,
+              direction: "outbound",
+              status: "sent",
+              messageKind: "applicationMessage",
+              conversationId,
+              createdAt,
+            }, historyMessage, historyAuthenticatedData);
+            queueRecords.push({
+              recordId: historyRecordId,
+              kind: "transport-inbox",
+              payload: historyPayload,
+            });
+          }
+          // Sender epoch, retryable ciphertext and local plaintext history are
+          // committed together; the server receives only the outbox bytes.
+          await persistAndReplaceWithQueueRecords(result.newState, queueRecords);
           return outgoingMessage;
         } finally {
           wireBytes?.fill(0);
           queuePayload?.fill(0);
+          historyPayload?.fill(0);
+          historyMessage?.fill(0);
+          historyAuthenticatedData?.fill(0);
+          digestInput?.fill(0);
+          digestBytes?.fill(0);
           clearConsumed(result.consumed);
         }
       });
@@ -569,11 +620,13 @@ function createGroupSession(
             const decoded = decodeMlsInboxRecord(record.payload);
             try {
               const header = decoded.header;
+              const validHistoryState =
+                (header.direction === "inbound" && header.status === "processed") ||
+                (header.direction === "outbound" && header.status === "sent");
               if (header.groupRecordId !== recordId ||
                   header.queueRecordId !== record.recordId ||
-                  header.direction !== "inbound" ||
-                  header.status !== "processed") {
-                throw new Error("MLS inbox record does not match its encrypted storage key");
+                  !validHistoryState) {
+                throw new Error("MLS message history record does not match its encrypted storage key");
               }
               if (header.version !== 2 ||
                   header.messageKind !== "applicationMessage" ||
@@ -584,6 +637,7 @@ function createGroupSession(
               }
               messages.push({
                 deliveryId: header.deliveryId,
+                direction: header.direction,
                 createdAt: header.createdAt,
                 message: decoded.applicationMessage.slice(),
                 authenticatedData: decoded.authenticatedData.slice(),

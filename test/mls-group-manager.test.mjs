@@ -603,7 +603,20 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "a successful Welcome join must consume the matching public KeyPackage record",
     );
 
-    const outgoing = await groupA.send(encoder.encode("manager sends securely"));
+    const outgoing = await groupA.send(
+      encoder.encode("manager sends securely"),
+      undefined,
+      conversationId,
+    );
+    const senderHistory = await groupA.listStoredMessages(conversationId);
+    assert.equal(senderHistory.length, 1);
+    assert.equal(senderHistory[0].direction, "outbound");
+    assert.equal(decoder.decode(senderHistory[0].message), "manager sends securely");
+    const senderHistoryMessageId = senderHistory[0].deliveryId;
+    for (const item of senderHistory) {
+      item.message.fill(0);
+      item.authenticatedData.fill(0);
+    }
     const outgoingFrame = encodeMlsWireMessage(outgoing);
     const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
     const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
@@ -661,6 +674,16 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.deepEqual(transportAttempts[0].bytes, transportAttempts[1].bytes);
     assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, outboundRecord.recordId), null,
       "confirmed idempotent retry removes the outbox item");
+    const restoredSenderHistory = await groupA.listStoredMessages(conversationId);
+    assert.equal(restoredSenderHistory.length, 1,
+      "confirmed delivery must not remove the encrypted local outgoing message history");
+    assert.equal(restoredSenderHistory[0].direction, "outbound");
+    assert.equal(restoredSenderHistory[0].deliveryId, senderHistoryMessageId);
+    assert.equal(decoder.decode(restoredSenderHistory[0].message), "manager sends securely");
+    for (const item of restoredSenderHistory) {
+      item.message.fill(0);
+      item.authenticatedData.fill(0);
+    }
     assert.equal(decodedOutgoing.wireformat, wireformats.mls_private_message);
     let incoming;
     try {
@@ -753,6 +776,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.ok(reloadedB, "the MLS group must restore after the receiving session restarts");
     const restoredMessages = await reloadedB.listStoredMessages(conversationId);
     assert.equal(restoredMessages.length, 1);
+    assert.equal(restoredMessages[0].direction, "inbound");
     assert.equal(restoredMessages[0].deliveryId, secondDeliveryId);
     assert.equal(restoredMessages[0].createdAt, polledDelivery.createdAt);
     assert.equal(decoder.decode(restoredMessages[0].message), "different bytes with reused delivery ID");
@@ -760,7 +784,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       item.message.fill(0);
       item.authenticatedData.fill(0);
     }
-    const reply = await reloadedB.send(encoder.encode("reply after reload"));
+    const reply = await reloadedB.send(
+      encoder.encode("reply after reload"),
+      undefined,
+      conversationId,
+    );
     const replyFrame = encodeMlsWireMessage(reply);
     const decodedReply = decodeMlsWireMessage(replyFrame);
     assert.equal(decodedReply.wireformat, wireformats.mls_private_message);
