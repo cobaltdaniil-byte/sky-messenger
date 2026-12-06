@@ -355,3 +355,53 @@ test("cancelling while local envelope preparation is pending prevents server reg
   );
   assert.equal(finishCount, 0);
 });
+
+
+test("expired registration ticket is cleared before the finish request", async () => {
+  const originalNow = Date.now;
+  let finishCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRegistration: async () => ({
+        registrationTicket: "t".repeat(43),
+        registrationResponse: "registration-response",
+        serverStaticPublicKey: "pinned-server-key",
+        firstAccountSetup: false,
+        expiresInSeconds: 1,
+      }),
+      finishRegistration: async () => {
+        finishCount += 1;
+        return { ok: true, account, message: "created" };
+      },
+    },
+    opaque: fakeOpaque(),
+    envelopes: {
+      createAccountKeyMaterial: async () => accountKeyMaterial,
+    },
+  });
+
+  try {
+    Date.now = () => 1_000_000;
+    const pending = await flow.beginRegistration({
+      login: "regular-user",
+      displayName: "User",
+      password: "password",
+      phoneSource: "manual",
+      privateProfile: {},
+    });
+    Date.now = () => 1_002_000;
+
+    await assert.rejects(
+      () => pending.complete("valid recovery phrase"),
+      (error) => error instanceof AuthFlowError && error.code === "registration_ticket_expired",
+    );
+    assert.equal(finishCount, 0);
+    await assert.rejects(
+      () => pending.complete("valid recovery phrase"),
+      (error) => error instanceof AuthFlowError && error.code === "registration_session_closed",
+    );
+  } finally {
+    Date.now = originalNow;
+  }
+});
