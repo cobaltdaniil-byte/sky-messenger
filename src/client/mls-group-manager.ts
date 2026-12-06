@@ -330,7 +330,11 @@ function createGroupSession(
     },
 
     processIncoming(message) {
-      return runExclusive(() => processIncomingInternal(message));
+      return runExclusive(async () => {
+        const result = await processIncomingInternal(message);
+        if (!result) throw new Error("Unexpected duplicate result without a delivery ID");
+        return result;
+      });
     },
 
     processIncomingDelivery(message, deliveryId) {

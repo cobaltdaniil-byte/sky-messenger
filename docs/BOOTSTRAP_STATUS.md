@@ -726,3 +726,9 @@
 - Это локальная атомарность и duplicate suppression, не exactly-once network delivery. ACK retry worker и реальный poll/ACK orchestration ещё не подключены.
 - CI run 47678651252 для commit 083ef5ef85c9ab20954db10be7f480a780b370ec завершился SUCCESS; 98/98 Node tests, typecheck, migration checks и Worker dry-run пройдены.
 - Только feature/account-registration; main, production Worker, production D1, bindings/secrets не менялись.
+
+
+## Inbound delivery typecheck correction — 6 декабря 2026 г.
+
+- Run 47678873222 для 66e41305d701aacf8902fbf90b2845d1a3a0b15f завершился failure на TypeScript: общий helper возвращает `MlsIncomingResult | null`, тогда как legacy `processIncoming()` без delivery ID должен возвращать только `MlsIncomingResult`.
+- Исправление сужает результат legacy метода и явно отклоняет невозможный null; новый `processIncomingDelivery()` сохраняет nullable duplicate contract.
