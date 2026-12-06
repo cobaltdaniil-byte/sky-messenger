@@ -56,15 +56,17 @@ export default {
 
     if (url.pathname === "/api/" + API_VERSION + "/status") {
       if (request.method !== "GET") return methodNotAllowed("GET");
+      const authConfigured = authenticationConfigured(env);
+      const authEnabled = authConfigured && env.AUTH_ENABLED === "true";
       return jsonResponse({
         service: SERVICE_NAME,
         apiVersion: API_VERSION,
         stage: "private-messaging-api-foundation",
-        message: "Private messaging API routes are available; account authentication requires D1 and secrets.",
-        authenticationConfigured: authenticationConfigured(env),
+        message: "Authentication requires D1, OPAQUE secrets and the explicit AUTH_ENABLED flag.",
+        authenticationConfigured: authConfigured,
         features: {
-          registration: false,
-          authentication: false,
+          registration: authEnabled,
+          authentication: authEnabled,
           privateMessaging: true,
           endToEndEncryption: false,
           contacts: true,
