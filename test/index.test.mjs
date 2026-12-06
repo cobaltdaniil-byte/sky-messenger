@@ -33,6 +33,32 @@ test("status does not claim that authentication or user features are enabled", a
   assert.equal(body.features.endToEndEncryption, false);
 });
 
+test("authentication requires configured secrets and an explicit enable flag", async () => {
+  const request = makeRequest("/api/v1/status");
+  const readyButDisabled = await worker.fetch(request, {
+    DB: {},
+    OPAQUE_SERVER_SETUP: "local-server-setup",
+    OPAQUE_DUMMY_REGISTRATION_RECORD: "local-dummy-record",
+    AUTH_INDEX_SECRET: "local-index-secret",
+  });
+  const disabledBody = await readyButDisabled.json();
+  assert.equal(disabledBody.authenticationConfigured, true);
+  assert.equal(disabledBody.features.registration, false);
+  assert.equal(disabledBody.features.authentication, false);
+
+  const enabled = await worker.fetch(request, {
+    DB: {},
+    OPAQUE_SERVER_SETUP: "local-server-setup",
+    OPAQUE_DUMMY_REGISTRATION_RECORD: "local-dummy-record",
+    AUTH_INDEX_SECRET: "local-index-secret",
+    AUTH_ENABLED: "true",
+  });
+  const enabledBody = await enabled.json();
+  assert.equal(enabledBody.authenticationConfigured, true);
+  assert.equal(enabledBody.features.registration, true);
+  assert.equal(enabledBody.features.authentication, true);
+});
+
 test("unsupported methods are rejected", async () => {
   const response = await worker.fetch(makeRequest("/health", "POST"), {});
   assert.equal(response.status, 405);
