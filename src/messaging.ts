@@ -71,10 +71,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (path === "contacts/accept") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
-    if (!body || typeof body.publicId !== "string") return json({ error: "invalid_request" }, 400);
+    if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
     const requester = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
       .bind(body.publicId).first<{ account_uuid: string }>();
     if (!requester) return json({ error: "account_not_found" }, 404);
+    if (requester.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
     const now = Date.now();
     const directKey = [account.accountUuid, requester.account_uuid].sort().join(":");
     const conversationId = uuid();
