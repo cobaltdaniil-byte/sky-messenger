@@ -879,3 +879,12 @@
 - Добавлен тест делегирования обоих запросов через manager и проверки точных аргументов.
 - GitHub Actions run 47687748956 для HEAD `7542ff08f9e14adc204610347b48249e1b89e2f2` завершился **SUCCESS** 6 декабря 2026 г. в 18:51:26 UTC: TypeScript, 109/109 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47687748956.
 - Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
+
+## End-to-end KeyPackage discovery, claim and Welcome test — 6 декабря 2026 г.
+
+- Двухучастниковый MLS manager integration test теперь использует полный публичный путь приглашения: аккаунт B публикует пакет; аккаунт A получает его через `listKeyPackages()`, затем забирает через `claimKeyPackage()` и передаёт `KeyPackage` в `addMember()`.
+- Тест больше не читает публичный пакет приглашённого напрямую из его локального vault для передачи приглашающей стороне.
+- Проверено, что после claim пакет исчезает из списка доступных; повторный claim тем же получателем возвращает тот же пакет (идемпотентный retry после потерянного HTTP-ответа).
+- Дальше тот же сценарий проверяет targeted Welcome, durable group-state + inbox marker, потерянный ACK и успешный ACK retry, а также удаление одноразовой локальной пары после успешного join.
+- GitHub Actions run 47688083494 для HEAD `8d15ae6b4c9303dc27d24aaf0043f575ffb51bf4` завершился **SUCCESS** 6 декабря 2026 г. в 18:55:05 UTC: TypeScript, 109/109 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688083494.
+- Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
