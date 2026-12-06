@@ -178,3 +178,23 @@
 3. Подключить экран показа 12 слов и проверку позиций №3, №5 и №11; никогда не логировать и не отправлять фразу.
 4. Спроектировать безопасное хранилище non-extractable master key для PWA/Android; в браузере это отдельная задача (IndexedDB/платформенные secure storage).
 5. Подключить формы к API только после тестов всей регистрации и восстановления; D1/Secrets и production — только после отдельного согласования.
+
+
+## Checkpoint: HKDF typing fix и production-shaped OPAQUE exportKey test — 6 декабря 2026 г.
+
+- Текущий кодовый HEAD: `2d077cf8849eb34b5eba8dcf8fe2498abc2729c0`; ветка `feature/account-registration`; PR #1 остаётся draft против `main`.
+- CI run #20 (`47652948993`) для `05d1c61` упал на TypeScript 5.9: HKDF `info` передавался как generic Uint8Array/ArrayBufferLike. Это зафиксированная ошибка, не скрыта.
+- Commit `8929b1b` исправил передачу HKDF `info` через локальную копию обычного ArrayBuffer.
+- GitHub Actions run #23 (`47653050980`) для `8929b1b` завершился успешно.
+- Commit `2d077cf` дополнительно очищает временные байты приватного профиля и корректно очищает ключевой материал при ошибках подготовки recovery seed; добавлен интеграционный тест, использующий реальный `exportKey` из OPAQUE registration/login handshake.
+- GitHub Actions run #24 (`47653169083`) для `2d077cf8849eb34b5eba8dcf8fe2498abc2729c0` на момент checkpoint выполнялся/ожидал установки зависимостей; итог ещё не подтверждён.
+- Envelope schema остаётся прототипом: HKDF-SHA-256 + AES-256-GCM, per-envelope random salt/nonce, AAD purpose binding. Это не независимый криптографический аудит.
+- Master key — non-extractable HKDF `CryptoKey`, но сейчас только in-memory; persistent secure storage не реализовано.
+- OPAQUE pin пустой, формы отключены; D1 binding и Worker Secrets не создавались; `main` и production не изменялись.
+
+### Следующее продолжение
+
+1. Получить итог run #24; если он красный — разобрать точный тест/сборку и сохранить исправление отдельным commit.
+2. Реализовать экран генерации 12 слов и проверки №3/№5/№11, не сохраняя фразу в state дольше необходимого и не отправляя её серверу.
+3. Реализовать auth orchestration между формами, OPAQUE client и server API только при наличии реального pinned public key; пока оставить fail-closed.
+4. Спроектировать storage layer для non-extractable key на PWA/Android и провести тесты потери/восстановления.

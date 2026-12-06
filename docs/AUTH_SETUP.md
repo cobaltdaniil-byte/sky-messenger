@@ -195,3 +195,10 @@ phone_source (manual или android_hint) является заявленным 
 - Master `CryptoKey` пока только in-memory. Нельзя перезагрузить страницу и ожидать, что ключ сохранился; постоянное защищённое хранение ещё не реализовано.
 - Нужно проверить round-trip через фактический OPAQUE handshake, браузеры Android/iOS, ограничения памяти и восстановление после чистой установки.
 - Recovery phrase нельзя помещать в logs, analytics, URL, clipboard, push или API.
+
+
+## 10. Уточнение после CI
+
+- Первый запуск конвертов выявил TypeScript incompatibility для HKDF `info`; код исправлен передачей данных через `ArrayBuffer`.
+- Интеграционный тест `test/key-envelopes.test.mjs` дополнен полным тестовым OPAQUE registration/login handshake, чтобы проверять фактический base64url `exportKey`, а не только тестовую строку.
+- Временный JSON buffer приватного профиля и промежуточный raw key material очищаются через `fill(0)` best-effort; память JavaScript runtime не даёт абсолютной гарантии стирания.
