@@ -34,6 +34,7 @@ export interface PreparedMlsConversationInvitation {
 }
 
 export interface SyncedMlsConversation {
+  joined: boolean;
   acceptedWelcomes: PendingMlsWelcome[];
   skippedWelcomes: PendingMlsWelcome[];
   processed: number;
@@ -290,16 +291,17 @@ export async function flushMlsConversationOutbox(
 }
 
 /**
- * Stores an outgoing message in encrypted local history, then attempts outbox
- * delivery. If delivery fails, the exact ciphertext remains queued; retry by
- * calling flushMlsConversationOutbox instead of sending the plaintext again.
+ * Encrypts and atomically stores one outgoing message with the advanced MLS
+ * state, exact ciphertext outbox bytes and encrypted local history. Delivery
+ * is deliberately separate so callers can safely retry flush without
+ * generating a second MLS application message.
  */
-export async function sendMlsConversationMessage(
+export async function queueMlsConversationMessage(
   manager: Pick<MlsGroupManager, "loadGroup">,
   conversationId: string,
   message: Uint8Array,
   authenticatedData?: Uint8Array,
-): Promise<number> {
+): Promise<void> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
@@ -307,10 +309,23 @@ export async function sendMlsConversationMessage(
   if (!group) throw new Error("This device has not joined the MLS conversation");
   try {
     await group.send(message, authenticatedData, conversationId);
-    return await group.flushOutbox(conversationId);
   } finally {
     await group.close();
   }
+}
+
+/**
+ * Convenience API for callers that don't need distinct local-save and
+ * delivery feedback. UI clients should prefer queue + flush separately.
+ */
+export async function sendMlsConversationMessage(
+  manager: Pick<MlsGroupManager, "loadGroup">,
+  conversationId: string,
+  message: Uint8Array,
+  authenticatedData?: Uint8Array,
+): Promise<number> {
+  await queueMlsConversationMessage(manager, conversationId, message, authenticatedData);
+  return flushMlsConversationOutbox(manager, conversationId);
 }
 
 /**
@@ -343,6 +358,7 @@ export async function syncMlsConversation(
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
     return {
+      joined: false,
       acceptedWelcomes,
       skippedWelcomes,
       processed: 0,
@@ -355,7 +371,7 @@ export async function syncMlsConversation(
   try {
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
-    return { acceptedWelcomes, skippedWelcomes, ...sync, messages };
+    return { joined: true, acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();
   }
