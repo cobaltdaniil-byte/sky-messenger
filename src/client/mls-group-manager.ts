@@ -335,6 +335,9 @@ function createGroupSession(
           context,
           state: stateLease.value,
           extraProposals: [proposal],
+          // The Welcome travels through the opaque transport without an
+          // out-of-band ratchet-tree channel, so include the tree extension.
+          ratchetTreeExtension: true,
         });
 
         // The serialized Commit and Welcome are immutable retry inputs. Both

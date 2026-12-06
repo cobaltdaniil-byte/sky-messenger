@@ -137,3 +137,12 @@ to the recipient and claimed KeyPackage identified in the persisted record.
 Retries reuse the same bytes and IDs. A record is removed only after server
 acceptance, so a lost Commit response leaves both handshake records available;
 a later retry resends the Commit idempotently and then publishes the Welcome.
+
+
+## Self-contained MLS Welcome
+
+Member addition now requests the MLS ratchet-tree extension when creating the
+Commit. This places the authenticated tree information into the Welcome
+GroupInfo, so a recipient can join using only the opaque Welcome delivery and
+its matching local KeyPackage material. No untrusted or separately transported
+tree is required for the initial group join.

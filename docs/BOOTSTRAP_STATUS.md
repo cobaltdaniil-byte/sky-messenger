@@ -818,3 +818,12 @@
 - Только feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не менялись.
 - Первый run 47683588829 для commit a2d54cfb6b3f95575e9910f68be1df3fb4803876 завершился неуспешно только из-за слишком узкого ожидания `mls_public_message` в тесте; библиотека `ts-mls` выдала допустимый PrivateMessage Commit. Проверка исправлена в commit 026a5a739c8792135d5484c1de9f2d5d58f5a425, теперь допускает оба формата, разрешённые transport contract.
 - GitHub Actions run 47683794783 для commit 026a5a739c8792135d5484c1de9f2d5d58f5a425 завершился SUCCESS: TypeScript, 106/106 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47683794783.
+
+
+## Self-contained Welcome ratchet tree — 6 декабря 2026 г.
+
+- `addMember()` теперь создаёт Commit с включённым штатным `ratchetTreeExtension: true`; аутентифицированное дерево попадает в Welcome GroupInfo.
+- Интеграционный тест больше не передаёт ratchetTree через отдельный канал: второй клиент успешно присоединяется по точному сериализованному Welcome и своему KeyPackage.
+- Это закрывает зависимость Welcome доставки от out-of-band ratchet tree; автоматическое получение Welcome и локального KeyPackage ещё остаётся отдельным следующим шагом.
+- Изменения только в feature/account-registration; production не менялся.
+- CI для checkpoint будет записан после завершения GitHub Actions.

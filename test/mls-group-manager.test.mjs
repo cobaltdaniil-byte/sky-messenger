@@ -321,7 +321,6 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       privateKeyPackageRecordId: packageRecordId,
       keyPackage: decodedKeyPackage.keyPackage,
       welcome: decodedWelcome.welcome,
-      ratchetTree: added.ratchetTree,
     });
     assert.equal(groupB.epoch, groupA.epoch);
 
