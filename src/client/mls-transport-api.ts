@@ -125,13 +125,13 @@ function keyPackageAttestationPayload(
   ].join("\n"));
 }
 
-function validateKeyPackageIdentity(
+async function validateKeyPackageIdentity(
   publicPackage: KeyPackage,
   ownerPublicId: string,
   deviceId: string,
   signingKeyFingerprint: string,
   signingPublicKey: string,
-): void {
+): Promise<void> {
   const credential = publicPackage.leafNode.credential;
   if (!("identity" in credential) || !(credential.identity instanceof Uint8Array)) {
     throw new Error("MLS KeyPackage does not contain a Basic Credential identity");
@@ -156,6 +156,9 @@ function validateKeyPackageIdentity(
   if (!expectedPublicKey || expectedPublicKey.byteLength !== 32 ||
       !equalBytes(expectedPublicKey, actualPublicKey)) {
     throw new Error("MLS KeyPackage signing key does not match the registered device");
+  }
+  if (await digestBytes(expectedPublicKey) !== signingKeyFingerprint) {
+    throw new Error("MLS KeyPackage fingerprint does not match its public signing key");
   }
 }
 
@@ -254,11 +257,15 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
         { method: "POST", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
       );
       const payload = await readJson(response);
-      const raw = parsePackageMetadata(payload.keyPackage);
-      if (raw.packageId !== packageId || typeof payload.keyPackage.payload !== "string") {
+      if (!isRecord(payload.keyPackage) || typeof payload.keyPackage.payload !== "string") {
         throw new Error("MLS KeyPackage claim response is malformed");
       }
-      const bytes = decodeBase64Url(payload.keyPackage.payload);
+      const keyPackagePayload = payload.keyPackage;
+      const raw = parsePackageMetadata(keyPackagePayload);
+      if (raw.packageId !== packageId) {
+        throw new Error("MLS KeyPackage claim response is malformed");
+      }
+      const bytes = decodeBase64Url(keyPackagePayload.payload);
       if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
         throw new Error("MLS KeyPackage payload is invalid or oversized");
       }
@@ -269,7 +276,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
       if (framed.wireformat !== wireformats.mls_key_package || !framed.keyPackage) {
         throw new Error("Claimed MLS payload is not a KeyPackage");
       }
-      validateKeyPackageIdentity(
+      await validateKeyPackageIdentity(
         framed.keyPackage,
         raw.ownerPublicId,
         raw.deviceId,

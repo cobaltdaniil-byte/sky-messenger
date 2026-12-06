@@ -76,7 +76,7 @@ class MemoryTransportDb {
           ).length;
           return { total };
         }
-        if (sql.includes("SELECT delivery_uuid, payload_sha256, created_at FROM mls_deliveries")) {
+        if (sql.includes("FROM mls_deliveries") && sql.includes("client_message_id")) {
           const [senderUuid, clientMessageId] = values;
           const found = [...db.deliveries.values()].find((item) =>
             item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
