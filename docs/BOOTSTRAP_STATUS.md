@@ -151,3 +151,30 @@
 2. Затем реализовать и протестировать key-envelope helpers отдельно, сохраняя после небольших этапов.
 3. Подключать UI к API только после тестов OPAQUE pin, envelopes и восстановления.
 4. D1/Worker Secrets и production deployment — только после отдельного согласования.
+
+
+## Checkpoint: клиентские key envelopes — 6 декабря 2026 г.
+
+- Сохранённый кодовый commit: `05d1c61ab3fad512d8584b1081c2acc308130ddc`.
+- Ветка `feature/account-registration`; PR #1 остаётся draft против `main`, слияния не было.
+- Добавлен `src/client/key-envelopes.ts`:
+  - генерирует случайный 256-битный account master key;
+  - создаёт `passwordKeyEnvelope`: мастер-ключ обёрнут OPAQUE `exportKey`;
+  - создаёт `recoveryKeyEnvelope`: тот же мастер-ключ обёрнут BIP-39 seed;
+  - создаёт `privateProfileEnvelope`: приватный профиль шифруется производным ключом от master key.
+- Для каждого конверта используются HKDF-SHA-256, AES-256-GCM, отдельные случайные 16-byte salt и 12-byte nonce, 128-bit tag и AAD с версией/назначением конверта.
+- OPAQUE `exportKey` декодируется как base64url; мастер-ключ хранится в приложении в виде non-extractable HKDF `CryptoKey`. Пока это только in-memory; безопасное постоянное хранилище устройства не реализовано.
+- Добавлены функции восстановления master key через OPAQUE export key или BIP-39 фразу, а также локального шифрования/расшифрования private profile.
+- Recovery phrase не передаётся серверу; BIP-39 seed и временные raw key byte arrays очищаются через `Uint8Array.fill(0)` после операций (best effort в JavaScript runtime).
+- Добавлены негативные тесты на неверный OPAQUE export key, неверную recovery phrase, подмену назначения конверта и повреждение ciphertext.
+- GitHub Actions для этого commit: run `47652948993`; на момент создания записи — выполнялся/ожидал установки зависимостей. Итог нужно перепроверить.
+- CI не означает независимый криптографический аудит. Параметры, интеграция с реальным OPAQUE flow и мобильными устройствами ещё требуют проверки.
+- Реальные D1 binding и Worker Secrets не создавались; build-time OPAQUE pin пустой; UI регистрации/входа выключен; `main` и production не изменялись.
+
+### Следующий незакрытый этап
+
+1. Получить итог CI для `05d1c61ab3fad512d8584b1081c2acc308130ddc` и исправить ошибки до подключения.
+2. Проверить реальные OPAQUE exportKey bytes и envelope round-trip через production-shaped handshake.
+3. Подключить экран показа 12 слов и проверку позиций №3, №5 и №11; никогда не логировать и не отправлять фразу.
+4. Спроектировать безопасное хранилище non-extractable master key для PWA/Android; в браузере это отдельная задача (IndexedDB/платформенные secure storage).
+5. Подключить формы к API только после тестов всей регистрации и восстановления; D1/Secrets и production — только после отдельного согласования.

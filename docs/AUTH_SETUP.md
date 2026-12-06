@@ -170,3 +170,28 @@ phone_source (manual или android_hint) является заявленным 
 - BIP-39 helper не создаёт backup key и не задаёт KDF. Конверты `password_key_envelope`, `recovery_key_envelope` и `private_profile_envelope` ожидают отдельный клиентский криптографический модуль.
 - Recovery phrase никогда не отправляется API. Проверка №3/№5/№11 — только onboarding transcription check; восстановление требует всех 12 слов с checksum.
 - До настройки D1, Worker Secrets и закреплённого реального server public key API остаётся fail-closed.
+
+
+## 9. Клиентские key envelopes — первый прототип
+
+Файл: `src/client/key-envelopes.ts`.
+
+Схема первого прототипа:
+
+1. Клиент получает стабильный OPAQUE `exportKey` после успешной регистрации/входа.
+2. Клиент создаёт случайный 32-byte account master key.
+3. Из OPAQUE export key через HKDF-SHA-256 выводится AES-256-GCM key, который оборачивает account master key в `passwordKeyEnvelope`.
+4. Recovery phrase преобразуется стандартной BIP-39 PBKDF2-HMAC-SHA512 процедурой в 64-byte seed; HKDF-SHA-256 выводит отдельный AES-256-GCM key для `recoveryKeyEnvelope`.
+5. Сам master key импортируется как non-extractable HKDF `CryptoKey`; для `privateProfileEnvelope` из него выводится отдельный AES-256-GCM key.
+6. Все три envelope используют версию 1, независимый случайный 16-byte salt, независимый 12-byte nonce, AES-GCM tag 128 bit и AAD, привязывающий ciphertext к назначению (`password-key`, `recovery-key`, `private-profile`).
+
+Сервер получает только три envelope-объекта с полями `version`, `salt`, `nonce`, `ciphertext`; plaintext приватного профиля и recovery phrase остаются в клиентском коде. Перестановка purpose envelopes должна приводить к ошибке аутентификации.
+
+Ограничения и обязательные следующие проверки:
+
+- Это прототип схемы, не независимый криптографический аудит и не готовый production key-management.
+- OPAQUE exportKey используется только после успешного client handshake и проверки закреплённого server public key.
+- Временные raw secrets очищаются через `fill(0)` best-effort; JavaScript/браузер не гарантирует удаление всех копий из памяти.
+- Master `CryptoKey` пока только in-memory. Нельзя перезагрузить страницу и ожидать, что ключ сохранился; постоянное защищённое хранение ещё не реализовано.
+- Нужно проверить round-trip через фактический OPAQUE handshake, браузеры Android/iOS, ограничения памяти и восстановление после чистой установки.
+- Recovery phrase нельзя помещать в logs, analytics, URL, clipboard, push или API.
