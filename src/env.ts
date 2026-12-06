@@ -23,4 +23,5 @@ export interface Env {
   OPAQUE_DUMMY_REGISTRATION_RECORD?: string;
   AUTH_INDEX_SECRET?: string;
   OWNER_BOOTSTRAP_TOKEN?: string;
+  AUTH_ENABLED?: string;
 }
