@@ -921,3 +921,13 @@
 - Claim-order correction commit `5aebdcef4c034049060a0fc43b5496ee977e15ea` также прошёл run 47689796746: **118/118 tests, SUCCESS**. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47689796746.
 - Ограничение следующего этапа: сервис ещё не подключён к PWA UI. Также пока нет отдельного durable invitation-operation ledger для восстановления исхода, если вкладка аварийно завершится ровно после сохранения `addMember`, но до возврата результата UI; production UI нужно подключать после отдельного решения этой идемпотентности.
 - Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не менялись.
+
+## Interruption-safe checkpoint: invitation ledger investigation — 6 декабря 2026 г.
+
+- Verified branch HEAD before checkpoint: `de30ebd9cba42dec487f0c390f8108eda2dc11e3` (`docs: record conversation-level MLS service checkpoint`).
+- Последний кодовый этап — conversation orchestration service `src/client/mls-conversation-service.ts`; его исходная реализация `796d74c` и поправка порядка claim `5aebdce` прошли GitHub Actions: 118/118 тестов, TypeScript, миграции, Vite build и Wrangler dry-run.
+- Документационный checkpoint `de30ebd` тоже прошёл CI run 47689978976: SUCCESS, 118/118 тестов. PR #1 остаётся Draft и направлен в `main`; merge не выполнялся.
+- Изучены `mls-state-store.ts`, `mls-vault.ts`, `key-envelopes.ts` и `mls-group-manager.ts`. Уже существует атомарный `putBatch` для IndexedDB и отдельный purpose `mls-transport-queue`, но пока нет выделенного kind/purpose и vault API для durable invitation-operation ledger.
+- В текущем прерванном рабочем проходе изменения кода не записывались и не коммитились. Следующий этап — отдельный `invitation-ledger` record kind + purpose-separated AES-GCM envelope, затем атомарная запись ledger вместе с group ClientState и двумя outbox-пакетами Commit/Welcome.
+- Важный инвариант: если ledger фиксирует операцию как committed, восстановление только повторно отправляет сохранённые Commit/Welcome и никогда повторно не вызывает `addMember`. Повтор claim до коммита должен использовать тот же выбранный `packageId` и оставаться идемпотентным.
+- Только ветка `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.

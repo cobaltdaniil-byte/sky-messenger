@@ -186,3 +186,19 @@ The new `src/client/mls-conversation-service.ts` module centralizes the applicat
 Every helper that opens a group session closes it in a `finally` block so the cross-tab Web Lock is released even when transport or MLS processing fails. Network delivery remains separate from the durable epoch-changing invitation step.
 
 The orchestration service is not yet connected to the PWA DOM. Before enabling invitation UI, add a durable invitation-operation ledger so a browser crash after `addMember()` commits the new epoch but before the UI receives its result can be recovered without creating another MLS Commit/Welcome. Also retain explicit per-device selection; one invocation targets one KeyPackage/device.
+
+## Crash-safe invitation-operation ledger (next implementation step)
+
+The conversation service currently separates KeyPackage claim, the MLS epoch-changing `addMember()`, and network outbox delivery. It is not yet crash-recoverable if the browser closes after `addMember()` commits the new ClientState and Commit/Welcome outbox but before the service returns its invitation result to the UI.
+
+Implement a dedicated local invitation ledger before wiring invitation UI:
+
+1. Add an `invitation-ledger` record kind to the existing account-scoped IndexedDB record store. Keep the existing database/store version unchanged if the current object-store key and indexes are sufficient; add validation for the new record kind.
+2. Add a dedicated `mls-invitation-ledger` AES-GCM/HKDF purpose. Bind encryption to account public ID and the stable invitation record ID, separate from the transport queue purpose.
+3. Define a versioned, bounded ledger payload containing stable operation ID, conversation ID, recipient SKY ID, selected device ID, selected KeyPackage ID, and status. Do not store plaintext messages or private KeyPackage material.
+4. Persist the initial/claimed operation marker before the epoch-changing step so a retry after an uncertain claim response can reuse the same operation ID and selected KeyPackage ID.
+5. Extend the group-manager add-member persistence path so the committed invitation marker, advanced ClientState, immutable Commit outbox item, and targeted Welcome outbox item are written in one IndexedDB `putBatch` transaction. The ledger must become `committed` in the same transaction as the epoch/outbox.
+6. On recovery, a `committed` operation must return the original invitation result and only flush its already-persisted outbox items. It must never call `addMember()` or generate a second Commit/Welcome. An operation that never committed the MLS state can safely retry the same idempotent claim and then attempt the add.
+7. Test crashes before the atomic transaction, after the atomic transaction but before UI response, during Commit send, and during Welcome send. Verify one epoch increment, stable bytes/IDs on retry, and no duplicate membership addition.
+
+Do not deploy or change D1 for this local-only ledger. Do not connect invitation UI until the recovery tests pass.
