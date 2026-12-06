@@ -7,6 +7,7 @@ import {
   defaultCredentialTypes,
   generateSignatureKeyPair,
   getCiphersuiteImpl,
+  getGroupMembers,
   joinGroup,
   processKeyPackage,
   processMessage,
@@ -211,8 +212,8 @@ test("two independently registered devices complete MLS create/join, encrypted m
 
     assert.deepEqual(groupA.groupContext.groupId, groupB.groupContext.groupId);
     assert.equal(groupA.groupContext.epoch, groupB.groupContext.epoch);
-    assert.equal(groupA.ratchetTree.filter((node) => node?.nodeType === "leaf").length, 2);
-    assert.equal(groupB.ratchetTree.filter((node) => node?.nodeType === "leaf").length, 2);
+    assert.equal(getGroupMembers(groupA).length, 2);
+    assert.equal(getGroupMembers(groupB).length, 2);
 
     const firstPlaintext = encoder.encode("SKY MLS handshake verified");
     const firstSend = await createApplicationMessage({
