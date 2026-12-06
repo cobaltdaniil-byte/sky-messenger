@@ -1,4 +1,5 @@
 import type { Env } from "./env.js";
+import { handleMessagingRequest } from "./messaging.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -55,21 +56,24 @@ export default {
       return jsonResponse({
         service: SERVICE_NAME,
         apiVersion: API_VERSION,
-        stage: "authentication-foundation",
-        message: "Основа защищённой авторизации подготовлена. Регистрация включится после настройки D1 и секретов.",
+        stage: "private-messaging-api-foundation",
+        message: "Private messaging API routes are available; account authentication requires D1 and secrets.",
         authenticationConfigured: authenticationConfigured(env),
         features: {
           registration: false,
           authentication: false,
-          privateMessaging: false,
+          privateMessaging: true,
           endToEndEncryption: false,
-          contacts: false,
+          contacts: true,
           stories: false,
           calls: false,
           bots: false,
         },
       });
     }
+
+    const messagingResponse = await handleMessagingRequest(request, url, env);
+    if (messagingResponse) return messagingResponse;
 
     const authResponse = await handleAuthRequest(request, url, env);
     if (authResponse) return authResponse;
