@@ -109,3 +109,23 @@
 2. Согласовать и реализовать с тестами схему password/recovery/private-profile envelopes и KDF; recovery phrase не должна отправляться серверу.
 3. Подключить PWA формы к API только после завершения пунктов 1–2.
 4. После тестов и отдельного согласования создать D1 binding/Worker Secrets и включать регистрацию.
+
+
+## Checkpoint: OPAQUE client key pin — 6 декабря 2026 г.
+
+- Последний проверенный кодовый commit: `80efac19bf5a1afea1d32765711424cc12fb671b`.
+- Ветка `feature/account-registration`; PR #1 открыт как draft против `main`; слияния не было.
+- `src/client/opaque-client.ts` теперь получает pin только из `VITE_OPAQUE_SERVER_PUBLIC_KEY` на этапе Vite build. Передача пользовательского pin аргументом удалена.
+- OPAQUE-клиент закрыт при пустом pin; ключ ответа проверяется до завершения handshake и дополнительно сверяется с ключом, возвращённым библиотекой.
+- GitHub Actions run #17 (`47652124344`) успешно завершился: 17/17 Node-тестов, TypeScript, SQLite/D1 checks, Vite build и Wrangler dry-run.
+- Wrangler dry-run прочитал 7 файлов из `dist`; Worker не публиковался.
+- Cloudflare Workers Builds check `146090393846` завершился ошибкой без доступного лога/аннотаций. Это не GitHub Actions и не подтверждение публикации.
+- Реальный `VITE_OPAQUE_SERVER_PUBLIC_KEY` не задан, потому что OPAQUE server setup/Worker Secrets ещё не создавались. PWA формы остаются отключёнными.
+- D1 binding и Worker Secrets не создавались; `main` и production Worker не изменялись.
+
+### Следующий незакрытый этап
+
+1. Явно зафиксировать и протестировать параметры Argon2id для мобильных браузеров; сейчас библиотека использует default `memory-constrained`.
+2. Спроектировать/проверить схему password, recovery и private-profile envelopes на стандартных HKDF + AES-GCM; не отправлять recovery phrase серверу.
+3. Только после тестов подключать клиентские формы к серверным маршрутам.
+4. После отдельного согласования создать D1 binding и Worker Secrets; затем закрепить реальный публичный OPAQUE key в release build.

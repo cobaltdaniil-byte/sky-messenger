@@ -12,14 +12,14 @@
 
 - OPAQUE registration start/finish.
 - OPAQUE login start/finish.
-- OPAQUE серверный public key включается в ответы и должен быть закреплён в клиенте.
+- OPAQUE серверный public key включается в ответы; клиентский модуль проверяет его до завершения handshake и сверяет ключ ещё раз с результатом библиотеки.
 - В БД хранится только HMAC-индекс скрытого логина, OPAQUE registration record и зашифрованные конверты.
 - Телефон принимается только внутри privateProfileEnvelope; открытые phone, phoneNumber и phone_number API отвергает.
 - Неизвестные логины проходят через фиктивную OPAQUE registration record, чтобы стартовый ответ не раскрывал наличие аккаунта.
 - Сессия выдаётся через Secure; HttpOnly; SameSite=Strict cookie.
 - API закрыт ответом 503, пока не настроены D1 и секреты.
 
-Это серверная основа и начальный PWA-клиент, но не готовая пользовательская регистрация. Vite собирает клиент в `dist`; экраны входа и создания аккаунта пока отключены. Клиентский OPAQUE server-key pinning, OPAQUE registration/login flow, локальное шифрование envelopes и экран восстановления ещё не подключены.
+Это серверная основа и начальный PWA-клиент, но не готовая пользовательская регистрация. Vite собирает клиент в `dist`; экраны входа и создания аккаунта пока отключены. OPAQUE client handshake реализован отдельным модулем, но он отказывается работать, пока в сборке не закреплён `VITE_OPAQUE_SERVER_PUBLIC_KEY`. Формы ещё не подключены к API, локальное шифрование envelopes и экран восстановления не реализованы.
 
 ## 1. Создание D1
 
@@ -118,7 +118,9 @@ phone_source (manual или android_hint) является заявленным 
 - Есть PWA-каркас на Vite: экран входа/регистрации и проверка `/api/v1/status`; submit-кнопки намеренно отключены.
 - Есть локальный helper BIP-39 (`src/client/recovery.ts`): генерация 12 слов и проверка checksum.
 - Есть тест первичной проверки слов №3, №5 и №11; экран показа/проверки фразы пока не подключён.
-- Нет клиентского OPAQUE registration/login flow и OPAQUE server-key pinning.
+- Есть OPAQUE client registration/login handshake (`src/client/opaque-client.ts`); он fail-closed без `VITE_OPAQUE_SERVER_PUBLIC_KEY`.
+- Build-time pin проверяется до `finishRegistration`/`finishLogin` и сверяется с ключом, вычисленным OPAQUE-библиотекой.
+- Сам публичный ключ ещё не задан ни в `.env.local`, ни в release build; его нельзя заменить ключом, присланным тем же API-ответом.
 - Нет клиентского шифрования key envelopes; KDF/схема обёртки recovery backup key не выбрана.
 - Нет полного password reset / account recovery flow.
 - Нет независимого криптографического аудита.
@@ -142,3 +144,20 @@ phone_source (manual или android_hint) является заявленным 
 - В клиентском UI вход и создание аккаунта отображаются, но отправка форм отключена до завершения pinning и клиентской криптографии.
 - `src/client/recovery.ts` использует `@scure/bip39@2.4.0`; recovery phrase не отправляется и не сохраняется этим helper.
 - Не реализованы: клиентский OPAQUE protocol flow, закрепление server public key, локальные key envelopes, восстановление ключей из фразы и подключение реального аккаунта.
+
+
+## 7. Клиентский OPAQUE pin — текущее состояние
+
+- Клиентский модуль: `src/client/opaque-client.ts`.
+- Публичный ключ задаётся при Vite-сборке переменной `VITE_OPAQUE_SERVER_PUBLIC_KEY`.
+- Шаблон локальной конфигурации находится в `.env.example`; для локальной работы скопируй его в `.env.local` и добавь публичный ключ, полученный из той же пары `OPAQUE_SERVER_SETUP`.
+- Публичный ключ не секрет и попадёт в клиентский bundle. Это ожидаемо. Секреты `OPAQUE_SERVER_SETUP`, `AUTH_INDEX_SECRET`, `OWNER_BOOTSTRAP_TOKEN` и любые пароли нельзя помещать в `VITE_*`.
+- Если pin отсутствует или ключ из ответа сервера не совпадает, OPAQUE-клиент отказывается начинать/завершать handshake.
+- В текущей feature-ветке pin намеренно не задан: реальный OPAQUE server setup/Worker Secrets ещё не создавались.
+- CI проверяет fail-closed поведение при пустом pin и совпадение ключей в тестовом handshake; это не является настройкой production-ключа.
+
+### OPAQUE password stretching
+
+`@serenity-kit/opaque@1.1.0` по умолчанию использует Argon2id профиль `memory-constrained` (64 MiB, 3 итерации, параллелизм 4). Библиотека описывает его как более быстрый, но менее строгий, чем RFC-recommended профиль; последний требует почти 2 GiB памяти и может не подходить браузерам/телефонам. Перед включением регистрации нужно явно зафиксировать выбранный профиль и измерить время/память на реальных Android и iPhone. Не ослаблять профиль незаметно ради скорости.
+
+Регистрация/вход через PWA, генерация и отправка envelopes, хранение master key и восстановление пока не подключены.
