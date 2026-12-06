@@ -667,6 +667,11 @@ enrollment_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(enrollment_sql)
 
+enrollment_session_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0008_recovery_enrollment_session_binding.sql"
+).read_text(encoding="utf-8")
+connection.executescript(enrollment_session_sql)
+
 enrollment_columns = {
     row[1] for row in connection.execute("PRAGMA table_info(recovery_enrollment_challenges)").fetchall()
 }
@@ -677,21 +682,22 @@ assert {
     "created_at",
     "expires_at",
     "consumed_at",
+    "session_token_hash",
 }.issubset(enrollment_columns)
 
 # A legacy account with no verifier can obtain a challenge only after a recent
 # authenticated session; the migration keeps the challenge account-bound.
 connection.execute(
     "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    ("legacy-enrollment-session", "legacy-member-account", challenge_now, challenge_now + 600_000),
+    ("Z" * 43, "legacy-member-account", challenge_now, challenge_now + 600_000),
 )
 connection.execute(
     """
     INSERT INTO recovery_enrollment_challenges (
-        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?)
+        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at, session_token_hash
+    ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("M" * 43, "legacy-member-account", "N" * 43, challenge_now, challenge_now + 300_000),
+    ("M" * 43, "legacy-member-account", "N" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
 )
 connection.commit()
 
@@ -705,6 +711,7 @@ enrollment_claimed = connection.execute(
       AND account_uuid = ?
       AND consumed_at IS NULL
       AND expires_at > ?
+      AND session_token_hash = ?
       AND EXISTS (
         SELECT 1 FROM sessions
         WHERE sessions.account_uuid = recovery_enrollment_challenges.account_uuid
@@ -718,7 +725,8 @@ enrollment_claimed = connection.execute(
         "M" * 43,
         "legacy-member-account",
         challenge_now,
-        "legacy-enrollment-session",
+        "Z" * 43,
+        "Z" * 43,
         challenge_now - 600_000,
         challenge_now,
     ),
@@ -744,6 +752,38 @@ connection.execute(
 )
 connection.commit()
 assert (enrollment_claimed, enrolled) == (1, 1)
+
+# A challenge requested by one cookie cannot be completed by a second cookie
+# belonging to the same account.
+connection.execute(
+    """
+    INSERT INTO recovery_enrollment_challenges (
+        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at, session_token_hash
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("W" * 43, "legacy-member-account", "X" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
+)
+connection.commit()
+wrong_cookie_claim = connection.execute(
+    """
+    UPDATE recovery_enrollment_challenges
+    SET consumed_at = ?
+    WHERE enrollment_id_hash = ?
+      AND account_uuid = ?
+      AND session_token_hash = ?
+      AND consumed_at IS NULL
+      AND expires_at > ?
+    """,
+    (challenge_now + 1, "W" * 43, "legacy-member-account", "Y" * 43, challenge_now + 1),
+).rowcount
+assert wrong_cookie_claim == 0, "A session-bound enrollment challenge must reject a different cookie"
+
+connection.execute(
+    "DELETE FROM recovery_enrollment_challenges WHERE enrollment_id_hash = ?",
+    ("W" * 43,),
+)
+connection.commit()
+
 assert connection.execute(
     "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
     ("legacy-member-account",),
