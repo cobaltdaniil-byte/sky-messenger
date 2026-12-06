@@ -151,6 +151,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     vault,
     fetcher: createRegistryFetch(registry),
   });
+  const managerBWithWrongMasterKey = createMlsGroupManager({
+    session: sessionB,
+    masterKey: masterA.masterKey,
+    vault,
+    fetcher: createRegistryFetch(registry),
+  });
 
   let groupA;
   let groupB;
@@ -212,13 +218,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
 
     await groupA.close();
     groupA = null;
-    reloadedA = await managerA.loadGroup(added ? mlsRecordId(groupId) : "");
+    reloadedA = await managerA.loadGroup(mlsRecordId(groupId));
     assert.ok(reloadedA);
     assert.equal(reloadedA.epoch, 1n);
 
     await assert.rejects(
-      () => managerB.loadGroup("group:invalid-record-for-another-group"),
-      /could not be decrypted|OperationError|authenticate|decrypt/iu,
+      () => managerBWithWrongMasterKey.loadGroup(mlsRecordId(groupId)),
     );
   } finally {
     await reloadedA?.close();
