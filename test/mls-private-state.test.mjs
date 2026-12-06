@@ -108,7 +108,7 @@ test("ClientState epoch and ratchet secrets survive encrypted restore and are wi
   const envelope = await encryptClientState(keys.masterKey, binding, state);
   const restored = await decryptClientState(keys.masterKey, binding, envelope);
 
-  assert.deepEqual(restored.value.groupId, groupId);
+  assert.deepEqual(restored.value.groupContext.groupId, groupId);
   assert.deepEqual(restored.value.signaturePrivateKey, state.signaturePrivateKey);
   assert.deepEqual(restored.value.ratchetTree, state.ratchetTree);
   assert.deepEqual(restored.value.keySchedule, state.keySchedule);
