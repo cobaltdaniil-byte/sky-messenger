@@ -319,3 +319,41 @@ test("MLS vault stores only encrypted KeyPackage bytes and restores after a fres
   await vault.remove("123456789", recordId);
   assert.equal(await store.get("123456789", recordId), null);
 });
+
+
+test("MLS vault stores, lists and restores invitation operations only as purpose-separated ciphertext", async () => {
+  const fake = fakeIndexedDb();
+  const store = createIndexedDbMlsStateStore(fake.factory);
+  const vault = createMlsStateVault(store);
+  const keyMaterial = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x46).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    {},
+  );
+  const recordId = "invitation:123e4567-e89b-42d3-a456-426614174000";
+  const payload = new TextEncoder().encode(JSON.stringify({
+    version: 1,
+    operationId: "123e4567-e89b-42d3-a456-426614174000",
+    status: "prepared",
+    conversationId: "523e4567-e89b-42d3-a456-426614174104",
+    recipientPublicId: "987654321",
+    keyPackageId: "723e4567-e89b-42d3-a456-426614174105",
+    createdAt: 1_800_000_000_000,
+  }));
+  await vault.saveInvitationOperation(keyMaterial.masterKey, "123456789", recordId, payload);
+  const stored = await store.get("123456789", recordId);
+  assert.equal(stored.kind, "invitation-operation");
+  assert.equal(JSON.stringify(stored).includes(Buffer.from(payload).toString("base64url")), false);
+  const restored = await vault.loadInvitationOperation(keyMaterial.masterKey, "123456789", recordId);
+  assert.deepEqual(restored, payload);
+  restored.fill(0);
+  const listed = await vault.listInvitationOperations(keyMaterial.masterKey, "123456789");
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].recordId, recordId);
+  assert.deepEqual(listed[0].payload, payload);
+  listed[0].payload.fill(0);
+  await assert.rejects(() => vault.loadInvitationOperation(keyMaterial.masterKey, "987654321", recordId));
+  await vault.remove("123456789", recordId);
+  assert.equal(await vault.loadInvitationOperation(keyMaterial.masterKey, "123456789", recordId), null);
+  payload.fill(0);
+});
