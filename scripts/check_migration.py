@@ -890,6 +890,7 @@ try:
             "owner-account",
             "regular-account",
             "package-welcome-test",
+            "application-with-recipient-0001",
             "application",
             sqlite3.Binary(b"invalid-routing"),
             "j" * 43,
