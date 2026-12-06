@@ -1,0 +1,89 @@
+# MLS durable transport queue design
+
+Status: design checkpoint; implementation not yet wired into the group manager or UI.
+
+## Why this layer is required
+
+The MLS group manager currently persists the advanced ClientState before returning a generated application message, and persists a new ClientState before returning a processed inbound message. The HTTP transport is a separate API. A browser crash between those operations can therefore lose an outgoing wire message after advancing the sender ratchet, or leave an inbound delivery unacknowledged after advancing the receiver ratchet. Replaying that inbound packet may be rejected as a replay.
+
+The queue must close those gaps before UI integration.
+
+## Invariants
+
+1. Private MLS ClientState, private KeyPackages, queued wire packets, and stored plaintext inbox contents are encrypted before IndexedDB writes. Public metadata is limited to account/group IDs, queue record IDs, packet type, delivery ID, idempotency ID, timestamps, and queue status.
+2. A single IndexedDB read-write transaction commits a new encrypted group ClientState together with its corresponding outbox or inbox record. No network request is made inside an IndexedDB transaction.
+3. An outgoing packet is not eligible for network delivery until its exact serialized bytes and stable client message ID are durably stored in the same transaction as the advanced sender state. Retries send the exact stored bytes with the same idempotency ID; they never regenerate an MLS packet from the newer state.
+4. An inbound delivery is not acknowledged until its ratchet-advanced ClientState and a durable processed-delivery inbox record are committed together. If the same delivery is polled again, the client consults the inbox record and retries ACK without processing the MLS packet again.
+5. A queue record is deleted only after a confirmed server ACK for inbound or confirmed server acceptance for outbound, with enough retention/diagnostics to recover ambiguous network outcomes. An ambiguous HTTP failure is not proof of non-acceptance.
+6. Per-account and per-group record binding is authenticated by the encryption layer. Cross-account or cross-group substitution must fail decryption.
+7. Queue processing is serialized with MLS group operations. Two tabs must not concurrently advance the same group state; use an IndexedDB lease/lock or Web Locks with a fail-closed fallback, and test crash/lease expiry.
+8. Queue size, record count, and payload size are bounded. Expired or malformed records fail closed and are not silently reinterpreted.
+
+## IndexedDB shape
+
+Keep the existing database `sky-messenger-mls-state-vault`, but introduce a versioned schema migration rather than changing the current v1 store in place without upgrade tests.
+
+Preferred stores:
+- `mls-records`: existing encrypted private KeyPackage and ClientState records.
+- `mls-transport-queue`: encrypted queue payload envelope plus minimal routing/status metadata. Compound primary key `[accountPublicId, groupRecordId, queueRecordId]`; indexes by account/status and account/group/status.
+
+The queue payload should be a versioned binary/CBOR-or-TLS-safe structure containing exact wire bytes and immutable retry context. Avoid storing message plaintext in cleartext. Envelope AAD must bind account, group, queue record ID, direction, and schema version.
+
+## Atomic storage API
+
+Extend the store with a transaction-level method that accepts a bounded batch of validated puts/deletes across `mls-records` and `mls-transport-queue`. Open one `readwrite` transaction over both object stores and resolve only on `transaction.oncomplete`. Validate and encrypt all values before opening the transaction; do not await crypto or network work while the transaction is active.
+
+The vault should expose a narrowly-scoped operation for:
+- encrypting a new ClientState and an outbox/inbox payload before the transaction;
+- atomically writing both encrypted envelopes;
+- only then replacing/disposal of the previous in-memory state lease.
+
+A storage failure poisons the live group session, as the current manager already does for state persistence failures.
+
+## Outgoing state machine
+
+`prepared -> sending -> accepted`
+
+- Create stable `clientMessageId` before generating the MLS packet.
+- Generate packet and next ClientState in the serialized group operation.
+- Encrypt both; atomically store next ClientState + outbox item in one transaction.
+- A worker reads `prepared` items and sends exact bytes with the original `clientMessageId`.
+- Server acceptance transitions the item to `accepted`; remove after a bounded retention window or persist a compact completion marker for idempotent caller recovery.
+- If the request times out, keep the same packet and ID. Never create a second MLS packet to replace it.
+
+Welcome and Commit need their own queue item semantics and atomicity; do not treat a Welcome as an ordinary application packet. The existing server Welcome routing metadata (recipient and claimed KeyPackage ID) is immutable retry context.
+
+## Incoming state machine
+
+`received -> processed_ack_pending -> acknowledged`
+
+- Poll delivery and validate digest/wire format as today.
+- Check the durable inbox for delivery ID before touching MLS state.
+- If already `processed_ack_pending`, retry server ACK and do not call `processIncoming` again.
+- Otherwise process packet in the serialized group operation; encrypt resulting application plaintext (if any) plus delivery ID, sender, digest, and ack-pending status.
+- Atomically persist next ClientState + inbox item. Only after transaction completion expose the decrypted message to the UI and send ACK.
+- After confirmed ACK, update status or remove according to retention policy.
+- Non-application MLS packets also need a processed marker so commits/proposals are not applied twice.
+
+## Crash and concurrency test matrix
+
+- Crash before transaction: old state remains; no queue item exists.
+- Crash after transaction: new state and exact queue item both exist.
+- Crash after send accepted but before local status update: retry same bytes and idempotency ID; server returns the existing delivery.
+- Crash after inbound transaction but before ACK: duplicate poll is recognized; ACK is retried without reprocessing.
+- Two tabs attempt send/process simultaneously: only one holds the group operation lease.
+- Corrupt ciphertext, wrong account/group AAD, oversized queue payload, expired item, and IndexedDB quota/abort: fail closed; no plaintext queue data is exposed.
+- Verify private key material and message plaintext do not appear in raw IndexedDB records.
+
+## Delivery sequence
+
+1. Add a v2 IndexedDB migration and transaction primitive with focused fake-IndexedDB tests.
+2. Add a dedicated queue envelope purpose and vault methods; test AAD separation and encrypted-at-rest records.
+3. Add atomic group-manager operations for outgoing packets and inbound delivery processing.
+4. Add a transport worker that retries immutable outbox items and ACK-pending inbox items.
+5. Test crash/restart and two-tab serialization.
+6. Only then connect the UI and perform a two-browser end-to-end exchange.
+
+## Explicitly out of scope
+
+No D1 schema change, Cloudflare production deployment, UI integration, multi-device synchronization, or claim of exactly-once network delivery in this design phase. The guarantee is durable local state transitions plus idempotent server retries; delivery remains at-least-once across an unreliable network.
