@@ -20,9 +20,10 @@ type EnvelopePurpose =
   | "mls-private-key-package"
   | "mls-public-key-package"
   | "mls-client-state"
-  | "mls-transport-queue";
+  | "mls-transport-queue"
+  | "mls-invitation-operation";
 
-export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue";
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation";
 
 export interface MlsEnvelopeBinding {
   accountPublicId: string;
@@ -590,6 +591,38 @@ export async function decryptMlsQueueBytes(
   if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_QUEUE_BYTES) {
     plaintext.fill(0);
     throw new Error("Decrypted MLS transport queue record exceeds the allowed size");
+  }
+  return plaintext;
+}
+
+
+const MAX_MLS_INVITATION_OPERATION_BYTES = 16 * 1024;
+
+/** Encrypts one durable invitation-operation ledger entry using its own HKDF/AES-GCM purpose. */
+export async function encryptMlsInvitationOperationBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  serialized: Uint8Array,
+): Promise<EncryptedEnvelope> {
+  validateMlsBinding(binding);
+  if (!(serialized instanceof Uint8Array) || serialized.byteLength === 0 ||
+      serialized.byteLength > MAX_MLS_INVITATION_OPERATION_BYTES) {
+    throw new Error("MLS invitation operation exceeds the allowed size");
+  }
+  return encryptWithMasterKey(masterKey, serialized, "mls-invitation-operation", binding);
+}
+
+/** Decrypts one invitation ledger entry; callers must wipe the returned bytes. */
+export async function decryptMlsInvitationOperationBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<Uint8Array> {
+  validateMlsBinding(binding);
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, "mls-invitation-operation", binding);
+  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_INVITATION_OPERATION_BYTES) {
+    plaintext.fill(0);
+    throw new Error("Decrypted MLS invitation operation exceeds the allowed size");
   }
   return plaintext;
 }
