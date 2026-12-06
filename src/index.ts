@@ -1,10 +1,8 @@
-export interface AssetsBinding {
-  fetch(request: Request): Promise<Response>;
-}
-
-export interface Env {
-  ASSETS?: AssetsBinding;
-}
+import type { Env } from "./env.js";
+import {
+  authenticationConfigured,
+  handleAuthRequest,
+} from "./auth/handlers.js";
 
 const API_VERSION = "v1";
 const SERVICE_NAME = "sky-messenger-api";
@@ -45,7 +43,11 @@ export default {
 
     if (url.pathname === "/health") {
       if (request.method !== "GET") return methodNotAllowed("GET");
-      return jsonResponse({ ok: true, service: SERVICE_NAME, stage: "bootstrap" });
+      return jsonResponse({
+        ok: true,
+        service: SERVICE_NAME,
+        stage: "authentication-foundation",
+      });
     }
 
     if (url.pathname === "/api/" + API_VERSION + "/status") {
@@ -53,8 +55,9 @@ export default {
       return jsonResponse({
         service: SERVICE_NAME,
         apiVersion: API_VERSION,
-        stage: "bootstrap",
-        message: "Технический каркас развернут. Пользовательские функции ещё не включены.",
+        stage: "authentication-foundation",
+        message: "Основа защищённой авторизации подготовлена. Регистрация включится после настройки D1 и секретов.",
+        authenticationConfigured: authenticationConfigured(env),
         features: {
           registration: false,
           authentication: false,
@@ -63,16 +66,26 @@ export default {
           contacts: false,
           stories: false,
           calls: false,
-          bots: false
-        }
+          bots: false,
+        },
       });
     }
 
+    const authResponse = await handleAuthRequest(request, url, env);
+    if (authResponse) return authResponse;
+
     if (url.pathname.startsWith("/api/")) {
-      return jsonResponse({ error: "not_found", message: "Маршрут API не найден." }, 404);
+      return jsonResponse(
+        { error: "not_found", message: "Маршрут API не найден." },
+        404,
+      );
     }
 
     if (env.ASSETS) return env.ASSETS.fetch(request);
-    return jsonResponse({ error: "not_found", message: "Страница не найдена." }, 404);
-  }
+
+    return jsonResponse(
+      { error: "not_found", message: "Страница не найдена." },
+      404,
+    );
+  },
 };

@@ -9,17 +9,24 @@ function makeRequest(path, method = "GET") {
 test("GET /health returns a minimal technical health check", async () => {
   const response = await worker.fetch(makeRequest("/health"), {});
   const body = await response.json();
+
   assert.equal(response.status, 200);
-  assert.deepEqual(body, { ok: true, service: "sky-messenger-api", stage: "bootstrap" });
+  assert.deepEqual(body, {
+    ok: true,
+    service: "sky-messenger-api",
+    stage: "authentication-foundation",
+  });
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 });
 
-test("status explicitly reports that user-facing features are not implemented", async () => {
+test("status does not claim that authentication or user features are enabled", async () => {
   const response = await worker.fetch(makeRequest("/api/v1/status"), {});
   const body = await response.json();
+
   assert.equal(response.status, 200);
-  assert.equal(body.stage, "bootstrap");
+  assert.equal(body.stage, "authentication-foundation");
+  assert.equal(body.authenticationConfigured, false);
   assert.equal(body.features.registration, false);
   assert.equal(body.features.privateMessaging, false);
   assert.equal(body.features.endToEndEncryption, false);
@@ -36,7 +43,7 @@ test("unknown API routes remain closed", async () => {
   assert.equal(response.status, 404);
   assert.deepEqual(await response.json(), {
     error: "not_found",
-    message: "Маршрут API не найден."
+    message: "Маршрут API не найден.",
   });
 });
 
@@ -44,11 +51,12 @@ test("non-API paths fall back to static assets", async () => {
   const assets = {
     async fetch() {
       return new Response("SKY static page", {
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
-    }
+    },
   };
   const response = await worker.fetch(makeRequest("/"), { ASSETS: assets });
+
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "SKY static page");
 });

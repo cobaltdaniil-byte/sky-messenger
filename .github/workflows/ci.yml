@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    name: Typecheck and tests
+    name: Typecheck, tests and Worker dry-run bundle
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,5 +22,5 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Run checks
+      - name: Run type, protocol, route and Worker-bundle checks
         run: npm run check

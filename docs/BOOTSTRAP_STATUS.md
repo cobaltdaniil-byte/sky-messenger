@@ -1,67 +1,54 @@
-# SKY — статус начального технического каркаса
+# SKY — статус начального каркаса и авторизации
 
-Дата: 6 декабря 2026 г.  
-Статус: начальный Worker scaffold подготовлен; пользовательские функции не реализованы.
+Дата: 6 декабря 2026 г.
 
-## Что входит в этот этап
+## Production Worker на main
 
-- Cloudflare Worker на TypeScript.
-- Workers Static Assets с временной русскоязычной стартовой страницей.
-- GET /health — проверка доступности Worker.
-- GET /api/v1/status — явный статус bootstrap с отключёнными пользовательскими функциями.
-- Базовые security headers для JSON-ответов.
-- Неизвестные /api/* маршруты закрыты ответом 404.
-- Неподдерживаемые методы возвращают 405.
-- Node.js Test Runner — модульные тесты текущего каркаса.
-- GitHub Actions: проверка типов и тесты при pull request и ручном запуске.
+Первый Worker успешно развёрнут вручную через Cloudflare Workers Builds:
 
-## Что намеренно не подключено
-
-- D1, Durable Objects, R2 и любые другие платёжно учитываемые ресурсы.
-- Регистрация, пароль, телефонный номер и публичные ID.
-- E2EE, MLS, OPAQUE, PSI, SFrame и управление ключами.
-- WebSocket, push, звонки и обработка медиа.
-- Боты и административная панель.
-- Настоящее PWA и нативный Android-клиент.
-
-Наличие тестового /health не означает, что приложение или защищённая переписка готовы.
-
-## Конфигурация Cloudflare Workers Builds
-
-- Repository: cobaltdaniil-byte/sky-messenger.
-- Production branch: main.
-- Root directory: корень репозитория (поле оставить пустым).
-- Build command: оставить пустым.
-- Deploy command: npx wrangler deploy.
-- Preview command: пока оставить предлагаемое Cloudflare значение.
-- Worker name: sky-messenger из wrangler.jsonc.
-
-После сохранения Git-интеграции Cloudflare может запускать сборки при изменении production-ветки. Первый деплой выполняется владельцем вручную из открытой панели Cloudflare.
-
-## Первый деплой
-
-**Статус:** успешно выполнен 6 декабря 2026 г. по логу Cloudflare Workers Builds.
-
-- Worker: `sky-messenger`.
+- Worker: sky-messenger.
 - URL: https://sky-messenger.sky-messenger.workers.dev
-- Version ID: `de35ca4e-1c4f-453b-a7c9-4db99ba5acc6`.
-- Статические ресурсы: `/index.html` и `/favicon.svg` загружены успешно.
-- Wrangler: `4.171.0`.
-- Команда: `npx wrangler deploy`.
-- Cloudflare сообщил `Success: Build completed`.
-- Предупреждение о включённых Preview URLs не блокировало релиз.
-- Загрузка dependency cache была пропущена после неудачной попытки; это не повлияло на Worker deployment.
+- Version ID первого деплоя: de35ca4e-1c4f-453b-a7c9-4db99ba5acc6.
+- Статические ресурсы /index.html и /favicon.svg загружены.
+- Пользователь подтвердил открытие главной страницы и технического ответа /health.
 
-**Что ещё не подтверждено:** ручная проверка URL `/`, `/health` и `/api/v1/status` в браузере пользователя; запуск тестов в GitHub Actions. Успешный `wrangler deploy` не является доказательством прохождения unit-тестов.
+Этот production Worker пока остаётся начальной оболочкой. Успешный деплой не означает, что регистрация, переписки или E2EE готовы.
+
+## Ветка account-registration
+
+Ветка feature/account-registration подготовлена для первого серверного модуля:
+
+- OPAQUE registration/login protocol foundation.
+- D1 migration migrations/0001_auth.sql.
+- HMAC-индекс скрытого логина и rate limiting.
+- Фиктивная OPAQUE-запись для неизвестных логинов.
+- Первоначальный owner bootstrap (публичный ID 1).
+- Secure/HttpOnly/SameSite session cookie.
+- Требование к клиентским зашифрованным envelopes.
+- Тесты OPAQUE handshake и закрытого состояния без D1.
+
+Ветка не является production-релизом, пока не проверены GitHub Actions и Cloudflare Worker dry-run bundle.
+
+## Что намеренно ещё не создано в Cloudflare
+
+- D1 database и binding.
+- Worker Secrets OPAQUE_SERVER_SETUP, OPAQUE_DUMMY_REGISTRATION_RECORD, AUTH_INDEX_SECRET, OWNER_BOOTSTRAP_TOKEN.
+- Клиентский pin OPAQUE_SERVER_PUBLIC_KEY.
+
+Никакие платные сервисы и базы этой веткой автоматически не создаются.
 
 ## Следующий этап
 
-1. Установить зависимости и запустить npm run check.
-2. Проверить Wrangler конфигурацию и локальный wrangler dev.
-3. Разместить первый commit с каркасом и документами.
-4. Владелец вручную запускает первый deploy из панели Cloudflare.
-5. Проверить /health и стартовую страницу по workers.dev адресу.
+1. Проверить npm run check через GitHub Actions в feature PR.
+2. Исправить ошибки сборки/совместимости OPAQUE с Cloudflare Workers, если они обнаружатся.
+3. Подготовить клиентский PWA экран регистрации и локальное шифрование конвертов.
+4. После отдельного согласования создать D1, добавить binding и применить миграцию.
+5. Сгенерировать и безопасно сохранить Worker Secrets.
+6. Проверить регистрацию и вход на тестовых аккаунтах.
+7. Только после тестов рассматривать слияние в main и production deploy.
 
-## Бюджетная оговорка
+## Бюджет и безопасность
 
-На этом этапе не создаются базы, хранилища, Durable Objects namespaces, звонковые ресурсы, домены или платные сервисы. GitHub Actions не запускается на каждый push: workflow срабатывает на pull request и по ручному запросу.
+- Никаких платных ресурсов без отдельного согласования владельца.
+- Никаких реальных паролей, телефонов, токенов, секретов и приватных ключей в Git.
+- Никаких plaintext сообщений или медиа в серверной базе и логах.
