@@ -6,6 +6,8 @@ import { deviceRegistration, type ActiveDeviceSession } from "./device-registrat
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
+import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
+import { flushMlsConversationOutbox, listMlsConversationInvitationOperations, prepareMlsConversationInvitation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -96,6 +98,11 @@ app.innerHTML = `
             </div>
             <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
           </form>
+          <section class="invitation-recovery" id="invitation-recovery" aria-live="polite">
+            <h3>Восстановление приглашений</h3>
+            <p class="empty-state" id="invitation-recovery-help">Проверяем сохранённые операции…</p>
+            <div class="messenger-list" id="invitation-recovery-list"></div>
+          </section>
           <div class="messenger-columns">
             <section>
               <h3>Контакты</h3>
@@ -155,13 +162,16 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeDeviceSession: ActiveDeviceSession | null = null;
+let mlsGroupManager: MlsGroupManager | null = null;
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
+  mlsGroupManager = null;
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+  mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
 }
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
@@ -274,6 +284,8 @@ const conversationList = document.querySelector<HTMLElement>("#conversation-list
 const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
+const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-recovery-help");
+const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
 
 function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
   const element = document.createElement(tag);
@@ -294,12 +306,75 @@ async function refreshMessenger(): Promise<void> {
     ]);
     renderContacts(contacts);
     renderConversations(conversations);
+    await refreshInvitationRecovery(conversations);
   } catch (error) {
     appendText(contactList, "p", publicError(error), "empty-state");
     appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
   }
 }
 
+async function refreshInvitationRecovery(conversations: ConversationEntry[]): Promise<void> {
+  if (!invitationRecoveryList || !invitationRecoveryHelp) return;
+  invitationRecoveryList.replaceChildren();
+  if (!mlsGroupManager) {
+    invitationRecoveryHelp.textContent = "Журнал приглашений доступен после подтверждения криптографического устройства.";
+    return;
+  }
+  try {
+    const manager = mlsGroupManager;
+    const operationsByConversation = await Promise.all(conversations.map(async (conversation) => ({
+      conversation,
+      operations: await listMlsConversationInvitationOperations(manager, conversation.conversation_uuid),
+    })));
+    const operations = operationsByConversation.flatMap(({ conversation, operations }) =>
+      operations.map((operation) => ({ conversation, operation })),
+    );
+    if (!operations.length) {
+      invitationRecoveryHelp.textContent = "Незавершённых приглашений нет.";
+      return;
+    }
+    invitationRecoveryHelp.textContent = "Операции хранятся в зашифрованном локальном журнале. Повтор использует прежний ID и KeyPackage.";
+    for (const entry of operations) {
+      const conversation = entry.conversation;
+      const operation = entry.operation;
+      const item = document.createElement("div");
+      item.className = "messenger-item invitation-recovery-item";
+      appendText(item, "strong", "Приглашение · SKY ID " + operation.recipientPublicId);
+      appendText(item, "span", operation.status === "committed"
+        ? "Commit сохранён · эпоха " + operation.epoch
+        : "Операция подготовлена · требуется безопасное завершение", "item-meta");
+      appendText(item, "span", "ID операции: " + operation.operationId, "item-meta");
+      const retry = appendText(item, "button",
+        operation.status === "committed" ? "Повторить доставку" : "Восстановить приглашение",
+        "small-action") as HTMLButtonElement;
+      retry.type = "button";
+      retry.addEventListener("click", async () => {
+        const currentManager = mlsGroupManager;
+        if (!currentManager || retry.disabled) return;
+        retry.disabled = true;
+        retry.textContent = "Восстанавливаем…";
+        try {
+          if (operation.status === "prepared") {
+            await prepareMlsConversationInvitation(currentManager, operation.conversationId,
+              operation.recipientPublicId, operation.keyPackageId, operation.operationId);
+          }
+          await flushMlsConversationOutbox(currentManager, conversation.conversation_uuid);
+          if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
+            "Сохранённые пакеты отправлены или подтверждены транспортом.";
+          await refreshMessenger();
+        } catch (error) {
+          retry.disabled = false;
+          retry.textContent = operation.status === "committed" ? "Повторить доставку" : "Повторить восстановление";
+          if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
+            "Операция осталась в журнале; можно безопасно повторить: " + publicError(error);
+        }
+      });
+      invitationRecoveryList.append(item);
+    }
+  } catch (error) {
+    invitationRecoveryHelp.textContent = "Не удалось прочитать локальный журнал приглашений: " + publicError(error);
+  }
+}
 function renderContacts(contacts: ContactEntry[]): void {
   if (!contactList) return;
   contactList.replaceChildren();
@@ -443,6 +518,7 @@ loginForm?.addEventListener("submit", async (event) => {
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
       setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено.", "online");
+      await refreshMessenger();
     } catch (deviceError) {
       // Keep login available, but MLS operations remain unavailable until this device is verified.
       setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
@@ -519,6 +595,7 @@ registerForm?.addEventListener("submit", async (event) => {
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Регистрация завершена, устройство подтверждено. Код восстановления сохранён.", "online");
+          await refreshMessenger();
         } catch (deviceError) {
           // The account is already created; a later login can retry device registration.
           setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}`, "offline");
@@ -563,6 +640,7 @@ logoutButton?.addEventListener("click", async () => {
   } finally {
     activeDeviceSession?.dispose();
     activeDeviceSession = null;
+    mlsGroupManager = null;
     accountMasterKey = null;
     activeConversationId = null;
     if (conversationPoll !== null) clearInterval(conversationPoll);
@@ -586,6 +664,7 @@ window.addEventListener("pagehide", () => {
   pendingCleanup();
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
+  mlsGroupManager = null;
 });
 
 void refreshAuthAvailability();
