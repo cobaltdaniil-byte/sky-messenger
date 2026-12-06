@@ -9,6 +9,7 @@ const accountKeyMaterial = {
   passwordKeyEnvelope: envelope,
   recoveryKeyEnvelope: envelope,
   privateProfileEnvelope: envelope,
+  recoveryPublicKey: "A".repeat(43),
 };
 
 function readyStatus() {
@@ -147,6 +148,7 @@ test("registration prepares envelopes locally and sends only ticket, record and 
     "phoneSource",
     "privateProfileEnvelope",
     "recoveryKeyEnvelope",
+    "recoveryPublicKey",
     "registrationRecord",
     "registrationTicket",
   ]);
