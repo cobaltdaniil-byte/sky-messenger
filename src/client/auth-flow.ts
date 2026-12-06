@@ -1,0 +1,318 @@
+import type { EncryptedEnvelope } from "../auth/validation.js";
+import {
+  authApi,
+  type AuthApiStatus,
+  type LoginStartResult,
+  type PublicAccount,
+  type RegistrationFinishResult,
+  type RegistrationStartResult,
+} from "./auth-api.js";
+import {
+  finishOpaqueLogin,
+  finishOpaqueRegistration,
+  isOpaqueClientConfigured,
+  startOpaqueLogin,
+  startOpaqueRegistration,
+  type OpaqueLoginFinish,
+  type OpaqueRegistrationFinish,
+  type OpaqueRegistrationStart,
+} from "./opaque-client.js";
+import {
+  createAccountKeyMaterial,
+  restoreMasterKeyFromPassword,
+  type AccountKeyMaterial,
+} from "./key-envelopes.js";
+
+export class AuthFlowError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "AuthFlowError";
+    this.code = code;
+  }
+}
+
+export interface BeginRegistrationInput {
+  login: string;
+  displayName: string;
+  password: string;
+  ownerBootstrapToken?: string;
+  phoneSource: "manual" | "android_hint";
+  privateProfile: Record<string, unknown>;
+}
+
+export interface CompletedRegistration {
+  account: PublicAccount;
+  masterKey: CryptoKey;
+  message: string;
+}
+
+export interface PendingRegistration {
+  readonly firstAccountSetup: boolean;
+  readonly expiresInSeconds: number;
+  complete(recoveryPhrase: string): Promise<CompletedRegistration>;
+  dispose(): void;
+}
+
+export interface LoginInput {
+  login: string;
+  password: string;
+}
+
+export interface AuthenticatedClient {
+  account: PublicAccount;
+  masterKey: CryptoKey;
+}
+
+interface AuthApiPort {
+  getStatus(): Promise<AuthApiStatus>;
+  startRegistration(input: {
+    login: string;
+    displayName: string;
+    registrationRequest: string;
+    ownerBootstrapToken?: string;
+  }): Promise<RegistrationStartResult>;
+  finishRegistration(input: {
+    registrationTicket: string;
+    registrationRecord: string;
+    passwordKeyEnvelope: EncryptedEnvelope;
+    recoveryKeyEnvelope: EncryptedEnvelope;
+    privateProfileEnvelope: EncryptedEnvelope;
+    phoneSource: "manual" | "android_hint";
+  }): Promise<RegistrationFinishResult>;
+  startLogin(input: {
+    login: string;
+    startLoginRequest: string;
+  }): Promise<LoginStartResult>;
+  finishLogin(input: {
+    loginId: string;
+    finishLoginRequest: string;
+  }): Promise<{ account: PublicAccount; passwordKeyEnvelope: string }>;
+}
+
+interface OpaquePort {
+  isConfigured(): boolean;
+  startRegistration(password: string): Promise<OpaqueRegistrationStart>;
+  finishRegistration(input: {
+    password: string;
+    clientRegistrationState: unknown;
+    registrationResponse: string;
+    responseServerStaticPublicKey: string;
+  }): Promise<OpaqueRegistrationFinish>;
+  startLogin(password: string): Promise<{ clientLoginState: unknown; startLoginRequest: string }>;
+  finishLogin(input: {
+    password: string;
+    clientLoginState: unknown;
+    loginResponse: string;
+    responseServerStaticPublicKey: string;
+  }): Promise<OpaqueLoginFinish>;
+}
+
+interface EnvelopePort {
+  createAccountKeyMaterial(
+    opaqueExportKey: string,
+    recoveryPhrase: string,
+    privateProfile: Record<string, unknown>,
+  ): Promise<AccountKeyMaterial>;
+  restoreMasterKeyFromPassword(
+    opaqueExportKey: string,
+    envelope: EncryptedEnvelope,
+  ): Promise<CryptoKey>;
+}
+
+export interface AuthFlowDependencies {
+  api: AuthApiPort;
+  opaque: OpaquePort;
+  envelopes: EnvelopePort;
+}
+
+const defaultDependencies: AuthFlowDependencies = {
+  api: authApi,
+  opaque: {
+    isConfigured: isOpaqueClientConfigured,
+    startRegistration: startOpaqueRegistration,
+    finishRegistration: finishOpaqueRegistration,
+    startLogin: startOpaqueLogin,
+    finishLogin: finishOpaqueLogin,
+  },
+  envelopes: {
+    createAccountKeyMaterial,
+    restoreMasterKeyFromPassword,
+  },
+};
+
+function requirePinnedClient(dependencies: AuthFlowDependencies): void {
+  if (!dependencies.opaque.isConfigured()) {
+    throw new AuthFlowError(
+      "opaque_server_key_not_pinned",
+      "Защищённая авторизация пока недоступна: публичный ключ сервера не закреплён в приложении.",
+    );
+  }
+}
+
+async function requireFeature(
+  dependencies: AuthFlowDependencies,
+  feature: "registration" | "authentication",
+): Promise<AuthApiStatus> {
+  const status = await dependencies.api.getStatus();
+  if (!status.authenticationConfigured || !status.features[feature]) {
+    throw new AuthFlowError(
+      `${feature}_disabled`,
+      feature === "registration"
+        ? "Регистрация пока закрыта. Сервер ещё не настроен."
+        : "Вход пока недоступен. Сервер ещё не настроен.",
+    );
+  }
+  return status;
+}
+
+function parseStoredEnvelope(serialized: string): EncryptedEnvelope {
+  let value: unknown;
+  try {
+    value = JSON.parse(serialized);
+  } catch {
+    throw new AuthFlowError("invalid_key_envelope", "Сервер вернул некорректный ключевой конверт.");
+  }
+
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AuthFlowError("invalid_key_envelope", "Сервер вернул некорректный ключевой конверт.");
+  }
+
+  const envelope = value as Record<string, unknown>;
+  if (
+    envelope.version !== 1 ||
+    typeof envelope.salt !== "string" ||
+    !/^[A-Za-z0-9_-]{22}$/u.test(envelope.salt) ||
+    typeof envelope.nonce !== "string" ||
+    !/^[A-Za-z0-9_-]{16}$/u.test(envelope.nonce) ||
+    typeof envelope.ciphertext !== "string" ||
+    !/^[A-Za-z0-9_-]{22,90000}$/u.test(envelope.ciphertext)
+  ) {
+    throw new AuthFlowError("invalid_key_envelope", "Сервер вернул некорректный ключевой конверт.");
+  }
+
+  return envelope as unknown as EncryptedEnvelope;
+}
+
+export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
+  const dependencies: AuthFlowDependencies = {
+    ...defaultDependencies,
+    ...overrides,
+  };
+
+  return {
+    async beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
+      requirePinnedClient(dependencies);
+      await requireFeature(dependencies, "registration");
+
+      const opaqueStart = await dependencies.opaque.startRegistration(input.password);
+      const serverStart = await dependencies.api.startRegistration({
+        login: input.login,
+        displayName: input.displayName,
+        registrationRequest: opaqueStart.registrationRequest,
+        ...(input.ownerBootstrapToken
+          ? { ownerBootstrapToken: input.ownerBootstrapToken }
+          : {}),
+      });
+
+      const opaqueFinish = await dependencies.opaque.finishRegistration({
+        password: input.password,
+        clientRegistrationState: opaqueStart.clientRegistrationState,
+        registrationResponse: serverStart.registrationResponse,
+        responseServerStaticPublicKey: serverStart.serverStaticPublicKey,
+      });
+
+      let active = true;
+      let registrationTicket: string | null = serverStart.registrationTicket;
+      let registrationRecord: string | null = opaqueFinish.registrationRecord;
+      let exportKey: string | null = opaqueFinish.exportKey;
+      let privateProfile: Record<string, unknown> | null = input.privateProfile;
+      let keyMaterial: AccountKeyMaterial | null = null;
+
+      function dispose(): void {
+        active = false;
+        registrationTicket = null;
+        registrationRecord = null;
+        exportKey = null;
+        privateProfile = null;
+        keyMaterial = null;
+      }
+
+      return {
+        firstAccountSetup: serverStart.firstAccountSetup,
+        expiresInSeconds: serverStart.expiresInSeconds,
+
+        async complete(recoveryPhrase: string): Promise<CompletedRegistration> {
+          if (!active || !registrationTicket || !registrationRecord || !exportKey || !privateProfile) {
+            throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
+          }
+
+          if (!keyMaterial) {
+            keyMaterial = await dependencies.envelopes.createAccountKeyMaterial(
+              exportKey,
+              recoveryPhrase,
+              privateProfile,
+            );
+          }
+
+          const result = await dependencies.api.finishRegistration({
+            registrationTicket,
+            registrationRecord,
+            passwordKeyEnvelope: keyMaterial.passwordKeyEnvelope,
+            recoveryKeyEnvelope: keyMaterial.recoveryKeyEnvelope,
+            privateProfileEnvelope: keyMaterial.privateProfileEnvelope,
+            phoneSource: input.phoneSource,
+          });
+
+          const masterKey = keyMaterial.masterKey;
+          dispose();
+
+          return {
+            account: result.account,
+            masterKey,
+            message: result.message,
+          };
+        },
+
+        dispose,
+      };
+    },
+
+    async login(input: LoginInput): Promise<AuthenticatedClient> {
+      requirePinnedClient(dependencies);
+      await requireFeature(dependencies, "authentication");
+
+      const opaqueStart = await dependencies.opaque.startLogin(input.password);
+      const serverStart = await dependencies.api.startLogin({
+        login: input.login,
+        startLoginRequest: opaqueStart.startLoginRequest,
+      });
+
+      const opaqueFinish = await dependencies.opaque.finishLogin({
+        password: input.password,
+        clientLoginState: opaqueStart.clientLoginState,
+        loginResponse: serverStart.loginResponse,
+        responseServerStaticPublicKey: serverStart.serverStaticPublicKey,
+      });
+
+      const serverFinish = await dependencies.api.finishLogin({
+        loginId: serverStart.loginId,
+        finishLoginRequest: opaqueFinish.finishLoginRequest,
+      });
+
+      const envelope = parseStoredEnvelope(serverFinish.passwordKeyEnvelope);
+      const masterKey = await dependencies.envelopes.restoreMasterKeyFromPassword(
+        opaqueFinish.exportKey,
+        envelope,
+      );
+
+      return {
+        account: serverFinish.account,
+        masterKey,
+      };
+    },
+  };
+}
+
+export const authFlow = createAuthFlow();

@@ -1,0 +1,269 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createAuthFlow, AuthFlowError } from "../.test-build/src/client/auth-flow.js";
+
+const account = { id: "1", name: "SKY Owner", role: "owner", verified: true };
+const envelope = { version: 1, salt: "s".repeat(22), nonce: "n".repeat(16), ciphertext: "c".repeat(48) };
+const accountKeyMaterial = {
+  masterKey: { id: "non-extractable-test-key" },
+  passwordKeyEnvelope: envelope,
+  recoveryKeyEnvelope: envelope,
+  privateProfileEnvelope: envelope,
+};
+
+function readyStatus() {
+  return {
+    service: "sky-messenger-api",
+    apiVersion: "v1",
+    stage: "authentication",
+    authenticationConfigured: true,
+    features: {
+      registration: true,
+      authentication: true,
+      privateMessaging: false,
+      endToEndEncryption: false,
+      contacts: false,
+      stories: false,
+      calls: false,
+      bots: false,
+    },
+  };
+}
+
+function fakeOpaque() {
+  return {
+    isConfigured: () => true,
+    startRegistration: async () => ({ clientRegistrationState: "registration-state", registrationRequest: "registration-request" }),
+    finishRegistration: async (input) => {
+      assert.equal(input.responseServerStaticPublicKey, "pinned-server-key");
+      return { registrationRecord: "opaque-registration-record", exportKey: "client-only-export-key" };
+    },
+    startLogin: async () => ({ clientLoginState: "login-state", startLoginRequest: "start-login-request" }),
+    finishLogin: async (input) => {
+      assert.equal(input.responseServerStaticPublicKey, "pinned-server-key");
+      return { finishLoginRequest: "finish-login-request", sessionKey: "session-key", exportKey: "login-export-key" };
+    },
+  };
+}
+
+test("registration fails closed if server status says registration is disabled", async () => {
+  let opaqueStarted = false;
+  const status = readyStatus();
+  status.features.registration = false;
+  const flow = createAuthFlow({
+    api: { getStatus: async () => status },
+    opaque: {
+      ...fakeOpaque(),
+      startRegistration: async () => {
+        opaqueStarted = true;
+        return { clientRegistrationState: {}, registrationRequest: "r" };
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => flow.beginRegistration({
+      login: "sky-owner",
+      displayName: "Owner",
+      password: "pass",
+      phoneSource: "manual",
+      privateProfile: {},
+    }),
+    (error) => error instanceof AuthFlowError && error.code === "registration_disabled",
+  );
+  assert.equal(opaqueStarted, false);
+});
+
+test("registration fails closed before any request if the OPAQUE server pin is missing", async () => {
+  let statusRequested = false;
+  const flow = createAuthFlow({
+    api: { getStatus: async () => { statusRequested = true; return readyStatus(); } },
+    opaque: { ...fakeOpaque(), isConfigured: () => false },
+  });
+
+  await assert.rejects(
+    () => flow.beginRegistration({
+      login: "sky-owner",
+      displayName: "Owner",
+      password: "pass",
+      phoneSource: "manual",
+      privateProfile: {},
+    }),
+    (error) => error instanceof AuthFlowError && error.code === "opaque_server_key_not_pinned",
+  );
+  assert.equal(statusRequested, false);
+});
+
+test("registration prepares envelopes locally and sends only ticket, record and ciphertext", async () => {
+  let finishPayload;
+  let suppliedPhrase = "";
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRegistration: async (input) => {
+        assert.equal(input.ownerBootstrapToken, "bootstrap-token");
+        assert.equal(input.registrationRequest, "registration-request");
+        return {
+          registrationTicket: "t".repeat(43),
+          registrationResponse: "registration-response",
+          serverStaticPublicKey: "pinned-server-key",
+          firstAccountSetup: true,
+          expiresInSeconds: 600,
+        };
+      },
+      finishRegistration: async (input) => {
+        finishPayload = input;
+        return { ok: true, account, message: "created" };
+      },
+    },
+    opaque: fakeOpaque(),
+    envelopes: {
+      createAccountKeyMaterial: async (exportKey, phrase, profile) => {
+        assert.equal(exportKey, "client-only-export-key");
+        suppliedPhrase = phrase;
+        assert.deepEqual(profile, { phoneNumber: "+10000000000" });
+        return accountKeyMaterial;
+      },
+    },
+  });
+
+  const pending = await flow.beginRegistration({
+    login: "sky-owner",
+    displayName: "Owner",
+    password: "password",
+    ownerBootstrapToken: "bootstrap-token",
+    phoneSource: "manual",
+    privateProfile: { phoneNumber: "+10000000000" },
+  });
+
+  assert.equal(pending.firstAccountSetup, true);
+  const completed = await pending.complete("twelve secret words");
+
+  assert.equal(completed.account.id, "1");
+  assert.equal(completed.masterKey, accountKeyMaterial.masterKey);
+  assert.equal(suppliedPhrase, "twelve secret words");
+  assert.deepEqual(Object.keys(finishPayload).sort(), [
+    "passwordKeyEnvelope",
+    "phoneSource",
+    "privateProfileEnvelope",
+    "recoveryKeyEnvelope",
+    "registrationRecord",
+    "registrationTicket",
+  ]);
+  assert.equal(JSON.stringify(finishPayload).includes("twelve secret words"), false);
+  await assert.rejects(() => pending.complete("twelve secret words"), /завершён или отменён/u);
+});
+
+test("registration reuses the same generated envelopes after a transient server failure", async () => {
+  let prepareCount = 0;
+  let finishCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRegistration: async () => ({
+        registrationTicket: "t".repeat(43),
+        registrationResponse: "registration-response",
+        serverStaticPublicKey: "pinned-server-key",
+        firstAccountSetup: false,
+        expiresInSeconds: 600,
+      }),
+      finishRegistration: async () => {
+        finishCount += 1;
+        if (finishCount === 1) throw new Error("temporary network failure");
+        return { ok: true, account, message: "created" };
+      },
+    },
+    opaque: fakeOpaque(),
+    envelopes: {
+      createAccountKeyMaterial: async () => {
+        prepareCount += 1;
+        return accountKeyMaterial;
+      },
+    },
+  });
+
+  const pending = await flow.beginRegistration({
+    login: "regular-user",
+    displayName: "User",
+    password: "password",
+    phoneSource: "manual",
+    privateProfile: {},
+  });
+
+  await assert.rejects(() => pending.complete("valid recovery phrase"));
+  const completed = await pending.complete("valid recovery phrase");
+  assert.equal(completed.account.id, "1");
+  assert.equal(prepareCount, 1);
+  assert.equal(finishCount, 2);
+});
+
+test("login is gated by server feature status and unwraps the password envelope after OPAQUE", async () => {
+  const order = [];
+  const serializedEnvelope = JSON.stringify(envelope);
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startLogin: async (input) => {
+        order.push("server-start");
+        assert.equal(input.startLoginRequest, "start-login-request");
+        return {
+          loginId: "l".repeat(43),
+          loginResponse: "login-response",
+          serverStaticPublicKey: "pinned-server-key",
+          expiresInSeconds: 120,
+        };
+      },
+      finishLogin: async (input) => {
+        order.push("server-finish");
+        assert.equal(input.finishLoginRequest, "finish-login-request");
+        return { account, passwordKeyEnvelope: serializedEnvelope };
+      },
+    },
+    opaque: {
+      ...fakeOpaque(),
+      startLogin: async () => {
+        order.push("client-start");
+        return { clientLoginState: "login-state", startLoginRequest: "start-login-request" };
+      },
+      finishLogin: async () => {
+        order.push("client-finish");
+        return {
+          finishLoginRequest: "finish-login-request",
+          sessionKey: "session-key",
+          exportKey: "login-export-key",
+        };
+      },
+    },
+    envelopes: {
+      restoreMasterKeyFromPassword: async (exportKey, parsedEnvelope) => {
+        order.push("unwrap");
+        assert.equal(exportKey, "login-export-key");
+        assert.deepEqual(parsedEnvelope, envelope);
+        return accountKeyMaterial.masterKey;
+      },
+    },
+  });
+
+  const result = await flow.login({ login: "sky-owner", password: "password" });
+  assert.equal(result.account.id, "1");
+  assert.equal(result.masterKey, accountKeyMaterial.masterKey);
+  assert.deepEqual(order, ["client-start", "server-start", "client-finish", "server-finish", "unwrap"]);
+});
+
+test("login cannot contact the server while authentication is disabled", async () => {
+  let serverTouched = false;
+  const status = readyStatus();
+  status.features.authentication = false;
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => status,
+      startLogin: async () => { serverTouched = true; throw new Error("unexpected"); },
+    },
+  });
+
+  await assert.rejects(
+    () => flow.login({ login: "user", password: "password" }),
+    (error) => error instanceof AuthFlowError && error.code === "authentication_disabled",
+  );
+  assert.equal(serverTouched, false);
+});
