@@ -342,6 +342,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     }
     assert.equal(await groupB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
       "duplicate delivery must be skipped before MLS ratchet processing");
+    const conflictingMessage = await groupA.send(encoder.encode("different bytes with reused delivery ID"));
+    await assert.rejects(
+      () => groupB.processIncomingDelivery(conflictingMessage, deliveryId),
+      /delivery ID collision/u,
+      "a delivery ID must never be rebound to different MLS wire bytes",
+    );
 
     await groupB.close();
     groupB = null;

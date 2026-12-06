@@ -732,3 +732,10 @@
 
 - Run 47678873222 для 66e41305d701aacf8902fbf90b2845d1a3a0b15f завершился failure на TypeScript: общий helper возвращает `MlsIncomingResult | null`, тогда как legacy `processIncoming()` без delivery ID должен возвращать только `MlsIncomingResult`.
 - Исправление сужает результат legacy метода и явно отклоняет невозможный null; новый `processIncomingDelivery()` сохраняет nullable duplicate contract.
+
+
+## Inbound delivery CI verification — 6 декабря 2026 г.
+
+- Run 47678973693 для commit c7a95cbe1719fe2a84f20d4c0f4379116544ec47 завершился **SUCCESS**: TypeScript, Node tests, SQLite migration checks и Wrangler Worker dry-run пройдены.
+- `processIncoming()` legacy API сохраняет не-null результат; `processIncomingDelivery()` использует nullable duplicate result.
+- Следующая тестовая проверка расширяет сценарий: один deliveryId нельзя повторно привязать к другому wire payload.
