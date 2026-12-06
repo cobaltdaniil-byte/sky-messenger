@@ -866,4 +866,4 @@
 - On an uncertain ACK result, the next call finds and validates the durable marker and restored group state, repeats cleanup/ACK, and does not process the Welcome twice. Ordinary `syncInbox` rejects Welcome packets so they cannot be treated as application messages.
 - Manager integration test now exercises recipient publish -> Welcome delivery -> first lost ACK -> duplicate-deduplicated ACK retry -> load joined group, using the encrypted local pair.
 - Changes only on feature/account-registration; no main/production/D1/secrets/bindings/deploy changes.
-- CI for this checkpoint will be recorded after the full GitHub Actions run.
+- GitHub Actions run 47686542014 для HEAD `8e23212af3f279067a8d5315b7c761a9b4afdda3` завершился **SUCCESS** 6 декабря 2026 г. в 18:39:26 UTC: job Typecheck, tests and Worker dry-run bundle прошёл целиком. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47686542014.
