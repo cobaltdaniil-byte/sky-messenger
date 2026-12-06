@@ -1215,3 +1215,22 @@
 2. Отдельно пройти восстановление в Chromium на чистом профиле/новом browser context, чтобы доказать сценарий без прежнего IndexedDB.
 3. После этого продолжить QR-подтверждение нового устройства доверенным старым устройством, отзыв устройств и безопасную синхронизацию истории. Target Android/iPhone tests и independent security review остаются release gates.
 
+### Phrase-based account recovery на чистом Chromium — 7 декабря 2026 г.
+
+- Добавлен отдельный Ed25519 recovery verifier, вычисляемый локально из BIP-39 seed через purpose-separated HKDF-SHA-256. Публичный ключ отправляется при регистрации; private seed, mnemonic и master key не отправляются. Используется pinned `@noble/ed25519@3.2.0`, для Worker verification установлен strict RFC 8032 mode `zip215: false`.
+- D1 migration `0006_recovery_auth.sql` добавляет nullable unique `accounts.recovery_public_key` и одноразовые recovery challenges (hash ID, nonce, dummy flag, TTL и consumed marker). Legacy аккаунты остаются с NULL до безопасного enrollment; migration checker проверяет unique/length constraints, dummy path, replay, expiry и unenrolled legacy behavior.
+- Добавлены server routes `POST /api/v1/auth/recovery/start` и `POST /api/v1/auth/recovery/finish`. Start возвращает одинаковую структуру для неизвестного логина и аккаунта без recovery key. Finish проверяет одноразовую подпись над canonical challenge + nonce, атомарно гасит challenge, создаёт Secure/HttpOnly/SameSite=Strict session и проверяет точный session row readback. Recovery response содержит только account metadata и encrypted recovery/private-profile envelopes.
+- Клиентский `AuthFlow.recover()` валидирует все 12 слов и BIP-39 checksum локально до первого API-запроса, отправляет только login/challenge ID/signature, локально расшифровывает master key и приватный профиль. Форма PWA очищает 12 слов из textarea после завершения. При восстановлении создаётся новая device identity; старая identity не объявляется восстановленной.
+- `scripts/test-local-worker-auth-e2e.mjs` расширен новым независимым Chromium BrowserContext без cookie и IndexedDB первого устройства. В чистом контексте восстановлен тот же SKY ID по логину + recovery phrase, выдана новая cookie, создана и подтверждена новая device identity, затем выполнен logout. Проверено, что фраза не попадает в API request bodies.
+- GitHub Actions run #410 (`47706412057`) на code HEAD `9b88d2299ddfeb0ffe4909d36bebb41c6152df7b` завершился **SUCCESS**. Полный лог подтверждает: 146/146 unit/regression tests, recovery migration checks, Wrangler Worker dry-run, Local Worker+D1 MLS E2E, OPAQUE owner/user registration/login E2E и **Local Chromium PWA E2E с phrase-only recovery на чистом browser context**.
+- В ходе #409 migration checker сначала выявил ошибку собственного fixture (проверка уникальности ссылалась на аккаунт, создаваемый позже); исправление теста сохранено в `9b88d2299ddfeb0ffe4909d36bebb41c6152df7b`. Production migration не менялась.
+- Текущий кодовый HEAD перед этой записью: `9b88d2299ddfeb0ffe4909d36bebb41c6152df7b`. PR #1 остаётся открытым Draft против `main`; merge не выполнялся. Production Worker/D1/Secrets/bindings/DNS не менялись.
+- Ограничения остаются: recovery пока не восстанавливает старую MLS историю и прежние device private keys — для этого требуется отдельный encrypted backup/transfer protocol. Legacy accounts с NULL recovery key пока требуют отдельного защищённого enrollment flow; текущий `recovery/enroll` ещё не должен считаться включённым для реального использования. Независимый cryptographic/security audit, Android/iPhone native tests и остальные функции продукта не закрыты. SKY не объявляется готовым продуктом.
+
+### Следующий незакрытый этап
+
+1. Укрепить legacy recovery enrollment: отдельный session-bound enrollment challenge, подпись публично заявленным recovery key, atomic consume и одноразовая установка только в NULL поле. Клиент должен сначала локально расшифровать существующий recovery envelope успешной 12-word phrase, затем подписать challenge; сервер получает только public key и signature.
+2. Убрать или оставить закрытым текущий прямой `recovery/enroll` endpoint до перехода на challenge proof.
+3. Добавить тесты: wrong enrollment key, wrong signature, stale session, replay, concurrent completion, legacy account without key, and no secret in request/log.
+4. После legacy enrollment перейти к encrypted MLS-state/history backup с restore на чистом устройстве; до этого старые сообщения не обещать восстановленными.
+
