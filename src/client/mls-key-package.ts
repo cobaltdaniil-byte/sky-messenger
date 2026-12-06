@@ -57,8 +57,11 @@ export async function createDeviceKeyPackage(
     throw new Error("MLS KeyPackage signing key does not match the registered device key");
   }
 
-  const signedIdentity = generated.publicPackage.leafNode.credential.identity;
-  if (!equalBytes(signedIdentity, credentialIdentity)) {
+  const signedCredential = generated.publicPackage.leafNode.credential;
+  if (
+    signedCredential.credentialType !== defaultCredentialTypes.basic ||
+    !equalBytes(signedCredential.identity, credentialIdentity)
+  ) {
     generated.privatePackage.initPrivateKey.fill(0);
     generated.privatePackage.hpkePrivateKey.fill(0);
     throw new Error("MLS KeyPackage credential identity changed during generation");
