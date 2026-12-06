@@ -493,6 +493,8 @@ function createGroupSession(
             packetType: "commit",
             createdAt,
             conversationId: delivery.conversationId,
+            excludedRecipientPublicId: delivery.recipientPublicId,
+            keyPackageId: delivery.keyPackageId,
             wireBytes: toBase64Url(commitWireBytes),
           }));
           welcomeQueuePayload = new TextEncoder().encode(JSON.stringify({
@@ -777,6 +779,7 @@ function createGroupSession(
           wireBytes: Uint8Array;
           recipientPublicId?: string;
           keyPackageId?: string;
+          excludedRecipientPublicId?: string;
         }> = [];
         try {
           for (const record of records) {
@@ -785,6 +788,21 @@ function createGroupSession(
             const packetType = payload.packetType;
             const recipientPublicId = payload.recipientPublicId;
             const keyPackageId = payload.keyPackageId;
+            const excludedRecipientPublicId = payload.excludedRecipientPublicId;
+            const validWelcomeRouting = packetType === "welcome" &&
+              typeof recipientPublicId === "string" &&
+              /^(?:1|[0-9]{9})$/u.test(recipientPublicId) &&
+              typeof keyPackageId === "string" && DELIVERY_ID_PATTERN.test(keyPackageId) &&
+              excludedRecipientPublicId === undefined;
+            const validCommitExclusion = packetType === "commit" &&
+              recipientPublicId === undefined &&
+              typeof excludedRecipientPublicId === "string" &&
+              /^(?:1|[0-9]{9})$/u.test(excludedRecipientPublicId) &&
+              typeof keyPackageId === "string" && DELIVERY_ID_PATTERN.test(keyPackageId);
+            const validBroadcastRouting = packetType !== "welcome" &&
+              !(packetType === "commit" && excludedRecipientPublicId !== undefined) &&
+              recipientPublicId === undefined && keyPackageId === undefined &&
+              excludedRecipientPublicId === undefined;
             if (payload.version !== 1 || payload.direction !== "outbound" || payload.status !== "prepared" ||
                 payload.groupRecordId !== recordId || payload.queueRecordId !== record.recordId ||
                 (packetType !== "application" && packetType !== "commit" && packetType !== "welcome") ||
@@ -796,11 +814,7 @@ function createGroupSession(
                   (typeof payload.conversationId !== "string" ||
                    !CONVERSATION_ID_PATTERN.test(payload.conversationId) ||
                    payload.conversationId !== conversationId)) ||
-                (packetType === "welcome"
-                  ? typeof recipientPublicId !== "string" ||
-                    !/^(?:1|[0-9]{9})$/u.test(recipientPublicId) ||
-                    typeof keyPackageId !== "string" || !DELIVERY_ID_PATTERN.test(keyPackageId)
-                  : recipientPublicId !== undefined || keyPackageId !== undefined)) {
+                !(validWelcomeRouting || validCommitExclusion || validBroadcastRouting)) {
               throw new Error("Malformed encrypted MLS outbox record");
             }
             const wireBytes = decodeBase64Url(payload.wireBytes);
@@ -816,6 +830,9 @@ function createGroupSession(
               wireBytes,
               ...(recipientPublicId === undefined ? {} : { recipientPublicId: recipientPublicId as string }),
               ...(keyPackageId === undefined ? {} : { keyPackageId: keyPackageId as string }),
+              ...(excludedRecipientPublicId === undefined ? {} : {
+                excludedRecipientPublicId: excludedRecipientPublicId as string,
+              }),
             });
           }
         } catch (error) {
@@ -830,7 +847,7 @@ function createGroupSession(
           for (const item of pending) {
             await transport.sendDelivery(
               conversationId, item.packetType, item.wireBytes, item.clientMessageId,
-              item.recipientPublicId, item.keyPackageId,
+              item.recipientPublicId, item.keyPackageId, item.excludedRecipientPublicId,
             );
             await vault.remove(accountPublicId, item.queueRecordId);
             sent += 1;
