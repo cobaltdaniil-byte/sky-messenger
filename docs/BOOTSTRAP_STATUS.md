@@ -583,3 +583,25 @@
 2. Добавить server-side opaque delivery/store для MLS public messages, Welcome и KeyPackages без доступа сервера к plaintext; связать с реальной D1 registry validation только после согласованной миграции и отдельного разрешения на production config.
 3. Провести двух браузеровый тест через реальный preview Worker + D1/test database и реальный HTTP delivery, сохранив same-origin/session guards.
 4. Только после этого подключать UI отправки сообщений. Не утверждать production-ready E2EE до реального end-to-end test.
+
+
+## Verified checkpoint: bounded MLS wire-format boundary — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `0fe51a59031d18e2edd74c033582a7315478005b` (`test: exercise MLS manager over serialized wire messages`).
+- Добавлен `src/client/mls-wire.ts`: официальные `mlsMessageEncoder` / `mlsMessageDecoder` ts-mls 2.0.0, предел wire payload **4 MiB**, reject пустого/переполненного/обрезанного пакета и лишних байтов после одного MLS сообщения.
+- Decoder работает на независимой копии входа, клонирует распарсенную структуру и затем очищает временный входной буфер. Возвращаемые значения не зависят от транспортного ArrayBuffer.
+- `test/mls-wire.test.mjs`: KeyPackage round-trip, независимость от входного буфера, reject truncated/trailing/oversized/empty payloads.
+- `test/mls-group-manager.test.mjs` теперь передаёт KeyPackage, Welcome и application messages между manager-сессиями через encode/decode MLS wire boundary, а не только внутренние JS объекты.
+- GitHub Actions run #155 (`47671928039`) завершился **SUCCESS**: TypeScript, **85/85 тестов**, migration checks и Wrangler Worker dry-run; реального Cloudflare deploy не было.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcaoka463mjs73akmmm0`.
+- PR #1 Draft открыт, HEAD `0fe51a59031d18e2edd74c033582a7315478005b`; main/base SHA `3fea255d6eb3820854ad427d3fe5c9aa56a48a3e`.
+- Wire-format boundary готов для клиентской сериализации и строгого парсинга, но реальный HTTP/серверный транспорт не реализован; сообщения UI остаются отключёнными.
+- `main`, production Worker, D1 bindings and Worker Secrets не изменялись.
+
+### Следующий незакрытый этап
+
+1. Исследовать существующие Worker auth/session, D1 schema и messaging routes, чтобы встроить доставку без дублирования схемы и без изменения существующих endpoints.
+2. Спроектировать opaque delivery contract для сериализованных MLS KeyPackages, Welcome, Commit и application messages: сервер может маршрутизировать/хранить байты, но не расшифровывает содержимое.
+3. Реализовать API/DB изменения отдельно и покрыть тестами same-origin + authenticated-session, sender/recipient membership, payload size, replay/idempotency, rate limits, device revocation and expiry. Использовать только текущую ветку и тестовые/preview environment; production D1 config не трогать.
+4. После этого провести двухбраузерный end-to-end через реальный HTTP delivery и реальную серверную проверку account_devices. Только затем возвращаться к UI.
