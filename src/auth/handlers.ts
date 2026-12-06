@@ -492,7 +492,13 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       db.prepare("DELETE FROM registration_challenges WHERE ticket_hash = ?").bind(ticketHash),
     ]);
 
-    if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1) {
+    const accountChanges = results[0]?.meta.changes ?? 0;
+    const sessionChanges = results[1]?.meta.changes ?? 0;
+    if (accountChanges !== 1 || sessionChanges !== 1) {
+      console.error("[SKY auth] registration batch row-count mismatch", {
+        accountChanges,
+        sessionChanges,
+      });
       return errorResponse(
         409,
         "registration_conflict",
@@ -517,7 +523,11 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       201,
       { "Set-Cookie": sessionCookie(sessionToken) },
     );
-  } catch {
+  } catch (error) {
+    console.error(
+      "[SKY auth] registration transaction failed",
+      error instanceof Error ? error.name + ": " + error.message : "unknown error",
+    );
     return errorResponse(
       409,
       "registration_conflict",
