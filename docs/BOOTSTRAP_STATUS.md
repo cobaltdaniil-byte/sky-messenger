@@ -682,3 +682,11 @@
 - Added test coverage for encrypt/decrypt round-trip and rejection when the record binding changes. Queue envelope payload remains opaque; metadata/status schema and vault-level atomic API are not yet implemented.
 - Run 47677396207 for b9430f7 completed success. New run for the queue-envelope commit is being scheduled; do not infer test success until GitHub reports completion.
 - Current work remains on feature/account-registration. No production deployment, D1 migration, or main-branch change.
+
+## Atomic vault queue persistence API — 6 декабря 2026 г.
+
+- Commit f9302b6d62e72c34a535917c19bde9a60fead018 adds MlsStateVault.saveClientStateWithQueueRecord(...). It encrypts the next ClientState and the bounded opaque queue payload before opening IndexedDB, then submits both envelopes through one MlsStateStore.putBatch transaction.
+- The method accepts explicit transport-outbox/transport-inbox record kind and uses independent purpose-separated envelope encryption. It is a primitive only: group-manager send/processIncoming do not call it yet, and the transport queue is not yet pumped or ACKed.
+- Queue record metadata is not yet persisted separately (direction currently represented by the store kind); lifecycle state, delivery ID, immutable retry context and status transitions remain next work.
+- Last confirmed successful workflow is run 47677396207 for b9430f7. Run for commit 9209455 is being checked; run for f9302b6 should be verified after completion.
+- No changes to main, production Worker or D1.
