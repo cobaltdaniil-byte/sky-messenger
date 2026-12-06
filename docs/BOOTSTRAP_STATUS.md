@@ -650,3 +650,10 @@
 - Проверенный client transport API поддерживает publish/list/claim KeyPackage и send/poll/ack delivery; локальное IndexedDB хранилище MLS пока содержит только зашифрованные private-key-package и client-state записи.
 - Следующая задача после зелёного CI: спроектировать локальную зашифрованную очередь исходящих/входящих deliveries с атомарными статусами и защитой от повторной обработки MLS ratchet state. Не включать автоматический retry после неопределённого результата без проверки идемпотентности сервера/сохранённого MLS state.
 - Не выполнялись: D1 migration на Cloudflare, production deploy, merge в main, UI integration, реальный двухбраузерный round-trip.
+
+## CI result update — 6 декабря 2026 г.
+
+- Run 47676979472 для commit dffa1744a31f578477afee9e795ecbfb4b09888b: все основные шаги workflow завершились success — npm install, typecheck, 96/96 Node tests, SQLite migration checker, Vite build и Wrangler Worker dry-run.
+- GitHub API пометил общий workflow run как cancelled, несмотря на success у всех семи шагов job, включая Complete job. Поэтому это подтверждение успешного выполнения проверочного шага, но не формальный зелёный conclusion всего run; причина итогового cancelled не установлена.
+- Worker dry-run собрал 20 assets; общий размер upload 514.91 KiB (gzip 172.00 KiB). Binding в dry-run только ASSETS; реальный deployment не запускался.
+- Не начинать очередь доставки до формального выяснения CI conclusion? Нет: технические проверки основного шага прошли, но отдельный следующий коммит должен сперва быть маленьким и тестируемым; production/D1 по-прежнему не трогать.
