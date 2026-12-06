@@ -11,6 +11,8 @@ import { createAuthFlow } from "../.test-build/src/client/auth-flow.js";
 import { assertPinnedOpaqueServerKey } from "../.test-build/src/client/opaque-client.js";
 import {
   createAccountKeyMaterial,
+  decryptMlsStateBytes,
+  encryptMlsStateBytes,
   restoreMasterKeyFromPassword,
 } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
@@ -109,6 +111,200 @@ function createCookieFetch(baseUrl) {
   return {
     fetcher,
     hasSessionCookie: () => cookie !== null,
+  };
+}
+
+function createOpaqueAuthPort(serverPublicKey) {
+  return {
+    isConfigured: () => true,
+    async startRegistration(password) {
+      await opaque.ready;
+      return opaque.client.startRegistration({
+        password,
+        keyStretching: "memory-constrained",
+      });
+    },
+    async finishRegistration(input) {
+      assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, serverPublicKey);
+      await opaque.ready;
+      const result = opaque.client.finishRegistration({
+        clientRegistrationState: input.clientRegistrationState,
+        registrationResponse: input.registrationResponse,
+        password: input.password,
+      });
+      assertPinnedOpaqueServerKey(result.serverStaticPublicKey, serverPublicKey);
+      if (!result.registrationRecord || !result.exportKey) {
+        throw new Error("OPAQUE registration produced incomplete client material");
+      }
+      return {
+        registrationRecord: result.registrationRecord,
+        exportKey: result.exportKey,
+      };
+    },
+    async startLogin(password) {
+      await opaque.ready;
+      return opaque.client.startLogin({
+        password,
+        keyStretching: "memory-constrained",
+      });
+    },
+    async finishLogin(input) {
+      assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, serverPublicKey);
+      await opaque.ready;
+      const result = opaque.client.finishLogin({
+        clientLoginState: input.clientLoginState,
+        loginResponse: input.loginResponse,
+        password: input.password,
+      });
+      if (!result) throw new Error("OPAQUE login proof was rejected by the client");
+      assertPinnedOpaqueServerKey(result.serverStaticPublicKey, serverPublicKey);
+      if (!result.finishLoginRequest || !result.sessionKey || !result.exportKey) {
+        throw new Error("OPAQUE login produced incomplete client material");
+      }
+      return {
+        finishLoginRequest: result.finishLoginRequest,
+        sessionKey: result.sessionKey,
+        exportKey: result.exportKey,
+      };
+    },
+  };
+}
+
+function createCookieFetch(baseUrl) {
+  let cookie = null;
+  const fetcher = async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Origin", baseUrl);
+    if (cookie) headers.set("Cookie", cookie);
+    const response = await fetch(new URL(String(input), baseUrl), { ...init, headers });
+    const setCookies = typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : [response.headers.get("set-cookie")].filter(Boolean);
+    for (const value of setCookies) {
+      const pair = value.split(";", 1)[0].trim();
+      if (pair.startsWith("__Host-sky_session=")) cookie = pair;
+    }
+    return response;
+  };
+  return {
+    fetcher,
+    hasSessionCookie: () => cookie !== null,
+  };
+}
+
+async function runOpaqueAuthE2E(baseUrl, serverPublicKey, ownerBootstrapToken) {
+  const opaquePort = createOpaqueAuthPort(serverPublicKey);
+  const makeFlow = () => {
+    const session = createCookieFetch(baseUrl);
+    const api = createAuthApi(session.fetcher);
+    const flow = createAuthFlow({
+      api,
+      opaque: opaquePort,
+      envelopes: {
+        createAccountKeyMaterial,
+        restoreMasterKeyFromPassword,
+      },
+    });
+    return { session, api, flow };
+  };
+
+  const ownerPassword = "SKY-Local-Owner-Password-2026!";
+  const owner = makeFlow();
+  const ownerPending = await owner.flow.beginRegistration({
+    login: "sky-local-owner",
+    displayName: "SKY Local Owner",
+    password: ownerPassword,
+    ownerBootstrapToken,
+    phoneSource: "manual",
+    privateProfile: {},
+  });
+  if (!ownerPending.firstAccountSetup) {
+    throw new Error("The first local OPAQUE registration was not identified as owner setup");
+  }
+  const ownerCreated = await ownerPending.complete(recoveryPhrase);
+  if (ownerCreated.account.id !== "1" || ownerCreated.account.role !== "owner" ||
+      !ownerCreated.account.verified || !owner.session.hasSessionCookie()) {
+    throw new Error("Local OPAQUE owner registration did not return the owner identity and session cookie");
+  }
+  const ownerSessionAccount = await owner.api.getCurrentAccount();
+  if (ownerSessionAccount.id !== ownerCreated.account.id) {
+    throw new Error("The owner registration cookie did not authenticate /auth/me");
+  }
+
+  const ownerLogin = makeFlow();
+  const ownerLoggedIn = await ownerLogin.flow.login({
+    login: "sky-local-owner",
+    password: ownerPassword,
+  });
+  if (ownerLoggedIn.account.id !== "1" || !ownerLogin.session.hasSessionCookie()) {
+    throw new Error("Local OPAQUE owner login did not establish a session");
+  }
+  const ownerLoginAccount = await ownerLogin.api.getCurrentAccount();
+  if (ownerLoginAccount.id !== "1") {
+    throw new Error("The owner login cookie did not authenticate /auth/me");
+  }
+
+  const probe = encoder.encode("SKY OPAQUE export key restores the same account master key");
+  const probeBinding = {
+    accountPublicId: ownerCreated.account.id,
+    recordId: "opaque-auth-master-key-check",
+  };
+  const passwordEnvelope = await encryptMlsStateBytes(
+    ownerCreated.masterKey,
+    "mls-client-state",
+    probeBinding,
+    probe,
+  );
+  const recoveredProbe = await decryptMlsStateBytes(
+    ownerLoggedIn.masterKey,
+    "mls-client-state",
+    probeBinding,
+    passwordEnvelope,
+  );
+  try {
+    if (decoder.decode(recoveredProbe) !== decoder.decode(probe)) {
+      throw new Error("OPAQUE login did not restore the registration master key");
+    }
+  } finally {
+    probe.fill(0);
+    recoveredProbe.fill(0);
+  }
+
+  const userPassword = "SKY-Local-User-Password-2026!";
+  const regularUser = makeFlow();
+  const userPending = await regularUser.flow.beginRegistration({
+    login: "sky-local-user",
+    displayName: "SKY Local User",
+    password: userPassword,
+    phoneSource: "manual",
+    privateProfile: {},
+  });
+  if (userPending.firstAccountSetup) {
+    throw new Error("The second OPAQUE registration was incorrectly marked as owner setup");
+  }
+  const userCreated = await userPending.complete(recoveryPhrase);
+  if (!/^[0-9]{9}$/u.test(userCreated.account.id) ||
+      userCreated.account.role !== "user" ||
+      userCreated.account.verified ||
+      !regularUser.session.hasSessionCookie()) {
+    throw new Error("Ordinary OPAQUE registration did not produce an unverified nine-digit SKY ID");
+  }
+
+  const userLogin = makeFlow();
+  const userLoggedIn = await userLogin.flow.login({
+    login: "sky-local-user",
+    password: userPassword,
+  });
+  const userLoginAccount = await userLogin.api.getCurrentAccount();
+  if (userLoggedIn.account.id !== userCreated.account.id ||
+      userLoginAccount.id !== userCreated.account.id ||
+      !userLogin.session.hasSessionCookie()) {
+    throw new Error("Ordinary OPAQUE login did not restore its account session");
+  }
+
+  return {
+    ownerId: ownerCreated.account.id,
+    userId: userCreated.account.id,
   };
 }
 
@@ -394,11 +590,33 @@ async function main() {
       },
     };
     await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+    await opaque.ready;
+    const opaqueServerSetup = opaque.server.createSetup();
+    const opaqueServerPublicKey = opaque.server.getPublicKey(opaqueServerSetup);
+    const dummyPassword = randomBytes(32).toString("base64url");
+    const dummyStart = opaque.client.startRegistration({
+      password: dummyPassword,
+      keyStretching: "memory-constrained",
+    });
+    const dummyResponse = opaque.server.createRegistrationResponse({
+      serverSetup: opaqueServerSetup,
+      userIdentifier: "sky-opaque-dummy-login-v1",
+      registrationRequest: dummyStart.registrationRequest,
+    });
+    const dummyFinish = opaque.client.finishRegistration({
+      clientRegistrationState: dummyStart.clientRegistrationState,
+      registrationResponse: dummyResponse.registrationResponse,
+      password: dummyPassword,
+    });
+    if (!dummyFinish.registrationRecord) {
+      throw new Error("Local OPAQUE dummy registration record could not be created");
+    }
+    const ownerBootstrapToken = randomBytes(32).toString("base64url");
     const tempVars = [
-      "OPAQUE_SERVER_SETUP=" + randomBytes(48).toString("base64url"),
-      "OPAQUE_DUMMY_REGISTRATION_RECORD=" + randomBytes(48).toString("base64url"),
+      "OPAQUE_SERVER_SETUP=" + opaqueServerSetup,
+      "OPAQUE_DUMMY_REGISTRATION_RECORD=" + dummyFinish.registrationRecord,
       "AUTH_INDEX_SECRET=" + randomBytes(32).toString("base64url"),
-      "OWNER_BOOTSTRAP_TOKEN=" + randomBytes(32).toString("base64url"),
+      "OWNER_BOOTSTRAP_TOKEN=" + ownerBootstrapToken,
     ].join("\n") + "\n";
     await writeFile(join(tempRoot, ".dev.vars"), tempVars, { mode: 0o600 });
     await mkdir(statePath, { recursive: true });
@@ -440,6 +658,12 @@ async function main() {
       "--port", String(port),
       "--log-level", "error",
     ], baseUrl);
+
+    const authenticatedAccounts = await runOpaqueAuthE2E(
+      baseUrl,
+      opaqueServerPublicKey,
+      ownerBootstrapToken,
+    );
 
     const makeHttpFetch = (account) => {
       const baseFetch = authenticatedFetch(baseUrl, account.token);
@@ -548,7 +772,9 @@ async function main() {
     }
 
     process.stdout.write(
-      "Local Worker + persistent D1 MLS E2E passed: publish, claim, Commit/Welcome, two-way ciphertext, history restore and post-restart send.\n",
+      "Local Worker + persistent D1 E2E passed: OPAQUE owner/user registration and login " +
+      "(SKY IDs " + authenticatedAccounts.ownerId + " and " + authenticatedAccounts.userId + "), " +
+      "KeyPackage publish/claim, Commit/Welcome, two-way MLS ciphertext, history restore and post-restart send.\n",
     );
   } finally {
     firstMessage?.fill(0);
