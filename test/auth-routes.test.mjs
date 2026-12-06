@@ -58,3 +58,32 @@ test("authentication status does not claim that registration is ready", async ()
   assert.equal(body.features.registration, false);
   assert.equal(body.features.endToEndEncryption, false);
 });
+
+
+test("device registration API rejects cross-origin requests before session or database access", async () => {
+  const response = await worker.fetch(
+    makeRequest(
+      "/api/v1/devices/challenge",
+      "POST",
+      { Origin: "https://attacker.example" },
+    ),
+    {},
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "origin_not_allowed");
+});
+
+test("device registration API remains closed when D1 is not configured", async () => {
+  const response = await worker.fetch(
+    makeRequest(
+      "/api/v1/devices/challenge",
+      "POST",
+      { Origin: "https://sky-messenger.test" },
+    ),
+    {},
+  );
+
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "database_not_configured");
+});
