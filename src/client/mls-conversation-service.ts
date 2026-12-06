@@ -2,6 +2,7 @@ import {
   createMlsConversationGroup,
   loadMlsConversationGroup,
   mlsConversationGroupRecordId,
+  MlsWelcomeKeyPackageNotFoundError,
 } from "./mls-group-manager.js";
 import type {
   MlsGroupManager,
@@ -34,6 +35,7 @@ export interface PreparedMlsConversationInvitation {
 
 export interface SyncedMlsConversation {
   acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
   processed: number;
   acknowledged: number;
   nextCursor: string | null;
@@ -208,11 +210,16 @@ export async function listMlsConversationInvitationOperations(
 }
 
 /** Accepts every currently pending targeted Welcome, retrying safely by delivery ID. */
+export interface MlsWelcomeSyncResult {
+  acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
+}
+
 export async function acceptPendingMlsWelcomes(
   manager: Pick<MlsGroupManager, "listPendingWelcomes" | "acceptWelcomeDelivery">,
   conversationId: string,
   limit = 50,
-): Promise<PendingMlsWelcome[]> {
+): Promise<MlsWelcomeSyncResult> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
@@ -221,12 +228,23 @@ export async function acceptPendingMlsWelcomes(
   }
 
   const pending = await manager.listPendingWelcomes(conversationId, limit);
-  const accepted: PendingMlsWelcome[] = [];
+  const acceptedWelcomes: PendingMlsWelcome[] = [];
+  const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
-    await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId);
-    accepted.push(welcome);
+    try {
+      await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId);
+      acceptedWelcomes.push(welcome);
+    } catch (error) {
+      // Delivery receipts are account-scoped, but a Welcome targets one
+      // device's one-time KeyPackage. Other devices must leave it un-ACKed.
+      if (error instanceof MlsWelcomeKeyPackageNotFoundError) {
+        skippedWelcomes.push(welcome);
+        continue;
+      }
+      throw error;
+    }
   }
-  return accepted;
+  return { acceptedWelcomes, skippedWelcomes };
 }
 
 /**
@@ -317,13 +335,16 @@ export async function syncMlsConversation(
     throw new Error("Invalid stored MLS message page size");
   }
 
-  const acceptedWelcomes = await acceptPendingMlsWelcomes(
+  const welcomes = await acceptPendingMlsWelcomes(
     manager, conversationId, 50,
   );
+  const acceptedWelcomes = welcomes.acceptedWelcomes;
+  const skippedWelcomes = welcomes.skippedWelcomes;
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
     return {
       acceptedWelcomes,
+      skippedWelcomes,
       processed: 0,
       acknowledged: 0,
       nextCursor: null,
@@ -334,7 +355,7 @@ export async function syncMlsConversation(
   try {
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
-    return { acceptedWelcomes, ...sync, messages };
+    return { acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();
   }
