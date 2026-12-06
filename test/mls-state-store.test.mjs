@@ -6,7 +6,7 @@ import {
   generateSignatureKeyPair,
   getCiphersuiteImpl,
 } from "ts-mls";
-import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import { createAccountKeyMaterial, decryptMlsQueueBytes, encryptMlsQueueBytes } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
 import { createIndexedDbMlsStateStore } from "../.test-build/src/client/mls-state-store.js";
 
@@ -139,6 +139,32 @@ async function makePrivateKeyPackage() {
     signatureKeyPair,
   });
 }
+
+
+test("MLS transport queue envelopes are encrypted and bound to account and record identity", async () => {
+  const keyMaterial = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    {},
+  );
+  const binding = { accountPublicId: "123456789", recordId: "outbox:group-one:message-one" };
+  const payload = new TextEncoder().encode(JSON.stringify({
+    version: 1,
+    direction: "outbound",
+    packetType: "application",
+    clientMessageId: "message-one",
+    wire: Buffer.from([0, 1, 2, 255]).toString("base64url"),
+  }));
+  const envelope = await encryptMlsQueueBytes(keyMaterial.masterKey, binding, payload);
+  assert.notEqual(envelope.ciphertext, Buffer.from(payload).toString("base64url"));
+  const restored = await decryptMlsQueueBytes(keyMaterial.masterKey, binding, envelope);
+  assert.deepEqual(restored, payload);
+  restored.fill(0);
+  await assert.rejects(
+    decryptMlsQueueBytes(keyMaterial.masterKey, { ...binding, recordId: "outbox:other" }, envelope),
+  );
+  payload.fill(0);
+});
 
 test("MLS IndexedDB store isolates compound account/record keys and deletes exact records", async () => {
   const fake = fakeIndexedDb();

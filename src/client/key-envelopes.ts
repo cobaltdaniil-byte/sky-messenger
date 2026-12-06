@@ -7,6 +7,7 @@ const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
 const MAX_PROFILE_BYTES = 64 * 1024;
 const MAX_MLS_STATE_BYTES = 4 * 1024 * 1024;
+const MAX_MLS_QUEUE_BYTES = 256 * 1024;
 const MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS = 5_600_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -17,9 +18,10 @@ type EnvelopePurpose =
   | "private-profile"
   | "device-signing-key"
   | "mls-private-key-package"
-  | "mls-client-state";
+  | "mls-client-state"
+  | "mls-transport-queue";
 
-export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-client-state";
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-client-state" | "mls-transport-queue";
 
 export interface MlsEnvelopeBinding {
   accountPublicId: string;
@@ -554,6 +556,39 @@ export async function decryptMlsStateBytes(
   if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_STATE_BYTES) {
     plaintext.fill(0);
     throw new Error("Decrypted MLS private state exceeds the allowed size");
+  }
+  return plaintext;
+}
+
+
+/** Encrypts an opaque transport queue record with a purpose-separated, account/record-bound key. */
+export async function encryptMlsQueueBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  serialized: Uint8Array,
+): Promise<EncryptedEnvelope> {
+  validateMlsBinding(binding);
+  if (
+    !(serialized instanceof Uint8Array) ||
+    serialized.byteLength === 0 ||
+    serialized.byteLength > MAX_MLS_QUEUE_BYTES
+  ) {
+    throw new Error("MLS transport queue record exceeds the allowed size");
+  }
+  return encryptWithMasterKey(masterKey, serialized, "mls-transport-queue", binding);
+}
+
+/** Decrypts a queue record; callers must wipe the returned plaintext buffer. */
+export async function decryptMlsQueueBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<Uint8Array> {
+  validateMlsBinding(binding);
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, "mls-transport-queue", binding);
+  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_QUEUE_BYTES) {
+    plaintext.fill(0);
+    throw new Error("Decrypted MLS transport queue record exceeds the allowed size");
   }
   return plaintext;
 }
