@@ -42,6 +42,7 @@ class MemoryTransportDb {
     this.device = null;
     this.packages = new Map();
     this.deliveries = new Map();
+    this.exclusions = new Map();
     this.receipts = new Map();
     this.rates = new Map();
     this.publicIds = new Map([["987654321", "recipient-uuid"]]);
@@ -112,6 +113,7 @@ class MemoryTransportDb {
           const found = [...db.deliveries.values()].find((item) =>
             item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
           );
+          const exclusion = found ? db.exclusions.get(found.deliveryId) : null;
           return found ? {
             delivery_uuid: found.deliveryId,
             payload_sha256: found.digest,
@@ -120,6 +122,8 @@ class MemoryTransportDb {
             packet_type: found.packetType,
             recipient_uuid: found.recipientUuid ?? null,
             key_package_uuid: found.keyPackageUuid ?? null,
+            excluded_account_uuid: exclusion?.excludedAccountUuid ?? null,
+            excluded_key_package_uuid: exclusion?.keyPackageUuid ?? null,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -201,6 +205,7 @@ class MemoryTransportDb {
           for (const [id, item] of db.deliveries) {
             if (item.conversationId === conversation && item.expiresAt <= now) {
               db.deliveries.delete(id);
+              db.exclusions.delete(id);
               for (const key of db.receipts.keys()) {
                 if (key.startsWith(id + ":")) db.receipts.delete(key);
               }
@@ -264,14 +269,38 @@ class MemoryTransportDb {
           });
           return { success: true, meta: { changes: 1 } };
         }
+        if (sql.startsWith("INSERT INTO mls_delivery_exclusions")) {
+          const [deliveryId, excludedAccountUuid, keyPackageUuid, createdAt] = values;
+          const delivery = db.deliveries.get(deliveryId);
+          const pkg = db.packages.get(keyPackageUuid);
+          if (!delivery || delivery.packetType !== "commit" ||
+              delivery.recipientUuid !== null || delivery.keyPackageUuid !== null ||
+              !pkg || pkg.accountUuid !== excludedAccountUuid ||
+              pkg.claimedBy !== delivery.senderUuid || pkg.claimedAt === null ||
+              pkg.expiresAt <= createdAt || !pkg.activeDevice ||
+              !db.members.has(delivery.conversationId + ":" + excludedAccountUuid)) {
+            throw new Error("invalid MLS delivery exclusion");
+          }
+          db.exclusions.set(deliveryId, {
+            excludedAccountUuid,
+            keyPackageUuid,
+            createdAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
         if (sql.startsWith("INSERT INTO mls_delivery_receipts")) {
-          const [deliveryId, conversation, senderUuid, recipientUuid, recipientUuidAgain] = values;
+          const [
+            deliveryId, conversation, senderUuid, recipientUuid, recipientUuidAgain,
+            excludedRecipientUuid, excludedRecipientUuidAgain,
+          ] = values;
           for (const key of db.members) {
             const [memberConversation, memberAccount] = key.split(":");
             if (memberConversation === conversation &&
                 memberAccount !== senderUuid &&
                 (recipientUuid === null || memberAccount === recipientUuid) &&
-                recipientUuid === recipientUuidAgain) {
+                recipientUuid === recipientUuidAgain &&
+                (excludedRecipientUuid === null || memberAccount !== excludedRecipientUuid) &&
+                excludedRecipientUuid === excludedRecipientUuidAgain) {
               db.receipts.set(deliveryId + ":" + memberAccount, { deliveredAt: null });
             }
           }
@@ -612,6 +641,112 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
   assert.equal(pollBody.deliveries.length, 1);
   assert.equal(pollBody.deliveries[0].keyPackageId, packageId,
     "only the targeted Welcome poll carries its claimed KeyPackage ID");
+});
+
+
+test("MLS invitation Commit excludes only the joining account while still reaching existing members", async () => {
+  const db = new MemoryTransportDb();
+  const existingMember = "existing-member-uuid";
+  const excludedPackageId = "223e4567-e89b-42d3-a456-426614174103";
+  db.members.add(conversationId + ":" + existingMember);
+  const now = Date.now();
+  db.packages.set(excludedPackageId, {
+    packageId: excludedPackageId,
+    accountUuid: "recipient-uuid",
+    deviceId: "recipient-device",
+    payload: Uint8Array.from([4, 5, 6]),
+    digest: "k".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: account.accountUuid,
+    claimedAt: now - 500,
+    activeDevice: true,
+    ownerPublicId: "987654321",
+  });
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const payload = Uint8Array.from([8, 6, 4, 2]);
+  const clientMessageId = "commit-before-welcome-0001";
+  const send = () => makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "commit",
+      "X-SKY-Exclude-Recipient-ID": "987654321",
+      "X-SKY-KeyPackage-ID": excludedPackageId,
+      "Idempotency-Key": clientMessageId,
+    },
+    body: payload,
+  });
+
+  const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(first.status, 201);
+  const body = await first.json();
+  const delivery = db.deliveries.get(body.deliveryId);
+  assert.equal(delivery.packetType, "commit");
+  assert.equal(delivery.recipientUuid, null,
+    "the Commit remains a conversation broadcast, not a Welcome-style addressed delivery");
+  assert.equal(delivery.keyPackageUuid, null);
+  assert.deepEqual(db.exclusions.get(body.deliveryId), {
+    excludedAccountUuid: "recipient-uuid",
+    keyPackageUuid: excludedPackageId,
+    createdAt: delivery.createdAt,
+  });
+  assert.equal(db.receipts.has(body.deliveryId + ":" + account.accountUuid), false,
+    "the sender must not receive their own Commit");
+  assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), false,
+    "the joining member must not receive the previous-epoch Commit");
+  assert.equal(db.receipts.has(body.deliveryId + ":" + existingMember), true,
+    "all pre-existing conversation members must still receive the Commit");
+
+  const retry = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+  assert.equal(db.deliveries.size, 1);
+  assert.equal(db.exclusions.size, 1);
+
+  const recipientPoll = await handleMlsTransportRequest(
+    makeRequest(path),
+    new URL("https://sky.test" + path),
+    { DB: db },
+  );
+  assert.equal((await recipientPoll.json()).deliveries.length, 0,
+    "the invitee must not poll the Commit that its Welcome already contains");
+
+  db.currentAccount = {
+    accountUuid: existingMember,
+    publicId: "777777777",
+    displayName: "Existing member",
+  };
+  const existingPoll = await handleMlsTransportRequest(
+    makeRequest(path),
+    new URL("https://sky.test" + path),
+    { DB: db },
+  );
+  const existingBody = await existingPoll.json();
+  assert.equal(existingBody.deliveries.length, 1);
+  assert.equal(existingBody.deliveries[0].type, "commit");
+  assert.deepEqual(Buffer.from(existingBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
+});
+
+test("MLS Commit exclusion requires a KeyPackage already claimed from the excluded member", async () => {
+  const db = new MemoryTransportDb();
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const request = makeRequest(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "commit",
+      "X-SKY-Exclude-Recipient-ID": "987654321",
+      "X-SKY-KeyPackage-ID": packageId,
+      "Idempotency-Key": "commit-invalid-exclusion-0001",
+    },
+    body: Uint8Array.from([1, 2, 3]),
+  });
+  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+  assert.equal(response.status, 404);
+  assert.equal(await response.json().then((value) => value.error),
+    "commit_exclusion_key_package_not_claimed");
+  assert.equal(db.deliveries.size, 0);
 });
 
 test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
