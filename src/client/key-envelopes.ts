@@ -397,6 +397,45 @@ export async function restoreMasterKeyFromRecovery(
   }
 }
 
+/**
+ * Confirms two non-extractable master keys are equivalent without exporting either
+ * key. A fresh random probe is encrypted under the current session key and opened
+ * under the locally recovered key; the raw probe buffers are always cleared.
+ */
+export async function masterKeysMatch(
+  referenceMasterKey: CryptoKey,
+  candidateMasterKey: CryptoKey,
+): Promise<boolean> {
+  const probe = getRandomBytes(MASTER_KEY_BYTES);
+  let opened: Uint8Array | null = null;
+  try {
+    const envelope = await encryptWithMasterKey(
+      referenceMasterKey,
+      probe,
+      "private-profile",
+    );
+    try {
+      opened = await decryptWithMasterKey(
+        candidateMasterKey,
+        envelope,
+        "private-profile",
+      );
+    } catch {
+      return false;
+    }
+
+    if (opened.byteLength !== probe.byteLength) return false;
+    let difference = 0;
+    for (let index = 0; index < probe.byteLength; index += 1) {
+      difference |= (probe[index] ?? 0) ^ (opened[index] ?? 0);
+    }
+    return difference === 0;
+  } finally {
+    probe.fill(0);
+    opened?.fill(0);
+  }
+}
+
 /** Encrypts a private profile JSON object with the non-extractable account master key. */
 export async function encryptPrivateProfile(
   masterKey: CryptoKey,
