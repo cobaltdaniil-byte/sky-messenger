@@ -16,6 +16,7 @@ export interface MlsStateRecord {
 
 export interface MlsStateStore {
   get(accountPublicId: string, recordId: string): Promise<MlsStateRecord | null>;
+  listByAccount(accountPublicId: string): Promise<MlsStateRecord[]>;
   put(record: MlsStateRecord): Promise<void>;
   /** Atomically writes a bounded set of encrypted records in one IndexedDB transaction. */
   putBatch(records: MlsStateRecord[]): Promise<void>;
@@ -198,6 +199,24 @@ export function createIndexedDbMlsStateStore(factory?: IDBFactory): MlsStateStor
       };
     },
 
+    async listByAccount(accountPublicId) {
+      if (!isAccountPublicId(accountPublicId)) throw new Error("Invalid MLS account ID");
+      const values = await runStoreOperation<unknown>(
+        factory,
+        "readonly",
+        (objectStore) => objectStore.index("by-account").getAll(accountPublicId),
+      );
+      if (!Array.isArray(values)) throw new Error("MLS account record listing is malformed");
+      const records: MlsStateRecord[] = [];
+      for (const value of values) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("MLS account record listing contains an invalid record");
+        const record = value as MlsStateRecord;
+        validateRecord(record);
+        if (record.accountPublicId !== accountPublicId) throw new Error("MLS account record index returned a foreign account record");
+        records.push({ accountPublicId: record.accountPublicId, recordId: record.recordId, kind: record.kind, envelope: record.envelope });
+      }
+      return records;
+    },
     async put(record) {
       validateRecord(record);
       await runStoreOperation<IDBValidKey>(

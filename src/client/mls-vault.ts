@@ -35,6 +35,12 @@ export interface MlsStateVault {
     accountPublicId: string,
     recordId: string,
   ): Promise<DecryptedMlsState<ClientState> | null>;
+  /** Reads and decrypts all queue items of one direction for an account. */
+  listQueueRecords(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    kind: "transport-outbox" | "transport-inbox",
+  ): Promise<Array<{ recordId: string; payload: Uint8Array }>>;
   /** Reads and decrypts one account-bound transport queue item. */
   loadQueueRecord(
     masterKey: CryptoKey,
@@ -111,6 +117,21 @@ export function createMlsStateVault(
       );
     },
 
+    async listQueueRecords(masterKey, accountPublicId, kind) {
+      const records = await store.listByAccount(accountPublicId);
+      const decrypted: Array<{ recordId: string; payload: Uint8Array }> = [];
+      try {
+        for (const record of records) {
+          if (record.kind !== kind) continue;
+          const payload = await decryptMlsQueueBytes(masterKey, { accountPublicId, recordId: record.recordId }, record.envelope);
+          decrypted.push({ recordId: record.recordId, payload });
+        }
+        return decrypted;
+      } catch (error) {
+        for (const record of decrypted) record.payload.fill(0);
+        throw error;
+      }
+    },
     async loadQueueRecord(masterKey, accountPublicId, queueRecordId) {
       const record = await store.get(accountPublicId, queueRecordId);
       if (!record) return null;

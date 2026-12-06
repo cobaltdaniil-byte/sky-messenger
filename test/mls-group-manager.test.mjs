@@ -99,6 +99,9 @@ function createMemoryStore() {
       const value = records.get(keyOf(account, record));
       return value ? structuredClone(value) : null;
     },
+    async listByAccount(accountPublicId) {
+      return [...records.values()].filter((value) => value.accountPublicId === accountPublicId).map((value) => structuredClone(value));
+    },
     async put(value) {
       records.set(keyOf(value.accountPublicId, value.recordId), structuredClone(value));
     },
@@ -152,11 +155,27 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   const vault = createMlsStateVault(store);
   const masterA = await makeMasterKey(0x41);
   const masterB = await makeMasterKey(0x52);
+  const transportAttempts = [];
+  let transportAttempt = 0;
+  const testTransport = {
+    async sendDelivery(conversationId, type, bytes, clientMessageId) {
+      transportAttempts.push({ conversationId, type, bytes: bytes.slice(), clientMessageId });
+      transportAttempt += 1;
+      if (transportAttempt === 1) throw new Error("simulated lost transport response");
+      return {
+        deliveryId: "423e4567-e89b-42d3-a456-426614174003",
+        digest: "A".repeat(43),
+        createdAt: Date.now(),
+        duplicate: true,
+      };
+    },
+  };
   const managerA = createMlsGroupManager({
     session: sessionA,
     masterKey: masterA.masterKey,
     vault,
     fetcher: createRegistryFetch(registry),
+    transport: testTransport,
   });
   const managerB = createMlsGroupManager({
     session: sessionB,
@@ -305,6 +324,19 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     } finally {
       outboundPayloadBytes.fill(0);
     }
+    const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+    await assert.rejects(() => groupA.flushOutbox(conversationId), /simulated lost transport response/u);
+    assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, outboundRecord.recordId),
+      "failed delivery attempt must leave its outbox item available");
+    assert.equal(await groupA.flushOutbox(conversationId), 1,
+      "retry after an uncertain response must reuse the durable packet");
+    assert.equal(transportAttempts.length, 2);
+    assert.equal(transportAttempts[0].conversationId, conversationId);
+    assert.equal(transportAttempts[0].type, "application");
+    assert.equal(transportAttempts[0].clientMessageId, transportAttempts[1].clientMessageId);
+    assert.deepEqual(transportAttempts[0].bytes, transportAttempts[1].bytes);
+    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, outboundRecord.recordId), null,
+      "confirmed idempotent retry removes the outbox item");
     assert.equal(decodedOutgoing.wireformat, wireformats.mls_private_message);
     let incoming;
     try {

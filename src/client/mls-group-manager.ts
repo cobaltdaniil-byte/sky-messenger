@@ -19,11 +19,13 @@ import { createDeviceKeyPackage } from "./mls-key-package.js";
 import { createMlsAuthenticationService } from "./mls-authentication.js";
 import { mlsStateVault, type MlsStateVault } from "./mls-vault.js";
 import { encodeMlsWireMessage } from "./mls-wire.js";
+import { createMlsTransportApi, type MlsTransportApi } from "./mls-transport-api.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 
 const MAX_GROUP_ID_BYTES = 256;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
 const DELIVERY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/u;
 
 export interface PreparedMlsKeyPackage {
   recordId: string;
@@ -65,6 +67,8 @@ export interface MlsGroupSession {
   processIncoming(message: MlsFramedMessage): Promise<MlsIncomingResult>;
   /** Processes a server delivery once; null means its durable marker already exists. */
   processIncomingDelivery(message: MlsFramedMessage, deliveryId: string): Promise<MlsIncomingResult | null>;
+  /** Sends prepared outbox records in order; failed records remain queued for an idempotent retry. */
+  flushOutbox(conversationId: string): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -80,6 +84,7 @@ export interface MlsGroupManagerOptions {
   masterKey: CryptoKey;
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
+  transport?: Pick<MlsTransportApi, "sendDelivery">;
 }
 
 function isRecordId(value: unknown): value is string {
@@ -104,6 +109,14 @@ export function mlsGroupRecordId(groupId: Uint8Array): string {
   return `group:${toBase64Url(groupId)}`;
 }
 
+function decodeBase64Url(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/u.test(value) || value.length % 4 === 1) throw new Error("Invalid MLS outbox wire bytes");
+  const base64 = value.replace(/-/gu, "+").replace(/_/gu, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  if (toBase64Url(bytes) !== value) { bytes.fill(0); throw new Error("Non-canonical MLS outbox wire bytes"); }
+  return bytes;
+}
 function clearConsumed(consumed: Uint8Array[]): void {
   for (const bytes of consumed) zeroOutUint8Array(bytes);
 }
@@ -115,6 +128,7 @@ function createGroupSession(
   accountPublicId: string,
   masterKey: CryptoKey,
   vault: MlsStateVault,
+  transport: Pick<MlsTransportApi, "sendDelivery">,
 ): MlsGroupSession {
   let stateLease = initialLease;
   let closed = false;
@@ -341,6 +355,50 @@ function createGroupSession(
       return runExclusive(() => processIncomingInternal(message, deliveryId));
     },
 
+    flushOutbox(conversationId) {
+      return runExclusive(async () => {
+        const records = await vault.listQueueRecords(masterKey, accountPublicId, "transport-outbox");
+        const prefix = "outbox:" + recordId + ":";
+        const pending: Array<{ queueRecordId: string; clientMessageId: string; createdAt: number; wireBytes: Uint8Array }> = [];
+        try {
+          for (const record of records) {
+            if (!record.recordId.startsWith(prefix)) continue;
+            const payload = JSON.parse(new TextDecoder().decode(record.payload)) as Record<string, unknown>;
+            if (payload.version !== 1 || payload.direction !== "outbound" || payload.status !== "prepared" ||
+                payload.groupRecordId !== recordId || payload.queueRecordId !== record.recordId ||
+                payload.packetType !== "application" || typeof payload.clientMessageId !== "string" ||
+                !CLIENT_MESSAGE_ID_PATTERN.test(payload.clientMessageId) || typeof payload.createdAt !== "number" ||
+                !Number.isFinite(payload.createdAt) || typeof payload.wireBytes !== "string") {
+              throw new Error("Malformed encrypted MLS outbox record");
+            }
+            const wireBytes = decodeBase64Url(payload.wireBytes);
+            if (wireBytes.byteLength === 0 || wireBytes.byteLength > 256 * 1024) {
+              wireBytes.fill(0);
+              throw new Error("MLS outbox packet is empty or oversized");
+            }
+            pending.push({ queueRecordId: record.recordId, clientMessageId: payload.clientMessageId, createdAt: payload.createdAt, wireBytes });
+          }
+        } catch (error) {
+          for (const item of pending) item.wireBytes.fill(0);
+          throw error;
+        } finally {
+          for (const record of records) record.payload.fill(0);
+        }
+        pending.sort((left, right) => left.createdAt - right.createdAt);
+        let sent = 0;
+        try {
+          for (const item of pending) {
+            await transport.sendDelivery(conversationId, "application", item.wireBytes, item.clientMessageId);
+            await vault.remove(accountPublicId, item.queueRecordId);
+            sent += 1;
+          }
+          return sent;
+        } finally {
+          for (const item of pending) item.wireBytes.fill(0);
+        }
+      });
+    },
+
     close() {
       if (!closePromise) {
         closed = true;
@@ -361,6 +419,7 @@ function createGroupSession(
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
+  const transport = options.transport ?? createMlsTransportApi(options.fetcher ?? fetch);
   const context: MlsContext = {
     cipherSuite: session.cipherSuite,
     authService: createMlsAuthenticationService(options.fetcher ?? fetch),
@@ -419,7 +478,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         await vault.saveClientState(masterKey, accountPublicId, recordId, state);
         const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
         if (!lease) throw new Error("Created MLS group state could not be restored");
-        return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault);
+        return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault, transport);
       } finally {
         // The persisted/reloaded ClientState has its own secret backing buffer.
         // Clear the temporary HPKE material used during group construction.
@@ -464,6 +523,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           accountPublicId,
           masterKey,
           vault,
+          transport,
         );
       } catch (error) {
         groupLease?.dispose();

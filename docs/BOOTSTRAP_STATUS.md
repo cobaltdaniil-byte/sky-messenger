@@ -739,3 +739,14 @@
 - Run 47678973693 для commit c7a95cbe1719fe2a84f20d4c0f4379116544ec47 завершился **SUCCESS**: TypeScript, Node tests, SQLite migration checks и Wrangler Worker dry-run пройдены.
 - `processIncoming()` legacy API сохраняет не-null результат; `processIncomingDelivery()` использует nullable duplicate result.
 - Следующая тестовая проверка расширяет сценарий: один deliveryId нельзя повторно привязать к другому wire payload.
+
+
+## Outbox retry pump — 6 декабря 2026 г.
+
+- Run 47679108986 для commit 308e69edce5afcab0de34dcc851687c914fedaeb завершился **SUCCESS**: TypeScript, тесты, migration checks и Wrangler dry-run пройдены.
+- `MlsStateStore.listByAccount()` использует существующий IndexedDB by-account index; schema version не меняется.
+- `MlsStateVault.listQueueRecords()` расшифровывает только выбранное направление очереди и очищает временные payload bytes.
+- `MlsGroupSession.flushOutbox(conversationId)` отправляет только записи текущей группы в порядке createdAt, использует исходный clientMessageId и exact wire bytes, удаляет запись только после подтверждения API. При сетевой ошибке запись остаётся для idempotent retry.
+- Тест симулирует неопределённый ответ сервера: первая попытка падает, повтор отправляет тот же ID и те же bytes, затем удаляет запись после idempotent duplicate response.
+- Поддерживается flush только application packets. Commit/Welcome/Proposal routing, automatic background scheduler, inbound poll/ACK orchestration и UI wiring остаются следующими этапами.
+- Только feature/account-registration; main, production Worker/D1 и secrets/bindings не изменялись.
