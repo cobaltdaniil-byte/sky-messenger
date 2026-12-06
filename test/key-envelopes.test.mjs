@@ -4,7 +4,9 @@ import * as opaque from "@serenity-kit/opaque";
 import assert from "node:assert/strict";
 import {
   createAccountKeyMaterial,
+  decryptDeviceSigningKey,
   decryptPrivateProfile,
+  encryptDeviceSigningKey,
   encryptPrivateProfile,
   restoreMasterKeyFromPassword,
   restoreMasterKeyFromRecovery,
@@ -152,4 +154,55 @@ test("envelope wrapping works with the actual OPAQUE exportKey from registration
     await decryptPrivateProfile(restored, material.privateProfileEnvelope),
     privateProfile,
   );
+});
+
+
+test("MLS device signing material is encrypted under a separate master-key purpose", async () => {
+  const account = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const signingPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const signingPrivateKey = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const deviceId = "123e4567-e89b-42d3-a456-426614174000";
+
+  const envelope = await encryptDeviceSigningKey(account.masterKey, {
+    deviceId,
+    signingPublicKey,
+    signingPrivateKey,
+  });
+
+  assert.equal(envelope.version, 1);
+  assert.notEqual(envelope.ciphertext, Buffer.from(signingPrivateKey).toString("base64url"));
+  assert.deepEqual(
+    await decryptDeviceSigningKey(account.masterKey, envelope),
+    { deviceId, signingPublicKey, signingPrivateKey },
+  );
+  await assert.rejects(() => decryptPrivateProfile(account.masterKey, envelope));
+});
+
+test("MLS device signing material rejects tampering, malformed metadata and another account key", async () => {
+  const account = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const otherAccount = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x55).toString("base64url"),
+    generateRecoveryPhrase(),
+    privateProfile,
+  );
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const signingPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const signingPrivateKey = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const envelope = await encryptDeviceSigningKey(account.masterKey, {
+    deviceId: "123e4567-e89b-42d3-a456-426614174000",
+    signingPublicKey,
+    signingPrivateKey,
+  });
+
+  await assert.rejects(() => decryptDeviceSigningKey(otherAccount.masterKey, envelope));
+  await assert.rejects(() => decryptDeviceSigningKey(account.masterKey, {
+    ...envelope,
+    ciphertext: `A${envelope.ciphertext.slice(1)}`,
+  }));
+  await assert.rejects(() => encryptDeviceSigningKey(account.masterKey, {
+    deviceId: "not-a-device-id",
+    signingPublicKey,
+    signingPrivateKey,
+  }));
 });
