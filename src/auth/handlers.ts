@@ -156,6 +156,17 @@ async function requireAuthEnvironment(env: Env): Promise<
   | { ok: true; db: D1Database; serverSetup: string; authIndexSecret: string }
   | { ok: false; response: Response }
 > {
+  if (env.AUTH_ENABLED !== "true") {
+    return {
+      ok: false,
+      response: errorResponse(
+        503,
+        "authentication_disabled",
+        "Авторизация отключена настройкой сервера.",
+      ),
+    };
+  }
+
   if (!env.DB) {
     return {
       ok: false,
