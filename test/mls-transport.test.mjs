@@ -852,3 +852,108 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   const repeated = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
   assert.equal(repeated.status, 200);
 });
+
+
+test("two authenticated device sessions publish, discover and claim a real MLS KeyPackage through the Worker HTTP handler", async () => {
+  const db = new MemoryTransportDb();
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const ownerAccount = {
+    accountUuid: account.accountUuid,
+    publicId: account.publicId,
+    displayName: "Sender",
+  };
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const outsiderAccount = {
+    accountUuid: "outsider-account",
+    publicId: "555555555",
+    displayName: "Outsider",
+  };
+  const createSession = async (accountPublicId, id) => {
+    const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+    const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+    return {
+      accountPublicId,
+      deviceId: id,
+      fingerprint: Buffer.from(digest).toString("base64url"),
+      cipherSuite,
+      signatureKeyPair,
+      dispose() {
+        signatureKeyPair.signKey.fill(0);
+      },
+    };
+  };
+  const sessionA = await createSession(ownerAccount.publicId, "323e4567-e89b-42d3-a456-426614174101");
+  const sessionB = await createSession(recipientAccount.publicId, "323e4567-e89b-42d3-a456-426614174102");
+  const deviceFor = (session, accountData) => ({
+    deviceId: session.deviceId,
+    accountUuid: accountData.accountUuid,
+    publicKey: Buffer.from(session.signatureKeyPair.publicKey).toString("base64url"),
+    fingerprint: session.fingerprint,
+    active: true,
+  });
+  const deviceA = deviceFor(sessionA, ownerAccount);
+  const deviceB = deviceFor(sessionB, recipientAccount);
+  const createHttpFetch = (accountData, device) => async (input, init = {}) => {
+    db.currentAccount = accountData;
+    db.device = device;
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route the MLS API request");
+    return response;
+  };
+  const apiA = createMlsTransportApi(createHttpFetch(ownerAccount, deviceA));
+  const apiB = createMlsTransportApi(createHttpFetch(recipientAccount, deviceB));
+  let privatePackageB;
+  try {
+    const generated = await createDeviceKeyPackage(sessionB);
+    privatePackageB = generated.privatePackage;
+    const packageId = "423e4567-e89b-42d3-a456-426614174103";
+    const published = await apiB.publishKeyPackage(packageId, sessionB, generated.publicPackage);
+    assert.equal(published.packageId, packageId);
+    assert.equal(db.packages.size, 1);
+
+    const available = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(available.length, 1);
+    assert.equal(available[0].ownerPublicId, recipientAccount.publicId);
+    assert.equal(available[0].deviceId, sessionB.deviceId);
+    assert.equal(available[0].packageId, packageId);
+    assert.equal(available[0].digest, published.digest);
+
+    const claimed = await apiA.claimKeyPackage(conversationId, packageId);
+    assert.equal(claimed.ownerPublicId, recipientAccount.publicId);
+    assert.equal(claimed.deviceId, sessionB.deviceId);
+    assert.deepEqual(claimed.publicPackage, generated.publicPackage);
+    assert.equal(db.packages.get(packageId).claimedBy, ownerAccount.accountUuid);
+
+    // Lost-response retry semantics: the same authenticated recipient sees
+    // the same claimed package; no new package is created or substituted.
+    const repeatedClaim = await apiA.claimKeyPackage(conversationId, packageId);
+    assert.equal(repeatedClaim.packageId, claimed.packageId);
+    assert.deepEqual(repeatedClaim.publicPackage, claimed.publicPackage);
+    assert.equal(db.packages.size, 1);
+
+    const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
+    await assert.rejects(
+      () => outsiderApi.listKeyPackages(conversationId, 20),
+      /conversation_not_found/u,
+    );
+  } finally {
+    privatePackageB?.initPrivateKey.fill(0);
+    privatePackageB?.hpkePrivateKey.fill(0);
+    sessionA.dispose();
+    sessionB.dispose();
+  }
+});
+
