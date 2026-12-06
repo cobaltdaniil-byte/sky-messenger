@@ -82,7 +82,7 @@ function methodNotAllowed(allow: string): Response {
   );
 }
 
-function originIsAllowed(request: Request): boolean {
+export function originIsAllowed(request: Request): boolean {
   const origin = request.headers.get("Origin");
   if (!origin) return true;
 
