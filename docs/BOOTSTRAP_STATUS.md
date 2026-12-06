@@ -37,6 +37,19 @@
 
 Никакие платные сервисы и базы этой веткой автоматически не создаются.
 
+## Проверка OPAQUE-основы в feature/account-registration
+
+- Ветка: `feature/account-registration`.
+- Последний проверенный commit: `67881ee3b9e9fdbe7a06f66332e769055f7ee6a4`.
+- Pull request: #1 (draft), без слияния в `main`.
+- npm-пакет `@serenity-kit/opaque`: опубликованная версия `1.1.0`.
+- GitHub Actions: успешно, TypeScript + 10 тестов + Wrangler dry-run Worker bundle.
+- Проверен полный тестовый OPAQUE register/login handshake; client и server получают одинаковый session key.
+- Проверен отказ клиентского входа с неверным паролем.
+- Wrangler dry-run успешно собрал Worker с OPAQUE dependency, публикации не было.
+
+**Отдельная проверка Cloudflare Workers Builds:** GitHub check для PR завершился ошибкой. GitHub показывает ссылку на dashboard build, но не предоставляет причину в доступном отчёте. Это не GitHub Actions и не означает, что текущий production Worker был заменён. До выяснения причины PR остаётся открытым, в `main` не сливается и production не обновляется.
+
 ## Следующий этап
 
 1. Проверить npm run check через GitHub Actions в feature PR.
