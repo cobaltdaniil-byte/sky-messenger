@@ -71,7 +71,7 @@ class MemoryTransportDb {
             ? { account_uuid: recipientUuid }
             : null;
         }
-        if (sql.includes("SELECT 1 AS ok FROM conversation_members"))
+        if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
         }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {

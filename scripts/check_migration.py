@@ -692,6 +692,7 @@ connection.execute(
         "delivery-mls-test",
         "conversation-mls-test",
         "owner-account",
+        None,
         "client-message-id-0001",
         "application",
         sqlite3.Binary(delivery_bytes),
