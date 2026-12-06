@@ -157,7 +157,7 @@ class MemoryTransportDb {
               !db.members.has(conversation + ":" + item.accountUuid) ||
               !item.activeDevice) return null;
           return {
-            payload: item.payload,
+            payload: Array.from(item.payload),
             payload_sha256: item.digest,
             created_at: item.createdAt,
             expires_at: item.expiresAt,
@@ -218,7 +218,7 @@ class MemoryTransportDb {
                 delivery_uuid: item.deliveryId,
                 client_message_id: item.clientMessageId,
                 packet_type: item.packetType,
-                payload: item.payload,
+                payload: Array.from(item.payload),
                 payload_sha256: item.digest,
                 created_at: item.createdAt,
                 expires_at: item.expiresAt,
