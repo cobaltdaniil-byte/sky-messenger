@@ -77,6 +77,14 @@ interface RecoveryAccountRow extends AccountRow {
   private_profile_envelope: string;
 }
 
+interface RecoveryEnrollmentChallengeRow {
+  account_uuid: string;
+  challenge_nonce: string;
+  created_at: number;
+  expires_at: number;
+  consumed_at: number | null;
+}
+
 function jsonResponse(body: unknown, status = 200, headers?: HeadersInit): Response {
   const outputHeaders = new Headers(headers);
   outputHeaders.set("Content-Type", "application/json; charset=utf-8");
@@ -990,21 +998,21 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
   }
 }
 
-async function enrollRecoveryKey(request: Request, env: Env): Promise<Response> {
-  const configured = await requireAuthEnvironment(env);
-  if (!configured.ok) return configured.response;
-
-  const body = await readJsonObject(request);
-  if (!body || !isRecoveryPublicKey(body.recoveryPublicKey)) {
-    return errorResponse(400, "invalid_recovery_key", "Публичный recovery key недействителен.");
+async function resolveRecentRecoveryEnrollmentSession(
+  request: Request,
+  db: D1Database,
+  now: number,
+): Promise<
+  | { ok: true; accountUuid: string; recoveryPublicKey: string | null }
+  | { ok: false; response: Response }
+> {
+  const token = getSessionToken(request);
+  if (!token) {
+    return { ok: false, response: errorResponse(401, "not_authenticated", "Войди в свой аккаунт.") };
   }
 
-  const token = getSessionToken(request);
-  if (!token) return errorResponse(401, "not_authenticated", "Войди в свой аккаунт.");
-
   const tokenHash = await sha256Base64Url(token);
-  const now = Date.now();
-  const session = await configured.db.prepare(`
+  const session = await db.prepare(`
     SELECT a.account_uuid, a.recovery_public_key, s.created_at
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
@@ -1015,32 +1023,213 @@ async function enrollRecoveryKey(request: Request, env: Env): Promise<Response> 
     created_at: number;
   }>();
 
-  if (!session) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
+  if (!session) {
+    return { ok: false, response: errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.") };
+  }
   if (session.created_at < now - RECOVERY_ENROLL_RECENT_AUTH_MS) {
-    return errorResponse(403, "recent_authentication_required", "Для настройки recovery phrase нужно заново войти в аккаунт.");
+    return {
+      ok: false,
+      response: errorResponse(
+        403,
+        "recent_authentication_required",
+        "Для настройки recovery phrase нужно заново войти в аккаунт.",
+      ),
+    };
   }
-  if (session.recovery_public_key) {
-    if (session.recovery_public_key === body.recoveryPublicKey) {
-      return jsonResponse({ ok: true, alreadyEnrolled: true });
+
+  return {
+    ok: true,
+    accountUuid: session.account_uuid,
+    recoveryPublicKey: session.recovery_public_key,
+  };
+}
+
+async function startRecoveryEnrollment(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+
+  const now = Date.now();
+  const session = await resolveRecentRecoveryEnrollmentSession(request, configured.db, now);
+  if (!session.ok) return session.response;
+  if (session.recoveryPublicKey) {
+    return errorResponse(
+      409,
+      "recovery_already_enrolled",
+      "Код восстановления уже настроен.",
+    );
+  }
+
+  if (!(await consumeRateLimit(configured.db, configured.authIndexSecret, request, "recovery-enroll-start", 5))) {
+    return errorResponse(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+
+  const enrollmentId = randomToken();
+  const enrollmentIdHash = await sha256Base64Url(enrollmentId);
+  const challengeNonce = randomToken();
+
+  try {
+    await configured.db.prepare(`
+      INSERT INTO recovery_enrollment_challenges (
+        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?)
+    `).bind(
+      enrollmentIdHash,
+      session.accountUuid,
+      challengeNonce,
+      now,
+      now + RECOVERY_TTL_MS,
+    ).run();
+
+    return jsonResponse({
+      enrollmentId,
+      challengeNonce,
+      expiresInSeconds: Math.floor(RECOVERY_TTL_MS / 1000),
+    });
+  } catch {
+    return errorResponse(
+      503,
+      "recovery_enrollment_unavailable",
+      "Настройка кода восстановления временно недоступна.",
+    );
+  }
+}
+
+async function finishRecoveryEnrollment(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+
+  const body = await readJsonObject(request);
+  if (!body) return errorResponse(400, "invalid_request", "Проверь данные запроса.");
+
+  const enrollmentId = typeof body.enrollmentId === "string" ? body.enrollmentId : "";
+  const recoveryPublicKey = isRecoveryPublicKey(body.recoveryPublicKey)
+    ? body.recoveryPublicKey
+    : null;
+  const signature = typeof body.signature === "string" ? body.signature : "";
+
+  if (
+    !/^[A-Za-z0-9_-]{43}$/u.test(enrollmentId) ||
+    !recoveryPublicKey ||
+    !/^[A-Za-z0-9_-]{86}$/u.test(signature)
+  ) {
+    return errorResponse(400, "invalid_recovery_proof", "Данные настройки восстановления недействительны.");
+  }
+
+  const now = Date.now();
+  const session = await resolveRecentRecoveryEnrollmentSession(request, configured.db, now);
+  if (!session.ok) return session.response;
+  if (session.recoveryPublicKey) {
+    return session.recoveryPublicKey === recoveryPublicKey
+      ? jsonResponse({ ok: true, alreadyEnrolled: true })
+      : errorResponse(409, "recovery_already_enrolled", "Recovery key уже настроен. Для его замены нужна отдельная процедура.");
+  }
+
+  if (!(await consumeRateLimit(configured.db, configured.authIndexSecret, request, "recovery-enroll-finish", 5))) {
+    return errorResponse(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+
+  const enrollmentIdHash = await sha256Base64Url(enrollmentId);
+  const challenge = await configured.db.prepare(`
+    SELECT account_uuid, challenge_nonce, created_at, expires_at, consumed_at
+    FROM recovery_enrollment_challenges
+    WHERE enrollment_id_hash = ?
+  `).bind(enrollmentIdHash).first<RecoveryEnrollmentChallengeRow>();
+
+  if (
+    !challenge ||
+    challenge.account_uuid !== session.accountUuid ||
+    challenge.expires_at <= now ||
+    challenge.consumed_at !== null
+  ) {
+    if (challenge && challenge.account_uuid === session.accountUuid) {
+      await configured.db.prepare("DELETE FROM recovery_enrollment_challenges WHERE enrollment_id_hash = ?")
+        .bind(enrollmentIdHash).run();
     }
-    return errorResponse(409, "recovery_already_enrolled", "Recovery key уже настроен. Для его замены нужна отдельная процедура.");
+    return errorResponse(401, "invalid_recovery_proof", "Не удалось подтвердить recovery key. Начни настройку заново.");
   }
 
-  await configured.db.prepare(`
-    UPDATE accounts
-    SET recovery_public_key = ?
-    WHERE account_uuid = ? AND recovery_public_key IS NULL
-  `).bind(body.recoveryPublicKey, session.account_uuid).run();
-
-  const saved = await configured.db.prepare(
-    "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
-  ).bind(session.account_uuid).first<{ recovery_public_key: string | null }>();
-
-  if (saved?.recovery_public_key !== body.recoveryPublicKey) {
-    return errorResponse(409, "recovery_enrollment_conflict", "Не удалось сохранить recovery key. Попробуй войти снова.");
+  if (!(await verifyRecoveryChallengeSignature(
+    recoveryPublicKey,
+    enrollmentId,
+    challenge.challenge_nonce,
+    signature,
+  ))) {
+    await configured.db.prepare("DELETE FROM recovery_enrollment_challenges WHERE enrollment_id_hash = ?")
+      .bind(enrollmentIdHash).run();
+    return errorResponse(401, "invalid_recovery_proof", "Не удалось подтвердить recovery key. Начни настройку заново.");
   }
 
-  return jsonResponse({ ok: true, alreadyEnrolled: false });
+  try {
+    await configured.db.batch([
+      configured.db.prepare(`
+        UPDATE recovery_enrollment_challenges
+        SET consumed_at = ?
+        WHERE enrollment_id_hash = ?
+          AND account_uuid = ?
+          AND consumed_at IS NULL
+          AND expires_at > ?
+          AND EXISTS (
+            SELECT 1 FROM sessions
+            WHERE sessions.account_uuid = recovery_enrollment_challenges.account_uuid
+              AND sessions.expires_at > ?
+              AND sessions.created_at >= ?
+          )
+      `).bind(
+        now,
+        enrollmentIdHash,
+        session.accountUuid,
+        now,
+        now,
+        now - RECOVERY_ENROLL_RECENT_AUTH_MS,
+      ),
+      configured.db.prepare(`
+        UPDATE accounts
+        SET recovery_public_key = ?
+        WHERE account_uuid = ?
+          AND recovery_public_key IS NULL
+          AND EXISTS (
+            SELECT 1 FROM recovery_enrollment_challenges
+            WHERE enrollment_id_hash = ?
+              AND account_uuid = ?
+              AND consumed_at = ?
+          )
+      `).bind(
+        recoveryPublicKey,
+        session.accountUuid,
+        enrollmentIdHash,
+        session.accountUuid,
+        now,
+      ),
+      configured.db.prepare(`
+        DELETE FROM recovery_enrollment_challenges
+        WHERE enrollment_id_hash = ? AND consumed_at = ?
+      `).bind(enrollmentIdHash, now),
+    ]);
+
+    const saved = await configured.db.prepare(
+      "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
+    ).bind(session.accountUuid).first<{ recovery_public_key: string | null }>();
+
+    if (saved?.recovery_public_key !== recoveryPublicKey) {
+      return errorResponse(
+        409,
+        "recovery_enrollment_conflict",
+        "Не удалось сохранить recovery key. Начни настройку заново.",
+      );
+    }
+
+    return jsonResponse({ ok: true, alreadyEnrolled: false });
+  } catch (error) {
+    console.error(
+      "[SKY auth] recovery enrollment transaction failed",
+      error instanceof Error ? error.name + ": " + error.message : "unknown error",
+    );
+    return errorResponse(
+      503,
+      "recovery_enrollment_unavailable",
+      "Не удалось завершить настройку восстановления. Попробуй позже.",
+    );
+  }
 }
 
 export async function handleAuthRequest(
@@ -1092,9 +1281,15 @@ export async function handleAuthRequest(
       : methodNotAllowed("POST");
   }
 
-  if (endpoint === "recovery/enroll") {
+  if (endpoint === "recovery/enroll/start") {
     return request.method === "POST"
-      ? enrollRecoveryKey(request, env)
+      ? startRecoveryEnrollment(request, env)
+      : methodNotAllowed("POST");
+  }
+
+  if (endpoint === "recovery/enroll/finish") {
+    return request.method === "POST"
+      ? finishRecoveryEnrollment(request, env)
       : methodNotAllowed("POST");
   }
 
