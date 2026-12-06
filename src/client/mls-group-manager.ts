@@ -1,0 +1,379 @@
+import {
+  createApplicationMessage,
+  createCommit,
+  createGroup as createMlsGroup,
+  joinGroup as joinMlsGroup,
+  processKeyPackage,
+  processMessage,
+  zeroOutUint8Array,
+  type ClientState,
+  type KeyPackage,
+  type MlsContext,
+  type MlsFramedMessage,
+  type MlsWelcomeMessage,
+  type RatchetTree,
+  type Welcome,
+} from "ts-mls";
+import type { ActiveDeviceSession } from "./device-registration.js";
+import { createDeviceKeyPackage } from "./mls-key-package.js";
+import { createMlsAuthenticationService } from "./mls-authentication.js";
+import { mlsStateVault, type MlsStateVault } from "./mls-vault.js";
+import type { DecryptedMlsState } from "./mls-private-state.js";
+
+const MAX_GROUP_ID_BYTES = 256;
+const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
+
+export interface PreparedMlsKeyPackage {
+  recordId: string;
+  publicPackage: KeyPackage;
+}
+
+export interface JoinMlsGroupInput {
+  groupRecordId: string;
+  privateKeyPackageRecordId: string;
+  keyPackage: KeyPackage;
+  welcome: Welcome;
+  ratchetTree?: RatchetTree;
+}
+
+export type MlsIncomingResult =
+  | {
+      kind: "applicationMessage";
+      message: Uint8Array;
+      authenticatedData: Uint8Array;
+      senderLeafIndex: number;
+    }
+  | {
+      kind: "newState";
+      authenticatedData: Uint8Array;
+      senderLeafIndex: number | undefined;
+      actionTaken: unknown;
+    };
+
+export interface MlsGroupSession {
+  readonly recordId: string;
+  readonly epoch: bigint;
+  addMember(keyPackage: KeyPackage): Promise<{
+    commit: MlsFramedMessage;
+    welcome: MlsWelcomeMessage | undefined;
+    epoch: bigint;
+  }>;
+  send(message: Uint8Array, authenticatedData?: Uint8Array): Promise<MlsFramedMessage>;
+  processIncoming(message: MlsFramedMessage): Promise<MlsIncomingResult>;
+  close(): Promise<void>;
+}
+
+export interface MlsGroupManager {
+  prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
+  createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
+  joinGroup(input: JoinMlsGroupInput): Promise<MlsGroupSession>;
+  loadGroup(recordId: string): Promise<MlsGroupSession | null>;
+}
+
+export interface MlsGroupManagerOptions {
+  session: ActiveDeviceSession;
+  masterKey: CryptoKey;
+  vault?: MlsStateVault;
+  fetcher?: typeof fetch;
+}
+
+function isRecordId(value: unknown): value is string {
+  return typeof value === "string" && RECORD_ID_PATTERN.test(value);
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
+}
+
+/** Stable, opaque IndexedDB key for one MLS group. */
+export function mlsGroupRecordId(groupId: Uint8Array): string {
+  if (
+    !(groupId instanceof Uint8Array) ||
+    groupId.byteLength === 0 ||
+    groupId.byteLength > MAX_GROUP_ID_BYTES
+  ) {
+    throw new Error("Invalid MLS group ID");
+  }
+  return `group:${toBase64Url(groupId)}`;
+}
+
+function clearConsumed(consumed: Uint8Array[]): void {
+  for (const bytes of consumed) zeroOutUint8Array(bytes);
+}
+
+function createGroupSession(
+  recordId: string,
+  initialLease: DecryptedMlsState<ClientState>,
+  context: MlsContext,
+  accountPublicId: string,
+  masterKey: CryptoKey,
+  vault: MlsStateVault,
+): MlsGroupSession {
+  let stateLease = initialLease;
+  let closed = false;
+  let poisoned = false;
+  let queue: Promise<void> = Promise.resolve();
+  let closePromise: Promise<void> | null = null;
+
+  function assertUsable(): void {
+    if (closed) throw new Error("MLS group session is closed");
+    if (poisoned) throw new Error("MLS group session is unavailable after a state persistence error");
+  }
+
+  function runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const result = queue.then(async () => {
+      assertUsable();
+      return operation();
+    });
+    queue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function persistAndReplace(nextState: ClientState): Promise<void> {
+    let nextLease: DecryptedMlsState<ClientState> | null = null;
+    try {
+      await vault.saveClientState(masterKey, accountPublicId, recordId, nextState);
+      nextLease = await vault.loadClientState(masterKey, accountPublicId, recordId);
+      if (!nextLease) throw new Error("Persisted MLS group state could not be restored");
+    } catch (error) {
+      // The vault may now contain a newer epoch. Never continue from a possibly
+      // stale in-memory epoch when persistence/restore has become uncertain.
+      poisoned = true;
+      stateLease.dispose();
+      throw error;
+    }
+
+    const previous = stateLease;
+    stateLease = nextLease;
+    previous.dispose();
+  }
+
+  return {
+    recordId,
+    get epoch() {
+      assertUsable();
+      return stateLease.value.groupContext.epoch;
+    },
+
+    addMember(keyPackage) {
+      return runExclusive(async () => {
+        const proposal = await processKeyPackage({
+          context,
+          state: stateLease.value,
+          keyPackage,
+        });
+        const result = await createCommit({
+          context,
+          state: stateLease.value,
+          extraProposals: [proposal],
+          // Carry the current tree in Welcome so the joining device does not
+          // need an unauthenticated out-of-band tree fetch.
+          ratchetTreeExtension: true,
+        });
+
+        try {
+          await persistAndReplace(result.newState);
+          return {
+            commit: result.commit,
+            welcome: result.welcome,
+            epoch: stateLease.value.groupContext.epoch,
+          };
+        } finally {
+          clearConsumed(result.consumed);
+          clearConsumed(result.consumedOnReject);
+        }
+      });
+    },
+
+    send(message, authenticatedData) {
+      return runExclusive(async () => {
+        if (!(message instanceof Uint8Array) || message.byteLength === 0) {
+          throw new Error("MLS application message must be a non-empty byte array");
+        }
+        const result = await createApplicationMessage({
+          context,
+          state: stateLease.value,
+          message,
+          ...(authenticatedData === undefined ? {} : { authenticatedData }),
+        });
+
+        try {
+          await persistAndReplace(result.newState);
+          return result.message;
+        } finally {
+          clearConsumed(result.consumed);
+        }
+      });
+    },
+
+    processIncoming(message) {
+      return runExclusive(async () => {
+        const result = await processMessage({
+          context,
+          state: stateLease.value,
+          message,
+        });
+
+        try {
+          await persistAndReplace(result.newState);
+          if (result.kind === "applicationMessage") {
+            return {
+              kind: "applicationMessage" as const,
+              message: result.message.slice(),
+              authenticatedData: result.aad.slice(),
+              senderLeafIndex: result.senderLeafIndex,
+            };
+          }
+          return {
+            kind: "newState" as const,
+            authenticatedData: result.aad.slice(),
+            senderLeafIndex: result.senderLeafIndex,
+            actionTaken: result.actionTaken,
+          };
+        } finally {
+          clearConsumed(result.consumed);
+        }
+      });
+    },
+
+    close() {
+      if (!closePromise) {
+        closed = true;
+        closePromise = queue.then(() => {
+          stateLease.dispose();
+        });
+      }
+      return closePromise;
+    },
+  };
+}
+
+/**
+ * Application-layer MLS lifecycle. All group operations use the registered
+ * device identity and fail-closed remote AuthenticationService. State changes
+ * are written to the encrypted vault and read back before an operation returns.
+ */
+export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
+  const { session, masterKey } = options;
+  const vault = options.vault ?? mlsStateVault;
+  const context: MlsContext = {
+    cipherSuite: session.cipherSuite,
+    authService: createMlsAuthenticationService(options.fetcher ?? fetch),
+  };
+  const accountPublicId = session.accountPublicId;
+
+  async function assertUnusedRecord(recordId: string, kind: "group" | "key-package"): Promise<void> {
+    if (!isRecordId(recordId)) throw new Error("Invalid MLS state record ID");
+    if (kind === "group") {
+      const existing = await vault.loadClientState(masterKey, accountPublicId, recordId);
+      if (existing) {
+        existing.dispose();
+        throw new Error("MLS group state record already exists");
+      }
+    } else {
+      const existing = await vault.loadPrivateKeyPackage(masterKey, accountPublicId, recordId);
+      if (existing) {
+        existing.dispose();
+        throw new Error("MLS private KeyPackage record already exists");
+      }
+    }
+  }
+
+  return {
+    async prepareKeyPackage(recordId) {
+      await assertUnusedRecord(recordId, "key-package");
+      const generated = await createDeviceKeyPackage(session);
+      try {
+        await vault.savePrivateKeyPackage(
+          masterKey,
+          accountPublicId,
+          recordId,
+          generated.privatePackage,
+        );
+        return { recordId, publicPackage: generated.publicPackage };
+      } finally {
+        // init/hpke keys are held only in the encrypted vault after this
+        // method returns. signaturePrivateKey belongs to the active device
+        // session and must remain live for signing.
+        generated.privatePackage.initPrivateKey.fill(0);
+        generated.privatePackage.hpkePrivateKey.fill(0);
+      }
+    },
+
+    async createGroup(groupId, recordId = mlsGroupRecordId(groupId)) {
+      if (!isRecordId(recordId)) throw new Error("Invalid MLS group state record ID");
+      await assertUnusedRecord(recordId, "group");
+      const generated = await createDeviceKeyPackage(session);
+      try {
+        const state = await createMlsGroup({
+          context,
+          groupId: groupId.slice(),
+          keyPackage: generated.publicPackage,
+          privateKeyPackage: generated.privatePackage,
+        });
+        await vault.saveClientState(masterKey, accountPublicId, recordId, state);
+        const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
+        if (!lease) throw new Error("Created MLS group state could not be restored");
+        return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault);
+      } finally {
+        // The persisted/reloaded ClientState has its own secret backing buffer.
+        // Clear the temporary HPKE material used during group construction.
+        generated.privatePackage.initPrivateKey.fill(0);
+        generated.privatePackage.hpkePrivateKey.fill(0);
+      }
+    },
+
+    async joinGroup(input) {
+      if (!isRecordId(input.groupRecordId) || !isRecordId(input.privateKeyPackageRecordId)) {
+        throw new Error("Invalid MLS group or private KeyPackage record ID");
+      }
+      await assertUnusedRecord(input.groupRecordId, "group");
+      const privateLease = await vault.loadPrivateKeyPackage(
+        masterKey,
+        accountPublicId,
+        input.privateKeyPackageRecordId,
+      );
+      if (!privateLease) throw new Error("One-time MLS private KeyPackage was not found");
+
+      let groupLease: DecryptedMlsState<ClientState> | null = null;
+      try {
+        const state = await joinMlsGroup({
+          context,
+          welcome: input.welcome,
+          keyPackage: input.keyPackage,
+          privateKeys: privateLease.value,
+          ...(input.ratchetTree === undefined ? {} : { ratchetTree: input.ratchetTree }),
+        });
+        await vault.saveClientState(masterKey, accountPublicId, input.groupRecordId, state);
+        groupLease = await vault.loadClientState(masterKey, accountPublicId, input.groupRecordId);
+        if (!groupLease) throw new Error("Joined MLS group state could not be restored");
+
+        // A successful Welcome consumes this private KeyPackage. Delete the
+        // encrypted record only after the joined state is durably restorable.
+        await vault.remove(accountPublicId, input.privateKeyPackageRecordId);
+        privateLease.dispose();
+        return createGroupSession(
+          input.groupRecordId,
+          groupLease,
+          context,
+          accountPublicId,
+          masterKey,
+          vault,
+        );
+      } catch (error) {
+        groupLease?.dispose();
+        privateLease.dispose();
+        throw error;
+      }
+    },
+
+    async loadGroup(recordId) {
+      if (!isRecordId(recordId)) throw new Error("Invalid MLS group state record ID");
+      const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
+      if (!lease) return null;
+      return createGroupSession(recordId, lease, context, accountPublicId, masterKey, vault);
+    },
+  };
+}
