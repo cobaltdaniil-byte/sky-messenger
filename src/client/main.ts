@@ -126,7 +126,16 @@ app.innerHTML = `
               </div>
               <div class="messenger-list" id="mls-key-package-list"></div>
             </section>
-            <p class="privacy-note">Передача сообщений на сервере хранит только зашифрованный конверт. Обмен ключами между устройствами и расшифровка пока не подключены; отправка отключена до завершения E2EE.</p>
+            <form class="mls-message-form" id="mls-message-form" hidden>
+              <label for="mls-message-input">Защищённое сообщение</label>
+              <textarea id="mls-message-input" rows="3" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
+              <div class="mls-message-actions">
+                <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
+                <button class="small-action" id="mls-outbox-retry" type="button" hidden>Повторить доставку</button>
+              </div>
+              <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
+            </form>
+            <p class="privacy-note">Сообщения в этом поле шифруются MLS на устройстве. Сервер получает только сериализованные зашифрованные пакеты. Совместимость и безопасность приложения всё ещё проходят проверку; не используй тестовую сборку для особо чувствительных переписок.</p>
           </section>
         </section>
         <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
