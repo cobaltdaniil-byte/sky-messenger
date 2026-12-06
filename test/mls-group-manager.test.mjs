@@ -278,6 +278,31 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const outgoing = await groupA.send(encoder.encode("manager sends securely"));
     const outgoingFrame = encodeMlsWireMessage(outgoing);
     const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
+    const outboundRecords = [...store.records.values()].filter(
+      (record) => record.kind === "transport-outbox",
+    );
+    assert.equal(outboundRecords.length, 1, "send must durably queue exactly one outbound packet");
+    const outboundRecord = outboundRecords[0];
+    const outboundPayloadBytes = await decryptMlsQueueBytes(
+      masterA.masterKey,
+      { accountPublicId: accountA, recordId: outboundRecord.recordId },
+      outboundRecord.envelope,
+    );
+    try {
+      const outboundPayload = JSON.parse(decoder.decode(outboundPayloadBytes));
+      assert.equal(outboundPayload.version, 1);
+      assert.equal(outboundPayload.direction, "outbound");
+      assert.equal(outboundPayload.status, "prepared");
+      assert.equal(outboundPayload.packetType, "application");
+      assert.match(outboundPayload.clientMessageId, /^[0-9a-f-]{36}$/i);
+      assert.deepEqual(
+        decodeMlsWireMessage(Buffer.from(outboundPayload.wireBytes, "base64url")),
+        decodedOutgoing,
+        "durable outbox must retain the exact serialized MLS packet",
+      );
+    } finally {
+      outboundPayloadBytes.fill(0);
+    }
     assert.equal(decodedOutgoing.wireformat, wireformats.mls_private_message);
     let incoming;
     try {

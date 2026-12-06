@@ -18,6 +18,7 @@ import type { ActiveDeviceSession } from "./device-registration.js";
 import { createDeviceKeyPackage } from "./mls-key-package.js";
 import { createMlsAuthenticationService } from "./mls-authentication.js";
 import { mlsStateVault, type MlsStateVault } from "./mls-vault.js";
+import { encodeMlsWireMessage } from "./mls-wire.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 
 const MAX_GROUP_ID_BYTES = 256;
@@ -132,6 +133,30 @@ function createGroupSession(
     return result;
   }
 
+  async function persistAndReplaceWithQueue(
+    nextState: ClientState,
+    queueRecordId: string,
+    queueKind: "transport-outbox" | "transport-inbox",
+    queuePayload: Uint8Array,
+  ): Promise<void> {
+    let nextLease: DecryptedMlsState<ClientState> | null = null;
+    try {
+      await vault.saveClientStateWithQueueRecord(
+        masterKey, accountPublicId, recordId, nextState,
+        queueRecordId, queueKind, queuePayload,
+      );
+      nextLease = await vault.loadClientState(masterKey, accountPublicId, recordId);
+      if (!nextLease) throw new Error("Persisted MLS group state could not be restored");
+    } catch (error) {
+      poisoned = true;
+      stateLease.dispose();
+      throw error;
+    }
+    const previous = stateLease;
+    stateLease = nextLease;
+    previous.dispose();
+  }
+
   async function persistAndReplace(nextState: ClientState): Promise<void> {
     let nextLease: DecryptedMlsState<ClientState> | null = null;
     try {
@@ -211,10 +236,32 @@ function createGroupSession(
         // Preserve the wire message independently of the state lease that
         // persistAndReplace will dispose.
         const outgoingMessage = structuredClone(result.message);
+        let wireBytes: Uint8Array | null = null;
+        let queuePayload: Uint8Array | null = null;
         try {
-          await persistAndReplace(result.newState);
+          // Serialize once and atomically persist exact retry bytes with the
+          // advanced sender state before exposing the packet to transport.
+          wireBytes = encodeMlsWireMessage(outgoingMessage);
+          const queueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
+          const clientMessageId = crypto.randomUUID();
+          queuePayload = new TextEncoder().encode(JSON.stringify({
+            version: 1,
+            direction: "outbound",
+            status: "prepared",
+            groupRecordId: recordId,
+            queueRecordId,
+            clientMessageId,
+            packetType: "application",
+            createdAt: Date.now(),
+            wireBytes: toBase64Url(wireBytes),
+          }));
+          await persistAndReplaceWithQueue(
+            result.newState, queueRecordId, "transport-outbox", queuePayload,
+          );
           return outgoingMessage;
         } finally {
+          wireBytes?.fill(0);
+          queuePayload?.fill(0);
           clearConsumed(result.consumed);
         }
       });

@@ -690,3 +690,13 @@
 - Queue record metadata is not yet persisted separately (direction currently represented by the store kind); lifecycle state, delivery ID, immutable retry context and status transitions remain next work.
 - Last confirmed successful workflow is run 47677396207 for b9430f7. Run for commit 9209455 is being checked; run for f9302b6 should be verified after completion.
 - No changes to main, production Worker or D1.
+
+
+## Atomic outgoing MLS send integration — 6 декабря 2026 г.
+
+- GitHub Actions run 47677865373 для commit a7975147d721a01dcd5bac00edafa544d19571c7 завершился **SUCCESS**; job 146171786807 и все шаги workflow завершились success.
+- MlsGroupManager.send() теперь сериализует application message один раз и формирует immutable outbox payload с clientMessageId, group/queue record IDs, packet type, timestamp и точными MLS wire bytes.
+- Новый ClientState и encrypted transport-outbox record сохраняются через saveClientStateWithQueueRecord() в одной IndexedDB readwrite batch transaction. Только после успешной транзакции метод возвращает сообщение; при ошибке сессия переводится в poisoned state.
+- Добавлен integration test: после send существует ровно одна зашифрованная outbox-запись, payload расшифровывается только с правильным AAD, а восстановленные wire bytes декодируются в тот же MLS пакет.
+- Это закрывает crash gap для outgoing application send на уровне локальной атомарной записи. HTTP отправка, retry worker, ACK/удаление outbox, atomic Commit/Welcome и inbound delivery marker пока не подключены.
+- Ветка feature/account-registration; main, production Worker, production D1 и Cloudflare secrets/bindings не изменялись. Реальный deploy не выполнялся.
