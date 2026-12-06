@@ -13,11 +13,13 @@ export interface MlsInboxRecordHeader {
   conversationId?: string;
   createdAt?: number;
   senderLeafIndex?: number;
+  applicationMessageLength: number;
+  authenticatedDataLength: number;
 }
 
 export type MlsInboxRecordHeaderInput = Omit<
   MlsInboxRecordHeader,
-  "version" | "direction" | "status"
+  "version" | "direction" | "status" | "applicationMessageLength" | "authenticatedDataLength"
 >;
 
 export interface DecodedMlsInboxRecord {
