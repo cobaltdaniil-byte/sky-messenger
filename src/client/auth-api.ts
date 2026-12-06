@@ -99,7 +99,19 @@ export interface RecoveryFinishResult {
   privateProfileEnvelope: string;
 }
 
-export interface RecoveryEnrollResult {
+export interface RecoveryEnrollStartResult {
+  enrollmentId: string;
+  challengeNonce: string;
+  expiresInSeconds: number;
+}
+
+export interface RecoveryEnrollFinishInput {
+  enrollmentId: string;
+  recoveryPublicKey: string;
+  signature: string;
+}
+
+export interface RecoveryEnrollFinishResult {
   ok: true;
   alreadyEnrolled: boolean;
 }
@@ -331,8 +343,23 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
       });
     },
 
-    enrollRecoveryKey(recoveryPublicKey: string): Promise<RecoveryEnrollResult> {
-      return post("/api/v1/auth/recovery/enroll", { recoveryPublicKey }, (value) => {
+    startRecoveryEnrollment(): Promise<RecoveryEnrollStartResult> {
+      return post("/api/v1/auth/recovery/enroll/start", {}, (value) => {
+        const body = asRecord(value);
+        const expiresInSeconds = body.expiresInSeconds;
+        if (typeof expiresInSeconds !== "number" || !Number.isFinite(expiresInSeconds)) {
+          throw new Error("Invalid API response: expiresInSeconds");
+        }
+        return {
+          enrollmentId: expectString(body, "enrollmentId"),
+          challengeNonce: expectString(body, "challengeNonce"),
+          expiresInSeconds,
+        };
+      });
+    },
+
+    finishRecoveryEnrollment(input: RecoveryEnrollFinishInput): Promise<RecoveryEnrollFinishResult> {
+      return post("/api/v1/auth/recovery/enroll/finish", input, (value) => {
         const body = asRecord(value);
         if (body.ok !== true) throw new Error("Invalid API response: ok");
         return {
