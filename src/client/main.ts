@@ -1,0 +1,658 @@
+import "./styles.css";
+import { authApi } from "./auth-api.js";
+import { getAuthAvailability } from "./auth-availability.js";
+import { authFlow } from "./auth-flow.js";
+import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
+import { isOpaqueClientConfigured } from "./opaque-client.js";
+import { mountRecoverySetup } from "./recovery-setup.js";
+import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
+
+const app = document.querySelector<HTMLElement>("#app");
+
+if (!app) {
+  throw new Error("SKY application root is missing");
+}
+
+app.innerHTML = `
+  <main class="page-shell">
+    <section class="auth-card" aria-labelledby="brand-title">
+      <header class="brand-header">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" role="presentation">
+            <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+            <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <p class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</p>
+        <h1 id="brand-title">SKY</h1>
+        <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
+      </header>
+
+      <section class="install-panel" id="install-panel" hidden aria-live="polite">
+        <div>
+          <strong>Установи SKY на телефон</strong>
+          <p id="install-help">Открой SKY как приложение — с отдельной иконкой и полноэкранным режимом.</p>
+        </div>
+        <button class="install-button" id="install-button" type="button" hidden>Установить</button>
+      </section>
+
+      <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
+        <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
+        <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
+      </div>
+
+      <section id="panel-login" class="form-panel" role="tabpanel" aria-labelledby="tab-login">
+        <h2>С возвращением</h2>
+        <p class="section-copy">Войди в свой аккаунт SKY.</p>
+        <form id="login-form" autocomplete="on">
+          <label for="login-identifier">Логин</label>
+          <input id="login-identifier" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Твой логин" required />
+          <label for="login-password">Пароль</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Твой пароль" required />
+          <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
+          <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
+        </form>
+        <button class="text-button" type="button" data-tab="recoveryInfo">Восстановить доступ</button>
+      </section>
+
+      <section id="panel-register" class="form-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
+        <h2>Создай свой SKY</h2>
+        <p class="section-copy">Данные аккаунта защищаются на устройстве до передачи серверу.</p>
+        <form id="register-form" autocomplete="on">
+          <label for="register-name">Имя</label>
+          <input id="register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
+          <label for="register-login">Логин</label>
+          <input id="register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
+          <label for="register-phone">Номер телефона</label>
+          <input id="register-phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" placeholder="+7..." required />
+          <p class="field-help">Номер попадёт только в зашифрованный приватный профиль. Сервер не получит его открытым текстом.</p>
+          <label for="register-password">Пароль</label>
+          <input id="register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
+          <label for="owner-bootstrap-token">Код первоначальной настройки владельца</label>
+          <input id="owner-bootstrap-token" name="owner-bootstrap-token" type="password" autocomplete="off" placeholder="Заполняется только при создании первого аккаунта" />
+          <p class="field-help">Оставь поле пустым, если создаёшь обычный аккаунт. Код не сохраняется в приложении.</p>
+          <button class="primary-button" id="register-submit" type="submit" disabled>Регистрация временно отключена</button>
+          <p class="form-message" id="register-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
+        <h2>Восстановление доступа</h2>
+        <p class="section-copy">Для восстановления старых ключей нужна полная 12-словная фраза. Она проверяется локально и никогда не отправляется серверу.</p>
+        <p class="privacy-note">Полный сценарий восстановления на новом устройстве ещё не подключён.</p>
+        <button class="text-button" type="button" data-tab="login">Вернуться ко входу</button>
+      </section>
+
+      <section id="recovery-root" class="form-panel" hidden></section>
+      <section id="account-panel" class="form-panel" hidden>
+        <h2 id="account-heading">Аккаунт готов</h2>
+        <p class="section-copy" id="account-copy"></p>
+        <section class="messenger-workspace" id="messenger-workspace" aria-label="Контакты и переписки">
+          <form class="contact-add-form" id="contact-add-form">
+            <label for="contact-sky-id">Добавить контакт по SKY ID</label>
+            <div class="contact-add-row">
+              <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="SKY ID" required />
+              <button class="install-button" type="submit">Найти</button>
+            </div>
+            <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
+          </form>
+          <div class="messenger-columns">
+            <section>
+              <h3>Контакты</h3>
+              <div id="contact-list" class="messenger-list"><p class="empty-state">Загружаем контакты…</p></div>
+            </section>
+            <section>
+              <h3>Переписки</h3>
+              <div id="conversation-list" class="messenger-list"><p class="empty-state">Загружаем переписки…</p></div>
+            </section>
+          </div>
+          <section class="conversation-preview" id="conversation-preview" hidden>
+            <h3 id="conversation-title">Переписка</h3>
+            <div id="message-history" class="message-history"></div>
+            <p class="privacy-note">Передача сообщений на сервере хранит только зашифрованный конверт. Обмен ключами между устройствами и расшифровка пока не подключены; отправка отключена до завершения E2EE.</p>
+          </section>
+        </section>
+        <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
+        <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
+      </section>
+
+      <div class="server-status" id="server-status" role="status" aria-live="polite">
+        <span class="status-indicator" aria-hidden="true"></span>
+        Проверяем настройки безопасной авторизации…
+      </div>
+      <footer class="security-footer">
+        <span>SKY · защищённое пространство</span>
+        <span id="footer-state">Функции включаются после проверки сервера</span>
+      </footer>
+    </section>
+  </main>
+`;
+
+const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
+const tabList = document.querySelector<HTMLElement>(".tab-list");
+const panels = {
+  login: document.querySelector<HTMLElement>("#panel-login"),
+  register: document.querySelector<HTMLElement>("#panel-register"),
+  recoveryInfo: document.querySelector<HTMLElement>("#panel-recovery-info"),
+};
+
+const loginForm = document.querySelector<HTMLFormElement>("#login-form");
+const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const loginButton = document.querySelector<HTMLButtonElement>("#login-submit");
+const registerButton = document.querySelector<HTMLButtonElement>("#register-submit");
+const loginMessage = document.querySelector<HTMLElement>("#login-message");
+const registerMessage = document.querySelector<HTMLElement>("#register-message");
+const statusElement = document.querySelector<HTMLElement>("#server-status");
+const footerState = document.querySelector<HTMLElement>("#footer-state");
+const recoveryRoot = document.querySelector<HTMLElement>("#recovery-root");
+const accountPanel = document.querySelector<HTMLElement>("#account-panel");
+const accountHeading = document.querySelector<HTMLElement>("#account-heading");
+const accountCopy = document.querySelector<HTMLElement>("#account-copy");
+const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+
+let canLogin = false;
+let canRegister = false;
+let activeRecoveryDispose: (() => void) | null = null;
+let accountMasterKey: CryptoKey | null = null;
+let activeDeviceSession: ActiveDeviceSession | null = null;
+let disposePendingRegistration: (() => void) | null = null;
+let busy = false;
+
+async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+}
+
+function showTab(name: "login" | "register" | "recoveryInfo"): void {
+  if (tabList) tabList.hidden = false;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+
+  for (const [panelName, panel] of Object.entries(panels)) {
+    if (panel) panel.hidden = panelName !== name;
+  }
+
+  for (const button of tabButtons) {
+    const active = button.dataset.tab === name;
+    if (button.classList.contains("tab-button")) {
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+    }
+  }
+}
+
+function setStatus(message: string, state: "online" | "offline" | "locked"): void {
+  if (!statusElement) return;
+  statusElement.dataset.state = state;
+  statusElement.textContent = message;
+}
+
+function setAvailability(registration: boolean, authentication: boolean): void {
+  canRegister = registration;
+  canLogin = authentication;
+
+  if (loginButton) {
+    loginButton.disabled = !canLogin || busy;
+    loginButton.textContent = canLogin ? "Войти" : "Вход временно отключён";
+  }
+  if (registerButton) {
+    registerButton.disabled = !canRegister || busy;
+    registerButton.textContent = canRegister ? "Создать аккаунт" : "Регистрация временно отключена";
+  }
+}
+
+function showAccount(name: string, id: string, message: string): void {
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = false;
+  if (accountHeading) accountHeading.textContent = message;
+  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
+  if (logoutButton) logoutButton.disabled = false;
+  void refreshMessenger();
+}
+
+function showFormError(target: HTMLElement | null, message: string): void {
+  if (target) target.textContent = message;
+}
+
+function publicError(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Не удалось выполнить операцию. Попробуй ещё раз.";
+}
+
+async function refreshAuthAvailability(): Promise<void> {
+  const opaquePinned = isOpaqueClientConfigured();
+  try {
+    const status = await authApi.getStatus();
+    const availability = getAuthAvailability(status, opaquePinned);
+    setAvailability(availability.canRegister, availability.canLogin);
+
+    if (availability.reason === "opaque_key_unpinned") {
+      setStatus("Авторизация закрыта: публичный ключ OPAQUE-сервера ещё не закреплён в сборке.", "locked");
+      if (footerState) footerState.textContent = "Ожидается закрепление ключа сервера";
+      return;
+    }
+
+    if (availability.reason === "server_not_configured") {
+      setStatus("Сервер авторизации ещё не настроен. Регистрация и вход остаются выключенными.", "locked");
+      if (footerState) footerState.textContent = "Ожидается настройка сервера";
+      return;
+    }
+
+    if (availability.reason === "features_disabled") {
+      setStatus("Сервер отвечает, но функции входа и регистрации ещё не включены.", "online");
+      if (footerState) footerState.textContent = "Функции пока закрыты";
+      return;
+    }
+
+    setStatus("Защищённая авторизация настроена.", "online");
+    if (footerState) footerState.textContent = "Авторизация доступна";
+  } catch {
+    setAvailability(false, false);
+    setStatus("Сервер пока недоступен. Интерфейс работает в предварительном режиме.", "offline");
+    if (footerState) footerState.textContent = "Сервер недоступен";
+  }
+}
+
+for (const button of tabButtons) {
+  button.addEventListener("click", () => {
+    const tab = button.dataset.tab;
+    if (tab === "login" || tab === "register" || tab === "recoveryInfo") {
+      showTab(tab);
+    }
+  });
+}
+
+
+const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form");
+const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
+const contactMessage = document.querySelector<HTMLElement>("#contact-message");
+const contactList = document.querySelector<HTMLElement>("#contact-list");
+const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
+const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
+const messageHistory = document.querySelector<HTMLElement>("#message-history");
+
+function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+async function refreshMessenger(): Promise<void> {
+  if (!accountMasterKey || !contactList || !conversationList) return;
+  contactList.replaceChildren();
+  conversationList.replaceChildren();
+  try {
+    const [contacts, conversations] = await Promise.all([
+      messagingApi.contacts(),
+      messagingApi.conversations(),
+    ]);
+    renderContacts(contacts);
+    renderConversations(conversations);
+  } catch (error) {
+    appendText(contactList, "p", publicError(error), "empty-state");
+    appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+  }
+}
+
+function renderContacts(contacts: ContactEntry[]): void {
+  if (!contactList) return;
+  contactList.replaceChildren();
+  if (!contacts.length) appendText(contactList, "p", "Пока нет контактов.", "empty-state");
+  for (const contact of contacts) {
+    const item = document.createElement("div");
+    item.className = "messenger-item";
+    const name = contact.other_display_name || "Пользователь SKY";
+    appendText(item, "strong", name);
+    appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
+    if (contact.status === "pending" && contact.direction === "incoming") {
+      const accept = appendText(item, "button", "Принять", "small-action") as HTMLButtonElement;
+      accept.type = "button";
+      accept.addEventListener("click", async () => {
+        accept.disabled = true;
+        try {
+          await messagingApi.acceptContact(contact.other_public_id);
+          await refreshMessenger();
+          if (contactMessage) contactMessage.textContent = "Контакт добавлен.";
+        } catch (error) {
+          accept.disabled = false;
+          if (contactMessage) contactMessage.textContent = publicError(error);
+        }
+      });
+    } else {
+      appendText(item, "span", contact.status === "accepted" ? "В контактах" :
+        contact.direction === "incoming" ? "Входящий запрос" : "Запрос отправлен", "item-meta");
+    }
+    contactList.append(item);
+  }
+}
+
+function renderConversations(conversations: ConversationEntry[]): void {
+  if (!conversationList) return;
+  conversationList.replaceChildren();
+  if (!conversations.length) appendText(conversationList, "p", "Переписок пока нет.", "empty-state");
+  for (const conversation of conversations) {
+    const button = appendText(
+      conversationList,
+      "button",
+      conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`,
+      "conversation-button",
+    ) as HTMLButtonElement;
+    button.type = "button";
+    button.addEventListener("click", () => void openConversation(conversation));
+  }
+}
+
+let activeConversationId: string | null = null;
+let conversationPoll: ReturnType<typeof setInterval> | null = null;
+let conversationPollBusy = false;
+
+async function refreshActiveConversation(): Promise<void> {
+  const conversationId = activeConversationId;
+  if (!conversationId || !accountMasterKey || !messageHistory || conversationPollBusy ||
+    document.visibilityState !== "visible") return;
+  conversationPollBusy = true;
+  try {
+    const messages = await messagingApi.messages(conversationId);
+    if (activeConversationId !== conversationId) return;
+    await messagingApi.markRead(conversationId);
+    if (activeConversationId !== conversationId) return;
+    messageHistory.replaceChildren();
+    if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
+    for (const message of messages) {
+      const mine = message.sender_is_self === 1;
+      const item = document.createElement("div");
+      item.className = mine ? "message-placeholder is-mine" : "message-placeholder";
+      appendText(item, "strong", mine ? "Ты · зашифровано" : "Собеседник · зашифровано");
+      appendText(item, "span", new Date(message.created_at).toLocaleString(), "item-meta");
+      if (mine) {
+        const receipt = message.read_count > 0 ? "Прочитано" :
+          message.delivered_count > 0 ? "Доставлено" : "Отправлено";
+        appendText(item, "span", receipt, "item-meta");
+      }
+      messageHistory.append(item);
+    }
+  } catch (error) {
+    if (activeConversationId === conversationId) {
+      messageHistory.replaceChildren();
+      appendText(messageHistory, "p", publicError(error), "empty-state");
+    }
+  } finally {
+    conversationPollBusy = false;
+  }
+}
+
+async function openConversation(conversation: ConversationEntry): Promise<void> {
+  if (!conversationPreview || !messageHistory || !conversationTitle) return;
+  activeConversationId = conversation.conversation_uuid;
+  conversationPreview.hidden = false;
+  conversationTitle.textContent = conversation.other_display_name || "Переписка";
+  messageHistory.replaceChildren();
+  appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
+  await refreshActiveConversation();
+  if (conversationPoll === null) {
+    conversationPoll = setInterval(() => void refreshActiveConversation(), 5000);
+  }
+}
+
+contactForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!accountMasterKey || !contactInput || busy) return;
+  const publicId = contactInput.value.trim();
+  if (!/^(1|[0-9]{9})$/.test(publicId)) {
+    if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
+    return;
+  }
+  busy = true;
+  if (contactMessage) contactMessage.textContent = "Отправляем запрос…";
+  try {
+    await messagingApi.requestContact(publicId);
+    contactInput.value = "";
+    if (contactMessage) contactMessage.textContent = "Запрос отправлен.";
+    await refreshMessenger();
+  } catch (error) {
+    if (contactMessage) contactMessage.textContent = publicError(error);
+  } finally {
+    busy = false;
+  }
+});
+
+loginForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canLogin || busy) return;
+
+  const login = (document.querySelector<HTMLInputElement>("#login-identifier")?.value ?? "").trim();
+  const passwordInput = document.querySelector<HTMLInputElement>("#login-password");
+  const password = passwordInput?.value ?? "";
+  if (!login || !password) return;
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(loginMessage, "Выполняем защищённый вход…");
+
+  try {
+    const result = await authFlow.login({ login, password });
+    accountMasterKey = result.masterKey;
+    if (passwordInput) passwordInput.value = "";
+    showAccount(result.account.name, result.account.id, "Вход выполнен");
+    try {
+      await ensureActiveDevice(result.account.id, result.masterKey);
+      setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено.", "online");
+    } catch (deviceError) {
+      // Keep login available, but MLS operations remain unavailable until this device is verified.
+      setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
+    }
+  } catch (error) {
+    showFormError(loginMessage, publicError(error));
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+registerForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canRegister || busy) return;
+
+  const nameInput = document.querySelector<HTMLInputElement>("#register-name");
+  const loginInput = document.querySelector<HTMLInputElement>("#register-login");
+  const phoneInput = document.querySelector<HTMLInputElement>("#register-phone");
+  const passwordInput = document.querySelector<HTMLInputElement>("#register-password");
+  const ownerTokenInput = document.querySelector<HTMLInputElement>("#owner-bootstrap-token");
+
+  const displayName = (nameInput?.value ?? "").trim();
+  const login = (loginInput?.value ?? "").trim();
+  const phoneNumber = (phoneInput?.value ?? "").trim();
+  const password = passwordInput?.value ?? "";
+  const ownerBootstrapToken = ownerTokenInput?.value ?? "";
+
+  if (!displayName || !login || !phoneNumber || !password) {
+    showFormError(registerMessage, "Заполни имя, логин, номер телефона и пароль.");
+    return;
+  }
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(registerMessage, "Начинаем защищённую регистрацию…");
+
+  try {
+    const pending = await authFlow.beginRegistration({
+      login,
+      displayName,
+      password,
+      ...(ownerBootstrapToken ? { ownerBootstrapToken } : {}),
+      phoneSource: "manual",
+      privateProfile: { phoneNumber },
+    });
+
+    if (passwordInput) passwordInput.value = "";
+    if (ownerTokenInput) ownerTokenInput.value = "";
+    if (phoneInput) phoneInput.value = "";
+    if (nameInput) nameInput.value = "";
+    if (loginInput) loginInput.value = "";
+
+    for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+    if (accountPanel) accountPanel.hidden = true;
+    if (recoveryRoot) recoveryRoot.hidden = false;
+
+    if (!recoveryRoot) {
+      pending.dispose();
+      throw new Error("Не удалось открыть мастер восстановления.");
+    }
+
+    if (tabList) tabList.hidden = true;
+    activeRecoveryDispose?.();
+    disposePendingRegistration = () => pending.dispose();
+    activeRecoveryDispose = mountRecoverySetup({
+      container: recoveryRoot,
+      onComplete: async (phrase) => {
+        const completed = await pending.complete(phrase);
+        accountMasterKey = completed.masterKey;
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
+        try {
+          await ensureActiveDevice(completed.account.id, completed.masterKey);
+          setStatus("Регистрация завершена, устройство подтверждено. Код восстановления сохранён.", "online");
+        } catch (deviceError) {
+          // The account is already created; a later login can retry device registration.
+          setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}`, "offline");
+        }
+      },
+      onCancel: () => {
+        pending.dispose();
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        showFormError(registerMessage, "");
+        showTab("register");
+      },
+    });
+  } catch (error) {
+    showFormError(registerMessage, publicError(error));
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    pendingCleanup();
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+function pendingCleanup(): void {
+  activeRecoveryDispose?.();
+  activeRecoveryDispose = null;
+  disposePendingRegistration?.();
+  disposePendingRegistration = null;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+}
+
+logoutButton?.addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  if (logoutButton) logoutButton.disabled = true;
+  let serverRevoked = false;
+  try {
+    await authApi.logout();
+    serverRevoked = true;
+  } catch {
+    // The local key is still cleared, but server-side revocation is not confirmed.
+  } finally {
+    activeDeviceSession?.dispose();
+    activeDeviceSession = null;
+    accountMasterKey = null;
+    activeConversationId = null;
+    if (conversationPoll !== null) clearInterval(conversationPoll);
+    conversationPoll = null;
+    if (conversationPreview) conversationPreview.hidden = true;
+    if (contactList) contactList.replaceChildren();
+    if (conversationList) conversationList.replaceChildren();
+    busy = false;
+    showTab("login");
+    setStatus(
+      serverRevoked
+        ? "Сервер подтвердил завершение сессии. Локальный ключ закрыт."
+        : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
+      serverRevoked ? "locked" : "offline",
+    );
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  pendingCleanup();
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+});
+
+void refreshAuthAvailability();
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+const installPanel = document.querySelector<HTMLElement>("#install-panel");
+const installButton = document.querySelector<HTMLButtonElement>("#install-button");
+const installHelp = document.querySelector<HTMLElement>("#install-help");
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+
+function isRunningAsInstalledApp(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+function configureInstallExperience(): void {
+  if (!installPanel || isRunningAsInstalledApp()) return;
+  const userAgent = navigator.userAgent;
+  const isAppleMobile = /iPhone|iPad|iPod/iu.test(userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (isAppleMobile) {
+    installPanel.hidden = false;
+    if (installHelp) installHelp.textContent =
+      "На iPhone нажми «Поделиться» в Safari, затем «На экран Домой» и подтверди добавление SKY.";
+    if (installButton) installButton.hidden = true;
+  }
+}
+
+configureInstallExperience();
+
+window.addEventListener("beforeinstallprompt", (event: Event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event as BeforeInstallPromptEvent;
+  if (installPanel) installPanel.hidden = false;
+  if (installHelp) installHelp.textContent =
+    "Добавь SKY на главный экран Android. Приложение откроется отдельно от вкладок браузера.";
+  if (installButton) installButton.hidden = false;
+});
+
+installButton?.addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  const prompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  installButton.disabled = true;
+  try {
+    await prompt.prompt();
+    await prompt.userChoice;
+  } finally {
+    installButton.disabled = false;
+    if (installPanel) installPanel.hidden = true;
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  if (installPanel) installPanel.hidden = true;
+});
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Installation is optional; the application remains usable without offline caching.
+    });
+  });
+}

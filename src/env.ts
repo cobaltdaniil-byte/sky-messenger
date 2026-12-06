@@ -1,0 +1,26 @@
+export interface AssetsBinding {
+  fetch(request: Request): Promise<Response>;
+}
+
+export interface D1PreparedStatement {
+  bind(...values: Array<string | number | null | Uint8Array | ArrayBuffer>): D1PreparedStatement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run<T = unknown>(): Promise<{ success: boolean; meta: { changes: number }; results?: T[] }>;
+}
+
+export interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<
+    Array<{ success: boolean; meta: { changes: number }; results?: T[] }>
+  >;
+}
+
+export interface Env {
+  ASSETS?: AssetsBinding;
+  DB?: D1Database;
+  OPAQUE_SERVER_SETUP?: string;
+  OPAQUE_DUMMY_REGISTRATION_RECORD?: string;
+  AUTH_INDEX_SECRET?: string;
+  OWNER_BOOTSTRAP_TOKEN?: string;
+}
