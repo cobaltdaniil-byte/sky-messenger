@@ -326,3 +326,19 @@
 - GitHub Actions workflow `ci.yml` активен, но последний видимый Actions run — #28 (`47653548423`) для старого commit `1fecfe7`. Для текущих auth UI commits новый run не появился; их CI не подтверждён.
 - Cloudflare Workers Builds check для `958eefac2dbe61851a3224a0e8137a7b437eaffa`: `146098984696`, conclusion `failure`; доступная GitHub аннотация не содержит причины.
 - Кодовые изменения auth UI остаются fail-closed: без настоящего `VITE_OPAQUE_SERVER_PUBLIC_KEY` и серверных feature flags вход/регистрация не активируются.
+
+
+## Checkpoint: единая fail-closed проверка доступности авторизации — 6 декабря 2026 г.
+
+- Добавлен `src/client/auth-availability.ts`: единая pure-функция рассчитывает доступность входа/регистрации по двум независимым условиям доверия — build-time OPAQUE pin и серверная конфигурация — и затем применяет отдельные server feature flags.
+- Добавлен `test/auth-availability.test.mjs`: проверяет отсутствие pin, отсутствие/неподготовленность сервера, независимые feature flags и полностью выключенные функции.
+- `src/client/main.ts` использует эту функцию вместо дублирования условий в UI. Это сохраняет fail-closed поведение и делает решение доступности тестируемым без DOM.
+- Коммиты этапа: `34322e0` (helper), `fba6f94` (тесты), `85ada17` (подключение UI).
+- Для commit `85ada17714cbb437a1e98b55e404b32fd607574e` GitHub Actions pull_request run пока не обнаружен. Поэтому этап сохранён в GitHub, но CI ещё не подтверждён; старый run #28 не относится к этому коду.
+- Никакие формы не разблокированы: production status flags остаются false, OPAQUE build pin отсутствует. D1, Worker Secrets, `main` и production Worker не изменялись.
+
+### Следующий этап
+
+1. Получить свежий CI для текущего PR head; если GitHub не запускает workflow, выяснить причину отдельно, не объявляя проверки успешными.
+2. Проверить регистрацию и восстановление на уровне сценариев с тестовым API, включая ошибки/отмену/истечение registration ticket и повторную отправку finish.
+3. До подключения реальной базы отдельно проверить долговременное хранение non-extractable master key на PWA и Android; не включать IndexedDB persistence без модели блокировки/очистки и threat review.
