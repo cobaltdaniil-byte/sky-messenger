@@ -415,3 +415,27 @@
 ### Следующий технический шаг
 
 Перед добавлением MLS в production dependency изучить и протестировать совместимость формата Ed25519 private key в `ts-mls` с текущим WebCrypto verifier. Затем сделать отдельный криптографический тест: один и тот же device key должен пройти серверную регистрацию и создать MLS KeyPackage с тем же публичным signing key. Только после этого проектировать runtime credential validation и отзыв устройства; не использовать test-only auth service в приложении.
+
+
+## Checkpoint: серверная проверка MLS credentials через реестр устройств — 6 декабря 2026 г.
+
+- Ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit перед записью checkpoint: `09db779894fccc1d005827b1603b5a9fda544906`.
+- `src/mls/device-identity.ts` проверяет строгий формат Basic Credential identity и совпадение SHA-256 fingerprint с Ed25519 signing public key.
+- `src/mls/authentication-service.ts` реализует контракт ts-mls AuthenticationService без включения ts-mls в Worker runtime. Каждое удостоверение сверяется с `account_devices` + `accounts`; учитываются account public ID, device UUID, fingerprint, полный public key и `revoked_at IS NULL`. Ошибки D1 закрывают проверку (fail closed).
+- Для `oldCredential` пока действует консервативная политика: предыдущая пара ключ/удостоверение должна оставаться активной для того же устройства. Безопасная ротация ключей не поддерживается до появления хранения истории ключей.
+- `src/mls/handlers.ts` добавляет авторизованный same-origin POST `/api/v1/mls/credentials/validate-batch`. Запрос требует действующую cookie-сессию, принимает не более 32 credential items, а неизвестные и отозванные устройства получают одинаковый отказ.
+- `src/index.ts` подключает маршрут Worker.
+- `src/client/mls-authentication.ts` добавляет удалённый клиентский AuthenticationService для ts-mls: передаёт публичные credential identity/signing key через same-origin fetch с cookie-сессией и отклоняет невалидный ответ или сбой API.
+- GitHub Actions run #102 (`47665325807`) для `09db779` завершился SUCCESS: TypeScript, 72/72 теста, migration checks, Vite production build и Wrangler Worker dry-run. Dry-run прочитал 9 файлов из `dist`; реального Cloudflare deploy не было.
+- Render static preview `sky-messenger-preview` для `09db779` имеет статус LIVE (deploy `dep-dcanlvu7bikc73a28m6g`).
+- Важное ограничение: удалённый AuthenticationService и Worker endpoint пока не подключены к фактическим MLS create/join/group lifecycle операциям приложения. Устройство пока также не регистрируется автоматически при первом входе. Это серверный и клиентский адаптеры, а не готовая E2EE-переписка.
+- `ts-mls@2.0.0` остаётся devDependency; production Worker не импортирует эту библиотеку.
+- D1 binding и Worker Secrets не создавались; `main` и production Worker не изменялись.
+
+### Следующий незакрытый этап
+
+1. Подключить remote AuthenticationService к фактическим MLS create/join/commit/message flows и проверить все места, где библиотека вызывает credential validation.
+2. Реализовать жизненный цикл регистрации/отзыва устройства в клиенте; затем спроектировать отдельную безопасную модель истории ключей для ротации.
+3. Поднять изолированное тестовое окружение с D1 после отдельного согласования и провести end-to-end сценарий двух независимых аккаунтов/устройств.
+4. Не включать отправку сообщений и не заявлять E2EE готовым, пока нет успешного теста полного MLS обмена между двумя устройствами.
