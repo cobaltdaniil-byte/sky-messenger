@@ -1098,3 +1098,15 @@
 - GitHub Actions run #322 (`47698721571`) для этого HEAD завершился **SUCCESS**: TypeScript, **134/134 Node tests**, migration checks и Wrangler Worker dry-run. Bundle: 518.96 KiB / gzip 172.52 KiB. Dry-run не является production deployment; Worker не публиковался.
 - Текущий кодовый HEAD перед этим документационным коммитом: `acb0897c9f57a1ecd55d0aa814222fb2aa3886c9`. PR #1 остаётся Draft в `main`; merge не выполнялся. `main`, production Worker, D1, Secrets/bindings, DNS и платные ресурсы не изменялись.
 - Следующие release gates без изменений: реальный обмен между двумя независимыми браузерами через Worker+D1 (KeyPackage claim, Commit/Welcome, join, отправка/получение сообщения, restart/retry), проверка Android/iOS и независимый security review. До этого проект не заявляется как production-ready E2EE.
+
+
+### Client-to-Worker MLS KeyPackage HTTP integration test — 7 декабря 2026 г.
+
+- Added an integration test in `test/mls-transport.test.mjs` that uses the production `createMlsTransportApi()` client and `handleMlsTransportRequest()` Worker handler through an HTTP-style fetch adapter, backed only by an isolated in-memory D1 test double.
+- Two separately registered test account/device sessions are used. The receiving device creates a real MLS KeyPackage with its registered Ed25519 credential, publishes it with the signed attestation, and the sender discovers it through the real list endpoint.
+- The sender claims the package through the real claim endpoint. The test verifies owner SKY ID, device ID, digest, and exact decoded KeyPackage; repeats the claim to verify idempotent recovery; and checks that an account outside the conversation receives `conversation_not_found`.
+- Extended the in-memory D1 test double to model the real package-list/claim metadata and multiple account/device identities. No production Worker, production D1, secrets, bindings, DNS or paid resources were used.
+- Test code commits: `27bd63361718f334d844040ed98e045594dc5e91` (D1 test-double metadata/list support) and `370613e33aaa37f44cc6e12c259f5583971a35aa` (client + Worker HTTP integration test).
+- GitHub Actions run #325 (`47699090716`) for code HEAD `370613e33aaa37f44cc6e12c259f5583971a35aa` completed **SUCCESS**: TypeScript, **135/135 Node tests**, auth/messaging/device/MLS migration checks and Wrangler Worker dry-run. Bundle: 518.96 KiB / gzip 172.52 KiB. No deployment.
+- Current code HEAD before this documentation commit: `370613e33aaa37f44cc6e12c259f5583971a35aa`. PR #1 remains Draft against `main`; no merge. `main`, production Worker, D1, Secrets/bindings, DNS and paid resources remain untouched.
+- This is still a test-double HTTP integration, not a live Cloudflare Worker + D1 or two-browser test. Next: connect two real `MlsGroupManager` instances to this HTTP handler and exercise publish → claim → Commit exclusion → targeted Welcome → join → encrypted application send/receive → restart/retry. Real Worker+D1 and Android/iOS device checks remain release gates.
