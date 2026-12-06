@@ -398,3 +398,20 @@
 ### Следующий безопасный шаг
 
 Продолжать на `feature/account-registration` с проверяемой привязки зарегистрированного Ed25519 device identity к MLS Credential/учётной записи; добавить тесты, что неизвестное, отозванное или чужое устройство не может получить/использовать MLS membership. Не подключать тестовый authentication service в production. До настройки D1/Worker Secrets не включать регистрацию и не заявлять, что реальная переписка уже работает.
+
+## Checkpoint: проверка привязки MLS Credential к активному устройству — 6 декабря 2026 г.
+
+- Ветка: `feature/account-registration`; PR #1 остаётся Draft против `main`, merge не выполнялся.
+- Проверенный HEAD: `450bcf7e47a1eec41fbb3138d5d71d359156695d`.
+- GitHub Actions run #90 для `32154bca` завершился успешно.
+- GitHub Actions run #91 для текущего HEAD `450bcf7e` завершился успешно: TypeScript, полный набор тестов, migration check и Wrangler Worker dry-run.
+- Render preview `sky-messenger-preview` развернул commit `450bcf7e` со статусом `live`; это только статический preview PWA, не Worker API и не production.
+- Добавлен `test/mls-device-auth.test.mjs`: отдельный строгий test-only AuthenticationService для MLS проверяет, что CredentialBasic identity и signaturePublicKey совпадают с активной записью устройства; неизвестное/отозванное устройство и подмена signing key отклоняются.
+- Важно: этот AuthenticationService существует только в тесте. Он не подключён к PWA, Worker или реальному MLS runtime. MLS package `ts-mls@2.0.0` по-прежнему остаётся devDependency, а существующий двусторонний interoperability test использует `unsafeTestingAuthenticationService` только в тестовой среде.
+- Серверная регистрация Ed25519 device identity реализована отдельно в Worker, но клиент ещё не создаёт MLS Credential с тем же signing key, который был зарегистрирован сервером. Не считать устройства фактически связанными с MLS в работающем приложении.
+- Не завершены: согласование формата MLS credential identity, безопасное хранение MLS signing private key внутри зашифрованного локального состояния, импорт/экспорт ключа между WebCrypto и ts-mls, серверный read-only endpoint активных устройств для проверки членства и реальный auth service для MLS.
+- Не создавались новые Cloudflare D1 ресурсы или Worker Secrets. `main` и production Worker не изменялись.
+
+### Следующий технический шаг
+
+Перед добавлением MLS в production dependency изучить и протестировать совместимость формата Ed25519 private key в `ts-mls` с текущим WebCrypto verifier. Затем сделать отдельный криптографический тест: один и тот же device key должен пройти серверную регистрацию и создать MLS KeyPackage с тем же публичным signing key. Только после этого проектировать runtime credential validation и отзыв устройства; не использовать test-only auth service в приложении.
