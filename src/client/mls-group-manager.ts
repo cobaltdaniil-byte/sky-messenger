@@ -95,7 +95,17 @@ export interface MlsGroupSession {
   close(): Promise<void>;
 }
 
+export interface PendingMlsWelcome {
+  deliveryId: string;
+  senderPublicId: string;
+  keyPackageId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface MlsGroupManager {
+  /** Lists only safe metadata for pending targeted Welcome deliveries; payload bytes stay internal. */
+  listPendingWelcomes(conversationId: string, limit?: number): Promise<PendingMlsWelcome[]>;
   /** Lists unclaimed public KeyPackages visible to the active account in a shared conversation. */
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   /** Atomically claims one public KeyPackage; the returned object contains no private key material. */
@@ -934,6 +944,30 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         return groupSession;
       } finally {
         if (!transferredLock) await groupLock.release();
+      }
+    },
+
+    async listPendingWelcomes(conversationId, limit = 50) {
+      if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+        throw new Error("Invalid MLS conversation ID");
+      }
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+        throw new Error("Invalid MLS Welcome page size");
+      }
+      const batch = await transport.pollDeliveries(conversationId, undefined, limit);
+      try {
+        return batch.deliveries
+          .filter((delivery) => delivery.type === "welcome" && delivery.keyPackageId !== null)
+          .map((delivery) => ({
+            deliveryId: delivery.deliveryId,
+            senderPublicId: delivery.senderPublicId,
+            keyPackageId: delivery.keyPackageId!,
+            createdAt: delivery.createdAt,
+            expiresAt: delivery.expiresAt,
+          }));
+      } finally {
+        // The UI receives metadata only. Clear every opaque frame returned by the poll.
+        for (const delivery of batch.deliveries) delivery.bytes.fill(0);
       }
     },
 

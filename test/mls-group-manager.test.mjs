@@ -456,6 +456,27 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       createdAt: welcomeCreatedAt,
       expiresAt: welcomeCreatedAt + 60_000,
     };
+    const pendingWelcomes = await managerB.listPendingWelcomes(conversationId);
+    assert.deepEqual(pendingWelcomes, [{
+      deliveryId: welcomeDeliveryId,
+      senderPublicId: accountA,
+      keyPackageId,
+      createdAt: welcomeCreatedAt,
+      expiresAt: welcomeCreatedAt + 60_000,
+    }]);
+    assert.equal("bytes" in pendingWelcomes[0], false,
+      "the UI-facing invitation list must not expose opaque Welcome bytes");
+    assert.equal("message" in pendingWelcomes[0], false,
+      "the UI-facing invitation list must not expose decoded MLS messages");
+    await assert.rejects(
+      () => managerB.listPendingWelcomes("invalid-conversation-id"),
+      /Invalid MLS conversation ID/u,
+    );
+    await assert.rejects(
+      () => managerB.listPendingWelcomes(conversationId, 51),
+      /Invalid MLS Welcome page size/u,
+    );
+
     deliveryAcknowledged = false;
     ackAttempt = 0;
     await assert.rejects(
