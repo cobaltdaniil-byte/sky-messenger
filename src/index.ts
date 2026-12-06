@@ -1,5 +1,6 @@
 import type { Env } from "./env.js";
 import { handleMessagingRequest } from "./messaging.js";
+import { handleDeviceRequest } from "./devices.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -71,6 +72,9 @@ export default {
         },
       });
     }
+
+    const deviceResponse = await handleDeviceRequest(request, url, env);
+    if (deviceResponse) return deviceResponse;
 
     const messagingResponse = await handleMessagingRequest(request, url, env);
     if (messagingResponse) return messagingResponse;
