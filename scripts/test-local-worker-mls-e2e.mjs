@@ -282,6 +282,9 @@ async function main() {
       main: "../../src/index.ts",
       compatibility_date: "2026-12-06",
       workers_dev: false,
+      vars: {
+        AUTH_ENABLED: "true",
+      },
       assets: {
         directory: "../../dist",
         binding: "ASSETS",
