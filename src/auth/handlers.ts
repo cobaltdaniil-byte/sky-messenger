@@ -79,6 +79,7 @@ interface RecoveryAccountRow extends AccountRow {
 
 interface RecoveryEnrollmentChallengeRow {
   account_uuid: string;
+  session_token_hash: string;
   challenge_nonce: string;
   created_at: number;
   expires_at: number;
@@ -1003,7 +1004,7 @@ async function resolveRecentRecoveryEnrollmentSession(
   db: D1Database,
   now: number,
 ): Promise<
-  | { ok: true; accountUuid: string; recoveryPublicKey: string | null }
+  | { ok: true; accountUuid: string; sessionTokenHash: string; recoveryPublicKey: string | null }
   | { ok: false; response: Response }
 > {
   const token = getSessionToken(request);
@@ -1040,6 +1041,7 @@ async function resolveRecentRecoveryEnrollmentSession(
   return {
     ok: true,
     accountUuid: session.account_uuid,
+    sessionTokenHash: tokenHash,
     recoveryPublicKey: session.recovery_public_key,
   };
 }
@@ -1070,14 +1072,16 @@ async function startRecoveryEnrollment(request: Request, env: Env): Promise<Resp
   try {
     await configured.db.prepare(`
       INSERT INTO recovery_enrollment_challenges (
-        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?)
+        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at,
+        session_token_hash
+      ) VALUES (?, ?, ?, ?, ?, ?)
     `).bind(
       enrollmentIdHash,
       session.accountUuid,
       challengeNonce,
       now,
       now + RECOVERY_TTL_MS,
+      session.sessionTokenHash,
     ).run();
 
     return jsonResponse({
@@ -1130,7 +1134,7 @@ async function finishRecoveryEnrollment(request: Request, env: Env): Promise<Res
 
   const enrollmentIdHash = await sha256Base64Url(enrollmentId);
   const challenge = await configured.db.prepare(`
-    SELECT account_uuid, challenge_nonce, created_at, expires_at, consumed_at
+    SELECT account_uuid, session_token_hash, challenge_nonce, created_at, expires_at, consumed_at
     FROM recovery_enrollment_challenges
     WHERE enrollment_id_hash = ?
   `).bind(enrollmentIdHash).first<RecoveryEnrollmentChallengeRow>();
@@ -1138,6 +1142,7 @@ async function finishRecoveryEnrollment(request: Request, env: Env): Promise<Res
   if (
     !challenge ||
     challenge.account_uuid !== session.accountUuid ||
+    challenge.session_token_hash !== session.sessionTokenHash ||
     challenge.expires_at <= now ||
     challenge.consumed_at !== null
   ) {
@@ -1168,9 +1173,11 @@ async function finishRecoveryEnrollment(request: Request, env: Env): Promise<Res
           AND account_uuid = ?
           AND consumed_at IS NULL
           AND expires_at > ?
+          AND session_token_hash = ?
           AND EXISTS (
             SELECT 1 FROM sessions
             WHERE sessions.account_uuid = recovery_enrollment_challenges.account_uuid
+              AND sessions.token_hash = recovery_enrollment_challenges.session_token_hash
               AND sessions.expires_at > ?
               AND sessions.created_at >= ?
           )
@@ -1179,6 +1186,7 @@ async function finishRecoveryEnrollment(request: Request, env: Env): Promise<Res
         enrollmentIdHash,
         session.accountUuid,
         now,
+        session.sessionTokenHash,
         now,
         now - RECOVERY_ENROLL_RECENT_AUTH_MS,
       ),
