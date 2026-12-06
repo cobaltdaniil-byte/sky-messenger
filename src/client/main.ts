@@ -1,5 +1,6 @@
 import "./styles.css";
 import { authApi } from "./auth-api.js";
+import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
@@ -182,24 +183,22 @@ async function refreshAuthAvailability(): Promise<void> {
   const opaquePinned = isOpaqueClientConfigured();
   try {
     const status = await authApi.getStatus();
-    const ready = status.authenticationConfigured && opaquePinned;
-    const registration = ready && status.features.registration;
-    const authentication = ready && status.features.authentication;
-    setAvailability(registration, authentication);
+    const availability = getAuthAvailability(status, opaquePinned);
+    setAvailability(availability.canRegister, availability.canLogin);
 
-    if (!opaquePinned) {
+    if (availability.reason === "opaque_key_unpinned") {
       setStatus("Авторизация закрыта: публичный ключ OPAQUE-сервера ещё не закреплён в сборке.", "locked");
       if (footerState) footerState.textContent = "Ожидается закрепление ключа сервера";
       return;
     }
 
-    if (!status.authenticationConfigured) {
+    if (availability.reason === "server_not_configured") {
       setStatus("Сервер авторизации ещё не настроен. Регистрация и вход остаются выключенными.", "locked");
       if (footerState) footerState.textContent = "Ожидается настройка сервера";
       return;
     }
 
-    if (!registration && !authentication) {
+    if (availability.reason === "features_disabled") {
       setStatus("Сервер отвечает, но функции входа и регистрации ещё не включены.", "online");
       if (footerState) footerState.textContent = "Функции пока закрыты";
       return;
