@@ -198,9 +198,11 @@ test("MLS device signing material rejects tampering, malformed metadata and anot
   });
 
   await assert.rejects(() => decryptDeviceSigningKey(otherAccount.masterKey, envelope));
+  const lastCiphertextChar = envelope.ciphertext.at(-1);
+  const corruptedCiphertext = `${envelope.ciphertext.slice(0, -1)}${lastCiphertextChar === "A" ? "B" : "A"}`;
   await assert.rejects(() => decryptDeviceSigningKey(account.masterKey, {
     ...envelope,
-    ciphertext: `A${envelope.ciphertext.slice(1)}`,
+    ciphertext: corruptedCiphertext,
   }));
   await assert.rejects(() => encryptDeviceSigningKey(account.masterKey, {
     accountPublicId: "123456789",

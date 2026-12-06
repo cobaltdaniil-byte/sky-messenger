@@ -700,3 +700,11 @@
 - Добавлен integration test: после send существует ровно одна зашифрованная outbox-запись, payload расшифровывается только с правильным AAD, а восстановленные wire bytes декодируются в тот же MLS пакет.
 - Это закрывает crash gap для outgoing application send на уровне локальной атомарной записи. HTTP отправка, retry worker, ACK/удаление outbox, atomic Commit/Welcome и inbound delivery marker пока не подключены.
 - Ветка feature/account-registration; main, production Worker, production D1 и Cloudflare secrets/bindings не изменялись. Реальный deploy не выполнялся.
+
+
+## CI failure analysis and test corrections — 6 декабря 2026 г.
+
+- Run 47678274448 для e2a52f49e705f69bf80f2c6939c4ae780012e60b завершился FAILURE: typecheck прошёл, но Node suite показал 96/98.
+- Ошибка MLS queue assertion: тест фильтровал outbox по kind без accountPublicId, хотя fixture использует общий store для двух аккаунтов. Исправление ограничивает выборку accountA.
+- Ошибка key-envelope tamper test: замена первого base64url символа на `A` могла оставить строку неизменной, если исходный символ уже `A`. Исправление гарантированно меняет последний символ ciphertext.
+- Production и main не затрагивались; исправления ограничены тестами и журналом.
