@@ -985,3 +985,13 @@
 - TypeScript typecheck прошёл; Node tests: **125/125 passed, 0 failed**; migration check, Vite build и Wrangler Worker dry-run завершились успешно. Worker не публиковался.
 - Последний исправленный тест подтверждает, что другой account ID не видит чужую invitation-operation запись (возвращается `null` из-за account-scoped IndexedDB key).
 - Текущий результат относится к ветке `feature/account-registration`; PR #1 остаётся Draft против `main`. Merge, production Worker deploy, D1 и Secrets/bindings не менялись.
+
+
+### Invitation recovery workspace integration — 7 декабря 2026 г.
+
+- После успешной проверки durable Invitation Ledger начато подключение его к PWA account workspace. `src/client/main.ts` теперь создаёт `MlsGroupManager` только после успешного подтверждения активного устройства; manager использует действующий account master key и зарегистрированную device session.
+- После входа и завершения регистрации интерфейс повторно загружает контакты/переписки и читает зашифрованные invitation-operation записи для доступных conversation UUID через `listMlsConversationInvitationOperations()`. Отображаются committed/prepared статусы без вывода секретов и ciphertext.
+- Для prepared операции кнопка восстановления вызывает `prepareMlsConversationInvitation()` с теми же operation ID, recipient ID и KeyPackage ID, после чего запускает flush. Для committed операции доступен только flush сохранённого outbox; повторный `addMember()` не вызывается. Ошибка оставляет запись в журнале и разрешает безопасный повтор.
+- При logout/pagehide ссылка на manager очищается вместе с активной device session. Серверные API, схема D1 и Worker runtime не изменялись.
+- UI implementation commits: `7302246473a426ccd9fbeeccae3e91a8b9847106` (main.ts) и `29226f487bbf9674729c962c3c1487a05e380a6b` (styles.css). CI run #268 / `47693373487` запущен для текущего кода; результат ожидается, поэтому этап пока не помечен как проверенный.
+- Изменения только в `feature/account-registration`; PR #1 остаётся Draft. Merge и production deployment не выполнялись.
