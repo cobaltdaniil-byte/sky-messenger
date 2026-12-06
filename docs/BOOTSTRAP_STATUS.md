@@ -791,4 +791,4 @@
 - При отсутствии Web Locks API или занятой группе операция завершается fail-closed. Небезопасного fallback без межвкладочной синхронизации нет.
 - Добавлены unit checks для удержания/освобождения lock, изоляции account/group scope и отказа без Web Locks; MLS manager integration test проверяет конфликт второго экземпляра до восстановления после close.
 - Изменения только в feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не затрагивались.
-- CI для этого checkpoint будет записан после завершения GitHub Actions.
+- GitHub Actions run 47681875095 для commit 3a28d5fee943d0563c12572d4cc3e67abcb94f75 завершился SUCCESS: TypeScript, тесты, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47681875095.
