@@ -347,6 +347,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   messageHistory.replaceChildren();
   try {
     const messages = await messagingApi.messages(conversation.conversation_uuid);
+    await messagingApi.markRead(conversation.conversation_uuid);
     if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
     for (const message of messages) {
       const mine = message.sender_is_self === 1;
