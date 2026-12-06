@@ -158,13 +158,19 @@ export function createDeviceRegistrationManager(
       } else {
         deviceId = crypto.randomUUID();
         signatureKeyPair = await dependencies.generateKeyPair(cipherSuite);
-        const envelope = await encryptDeviceSigningKey(masterKey, {
-          accountPublicId,
-          deviceId,
-          signingPublicKey: signatureKeyPair.publicKey,
-          signingPrivateKey: signatureKeyPair.signKey,
-        });
-        await dependencies.store.put({ accountPublicId, envelope });
+        try {
+          const envelope = await encryptDeviceSigningKey(masterKey, {
+            accountPublicId,
+            deviceId,
+            signingPublicKey: signatureKeyPair.publicKey,
+            signingPrivateKey: signatureKeyPair.signKey,
+          });
+          await dependencies.store.put({ accountPublicId, envelope });
+        } catch (error) {
+          // A storage or encryption failure must not leave a generated signing key in memory.
+          signatureKeyPair.signKey.fill(0);
+          throw error;
+        }
       }
 
       try {
