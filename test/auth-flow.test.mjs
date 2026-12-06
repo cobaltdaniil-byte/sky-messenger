@@ -408,3 +408,93 @@ test("expired registration ticket is cleared before the finish request", async (
     Date.now = originalNow;
   }
 });
+
+test("phrase recovery sends only a one-time signature and restores master key/profile locally", async () => {
+  const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const recoveredProfile = { displayName: "Recovered SKY User", locale: "ru" };
+  const recoveredAccount = { id: "483920175", name: "Recovered SKY User", role: "user", verified: false };
+  const serializedEnvelope = JSON.stringify(envelope);
+  const apiCalls = [];
+  const masterKey = { id: "recovered-non-extractable-master-key" };
+  const challengeId = "A".repeat(43);
+  const challengeNonce = "B".repeat(43);
+
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRecovery: async (input) => {
+        apiCalls.push({ method: "startRecovery", input });
+        return { challengeId, challengeNonce, expiresInSeconds: 300 };
+      },
+      finishRecovery: async (input) => {
+        apiCalls.push({ method: "finishRecovery", input });
+        return {
+          account: recoveredAccount,
+          recoveryKeyEnvelope: serializedEnvelope,
+          privateProfileEnvelope: serializedEnvelope,
+        };
+      },
+    },
+    opaque: fakeOpaque(),
+    recovery: {
+      validatePhrase: (phrase) => phrase === recoveryPhrase,
+      signChallenge: async (phrase, id, nonce) => {
+        assert.equal(phrase, recoveryPhrase);
+        assert.equal(id, challengeId);
+        assert.equal(nonce, challengeNonce);
+        return "C".repeat(86);
+      },
+    },
+    envelopes: {
+      restoreMasterKeyFromRecovery: async (phrase, recoveryEnvelope) => {
+        assert.equal(phrase, recoveryPhrase);
+        assert.deepEqual(recoveryEnvelope, envelope);
+        return masterKey;
+      },
+      decryptPrivateProfile: async (key, profileEnvelope) => {
+        assert.equal(key, masterKey);
+        assert.deepEqual(profileEnvelope, envelope);
+        return recoveredProfile;
+      },
+    },
+  });
+
+  const result = await flow.recover({ login: "regular-user", recoveryPhrase });
+
+  assert.deepEqual(result.account, recoveredAccount);
+  assert.equal(result.masterKey, masterKey);
+  assert.deepEqual(result.privateProfile, recoveredProfile);
+  assert.deepEqual(apiCalls, [
+    { method: "startRecovery", input: { login: "regular-user" } },
+    { method: "finishRecovery", input: { challengeId, signature: "C".repeat(86) } },
+  ]);
+  assert.equal(JSON.stringify(apiCalls).includes(recoveryPhrase), false);
+  assert.equal(JSON.stringify(apiCalls).includes("recoveryPhrase"), false);
+});
+
+test("invalid recovery phrase is rejected locally before any API request", async () => {
+  let requestCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRecovery: async () => {
+        requestCount += 1;
+        throw new Error("Must not send an invalid phrase to the server");
+      },
+    },
+    opaque: fakeOpaque(),
+    recovery: {
+      validatePhrase: () => false,
+      signChallenge: async () => {
+        throw new Error("Must not derive a recovery signature for an invalid phrase");
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => flow.recover({ login: "regular-user", recoveryPhrase: "invalid recovery phrase" }),
+    (error) => error instanceof AuthFlowError && error.code === "invalid_recovery_phrase",
+  );
+  assert.equal(requestCount, 0);
+});
+
