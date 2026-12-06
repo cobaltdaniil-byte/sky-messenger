@@ -87,6 +87,11 @@ test("MLS establishes a two-member group and encrypts an application message", a
   aliceState = sent.newState;
   sent.consumed.forEach(zeroOutUint8Array);
 
+  const encodedAliceAfterSend = encode(clientStateEncoder, aliceState);
+  const restoredAliceAfterSend = decode(clientStateDecoder, encodedAliceAfterSend);
+  assert.ok(restoredAliceAfterSend, "Alice's sending ratchet state must survive serialization");
+  aliceState = restoredAliceAfterSend;
+
   const received = await processMessage({
     context,
     state: bobState,
@@ -97,5 +102,30 @@ test("MLS establishes a two-member group and encrypts an application message", a
 
   assert.equal(received.kind, "applicationMessage");
   assert.equal(decoder.decode(received.message), expected);
+
+  const encodedBobAfterReceive = encode(clientStateEncoder, bobState);
+  const restoredBobAfterReceive = decode(clientStateDecoder, encodedBobAfterReceive);
+  assert.ok(restoredBobAfterReceive, "Bob's receiving ratchet state must survive serialization");
+  bobState = restoredBobAfterReceive;
+
+  const replyText = "SKY MLS reply after state restore";
+  const reply = await createApplicationMessage({
+    context,
+    state: bobState,
+    message: encoder.encode(replyText),
+  });
+  bobState = reply.newState;
+  reply.consumed.forEach(zeroOutUint8Array);
+
+  const aliceReply = await processMessage({
+    context,
+    state: aliceState,
+    message: reply.message,
+  });
+  aliceState = aliceReply.newState;
+  aliceReply.consumed.forEach(zeroOutUint8Array);
+
+  assert.equal(aliceReply.kind, "applicationMessage");
+  assert.equal(decoder.decode(aliceReply.message), replyText);
   assert.equal(aliceState.groupContext.epoch, bobState.groupContext.epoch);
 });
