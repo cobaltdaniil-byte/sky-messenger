@@ -2,6 +2,7 @@ import "./styles.css";
 import { authApi } from "./auth-api.js";
 import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
+import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
@@ -153,8 +154,15 @@ let canLogin = false;
 let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
+let activeDeviceSession: ActiveDeviceSession | null = null;
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
+
+async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+}
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
   if (tabList) tabList.hidden = false;
@@ -432,7 +440,13 @@ loginForm?.addEventListener("submit", async (event) => {
     accountMasterKey = result.masterKey;
     if (passwordInput) passwordInput.value = "";
     showAccount(result.account.name, result.account.id, "Вход выполнен");
-    setStatus("Аккаунт разблокирован на этом устройстве.", "online");
+    try {
+      await ensureActiveDevice(result.account.id, result.masterKey);
+      setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено.", "online");
+    } catch (deviceError) {
+      // Keep login available, but MLS operations remain unavailable until this device is verified.
+      setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
+    }
   } catch (error) {
     showFormError(loginMessage, publicError(error));
   } finally {
@@ -502,7 +516,13 @@ registerForm?.addEventListener("submit", async (event) => {
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
         showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
-        setStatus("Регистрация завершена. Закрой приложение только после сохранения кода восстановления.", "online");
+        try {
+          await ensureActiveDevice(completed.account.id, completed.masterKey);
+          setStatus("Регистрация завершена, устройство подтверждено. Код восстановления сохранён.", "online");
+        } catch (deviceError) {
+          // The account is already created; a later login can retry device registration.
+          setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}`, "offline");
+        }
       },
       onCancel: () => {
         pending.dispose();
@@ -541,6 +561,8 @@ logoutButton?.addEventListener("click", async () => {
   } catch {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
+    activeDeviceSession?.dispose();
+    activeDeviceSession = null;
     accountMasterKey = null;
     activeConversationId = null;
     if (conversationPoll !== null) clearInterval(conversationPoll);
@@ -560,7 +582,11 @@ logoutButton?.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("pagehide", pendingCleanup);
+window.addEventListener("pagehide", () => {
+  pendingCleanup();
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+});
 
 void refreshAuthAvailability();
 
