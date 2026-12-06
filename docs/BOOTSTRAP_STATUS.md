@@ -558,3 +558,28 @@
 2. Обеспечить безопасный одноразовый lifecycle private KeyPackage: хранить его зашифрованным до Welcome/join, после успешного использования удалять локальную запись и очищать in-memory secrets по правилам ts-mls.
 3. Добавить тесты manager на повторное открытие, смену аккаунта, обработку неверного Welcome, unknown/revoked credential и повторное использование одноразового KeyPackage.
 4. После этого проектировать реальный encrypted message transport и двухбраузерный тест; UI отправки включать только после сквозной проверки через реальный серверный registry и transport.
+
+
+## Verified checkpoint: application MLS group manager and buffer-safe messaging — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `2e3e8320f0f769e6d6dda4e90c43b0a0c77ea6c8` (`fix: accept optional MLS sender leaf index`); включает `src/client/mls-group-manager.ts`, manager integration tests and follow-up buffer-lifetime fixes.
+- `createMlsGroupManager` создаёт context с клиентским remote AuthenticationService, использующим зарегистрированную ActiveDeviceSession.
+- Manager поддерживает prepare one-time KeyPackage, create group, load persisted group, join from Welcome, process KeyPackage + Add/Commit, send application message and process incoming MLS message. Group/epoch state is saved to encrypted MlsStateVault and read back before operation returns.
+- Одноразовый PrivateKeyPackage хранится только как encrypted vault record, расшифровывается для Welcome/join, удаляется после успешного сохранения и повторного чтения joined ClientState. При ошибке join остаётся доступен для retry.
+- Операции группы сериализуются в очередь, чтобы параллельные send/process не использовали один sender ratchet state дважды. При неопределённой ошибке сохранения manager fail-closed и не продолжает на потенциально устаревшем epoch.
+- Входящие и исходящие сообщения, Welcome/Commit и plaintext копируются из ts-mls result до dispose старого ClientState backing buffer. Это устраняет обнаруженный AEAD отказ: исходящее PrivateMessage могло содержать byte views на старое состояние, которое очищалось при смене lease.
+- По контракту ts-mls успешная ветка очищает только `consumed`; `consumedOnReject` содержит буферы, потенциально используемые успешным новым ClientState, и не очищается в success path.
+- В manager используется явно передаваемый Ratchet Tree из Add/Commit вместе с Welcome; joiner проверяет дерево относительно подписанного GroupInfo/tree hash средствами ts-mls.
+- `test/mls-group-manager.test.mjs` проверяет двух аккаунтов: отказ при temporarily revoked/unknown credential, KeyPackage preparation and encrypted storage, add/commit/Welcome/join, one-time KeyPackage deletion, encrypted message round-trip, close/reload обеих сессий, обратное сообщение после восстановления и отказ при использовании чужого master key.
+- GitHub Actions run #151 (`47671548412`) завершился **SUCCESS**: TypeScript, **83/83 теста**, migration checks и Wrangler Worker dry-run; dry-run без реального Cloudflare deploy.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcaoijc9v7es7381t26g`.
+- Это автоматизированный протокольный тест внутри CI: fetch/registry эмулируется, реальное D1, браузерный сетевой транспорт и пользовательский интерфейс не подключены. Production E2EE пока не включён, сообщения в UI остаются отключёнными.
+- `main`, production Worker, D1 bindings and Worker Secrets не изменялись.
+
+### Следующий незакрытый этап
+
+1. Добавить wire-format transport boundary: кодирование/декодирование MLS Message по официальным ts-mls codecs с ограничениями размера и проверкой полной длины, сохраняя один раз serialized bytes для retry.
+2. Добавить server-side opaque delivery/store для MLS public messages, Welcome и KeyPackages без доступа сервера к plaintext; связать с реальной D1 registry validation только после согласованной миграции и отдельного разрешения на production config.
+3. Провести двух браузеровый тест через реальный preview Worker + D1/test database и реальный HTTP delivery, сохранив same-origin/session guards.
+4. Только после этого подключать UI отправки сообщений. Не утверждать production-ready E2EE до реального end-to-end test.
