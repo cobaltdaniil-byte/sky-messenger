@@ -365,3 +365,17 @@
 - Worker dry-run собрал upload bundle размером 462.09 KiB (gzip 162.46 KiB); команда завершилась с `--dry-run`, реальной публикации не было.
 - Run #32 для предыдущего commit завершился ошибкой из-за тестовой настройки OPAQUE pin; причина исправлена только в тесте. Run #31 был отменён concurrency при следующем push и не является результатом проверки.
 - Успешный run #33 подтверждает проверки на commit `a71d44b`; он не подтверждает Cloudflare deployment, реальную регистрацию с D1 или E2EE-переписки.
+
+
+## Checkpoint: mobile PWA preview published — 6 December 2026
+
+- Branch: `feature/account-registration`; PR #1 remains draft against `main`; not merged.
+- Added explicit 192x192 and 512x512 SVG app icons to the web manifest.
+- Added Android `beforeinstallprompt` handling and an install CTA. On iPhone/iPad, the UI explains Safari → Share → Add to Home Screen. Installed standalone mode hides the install prompt.
+- Updated mobile web-app metadata. The existing service worker remains network-first for app assets and never caches `/api/*` or `/health`; API requests remain network-only.
+- Render static preview service created: `sky-messenger-preview`, service ID `srv-dcamc4m7bikc73d0gne0`, URL `https://sky-messenger-preview.onrender.com`. Build/deploy `dep-dcamc4u7bikc73d0gnpg` is confirmed `live` for commit `d5be650db0909bd400ce359a8e8b5dfdf46e378b`.
+- Render preview tracks only `feature/account-registration`; it is not production and does not alter Cloudflare Worker or `main`.
+- GitHub Actions run #40 (`47656443177`) for commit `d5be650db0909bd400ce359a8e8b5dfdf46e378b` succeeded: TypeScript, 45/45 tests, migration checks, Vite build and Wrangler dry-run.
+- Important limitation: this is an installable PWA preview, not yet a working messenger backend. The Worker still reports authentication features disabled until D1 binding, OPAQUE server setup, dummy registration record, HMAC secret, owner bootstrap token and matching public-key pin are configured. No such secrets were added to Render or Git.
+- No D1 database or paid infrastructure was created; no Cloudflare deployment was made; `main` and production remain unchanged.
+- Remaining blocker to real account creation/login: configure Cloudflare D1 + Worker secrets and a matching Vite OPAQUE public-key pin, then deploy/test the Worker. Remaining blocker to actual messaging: implement and verify contacts, message persistence, device key handling and end-to-end encrypted message exchange.
