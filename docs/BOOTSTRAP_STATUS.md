@@ -640,3 +640,13 @@
 2. После зелёного CI проверить гонки/идемпотентность и lifecycle receipts/expiry на реальной тестовой D1, не применяя миграцию к production.
 3. Реализовать надёжную локальную очередь serialized MLS deliveries/retry, чтобы сетевой обрыв не терял пакет и не приводил к повторной обработке ratchet state.
 4. Провести двухбраузерный end-to-end через тестовый Worker + D1 и только затем подключать UI отправки сообщений.
+
+## Checkpoint: MLS delivery SQL fixtures — 6 декабря 2026 г.
+
+- Текущий кодовый HEAD перед этим документальным checkpoint: dffa1744a31f578477afee9e795ecbfb4b09888b (test: fix MLS routing constraint fixture bindings).
+- Ветка feature/account-registration; PR #1 остаётся Draft, base main. main и production не изменялись.
+- GitHub Actions run 47676869698 для HEAD 8345956 завершился failure после 96/96 успешных Node-тестов: SQLite checker обнаружил 11 placeholders и 10 значений в отрицательной проверке routing metadata.
+- Исправлено в dffa174: в фикстуру добавлен отдельный client_message_id, теперь packet_type и payload стоят на своих местах. Run 47676979472 для dffa174 на момент записи выполняется; итог CI пока не подтверждён.
+- Проверенный client transport API поддерживает publish/list/claim KeyPackage и send/poll/ack delivery; локальное IndexedDB хранилище MLS пока содержит только зашифрованные private-key-package и client-state записи.
+- Следующая задача после зелёного CI: спроектировать локальную зашифрованную очередь исходящих/входящих deliveries с атомарными статусами и защитой от повторной обработки MLS ratchet state. Не включать автоматический retry после неопределённого результата без проверки идемпотентности сервера/сохранённого MLS state.
+- Не выполнялись: D1 migration на Cloudflare, production deploy, merge в main, UI integration, реальный двухбраузерный round-trip.
