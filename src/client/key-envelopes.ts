@@ -220,12 +220,12 @@ async function decryptWithMasterKey(
   purpose: "private-profile" | "device-signing-key",
 ): Promise<Uint8Array> {
   const parsed = parseEnvelope(envelope);
-  const key = await deriveAesKeyFromMaster(masterKey, parsed.salt);
+  const key = await deriveAesKeyFromMaster(masterKey, parsed.salt, purpose);
   const plaintext = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",
       iv: toArrayBuffer(parsed.nonce),
-      additionalData: toArrayBuffer(associatedData("private-profile")),
+      additionalData: toArrayBuffer(associatedData(purpose)),
       tagLength: 128,
     },
     key,
