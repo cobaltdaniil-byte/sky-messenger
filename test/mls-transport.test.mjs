@@ -66,11 +66,15 @@ class MemoryTransportDb {
           } : null;
         }
         if (sql.includes("SELECT kp.account_uuid FROM mls_key_packages kp")) {
-          const [conversation, recipientPublicId, wantedPackageId, sender, excludedSender] = values;
+          const hasExpiryCheck = sql.includes("kp.expires_at > ?");
+          const [conversation, recipientPublicId, wantedPackageId, sender, timeOrExcluded, maybeExcluded] = values;
+          const now = hasExpiryCheck ? timeOrExcluded : null;
+          const excludedSender = hasExpiryCheck ? maybeExcluded : timeOrExcluded;
           const recipientUuid = db.publicIds.get(recipientPublicId);
           const pkg = db.packages.get(wantedPackageId);
           return pkg && recipientUuid && recipientUuid !== sender &&
             excludedSender === sender &&
+            (now === null || pkg.expiresAt > now) &&
             pkg.accountUuid === recipientUuid &&
             pkg.claimedBy === sender &&
             pkg.claimedAt !== null &&
