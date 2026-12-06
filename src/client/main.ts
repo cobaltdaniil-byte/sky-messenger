@@ -432,6 +432,7 @@ function renderConversations(conversations: ConversationEntry[]): void {
 
 let activeConversationId: string | null = null;
 let activeConversation: ConversationEntry | null = null;
+let activeInvitationRole: "initiator" | "recipient" | null = null;
 let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
@@ -440,7 +441,8 @@ let conversationPollBusy = false;
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy) return;
+  if (!manager || !conversation || activeInvitationRole !== "initiator" ||
+      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy) return;
   mlsPackageListBusy = true;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
   mlsKeyPackageList.replaceChildren();
@@ -500,7 +502,8 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 
 async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
-  if (!manager || !activeConversation || !mlsSetupStatus || !mlsPublishButton || mlsPublishButton.disabled) return;
+  if (!manager || !activeConversation || activeInvitationRole !== "recipient" ||
+      !mlsSetupStatus || !mlsPublishButton || mlsPublishButton.disabled) return;
   const conversation = activeConversation;
   mlsPublishButton.disabled = true;
   mlsSetupStatus.textContent = "Создаём и шифрованно сохраняем одноразовый ключ устройства…";
