@@ -198,3 +198,26 @@
 2. Реализовать экран генерации 12 слов и проверки №3/№5/№11, не сохраняя фразу в state дольше необходимого и не отправляя её серверу.
 3. Реализовать auth orchestration между формами, OPAQUE client и server API только при наличии реального pinned public key; пока оставить fail-closed.
 4. Спроектировать storage layer для non-extractable key на PWA/Android и провести тесты потери/восстановления.
+
+
+## Checkpoint: envelope CI зелёный — 6 декабря 2026 г.
+
+- Последний проверенный кодовый commit: `3587fc468abc134b5c88790500d56ef0f24fff49`.
+- Ветка `feature/account-registration`; PR #1 остаётся открытым draft против `main`; merge не выполнялся.
+- Commit `05d1c61` добавил клиентские password/recovery/private-profile key envelopes на HKDF-SHA-256 + AES-256-GCM с purpose-bound AAD.
+- Run #20 (`47652948993`) выявил TypeScript BufferSource несовместимость: HKDF `info` был generic Uint8Array. Commit `8929b1b` исправил преобразование в ArrayBuffer; run #23 (`47653050980`) прошёл успешно.
+- Commit `2d077cf` добавил очистку временных plaintext/key bytes и тест полного OPAQUE registration/login с реальным `exportKey`.
+- Run #24 (`47653169083`) завершился 22/23: тест ciphertext tampering менял только последний Base64URL символ, который в некоторых размерах меняет незначащие биты кодирования, а не исходные байты.
+- Commit `3587fc4` исправил тест: теперь он детерминированно меняет первый кодируемый байт ciphertext.
+- GitHub Actions run #26 (`47653305033`) завершился успешно: 23/23 Node-тестов, включая реальные OPAQUE exportKey round-trip, 3 вида envelopes, неверные ключи/фразы, подмену назначения, tamper detection и одноразовые login challenges. TypeScript и Vite/Worker dry-run тоже прошли.
+- Cloudflare Workers Builds check `146094058609` для `3587fc468abc134b5c88790500d56ef0f24fff49` завершился ошибкой без доступных аннотаций/лога причины; это отдельный check от GitHub Actions. Деплой не считается успешным и не запускался вручную.
+- Master key возвращается как non-extractable HKDF `CryptoKey`, но сохраняется только в памяти вкладки. Persistent secure storage/IndexedDB/Android Keystore не подключены.
+- OPAQUE pin пустой; клиентские формы входа/регистрации выключены; D1 binding и Worker Secrets не создавались.
+- `main`, production Worker и Cloudflare runtime resources не изменялись.
+
+### Следующий незакрытый этап
+
+1. Реализовать экран генерации 12 слов и проверки №3/№5/№11 с коротким временем жизни фразы в памяти.
+2. Создать auth orchestration, связывающий PWA UI, OPAQUE-клиент, envelope helpers и API; формы остаются закрыты, пока pin пустой.
+3. Спроектировать storage abstraction для PWA/Android и отдельно проверить ограничения IndexedDB/WebCrypto и Android Keystore.
+4. После client-side flow завершённого end-to-end теста — D1 binding/Worker Secrets только после отдельного согласования.

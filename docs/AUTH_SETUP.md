@@ -202,3 +202,16 @@ phone_source (manual или android_hint) является заявленным 
 - Первый запуск конвертов выявил TypeScript incompatibility для HKDF `info`; код исправлен передачей данных через `ArrayBuffer`.
 - Интеграционный тест `test/key-envelopes.test.mjs` дополнен полным тестовым OPAQUE registration/login handshake, чтобы проверять фактический base64url `exportKey`, а не только тестовую строку.
 - Временный JSON buffer приватного профиля и промежуточный raw key material очищаются через `fill(0)` best-effort; память JavaScript runtime не даёт абсолютной гарантии стирания.
+
+
+## 11. Проверенные key-envelope tests
+
+Последний проверенный code HEAD: `3587fc468abc134b5c88790500d56ef0f24fff49`.
+
+- 23/23 tests passed in GitHub Actions run `47653305033`.
+- Есть реальный тест с `@serenity-kit/opaque`: registration создает exportKey, login возвращает тот же exportKey, им можно открыть password envelope и затем private profile.
+- Recovery phrase проходит проверку checksum; BIP-39 seed через `mnemonicToSeedWebcrypto` открывает recovery envelope.
+- Подмена purpose envelope, неверный export key/recovery phrase и изменение ciphertext приводят к отказу аутентификации.
+- Отдельный integration test проверяет случайные salt/nonce и неextractable master CryptoKey.
+
+Ограничение: проверка CI — не независимый cryptographic audit. Master key пока in-memory, нет постоянного защищённого хранения; UI не подключён, реальные D1/Worker Secrets и OPAQUE pin ещё не созданы.
