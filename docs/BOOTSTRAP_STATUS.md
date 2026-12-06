@@ -497,3 +497,25 @@
 2. Добавить domain-separated purpose для PrivateKeyPackage и ClientState, использовать штатные ts-mls binary codecs и жёсткие лимиты размера до расшифрования/декодирования.
 3. Проверить восстановление, tamper detection, account/group binding, удаление и отсутствие plaintext private state в IndexedDB.
 4. Только после этого подключать create/join group и удалённый AuthenticationService; затем двухаккаунтный handshake и send/receive тест.
+
+
+## Verified checkpoint: encrypted MLS private-state vault — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `9afad7568efa01ec4ac25ada7292310215a03150` (`feat: coordinate encrypted MLS state persistence`).
+- `src/client/key-envelopes.ts` добавляет отдельные HKDF/AES-GCM назначение для `mls-private-key-package` и `mls-client-state`. Account public ID и record ID входят и в HKDF info, и в AES-GCM AAD; перенос ciphertext между аккаунтами/записями не должен расшифровываться. Старый лимит стандартных envelope не расширялся; для MLS задан предел 4 MiB plaintext и отдельная проверка увеличенного ciphertext.
+- `src/client/mls-private-state.ts` использует официальные ts-mls TLS codecs для `PrivateKeyPackage` и `ClientState`, проверяет полное потребление serialized input, очищает временные plaintext-буферы и возвращает расшифрованные объекты с обязательным `dispose()` для очистки backing buffer.
+- `src/client/mls-state-store.ts` создаёт отдельную IndexedDB базу `sky-messenger-mls-state-vault` с составным ключом account + record. Store сохраняет только encrypted envelope; прежняя база и схема `device-keys` не менялись.
+- `src/client/mls-vault.ts` объединяет шифрование/дешифрование и store для PrivateKeyPackage и ClientState.
+- GitHub Actions run #135 (`47669511698`) завершился **SUCCESS**: TypeScript, **79/79 тестов**, migration checks и Wrangler Worker dry-run; dry-run завершился без реального Cloudflare deploy.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcao974ipgvc73akg9o0`.
+- Проверка тестом подтвердила restore PrivateKeyPackage и ClientState, совпадение group context/key schedule/ratchet tree, отказ при изменённом ciphertext и неправильной account/record binding, а также очистку backing buffer через `dispose()`.
+- MLS vault пока не подключён к интерфейсу или реальному group lifecycle. Реальный двухустройственный E2EE handshake и send/receive не выполнялись; готовую E2EE-переписку заявлять нельзя.
+- `main`, production Worker, D1 bindings и Worker Secrets не изменялись.
+
+### Следующий незакрытый этап
+
+1. Добавить тесты orchestration `MlsStateVault` и реального IndexedDB store: только envelope попадает в базу, запись восстанавливается после повторного открытия, удаление и изоляция account/record работают.
+2. Подключить vault к сохранению PrivateKeyPackage и ClientState только в тестовом/изолированном MLS lifecycle; пока не включать публичные сообщения в UI.
+3. Подключить обязательный remote AuthenticationService ко всем credential-bearing MLS операциям и проверить unknown/revoked device rejection.
+4. Провести handshake и encrypted send/receive между двумя независимыми аккаунтами/устройствами до включения пользовательской отправки сообщений.
