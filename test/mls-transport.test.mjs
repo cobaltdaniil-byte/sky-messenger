@@ -969,3 +969,306 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
   }
 });
 
+
+
+
+ 
+test("two MLS group managers complete encrypted send/receive through the real Worker HTTP transport handler", async () => {
+  const db = new MemoryTransportDb();
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const ownerAccount = account;
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const registry = new Map();
+  const makeSession = async (accountPublicId, id) => {
+    const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+    const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+    const fingerprint = Buffer.from(digest).toString("base64url");
+    registry.set(accountPublicId + ":" + id, {
+      fingerprint,
+      publicKey: Buffer.from(signatureKeyPair.publicKey).toString("base64url"),
+    });
+    return {
+      accountPublicId,
+      deviceId: id,
+      fingerprint,
+      cipherSuite,
+      signatureKeyPair,
+      dispose() {
+        signatureKeyPair.signKey.fill(0);
+      },
+    };
+  };
+  const sessionA = await makeSession(ownerAccount.publicId, "523e4567-e89b-42d3-a456-426614174101");
+  const sessionB = await makeSession(recipientAccount.publicId, "623e4567-e89b-42d3-a456-426614174102");
+  const deviceFor = (session, accountData) => ({
+    deviceId: session.deviceId,
+    accountUuid: accountData.accountUuid,
+    publicKey: Buffer.from(session.signatureKeyPair.publicKey).toString("base64url"),
+    fingerprint: session.fingerprint,
+    active: true,
+  });
+  const deviceA = deviceFor(sessionA, ownerAccount);
+  const deviceB = deviceFor(sessionB, recipientAccount);
+
+  const authFetch = async (url, init) => {
+    assert.equal(url, "/api/v1/mls/credentials/validate-batch");
+    const body = JSON.parse(init.body);
+    const validCredential = async (item) => {
+      if (item?.credential?.credentialType !== defaultCredentialTypes.basic ||
+          typeof item.credential.identity !== "string" ||
+          typeof item.signaturePublicKey !== "string") return false;
+      let identity;
+      let publicKey;
+      try {
+        identity = JSON.parse(Buffer.from(item.credential.identity, "base64url").toString("utf8"));
+        publicKey = Buffer.from(item.signaturePublicKey, "base64url");
+      } catch {
+        return false;
+      }
+      if (!identity || typeof identity.accountPublicId !== "string" ||
+          typeof identity.deviceId !== "string" || publicKey.byteLength !== 32) return false;
+      const expected = registry.get(identity.accountPublicId + ":" + identity.deviceId);
+      const digest = await crypto.subtle.digest("SHA-256", publicKey);
+      return Boolean(expected &&
+        expected.fingerprint === identity.signingKeyFingerprint &&
+        expected.fingerprint === Buffer.from(digest).toString("base64url") &&
+        expected.publicKey === publicKey.toString("base64url"));
+    };
+    let valid = Array.isArray(body.credentials);
+    if (valid) {
+      for (const item of body.credentials) {
+        if (!await validCredential(item) ||
+            (item.oldCredential && !await validCredential(item.oldCredential))) {
+          valid = false;
+          break;
+        }
+      }
+    }
+    return new Response(JSON.stringify({ valid }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const storeRecords = new Map();
+  const storeKey = (accountId, recordId) => accountId + ":" + recordId;
+  const store = {
+    async get(accountId, recordId) {
+      const record = storeRecords.get(storeKey(accountId, recordId));
+      return record ? structuredClone(record) : null;
+    },
+    async listByAccount(accountId) {
+      return [...storeRecords.values()]
+        .filter((record) => record.accountPublicId === accountId)
+        .map((record) => structuredClone(record));
+    },
+    async put(record) {
+      storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+    },
+    async putBatch(records) {
+      if (!Array.isArray(records) || records.length < 1 || records.length > 8) {
+        throw new Error("Invalid MLS state-store test batch");
+      }
+      for (const record of records) {
+        storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+      }
+    },
+    async remove(accountId, recordId) {
+      storeRecords.delete(storeKey(accountId, recordId));
+    },
+  };
+  const vault = createMlsStateVault(store);
+  const heldLocks = new Set();
+  const locks = {
+    async request(name, _options, callback) {
+      if (heldLocks.has(name)) return callback(null);
+      heldLocks.add(name);
+      try {
+        return await callback({ name, mode: "exclusive" });
+      } finally {
+        heldLocks.delete(name);
+      }
+    },
+  };
+  const masterA = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x41).toString("base64url"), recoveryPhrase, {},
+  );
+  const masterB = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"), recoveryPhrase, {},
+  );
+
+  const httpAttempts = [];
+  let dropNextApplicationResponse = false;
+  const makeHttpFetch = (accountData, device) => async (input, init = {}) => {
+    db.currentAccount = accountData;
+    db.device = device;
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", "__Host-sky_session=" + "s".repeat(43));
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const isDeliverySend = request.method === "POST" && url.pathname.endsWith("/mls/deliveries");
+    const capturedBytes = isDeliverySend
+      ? new Uint8Array(await request.clone().arrayBuffer())
+      : null;
+    const type = request.headers.get("X-SKY-MLS-Type");
+    const clientMessageId = request.headers.get("Idempotency-Key");
+    if (isDeliverySend) {
+      httpAttempts.push({
+        accountUuid: accountData.accountUuid,
+        type,
+        clientMessageId,
+        bytes: capturedBytes!.slice(),
+      });
+    }
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route every MLS transport call");
+    if (isDeliverySend && accountData.accountUuid === ownerAccount.accountUuid &&
+        type === "application" && dropNextApplicationResponse) {
+      dropNextApplicationResponse = false;
+      throw new Error("simulated lost HTTP response after Worker accepted the ciphertext");
+    }
+    return response;
+  };
+
+  const transportA = createMlsTransportApi(makeHttpFetch(ownerAccount, deviceA));
+  const transportB = createMlsTransportApi(makeHttpFetch(recipientAccount, deviceB));
+  const makeManager = (session, masterKey, transport) => createMlsGroupManager({
+    session,
+    masterKey,
+    vault,
+    locks,
+    fetcher: authFetch,
+    transport,
+  });
+  const managerA = makeManager(sessionA, masterA.masterKey, transportA);
+  const managerB = makeManager(sessionB, masterB.masterKey, transportB);
+  const packageForB = "723e4567-e89b-42d3-a456-426614174103";
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let firstMessage;
+  let replyMessage;
+  let afterRestartMessage;
+
+  try {
+    const published = await managerB.publishKeyPackage(packageForB);
+    assert.equal(published.packageId, packageForB);
+    const available = await managerA.listKeyPackages(conversationId, 20);
+    assert.equal(available.length, 1);
+    assert.equal(available[0].ownerPublicId, recipientAccount.publicId);
+    assert.equal(available[0].packageId, packageForB);
+
+    const invitation = await prepareMlsConversationInvitation(
+      managerA, conversationId, recipientAccount.publicId, packageForB,
+    );
+    assert.equal(invitation.keyPackageId, packageForB);
+    assert.equal(await flushMlsConversationOutbox(managerA, conversationId), 2);
+
+    const commit = [...db.deliveries.values()].find((delivery) => delivery.packetType === "commit");
+    const welcome = [...db.deliveries.values()].find((delivery) => delivery.packetType === "welcome");
+    assert.ok(commit);
+    assert.ok(welcome);
+    assert.equal(db.exclusions.get(commit.deliveryId).excludedAccountUuid, recipientAccount.accountUuid);
+    assert.equal(db.receipts.has(commit.deliveryId + ":" + recipientAccount.accountUuid), false,
+      "the joining member must not receive the previous-epoch Commit");
+    assert.equal(db.receipts.has(welcome.deliveryId + ":" + recipientAccount.accountUuid), true,
+      "the selected device account must receive its targeted Welcome");
+
+    const joined = await syncMlsConversation(managerB, conversationId);
+    assert.equal(joined.joined, true);
+    assert.equal(joined.acceptedWelcomes.length, 1);
+    assert.equal(joined.acceptedWelcomes[0].keyPackageId, packageForB);
+    assert.equal(joined.messages.length, 0);
+
+    // Simulate the HTTP response being lost after the Worker has durably
+    // accepted an application packet. The client must retry exact stored bytes.
+    firstMessage = encoder.encode("Сообщение через Worker HTTP transport");
+    dropNextApplicationResponse = true;
+    await assert.rejects(
+      () => sendMlsConversationMessage(managerA, conversationId, firstMessage),
+      /simulated lost HTTP response/u,
+    );
+    const firstAttempt = httpAttempts.filter((item) => item.type === "application").at(-1);
+    assert.ok(firstAttempt);
+    const applicationDeliveries = [...db.deliveries.values()]
+      .filter((delivery) => delivery.packetType === "application");
+    assert.equal(applicationDeliveries.length, 1);
+    assert.equal(applicationDeliveries[0].clientMessageId, firstAttempt.clientMessageId);
+    assert.equal(await flushMlsConversationOutbox(managerA, conversationId), 1);
+    const appAttempts = httpAttempts.filter((item) => item.type === "application");
+    assert.equal(appAttempts.length, 2);
+    assert.equal(appAttempts[0].clientMessageId, appAttempts[1].clientMessageId);
+    assert.deepEqual(appAttempts[0].bytes, appAttempts[1].bytes,
+      "a lost response retry must reuse the exact same ciphertext and idempotency key");
+    assert.equal([...db.deliveries.values()].filter((delivery) => delivery.packetType === "application").length, 1,
+      "idempotent retry must not duplicate the server delivery");
+
+    firstMessage.fill(0);
+    firstMessage = null;
+    const receivedByB = await syncMlsConversation(managerB, conversationId);
+    const inboundA = receivedByB.messages.find((message) => message.direction === "inbound");
+    assert.ok(inboundA);
+    assert.equal(decoder.decode(inboundA.message), "Сообщение через Worker HTTP transport");
+    for (const message of receivedByB.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    replyMessage = encoder.encode("Ответ через Worker HTTP transport");
+    await sendMlsConversationMessage(managerB, conversationId, replyMessage);
+    replyMessage.fill(0);
+    replyMessage = null;
+    const receivedByA = await syncMlsConversation(managerA, conversationId);
+    const inboundB = receivedByA.messages.find((message) =>
+      message.direction === "inbound" &&
+      decoder.decode(message.message) === "Ответ через Worker HTTP transport");
+    assert.ok(inboundB);
+    for (const message of receivedByA.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    // Recreate both group managers against the same encrypted local vault,
+    // then verify history and continue messaging after the simulated restart.
+    const restartedA = makeManager(sessionA, masterA.masterKey, transportA);
+    const restartedB = makeManager(sessionB, masterB.masterKey, transportB);
+    const historyA = await syncMlsConversation(restartedA, conversationId);
+    const historyB = await syncMlsConversation(restartedB, conversationId);
+    assert.equal(historyA.messages.length, 2);
+    assert.equal(historyB.messages.length, 2);
+    for (const message of [...historyA.messages, ...historyB.messages]) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    afterRestartMessage = encoder.encode("После перезапуска MLS продолжает работать");
+    await sendMlsConversationMessage(restartedA, conversationId, afterRestartMessage);
+    afterRestartMessage.fill(0);
+    afterRestartMessage = null;
+    const afterRestartSync = await syncMlsConversation(restartedB, conversationId);
+    const afterRestartInbound = afterRestartSync.messages.find((message) =>
+      message.direction === "inbound" &&
+      decoder.decode(message.message) === "После перезапуска MLS продолжает работать");
+    assert.ok(afterRestartInbound);
+    for (const message of afterRestartSync.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+  } finally {
+    firstMessage?.fill(0);
+    replyMessage?.fill(0);
+    afterRestartMessage?.fill(0);
+    for (const attempt of httpAttempts) attempt.bytes.fill(0);
+    sessionA.dispose();
+    sessionB.dispose();
+  }
+});
