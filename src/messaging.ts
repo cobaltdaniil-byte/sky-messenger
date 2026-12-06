@@ -128,6 +128,26 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ conversations: rows.results });
   }
 
+  const readMatch = path.match(/^conversations\/([0-9a-f-]+)\/read$/i);
+  if (readMatch && validUuid(readMatch[1])) {
+    const conversationId = readMatch[1];
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (!(await member(env, conversationId, account.accountUuid))) return json({ error: "conversation_not_found" }, 404);
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE conversation_members SET last_read_at = ? WHERE conversation_uuid = ? AND account_uuid = ?")
+        .bind(now, conversationId, account.accountUuid),
+      env.DB.prepare(`
+        UPDATE message_receipts SET read_at = COALESCE(read_at, ?)
+        WHERE account_uuid = ? AND message_uuid IN (
+          SELECT message_uuid FROM encrypted_messages
+          WHERE conversation_uuid = ? AND sender_uuid <> ? AND deleted_at IS NULL
+        )
+      `).bind(now, account.accountUuid, conversationId, account.accountUuid),
+    ]);
+    return json({ ok: true, readAt: now });
+  }
+
   const messagesMatch = path.match(/^conversations\/([0-9a-f-]+)\/messages$/i);
   if (messagesMatch && validUuid(messagesMatch[1])) {
     const conversationId = messagesMatch[1];
@@ -135,14 +155,23 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (request.method === "GET") {
       const before = Number(url.searchParams.get("before") ?? Date.now() + 1);
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 50) || 50));
+      const cursor = Number.isFinite(before) ? before : Date.now() + 1;
       const rows = await env.DB.prepare(`
         SELECT message_uuid, client_message_id, envelope_json, created_at,
           CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self
         FROM encrypted_messages
         WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT ?
-      `).bind(account.accountUuid, conversationId, Number.isFinite(before) ? before : Date.now() + 1, limit)
+      `).bind(account.accountUuid, conversationId, cursor, limit)
         .all<Record<string, unknown>>();
+      await env.DB.prepare(`
+        UPDATE message_receipts SET delivered_at = COALESCE(delivered_at, ?)
+        WHERE account_uuid = ? AND message_uuid IN (
+          SELECT message_uuid FROM encrypted_messages
+          WHERE conversation_uuid = ? AND sender_uuid <> ? AND created_at < ?
+          ORDER BY created_at DESC LIMIT ?
+        )
+      `).bind(Date.now(), account.accountUuid, conversationId, account.accountUuid, cursor, limit).run();
       return json({ messages: rows.results.reverse() });
     }
     if (request.method === "POST") {
@@ -153,12 +182,19 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       const messageId = uuid();
       const now = Date.now();
       try {
-        await env.DB.prepare(`
-          INSERT INTO encrypted_messages
-            (message_uuid, conversation_uuid, sender_uuid, client_message_id, envelope_json, created_at)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).bind(messageId, conversationId, account.accountUuid, body.clientMessageId,
-          JSON.stringify(body.envelope), now).run();
+        await env.DB.batch([
+          env.DB.prepare(`
+            INSERT INTO encrypted_messages
+              (message_uuid, conversation_uuid, sender_uuid, client_message_id, envelope_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `).bind(messageId, conversationId, account.accountUuid, body.clientMessageId,
+            JSON.stringify(body.envelope), now),
+          env.DB.prepare(`
+            INSERT INTO message_receipts (message_uuid, account_uuid)
+            SELECT ?, account_uuid FROM conversation_members
+            WHERE conversation_uuid = ? AND account_uuid <> ?
+          `).bind(messageId, conversationId, account.accountUuid),
+        ]);
       } catch {
         return json({ error: "duplicate_or_invalid_message" }, 409);
       }
