@@ -55,7 +55,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (path === "contacts") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const rows = await env.DB.prepare(`
-      SELECT cr.requester_uuid, cr.recipient_uuid, cr.status, cr.created_at,
+      SELECT cr.status, cr.created_at,
         a.public_id AS other_public_id, a.display_name AS other_display_name,
         CASE WHEN cr.requester_uuid = ? THEN 'outgoing' ELSE 'incoming' END AS direction
       FROM contact_requests cr
@@ -136,11 +136,12 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       const before = Number(url.searchParams.get("before") ?? Date.now() + 1);
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 50) || 50));
       const rows = await env.DB.prepare(`
-        SELECT message_uuid, sender_uuid, client_message_id, envelope_json, created_at
+        SELECT message_uuid, client_message_id, envelope_json, created_at,
+          CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self
         FROM encrypted_messages
         WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT ?
-      `).bind(conversationId, Number.isFinite(before) ? before : Date.now() + 1, limit)
+      `).bind(account.accountUuid, conversationId, Number.isFinite(before) ? before : Date.now() + 1, limit)
         .all<Record<string, unknown>>();
       return json({ messages: rows.results.reverse() });
     }
