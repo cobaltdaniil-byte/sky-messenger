@@ -75,10 +75,6 @@ export function isEncryptedEnvelope(value: unknown): value is EncryptedEnvelope 
   );
 }
 
-export function isRecoveryPublicKey(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
-}
-
 export function isOpaqueIdentifier(value: unknown, maxLength = 32_768): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength;
 }

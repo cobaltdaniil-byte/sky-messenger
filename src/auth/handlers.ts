@@ -11,7 +11,6 @@ import { ensureOpaqueReady, opaque } from "./opaque-runtime.js";
 import {
   isEncryptedEnvelope,
   isOpaqueIdentifier,
-  isRecoveryPublicKey,
   normalizeDisplayName,
   normalizeLogin,
   readJsonObject,
@@ -99,10 +98,6 @@ function serializeEnvelope(value: unknown): string | null {
   return JSON.stringify(value);
 }
 
-function serializePublicKey(value: unknown): string | null {
-  return isRecoveryPublicKey(value) ? value : null;
-}
-
 function publicAccount(account: AccountRow) {
   return {
     id: account.public_id,
@@ -142,6 +137,19 @@ function randomPublicId(): string {
     const value = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
     if (value < limit) return String(100_000_000 + (value % range));
   }
+}
+
+async function generateUniquePublicId(db: D1Database): Promise<string> {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const candidate = randomPublicId();
+    const existing = await db.prepare(
+      "SELECT account_uuid FROM accounts WHERE public_id = ?",
+    ).bind(candidate).first<{ account_uuid: string }>();
+
+    if (!existing) return candidate;
+  }
+
+  throw new Error("Unable to allocate a unique public ID");
 }
 
 async function requireAuthEnvironment(env: Env): Promise<
@@ -359,7 +367,6 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
   const passwordKeyEnvelope = serializeEnvelope(body.passwordKeyEnvelope);
   const recoveryKeyEnvelope = serializeEnvelope(body.recoveryKeyEnvelope);
   const privateProfileEnvelope = serializeEnvelope(body.privateProfileEnvelope);
-  const recoveryPublicKey = serializePublicKey(body.recoveryPublicKey);
   const phoneSource = body.phoneSource === "android_hint" ? "android_hint" : body.phoneSource === "manual" ? "manual" : null;
 
   if (
@@ -367,7 +374,6 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
     !passwordKeyEnvelope ||
     !recoveryKeyEnvelope ||
     !privateProfileEnvelope ||
-    !recoveryPublicKey ||
     !phoneSource
   ) {
     return errorResponse(
@@ -402,22 +408,21 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
     );
   }
 
-  const publicId = challenge.is_owner === 1 ? "1" : randomPublicId();
   const now = Date.now();
   const sessionToken = randomToken();
   const sessionHash = await sha256Base64Url(sessionToken);
   const expectedOwnerState = challenge.is_owner === 1 ? 0 : 1;
 
   try {
+    const publicId = challenge.is_owner === 1 ? "1" : await generateUniquePublicId(db);
     const insertAccount = db.prepare(`
       INSERT INTO accounts (
         account_uuid, public_id, login_digest, display_name,
         opaque_registration_record, password_key_envelope,
-        recovery_key_envelope, recovery_public_key,
-        private_profile_envelope, phone_source, is_owner, is_verified,
-        role, created_at
+        recovery_key_envelope, private_profile_envelope,
+        phone_source, is_owner, is_verified, role, created_at
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE EXISTS (
         SELECT 1 FROM registration_challenges
         WHERE ticket_hash = ? AND account_uuid = ?
@@ -435,7 +440,6 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       registrationRecord,
       passwordKeyEnvelope,
       recoveryKeyEnvelope,
-      recoveryPublicKey,
       privateProfileEnvelope,
       phoneSource,
       challenge.is_owner,

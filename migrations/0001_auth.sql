@@ -1,5 +1,3 @@
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS system_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   owner_claimed INTEGER NOT NULL DEFAULT 0 CHECK (owner_claimed IN (0, 1))

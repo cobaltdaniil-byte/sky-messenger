@@ -16,10 +16,10 @@ export async function sha256Base64Url(value: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
-async function deriveHmacKey(serverSetup: string, context: string): Promise<CryptoKey> {
+async function deriveHmacKey(secretMaterial: string, context: string): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(serverSetup),
+    encoder.encode(secretMaterial),
     "HKDF",
     false,
     ["deriveKey"],
@@ -40,11 +40,11 @@ async function deriveHmacKey(serverSetup: string, context: string): Promise<Cryp
 }
 
 export async function keyedDigest(
-  serverSetup: string,
+  secretMaterial: string,
   context: string,
   value: string,
 ): Promise<string> {
-  const key = await deriveHmacKey(serverSetup, context);
+  const key = await deriveHmacKey(secretMaterial, context);
   const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
   return toBase64Url(new Uint8Array(mac));
 }
