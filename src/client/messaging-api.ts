@@ -73,6 +73,12 @@ export const messagingApi = {
     );
     return result.messages;
   },
+  async markRead(conversationId: string): Promise<void> {
+    await request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/read`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
   async sendEncryptedMessage(
     conversationId: string,
     clientMessageId: string,
