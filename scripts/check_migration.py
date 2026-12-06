@@ -662,6 +662,128 @@ assert legacy_recovery == (0, 0), "An unenrolled legacy account must not recover
 
 print("SKY recovery public key and single-use challenge schema checks passed.")
 
+enrollment_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0007_recovery_enrollment_challenges.sql"
+).read_text(encoding="utf-8")
+connection.executescript(enrollment_sql)
+
+enrollment_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(recovery_enrollment_challenges)").fetchall()
+}
+assert {
+    "enrollment_id_hash",
+    "account_uuid",
+    "challenge_nonce",
+    "created_at",
+    "expires_at",
+    "consumed_at",
+}.issubset(enrollment_columns)
+
+# A legacy account with no verifier can obtain a challenge only after a recent
+# authenticated session; the migration keeps the challenge account-bound.
+connection.execute(
+    "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    ("legacy-enrollment-session", "legacy-member-account", challenge_now, challenge_now + 600_000),
+)
+connection.execute(
+    """
+    INSERT INTO recovery_enrollment_challenges (
+        enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?)
+    """,
+    ("M" * 43, "legacy-member-account", "N" * 43, challenge_now, challenge_now + 300_000),
+)
+connection.commit()
+
+# The challenge must be claimed once, then may set only a NULL public key.
+connection.execute("BEGIN")
+enrollment_claimed = connection.execute(
+    """
+    UPDATE recovery_enrollment_challenges
+    SET consumed_at = ?
+    WHERE enrollment_id_hash = ?
+      AND account_uuid = ?
+      AND consumed_at IS NULL
+      AND expires_at > ?
+      AND EXISTS (
+        SELECT 1 FROM sessions
+        WHERE sessions.account_uuid = recovery_enrollment_challenges.account_uuid
+          AND sessions.token_hash = ?
+          AND sessions.created_at >= ?
+          AND sessions.expires_at > ?
+      )
+    """,
+    (
+        challenge_now,
+        "M" * 43,
+        "legacy-member-account",
+        challenge_now,
+        "legacy-enrollment-session",
+        challenge_now - 600_000,
+        challenge_now,
+    ),
+).rowcount
+enrolled = connection.execute(
+    """
+    UPDATE accounts
+    SET recovery_public_key = ?
+    WHERE account_uuid = ?
+      AND recovery_public_key IS NULL
+      AND EXISTS (
+        SELECT 1 FROM recovery_enrollment_challenges
+        WHERE enrollment_id_hash = ?
+          AND account_uuid = ?
+          AND consumed_at = ?
+      )
+    """,
+    ("M" * 43, "legacy-member-account", "M" * 43, "legacy-member-account", challenge_now),
+).rowcount
+connection.execute(
+    "DELETE FROM recovery_enrollment_challenges WHERE enrollment_id_hash = ? AND consumed_at = ?",
+    ("M" * 43, challenge_now),
+)
+connection.commit()
+assert (enrollment_claimed, enrolled) == (1, 1)
+assert connection.execute(
+    "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
+    ("legacy-member-account",),
+).fetchone() == ("M" * 43,)
+
+# Replay cannot claim the removed challenge or overwrite an already enrolled key.
+connection.execute("BEGIN")
+replayed_enrollment = connection.execute(
+    """
+    UPDATE recovery_enrollment_challenges
+    SET consumed_at = ?
+    WHERE enrollment_id_hash = ? AND account_uuid = ?
+      AND consumed_at IS NULL AND expires_at > ?
+    """,
+    (challenge_now + 1, "M" * 43, "legacy-member-account", challenge_now + 1),
+).rowcount
+overwrite = connection.execute(
+    "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ? AND recovery_public_key IS NULL",
+    ("O" * 43, "legacy-member-account"),
+).rowcount
+connection.rollback()
+assert (replayed_enrollment, overwrite) == (0, 0), "Enrollment challenge must be single-use and key must be immutable"
+
+# Enrollment challenges are account-bound and have a maximum five-minute TTL.
+try:
+    connection.execute(
+        """
+        INSERT INTO recovery_enrollment_challenges (
+            enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        ("P" * 43, "missing-account", "Q" * 43, challenge_now, challenge_now + 300_001),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Enrollment challenge must reference an existing account and respect its TTL")
+
+print("SKY session-bound recovery enrollment challenge checks passed.")
+
 key_package_columns = {
     row[1]: row[2] for row in connection.execute("PRAGMA table_info(mls_key_packages)").fetchall()
 }
