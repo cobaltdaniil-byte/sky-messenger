@@ -1,8 +1,6 @@
 import type { EncryptedEnvelope } from "../auth/validation.js";
 
 export interface ContactEntry {
-  requester_uuid: string;
-  recipient_uuid: string;
   status: "pending" | "accepted" | "blocked";
   created_at: number;
   other_public_id: string;
@@ -22,7 +20,7 @@ export interface ConversationEntry {
 
 export interface StoredMessage {
   message_uuid: string;
-  sender_uuid: string;
+  sender_is_self: number;
   client_message_id: string;
   envelope_json: string;
   created_at: number;
