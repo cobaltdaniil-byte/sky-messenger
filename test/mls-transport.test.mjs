@@ -1123,11 +1123,12 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
     const type = request.headers.get("X-SKY-MLS-Type");
     const clientMessageId = request.headers.get("Idempotency-Key");
     if (isDeliverySend) {
+      if (!capturedBytes) throw new Error("Missing captured HTTP delivery bytes");
       httpAttempts.push({
         accountUuid: accountData.accountUuid,
         type,
         clientMessageId,
-        bytes: capturedBytes!.slice(),
+        bytes: capturedBytes.slice(),
       });
     }
     const response = await handleMlsTransportRequest(request, url, { DB: db });
