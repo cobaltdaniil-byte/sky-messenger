@@ -5,7 +5,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateSignatureKeyPair, getCiphersuiteImpl } from "ts-mls";
-import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import * as opaque from "@serenity-kit/opaque";
+import { createAuthApi } from "../.test-build/src/client/auth-api.js";
+import { createAuthFlow } from "../.test-build/src/client/auth-flow.js";
+import { assertPinnedOpaqueServerKey } from "../.test-build/src/client/opaque-client.js";
+import {
+  createAccountKeyMaterial,
+  restoreMasterKeyFromPassword,
+} from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
 import {
@@ -23,6 +30,87 @@ const cipherSuiteName = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
 const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function createOpaqueAdapter(serverPublicKey) {
+  return {
+    isConfigured: () => true,
+    async startRegistration(password) {
+      await opaque.ready;
+      return opaque.client.startRegistration({
+        password,
+        keyStretching: "memory-constrained",
+      });
+    },
+    async finishRegistration(input) {
+      assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, serverPublicKey);
+      await opaque.ready;
+      const result = opaque.client.finishRegistration({
+        clientRegistrationState: input.clientRegistrationState,
+        registrationResponse: input.registrationResponse,
+        password: input.password,
+      });
+      assertPinnedOpaqueServerKey(result.serverStaticPublicKey, serverPublicKey);
+      if (!result.registrationRecord || !result.exportKey) {
+        throw new Error("OPAQUE registration produced incomplete client material");
+      }
+      return {
+        registrationRecord: result.registrationRecord,
+        exportKey: result.exportKey,
+      };
+    },
+    async startLogin(password) {
+      await opaque.ready;
+      return opaque.client.startLogin({
+        password,
+        keyStretching: "memory-constrained",
+      });
+    },
+    async finishLogin(input) {
+      assertPinnedOpaqueServerKey(input.responseServerStaticPublicKey, serverPublicKey);
+      await opaque.ready;
+      const result = opaque.client.finishLogin({
+        clientLoginState: input.clientLoginState,
+        loginResponse: input.loginResponse,
+        password: input.password,
+      });
+      if (!result) throw new Error("OPAQUE login proof was rejected by the client");
+      assertPinnedOpaqueServerKey(result.serverStaticPublicKey, serverPublicKey);
+      if (!result.finishLoginRequest || !result.sessionKey || !result.exportKey) {
+        throw new Error("OPAQUE login produced incomplete client material");
+      }
+      return {
+        finishLoginRequest: result.finishLoginRequest,
+        sessionKey: result.sessionKey,
+        exportKey: result.exportKey,
+      };
+    },
+  };
+}
+
+function createCookieFetch(baseUrl) {
+  let cookie = null;
+  const fetcher = async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Origin", baseUrl);
+    if (cookie) headers.set("Cookie", cookie);
+    const response = await fetch(new URL(String(input), baseUrl), {
+      ...init,
+      headers,
+    });
+    const setCookies = typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : [response.headers.get("set-cookie")].filter(Boolean);
+    for (const value of setCookies) {
+      const pair = value.split(";", 1)[0].trim();
+      if (pair.startsWith("__Host-sky_session=")) cookie = pair;
+    }
+    return response;
+  };
+  return {
+    fetcher,
+    hasSessionCookie: () => cookie !== null,
+  };
+}
 
 function sql(value) {
   return "'" + String(value).replace(/'/gu, "''") + "'";
