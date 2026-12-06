@@ -66,9 +66,11 @@ test("envelope purposes cannot be swapped and authenticated metadata cannot be t
   await assert.rejects(() => restoreMasterKeyFromPassword(exportKey, result.recoveryKeyEnvelope));
   await assert.rejects(() => decryptPrivateProfile(result.masterKey, result.recoveryKeyEnvelope));
 
+  const originalCiphertext = result.privateProfileEnvelope.ciphertext;
   const tampered = {
     ...result.privateProfileEnvelope,
-    ciphertext: `${result.privateProfileEnvelope.ciphertext.slice(0, -1)}A`,
+    // Change the first encoded byte so the decoded ciphertext definitely changes.
+    ciphertext: `${originalCiphertext[0] === "A" ? "B" : "A"}${originalCiphertext.slice(1)}`,
   };
   await assert.rejects(() => decryptPrivateProfile(result.masterKey, tampered));
 });
