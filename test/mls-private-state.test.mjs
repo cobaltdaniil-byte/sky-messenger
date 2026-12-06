@@ -12,8 +12,10 @@ import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelope
 import {
   decryptClientState,
   decryptPrivateKeyPackage,
+  decryptPublicKeyPackage,
   encryptClientState,
   encryptPrivateKeyPackage,
+  encryptPublicKeyPackage,
 } from "../.test-build/src/client/mls-private-state.js";
 
 const encoder = new TextEncoder();
@@ -88,6 +90,31 @@ test("PrivateKeyPackage is encrypted, bound to its account/record and wipeable a
     ciphertext: `${envelope.ciphertext[0] === "A" ? "B" : "A"}${envelope.ciphertext.slice(1)}`,
   };
   await assert.rejects(() => decryptPrivateKeyPackage(keys.masterKey, binding, tampered));
+});
+
+
+test("public KeyPackage is account/record-bound and separated from the private package purpose", async () => {
+  const keys = await account();
+  const { generated } = await generatePackage();
+  const binding = { accountPublicId: "123456789", recordId: "public-key-package:package-1" };
+  const envelope = await encryptPublicKeyPackage(keys.masterKey, binding, generated.publicPackage);
+  assert.equal(envelope.version, 1);
+  assert.notEqual(envelope.ciphertext, Buffer.from(generated.publicPackage.initKey).toString("base64url"));
+
+  const restored = await decryptPublicKeyPackage(keys.masterKey, binding, envelope);
+  assert.deepEqual(restored.value, generated.publicPackage);
+  restored.dispose();
+
+  await assert.rejects(() => decryptPublicKeyPackage(
+    keys.masterKey, { ...binding, accountPublicId: "987654321" }, envelope,
+  ));
+  await assert.rejects(() => decryptPublicKeyPackage(
+    keys.masterKey, { ...binding, recordId: "public-key-package:other" }, envelope,
+  ));
+  await assert.rejects(() => decryptPrivateKeyPackage(keys.masterKey, binding, envelope));
+  await assert.rejects(() => decryptPublicKeyPackage(
+    keys.masterKey, binding, { ...envelope, ciphertext: "A".repeat(envelope.ciphertext.length) },
+  ));
 });
 
 test("ClientState epoch and ratchet secrets survive encrypted restore and are wiped by dispose", async () => {

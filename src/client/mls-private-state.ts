@@ -4,7 +4,10 @@ import {
   encode,
   privateKeyPackageDecoder,
   privateKeyPackageEncoder,
+  keyPackageDecoder,
+  keyPackageEncoder,
   type ClientState,
+  type KeyPackage,
   type Decoder,
   type PrivateKeyPackage,
 } from "ts-mls";
@@ -56,7 +59,7 @@ function decodeOwned<T>(
 
 async function encryptEncodedState<T>(
   masterKey: CryptoKey,
-  purpose: "mls-private-key-package" | "mls-client-state",
+  purpose: "mls-private-key-package" | "mls-public-key-package" | "mls-client-state",
   binding: MlsEnvelopeBinding,
   encoder: (value: T) => Uint8Array,
   value: T,
@@ -71,7 +74,7 @@ async function encryptEncodedState<T>(
 
 async function decryptDecodedState<T>(
   masterKey: CryptoKey,
-  purpose: "mls-private-key-package" | "mls-client-state",
+  purpose: "mls-private-key-package" | "mls-public-key-package" | "mls-client-state",
   binding: MlsEnvelopeBinding,
   envelope: EncryptedEnvelope,
   decoder: Decoder<T>,
@@ -111,6 +114,36 @@ export function decryptPrivateKeyPackage(
     binding,
     envelope,
     privateKeyPackageDecoder,
+  );
+}
+
+/** Encrypts the public half of a KeyPackage with its own account-bound purpose. */
+export function encryptPublicKeyPackage(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  value: KeyPackage,
+): Promise<EncryptedEnvelope> {
+  return encryptEncodedState(
+    masterKey,
+    "mls-public-key-package",
+    binding,
+    (item) => encode(keyPackageEncoder, item),
+    value,
+  );
+}
+
+/** Restores a public KeyPackage while retaining ownership of its decoded byte arrays. */
+export function decryptPublicKeyPackage(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<DecryptedMlsState<KeyPackage>> {
+  return decryptDecodedState(
+    masterKey,
+    "mls-public-key-package",
+    binding,
+    envelope,
+    keyPackageDecoder,
   );
 }
 

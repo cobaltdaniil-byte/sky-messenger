@@ -224,6 +224,52 @@ test("MLS state store writes multiple encrypted records in one batch", async () 
   await assert.rejects(store.putBatch([]), /between 1 and 8/u);
 });
 
+
+test("MLS vault atomically stores and restores the public/private KeyPackage pair", async () => {
+  const fake = fakeIndexedDb();
+  const store = createIndexedDbMlsStateStore(fake.factory);
+  const vault = createMlsStateVault(store);
+  const keyMaterial = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x43).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    {},
+  );
+  const generated = await makePrivateKeyPackage();
+  const privateRecordId = "key-package:123e4567-e89b-42d3-a456-426614174002";
+  const publicRecordId = "public-key-package:123e4567-e89b-42d3-a456-426614174002";
+
+  await vault.saveKeyPackagePair(
+    keyMaterial.masterKey, "123456789", privateRecordId,
+    generated.privatePackage, publicRecordId, generated.publicPackage,
+  );
+
+  const storedPrivate = await store.get("123456789", privateRecordId);
+  const storedPublic = await store.get("123456789", publicRecordId);
+  assert.equal(storedPrivate.kind, "private-key-package");
+  assert.equal(storedPublic.kind, "public-key-package");
+  const raw = JSON.stringify([storedPrivate, storedPublic]);
+  for (const secret of [
+    generated.privatePackage.initPrivateKey,
+    generated.privatePackage.hpkePrivateKey,
+    generated.privatePackage.signaturePrivateKey,
+  ]) assert.equal(raw.includes(Buffer.from(secret).toString("base64url")), false);
+  assert.equal(raw.includes(Buffer.from(generated.publicPackage.initKey).toString("base64url")), false);
+
+  const privateLease = await vault.loadPrivateKeyPackage(keyMaterial.masterKey, "123456789", privateRecordId);
+  const publicLease = await vault.loadPublicKeyPackage(keyMaterial.masterKey, "123456789", publicRecordId);
+  assert.ok(privateLease);
+  assert.ok(publicLease);
+  assert.deepEqual(privateLease.value, generated.privatePackage);
+  assert.deepEqual(publicLease.value, generated.publicPackage);
+  privateLease.dispose();
+  publicLease.dispose();
+
+  await vault.remove("123456789", privateRecordId);
+  await vault.remove("123456789", publicRecordId);
+  assert.equal(await store.get("123456789", privateRecordId), null);
+  assert.equal(await store.get("123456789", publicRecordId), null);
+});
+
 test("MLS vault stores only encrypted KeyPackage bytes and restores after a fresh read", async () => {
   const fake = fakeIndexedDb();
   const store = createIndexedDbMlsStateStore(fake.factory);

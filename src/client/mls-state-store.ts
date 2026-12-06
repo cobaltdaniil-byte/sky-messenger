@@ -5,7 +5,7 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = "mls-records";
 const MAX_CIPHERTEXT_CHARS = 5_600_000;
 
-export type MlsStateRecordKind = "private-key-package" | "client-state" | "transport-outbox" | "transport-inbox";
+export type MlsStateRecordKind = "private-key-package" | "public-key-package" | "client-state" | "transport-outbox" | "transport-inbox";
 
 export interface MlsStateRecord {
   accountPublicId: string;
@@ -32,7 +32,7 @@ function isRecordId(value: unknown): value is string {
 }
 
 function isRecordKind(value: unknown): value is MlsStateRecordKind {
-  return value === "private-key-package" || value === "client-state" || value === "transport-outbox" || value === "transport-inbox";
+  return value === "private-key-package" || value === "public-key-package" || value === "client-state" || value === "transport-outbox" || value === "transport-inbox";
 }
 
 function isMlsEnvelope(value: unknown): value is EncryptedEnvelope {

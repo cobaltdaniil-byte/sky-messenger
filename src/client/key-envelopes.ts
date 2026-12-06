@@ -18,10 +18,11 @@ type EnvelopePurpose =
   | "private-profile"
   | "device-signing-key"
   | "mls-private-key-package"
+  | "mls-public-key-package"
   | "mls-client-state"
   | "mls-transport-queue";
 
-export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-client-state" | "mls-transport-queue";
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue";
 
 export interface MlsEnvelopeBinding {
   accountPublicId: string;

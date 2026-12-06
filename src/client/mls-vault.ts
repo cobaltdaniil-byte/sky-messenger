@@ -1,11 +1,13 @@
-import type { ClientState, PrivateKeyPackage } from "ts-mls";
+import type { ClientState, KeyPackage, PrivateKeyPackage } from "ts-mls";
 import { decryptMlsQueueBytes, encryptMlsQueueBytes } from "./key-envelopes.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import {
   decryptClientState,
   decryptPrivateKeyPackage,
+  decryptPublicKeyPackage,
   encryptClientState,
   encryptPrivateKeyPackage,
+  encryptPublicKeyPackage,
 } from "./mls-private-state.js";
 import {
   createIndexedDbMlsStateStore,
@@ -30,6 +32,19 @@ export interface MlsStateVault {
     accountPublicId: string,
     recordId: string,
   ): Promise<DecryptedMlsState<PrivateKeyPackage> | null>;
+  saveKeyPackagePair(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    privateRecordId: string,
+    privatePackage: PrivateKeyPackage,
+    publicRecordId: string,
+    publicPackage: KeyPackage,
+  ): Promise<void>;
+  loadPublicKeyPackage(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    recordId: string,
+  ): Promise<DecryptedMlsState<KeyPackage> | null>;
   saveClientState(
     masterKey: CryptoKey,
     accountPublicId: string,
@@ -145,6 +160,27 @@ export function createMlsStateVault(
         { accountPublicId, recordId },
         record.envelope,
       );
+    },
+
+    async saveKeyPackagePair(masterKey, accountPublicId, privateRecordId, privatePackage, publicRecordId, publicPackage) {
+      if (privateRecordId === publicRecordId) throw new Error("MLS KeyPackage pair requires distinct record IDs");
+      const [privateEnvelope, publicEnvelope] = await Promise.all([
+        encryptPrivateKeyPackage(masterKey, { accountPublicId, recordId: privateRecordId }, privatePackage),
+        encryptPublicKeyPackage(masterKey, { accountPublicId, recordId: publicRecordId }, publicPackage),
+      ]);
+      await store.putBatch([
+        { accountPublicId, recordId: privateRecordId, kind: "private-key-package", envelope: privateEnvelope },
+        { accountPublicId, recordId: publicRecordId, kind: "public-key-package", envelope: publicEnvelope },
+      ]);
+    },
+
+    async loadPublicKeyPackage(masterKey, accountPublicId, recordId) {
+      const record = await store.get(accountPublicId, recordId);
+      if (!record) return null;
+      if (record.kind !== "public-key-package") {
+        throw new Error("MLS state record has the wrong public KeyPackage kind");
+      }
+      return decryptPublicKeyPackage(masterKey, { accountPublicId, recordId }, record.envelope);
     },
 
     async saveClientState(masterKey, accountPublicId, recordId, value) {
