@@ -220,6 +220,7 @@ export async function acceptPendingMlsWelcomes(
   manager: Pick<MlsGroupManager, "listPendingWelcomes" | "acceptWelcomeDelivery">,
   conversationId: string,
   limit = 50,
+  after?: string,
 ): Promise<MlsWelcomeSyncResult> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
@@ -228,7 +229,7 @@ export async function acceptPendingMlsWelcomes(
     throw new Error("Invalid MLS Welcome page size");
   }
 
-  const pending = await manager.listPendingWelcomes(conversationId, limit);
+  const pending = await manager.listPendingWelcomes(conversationId, limit, after);
   const acceptedWelcomes: PendingMlsWelcome[] = [];
   const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
@@ -351,7 +352,7 @@ export async function syncMlsConversation(
   }
 
   const welcomes = await acceptPendingMlsWelcomes(
-    manager, conversationId, 50,
+    manager, conversationId, 50, options.after,
   );
   const acceptedWelcomes = welcomes.acceptedWelcomes;
   const skippedWelcomes = welcomes.skippedWelcomes;
