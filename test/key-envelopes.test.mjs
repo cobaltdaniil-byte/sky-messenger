@@ -42,6 +42,13 @@ test("account envelope setup creates independent password, recovery and private-
   assert.notEqual(result.passwordKeyEnvelope.ciphertext, result.recoveryKeyEnvelope.ciphertext);
   assert.equal(result.masterKey.extractable, false);
   assert.deepEqual(result.masterKey.usages, ["deriveKey"]);
+  assert.match(result.recoveryPublicKey, /^[A-Za-z0-9_-]{43}$/u);
+});
+
+test("the same recovery phrase derives the same public verifier across independent envelope creation", async () => {
+  const first = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const second = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  assert.equal(first.recoveryPublicKey, second.recoveryPublicKey);
 });
 
 test("OPAQUE password and BIP-39 recovery restore the same account master key", async () => {
