@@ -41,7 +41,7 @@ export type MlsIncomingResult =
       kind: "applicationMessage";
       message: Uint8Array;
       authenticatedData: Uint8Array;
-      senderLeafIndex: number;
+      senderLeafIndex: number | undefined;
     }
   | {
       kind: "newState";
