@@ -230,15 +230,15 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       }
     },
     async listKeyPackages(_conversationId, limit = 20) {
-      return [...publishedKeyPackages.values()]
-        .map((item) => structuredClone(item.metadata))
+      return [...publishedKeyPackages.entries()]
+        .filter(([packageId]) => !claimedKeyPackages.has(packageId))
+        .map(([, item]) => structuredClone(item.metadata))
         .slice(0, limit);
     },
     async claimKeyPackage(_conversationId, requestedPackageId) {
       const item = publishedKeyPackages.get(requestedPackageId);
-      if (!item || claimedKeyPackages.has(requestedPackageId)) {
-        throw new Error("key_package_not_available");
-      }
+      if (!item) throw new Error("key_package_not_available");
+      // The manager instance models one authenticated recipient; repeating its claim is idempotent.
       claimedKeyPackages.add(requestedPackageId);
       return {
         ...structuredClone(item.metadata),
@@ -395,6 +395,16 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(claimedB.packageId, keyPackageId);
     assert.equal(claimedB.ownerPublicId, accountB);
     assert.deepEqual(claimedB.publicPackage, publishedKeyPackages.get(keyPackageId).publicPackage);
+    assert.equal(
+      (await managerA.listKeyPackages(conversationId)).some((item) => item.packageId === keyPackageId),
+      false,
+      "a claimed KeyPackage must disappear from the available list",
+    );
+    assert.deepEqual(
+      await managerA.claimKeyPackage(conversationId, keyPackageId),
+      claimedB,
+      "a retry by the same recipient must recover the same claimed package",
+    );
 
     const keyPackageFrame = encodeMlsWireMessage({
       version: protocolVersions.mls10,
