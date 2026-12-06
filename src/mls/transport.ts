@@ -1,0 +1,664 @@
+import type { Env, D1Database } from "../env.js";
+import { constantTimeEqual, toBase64Url } from "../auth/encoding.js";
+import { decodeBase64Url } from "../device-identity.js";
+import { originIsAllowed, resolveAuthenticatedAccount } from "../auth/handlers.js";
+
+const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
+const CONVERSATION_PREFIX = "/api/v1/conversations/";
+const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
+const KEY_PACKAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DELIVERY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_PAGE_SIZE = 50;
+const PACKAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
+const PACKET_TYPES = new Set(["proposal", "commit", "welcome", "application"]);
+const encoder = new TextEncoder();
+
+type Account = { accountUuid: string; publicId: string; displayName: string };
+type OpaqueRow = Record<string, unknown>;
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+  },
+});
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && PACKAGE_ID_PATTERN.test(value);
+}
+
+function asBytes(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return null;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = bytes.slice();
+  return copy.buffer as ArrayBuffer;
+}
+
+async function digestBytes(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(bytes));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+function attestationPayload(
+  accountPublicId: string,
+  deviceId: string,
+  packageId: string,
+  digest: string,
+): Uint8Array {
+  return encoder.encode([
+    "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+    accountPublicId,
+    deviceId,
+    packageId,
+    digest,
+  ].join("\n"));
+}
+
+async function verifyKeyPackageAttestation(
+  publicKeyEncoded: string,
+  signatureEncoded: string,
+  accountPublicId: string,
+  deviceId: string,
+  packageId: string,
+  digest: string,
+): Promise<boolean> {
+  const publicKeyBytes = decodeBase64Url(publicKeyEncoded);
+  const signatureBytes = decodeBase64Url(signatureEncoded);
+  if (!publicKeyBytes || publicKeyBytes.byteLength !== 32 ||
+      !signatureBytes || signatureBytes.byteLength !== 64) return false;
+
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      toArrayBuffer(publicKeyBytes),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      toArrayBuffer(signatureBytes),
+      toArrayBuffer(attestationPayload(accountPublicId, deviceId, packageId, digest)),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array | null; tooLarge: boolean }> {
+  const contentLength = request.headers.get("Content-Length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (!Number.isSafeInteger(declared) || declared < 0) return { bytes: null, tooLarge: false };
+    if (declared > maxBytes) return { bytes: null, tooLarge: true };
+  }
+
+  if (!request.body) return { bytes: null, tooLarge: false };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      if (!part.value) continue;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { bytes: null, tooLarge: true };
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    return { bytes: null, tooLarge: false };
+  }
+
+  if (total === 0) return { bytes: null, tooLarge: false };
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes: result, tooLarge: false };
+}
+
+function isBinaryRequest(request: Request): boolean {
+  return (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ===
+    "application/octet-stream";
+}
+
+async function isConversationMember(
+  db: D1Database,
+  conversationId: string,
+  accountUuid: string,
+): Promise<boolean> {
+  const row = await db.prepare(
+    "SELECT 1 AS ok FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
+  ).bind(conversationId, accountUuid).first<{ ok: number }>();
+  return Boolean(row);
+}
+
+async function consumeRateLimit(
+  db: D1Database,
+  accountUuid: string,
+  action: "key-package-publish" | "key-package-claim" | "delivery-send" | "delivery-poll",
+  limit: number,
+  windowMs: number,
+  now: number,
+): Promise<boolean> {
+  const windowStart = Math.floor(now / windowMs) * windowMs;
+  const result = await db.prepare(`
+    INSERT INTO mls_rate_limits (account_uuid, action, window_start, hits)
+    VALUES (?, ?, ?, 1)
+    ON CONFLICT(account_uuid, action, window_start)
+    DO UPDATE SET hits = hits + 1
+    WHERE hits < ?
+  `).bind(accountUuid, action, windowStart, limit).run();
+
+  // Prune only this account's stale counters; no scheduled/paid cleanup resource is needed.
+  await db.prepare(
+    "DELETE FROM mls_rate_limits WHERE account_uuid = ? AND window_start < ?",
+  ).bind(accountUuid, now - 24 * 60 * 60 * 1000).run();
+
+  return result.meta.changes === 1;
+}
+
+function parseCursor(value: string | null): { createdAt: number; deliveryId: string } | null {
+  if (value === null || value === "") return { createdAt: 0, deliveryId: "" };
+  const match = value.match(/^([0-9]{1,16}):([0-9a-f-]{36})$/i);
+  if (!match || !isUuid(match[2])) return null;
+  const createdAt = Number(match[1]);
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) return null;
+  return { createdAt, deliveryId: match[2] };
+}
+
+async function requireAccount(request: Request, env: Env): Promise<
+  { account: Account; db: D1Database } | { response: Response }
+> {
+  if (!originIsAllowed(request)) return { response: json({ error: "origin_not_allowed" }, 403) };
+  if (!env.DB) return { response: json({ error: "database_not_configured" }, 503) };
+  const account = await resolveAuthenticatedAccount(request, env);
+  if (!account) return { response: json({ error: "not_authenticated" }, 401) };
+  return { account, db: env.DB };
+}
+
+async function publishKeyPackage(
+  request: Request,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!isBinaryRequest(request)) return json({ error: "content_type_must_be_octet_stream" }, 415);
+
+  const packageId = request.headers.get("X-SKY-Package-ID");
+  const deviceId = request.headers.get("X-SKY-Device-ID");
+  const attestation = request.headers.get("X-SKY-Attestation");
+  if (!isUuid(packageId) || !isUuid(deviceId) ||
+      !attestation || !/^[A-Za-z0-9_-]{86}$/.test(attestation)) {
+    return json({ error: "invalid_key_package_headers" }, 400);
+  }
+
+  const body = await readBoundedBody(request, MAX_OPAQUE_PAYLOAD_BYTES);
+  if (body.tooLarge) return json({ error: "payload_too_large" }, 413);
+  if (!body.bytes) return json({ error: "empty_or_invalid_payload" }, 400);
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "key-package-publish", 20, 60 * 60 * 1000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+
+  const device = await db.prepare(`
+    SELECT signing_public_key
+    FROM account_devices
+    WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+  `).bind(deviceId, account.accountUuid).first<{ signing_public_key: string }>();
+  if (!device) return json({ error: "device_not_active" }, 403);
+
+  const digest = await digestBytes(body.bytes);
+  const validSignature = await verifyKeyPackageAttestation(
+    device.signing_public_key,
+    attestation,
+    account.publicId,
+    deviceId,
+    packageId,
+    digest,
+  );
+  if (!validSignature) return json({ error: "invalid_key_package_attestation" }, 401);
+
+  const count = await db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM mls_key_packages
+    WHERE device_uuid = ? AND claimed_at IS NULL AND expires_at > ?
+  `).bind(deviceId, now).first<{ total: number }>();
+  if ((count?.total ?? 0) >= 20) return json({ error: "too_many_active_key_packages" }, 429);
+
+  const expiresAt = now + KEY_PACKAGE_TTL_MS;
+  try {
+    await db.prepare(`
+      INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      packageId,
+      account.accountUuid,
+      deviceId,
+      body.bytes,
+      digest,
+      attestation,
+      now,
+      expiresAt,
+    ).run();
+  } catch {
+    return json({ error: "key_package_already_exists" }, 409);
+  }
+
+  return json({ ok: true, packageId, digest, createdAt: now, expiresAt }, 201);
+}
+
+async function listKeyPackages(
+  request: Request,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+  url: URL,
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+  const rawLimit = url.searchParams.get("limit");
+  const limit = rawLimit === null ? 20 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    return json({ error: "invalid_limit" }, 400);
+  }
+
+  const rows = await db.prepare(`
+    SELECT kp.package_uuid, a.public_id, kp.payload_sha256, kp.created_at, kp.expires_at
+    FROM mls_key_packages kp
+    INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+    INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
+    INNER JOIN conversation_members owner
+      ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+    WHERE kp.account_uuid <> ?
+      AND kp.claimed_at IS NULL
+      AND kp.expires_at > ?
+      AND d.revoked_at IS NULL
+    ORDER BY kp.created_at ASC, kp.package_uuid ASC
+    LIMIT ?
+  `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
+
+  return json({
+    keyPackages: rows.results.map((row) => ({
+      packageId: row.package_uuid,
+      ownerPublicId: row.public_id,
+      digest: row.payload_sha256,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    })),
+  });
+}
+
+async function claimKeyPackage(
+  request: Request,
+  conversationId: string,
+  packageId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "key-package-claim", 30, 60 * 60 * 1000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+
+  const claimed = await db.prepare(`
+    UPDATE mls_key_packages
+    SET claimed_by_account_uuid = ?, claimed_at = ?
+    WHERE package_uuid = ?
+      AND claimed_at IS NULL
+      AND expires_at > ?
+      AND account_uuid <> ?
+      AND EXISTS (
+        SELECT 1 FROM conversation_members requester
+        WHERE requester.conversation_uuid = ?
+          AND requester.account_uuid = ?
+      )
+      AND EXISTS (
+        SELECT 1 FROM conversation_members owner
+        WHERE owner.conversation_uuid = ?
+          AND owner.account_uuid = mls_key_packages.account_uuid
+      )
+      AND EXISTS (
+        SELECT 1 FROM account_devices device
+        WHERE device.device_uuid = mls_key_packages.device_uuid
+          AND device.revoked_at IS NULL
+      )
+  `).bind(
+    account.accountUuid,
+    now,
+    packageId,
+    now,
+    account.accountUuid,
+    conversationId,
+    account.accountUuid,
+    conversationId,
+  ).run();
+
+  // Repeating the same claim after a lost response is idempotent for that recipient.
+  const row = await db.prepare(`
+    SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at,
+      a.public_id AS owner_public_id
+    FROM mls_key_packages kp
+    INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+    INNER JOIN conversation_members owner
+      ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+    INNER JOIN account_devices device
+      ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
+    WHERE kp.package_uuid = ?
+      AND kp.claimed_by_account_uuid = ?
+      AND kp.expires_at > ?
+  `).bind(conversationId, packageId, account.accountUuid, now).first<OpaqueRow>();
+
+  if (!row || (claimed.meta.changes !== 1 && row === null)) {
+    return json({ error: "key_package_not_available" }, 404);
+  }
+  const payload = asBytes(row.payload);
+  if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+    return json({ error: "key_package_storage_invalid" }, 503);
+  }
+
+  return json({
+    keyPackage: {
+      packageId,
+      ownerPublicId: row.owner_public_id,
+      digest: row.payload_sha256,
+      payload: toBase64Url(payload),
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    },
+  });
+}
+
+async function sendDelivery(
+  request: Request,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+  if (!isBinaryRequest(request)) return json({ error: "content_type_must_be_octet_stream" }, 415);
+
+  const clientMessageId = request.headers.get("Idempotency-Key");
+  const packetType = request.headers.get("X-SKY-MLS-Type");
+  if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
+      !packetType || !PACKET_TYPES.has(packetType)) {
+    return json({ error: "invalid_delivery_headers" }, 400);
+  }
+
+  const body = await readBoundedBody(request, MAX_OPAQUE_PAYLOAD_BYTES);
+  if (body.tooLarge) return json({ error: "payload_too_large" }, 413);
+  if (!body.bytes) return json({ error: "empty_or_invalid_payload" }, 400);
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-send", 90, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+  const digest = await digestBytes(body.bytes);
+
+  const existing = await db.prepare(`
+    SELECT delivery_uuid, payload_sha256, created_at
+    FROM mls_deliveries
+    WHERE sender_uuid = ? AND client_message_id = ?
+  `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
+  if (existing) {
+    if (!constantTimeEqual(String(existing.payload_sha256), digest)) {
+      return json({ error: "idempotency_conflict" }, 409);
+    }
+    return json({
+      ok: true,
+      deliveryId: existing.delivery_uuid,
+      digest,
+      createdAt: existing.created_at,
+      duplicate: true,
+    });
+  }
+
+  const deliveryId = crypto.randomUUID();
+  const expiresAt = now + DELIVERY_TTL_MS;
+  try {
+    await db.batch([
+      db.prepare(`
+        INSERT INTO mls_deliveries (
+          delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+          packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        deliveryId,
+        conversationId,
+        account.accountUuid,
+        clientMessageId,
+        packetType,
+        body.bytes,
+        digest,
+        now,
+        expiresAt,
+      ),
+      db.prepare(`
+        INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
+        SELECT ?, account_uuid
+        FROM conversation_members
+        WHERE conversation_uuid = ?
+      `).bind(deliveryId, conversationId),
+    ]);
+  } catch {
+    // A concurrent retry may have won the unique idempotency key.
+    const raced = await db.prepare(`
+      SELECT delivery_uuid, payload_sha256, created_at
+      FROM mls_deliveries
+      WHERE sender_uuid = ? AND client_message_id = ?
+    `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
+    if (!raced) return json({ error: "delivery_store_unavailable" }, 503);
+    if (!constantTimeEqual(String(raced.payload_sha256), digest)) {
+      return json({ error: "idempotency_conflict" }, 409);
+    }
+    return json({
+      ok: true,
+      deliveryId: raced.delivery_uuid,
+      digest,
+      createdAt: raced.created_at,
+      duplicate: true,
+    });
+  }
+
+  return json({ ok: true, deliveryId, digest, createdAt: now, expiresAt, duplicate: false }, 201);
+}
+
+async function pollDeliveries(
+  request: Request,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+  url: URL,
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const cursor = parseCursor(url.searchParams.get("after"));
+  const rawLimit = url.searchParams.get("limit");
+  const limit = rawLimit === null ? 25 : Number(rawLimit);
+  if (!cursor || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+    return json({ error: "invalid_cursor_or_limit" }, 400);
+  }
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+
+  const rows = await db.prepare(`
+    SELECT d.delivery_uuid, d.client_message_id, d.packet_type, d.payload,
+      d.payload_sha256, d.created_at, d.expires_at, sender.public_id AS sender_public_id
+    FROM mls_deliveries d
+    INNER JOIN mls_delivery_receipts receipt
+      ON receipt.delivery_uuid = d.delivery_uuid
+    INNER JOIN accounts sender ON sender.account_uuid = d.sender_uuid
+    WHERE d.conversation_uuid = ?
+      AND receipt.account_uuid = ?
+      AND receipt.delivered_at IS NULL
+      AND d.expires_at > ?
+      AND (
+        d.created_at > ?
+        OR (d.created_at = ? AND d.delivery_uuid > ?)
+      )
+    ORDER BY d.created_at ASC, d.delivery_uuid ASC
+    LIMIT ?
+  `).bind(
+    conversationId,
+    account.accountUuid,
+    now,
+    cursor.createdAt,
+    cursor.createdAt,
+    cursor.deliveryId,
+    limit,
+  ).all<OpaqueRow>();
+
+  const deliveries = [];
+  for (const row of rows.results) {
+    const payload = asBytes(row.payload);
+    if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+      return json({ error: "delivery_storage_invalid" }, 503);
+    }
+    deliveries.push({
+      deliveryId: row.delivery_uuid,
+      clientMessageId: row.client_message_id,
+      type: row.packet_type,
+      senderPublicId: row.sender_public_id,
+      digest: row.payload_sha256,
+      payload: toBase64Url(payload),
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    });
+  }
+
+  const last = rows.results.at(-1);
+  const nextCursor = last
+    ? `${String(last.created_at)}:${String(last.delivery_uuid)}`
+    : null;
+  return json({ deliveries, nextCursor });
+}
+
+async function acknowledgeDelivery(
+  request: Request,
+  conversationId: string,
+  deliveryId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+
+  await db.prepare(`
+    UPDATE mls_delivery_receipts
+    SET delivered_at = COALESCE(delivered_at, ?)
+    WHERE delivery_uuid = ?
+      AND account_uuid = ?
+      AND EXISTS (
+        SELECT 1 FROM mls_deliveries d
+        WHERE d.delivery_uuid = mls_delivery_receipts.delivery_uuid
+          AND d.conversation_uuid = ?
+          AND d.expires_at > ?
+      )
+  `).bind(now, deliveryId, account.accountUuid, conversationId, now).run();
+
+  const receipt = await db.prepare(`
+    SELECT delivered_at
+    FROM mls_delivery_receipts
+    WHERE delivery_uuid = ? AND account_uuid = ?
+      AND EXISTS (
+        SELECT 1 FROM mls_deliveries d
+        WHERE d.delivery_uuid = mls_delivery_receipts.delivery_uuid
+          AND d.conversation_uuid = ?
+          AND d.expires_at > ?
+      )
+  `).bind(deliveryId, account.accountUuid, conversationId, now).first<{ delivered_at: number }>();
+  if (!receipt) return json({ error: "delivery_not_found" }, 404);
+  return json({ ok: true, deliveredAt: receipt.delivered_at });
+}
+
+export async function handleMlsTransportRequest(
+  request: Request,
+  url: URL,
+  env: Env,
+): Promise<Response | null> {
+  const path = url.pathname;
+  const isPublish = path === KEY_PACKAGE_PATH;
+  const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
+  const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
+  const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
+  const acknowledgement = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries\/([0-9a-f-]{36})\/ack$/i);
+
+  if (!isPublish && !listPackages && !claimPackage && !deliveries && !acknowledgement) return null;
+
+  const authenticated = await requireAccount(request, env);
+  if ("response" in authenticated) return authenticated.response;
+  const { account, db } = authenticated;
+
+  if (isPublish) return publishKeyPackage(request, account, db);
+
+  if (listPackages && isUuid(listPackages[1])) {
+    return listKeyPackages(request, listPackages[1], account, db, url);
+  }
+  if (claimPackage && isUuid(claimPackage[1]) && isUuid(claimPackage[2])) {
+    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db);
+  }
+  if (deliveries && isUuid(deliveries[1])) {
+    return request.method === "POST"
+      ? sendDelivery(request, deliveries[1], account, db)
+      : pollDeliveries(request, deliveries[1], account, db, url);
+  }
+  if (acknowledgement && isUuid(acknowledgement[1]) && isUuid(acknowledgement[2])) {
+    return acknowledgeDelivery(request, acknowledgement[1], acknowledgement[2], account, db);
+  }
+  return json({ error: "not_found" }, 404);
+}

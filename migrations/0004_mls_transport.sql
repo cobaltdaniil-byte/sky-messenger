@@ -114,7 +114,7 @@ END;
 
 CREATE TABLE IF NOT EXISTS mls_rate_limits (
   account_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
-  action TEXT NOT NULL CHECK (action IN ('key-package-publish', 'delivery-send', 'delivery-poll')),
+  action TEXT NOT NULL CHECK (action IN ('key-package-publish', 'key-package-claim', 'delivery-send', 'delivery-poll')),
   window_start INTEGER NOT NULL,
   hits INTEGER NOT NULL CHECK (hits > 0),
   PRIMARY KEY (account_uuid, action, window_start)
