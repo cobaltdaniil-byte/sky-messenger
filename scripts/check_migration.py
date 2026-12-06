@@ -684,14 +684,15 @@ delivery_bytes = b"\x03\x04opaque-mls-application"
 connection.execute(
     """
     INSERT INTO mls_deliveries (
-        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
         packet_type, payload, payload_sha256, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
         "delivery-mls-test",
         "conversation-mls-test",
         "owner-account",
+        None,
         None,
         "client-message-id-0001",
         "application",
@@ -746,6 +747,7 @@ try:
             "conversation-mls-test",
             "owner-account",
             None,
+            None,
             "client-message-id-0001",
             "application",
             sqlite3.Binary(b"different"),
@@ -764,14 +766,15 @@ try:
     connection.execute(
         """
         INSERT INTO mls_deliveries (
-            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
             packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "welcome-missing-recipient",
             "conversation-mls-test",
             "owner-account",
+            None,
             None,
             "welcome-without-recipient",
             "welcome",
@@ -788,16 +791,38 @@ else:
 
 connection.execute(
     """
-    INSERT INTO mls_deliveries (
-        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
-        packet_type, payload, payload_sha256, created_at, expires_at
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "package-welcome-test",
+        "regular-account",
+        "device-user-one",
+        sqlite3.Binary(b"welcome-recipient-key-package"),
+        "h" * 43,
+        "i" * 86,
+        challenge_now,
+        challenge_now + 7 * 24 * 60 * 60 * 1000,
+        "owner-account",
+        challenge_now + 1,
+    ),
+)
+
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
+        packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
         "welcome-targeted",
         "conversation-mls-test",
         "owner-account",
         "regular-account",
+        "package-welcome-test",
         "welcome-targeted-0001",
         "welcome",
         sqlite3.Binary(b"targeted-welcome"),
@@ -827,9 +852,9 @@ try:
     connection.execute(
         """
         INSERT INTO mls_deliveries (
-            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
             packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "welcome-to-outsider",
@@ -848,6 +873,32 @@ except sqlite3.IntegrityError:
     pass
 else:
     raise AssertionError("MLS Welcome recipient must be a conversation member")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "delivery-application-with-recipient",
+            "conversation-mls-test",
+            "owner-account",
+            "regular-account",
+            "package-welcome-test",
+            "application",
+            sqlite3.Binary(b"invalid-routing"),
+            "j" * 43,
+            challenge_now,
+            challenge_now + 60_000,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Non-Welcome MLS delivery must not have a recipient or KeyPackage")
 
 # Receipts are account-scoped and limited to conversation participants.
 connection.execute(

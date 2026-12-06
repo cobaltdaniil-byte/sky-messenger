@@ -440,6 +440,7 @@ async function sendDelivery(
   const clientMessageId = request.headers.get("Idempotency-Key");
   const packetType = request.headers.get("X-SKY-MLS-Type");
   const recipientPublicId = request.headers.get("X-SKY-Recipient-ID");
+  const keyPackageId = request.headers.get("X-SKY-KeyPackage-ID");
   if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
       !packetType || !PACKET_TYPES.has(packetType)) {
     return json({ error: "invalid_delivery_headers" }, 400);
@@ -478,7 +479,7 @@ async function sendDelivery(
   const digest = await digestBytes(body.bytes);
 
   const existing = await db.prepare(`
-    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid
+    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid, key_package_uuid
     FROM mls_deliveries
     WHERE sender_uuid = ? AND client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
@@ -487,6 +488,7 @@ async function sendDelivery(
       existing.conversation_uuid !== conversationId ||
       existing.packet_type !== packetType ||
       existing.recipient_uuid !== recipientUuid ||
+      existing.key_package_uuid !== welcomeKeyPackageUuid ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -506,14 +508,15 @@ async function sendDelivery(
     await db.batch([
       db.prepare(`
         INSERT INTO mls_deliveries (
-          delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, client_message_id,
+          delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
           packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         deliveryId,
         conversationId,
         account.accountUuid,
         recipientUuid,
+        welcomeKeyPackageUuid,
         clientMessageId,
         packetType,
         body.bytes,
@@ -548,6 +551,7 @@ async function sendDelivery(
       raced.conversation_uuid !== conversationId ||
       raced.packet_type !== packetType ||
       raced.recipient_uuid !== recipientUuid ||
+      raced.key_package_uuid !== welcomeKeyPackageUuid ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);

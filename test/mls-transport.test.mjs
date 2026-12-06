@@ -63,10 +63,16 @@ class MemoryTransportDb {
             display_name: account.displayName,
           } : null;
         }
-        if (sql.includes("SELECT a.account_uuid FROM accounts a")) {
-          const [conversation, recipientPublicId, sender] = values;
+        if (sql.includes("SELECT kp.account_uuid FROM mls_key_packages kp")) {
+          const [conversation, recipientPublicId, wantedPackageId, sender, excludedSender] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
-          return recipientUuid && recipientUuid !== sender &&
+          const pkg = db.packages.get(wantedPackageId);
+          return pkg && recipientUuid && recipientUuid !== sender &&
+            excludedSender === sender &&
+            pkg.accountUuid === recipientUuid &&
+            pkg.claimedBy === sender &&
+            pkg.claimedAt !== null &&
+            pkg.activeDevice &&
             db.members.has(conversation + ":" + recipientUuid)
             ? { account_uuid: recipientUuid }
             : null;
@@ -100,6 +106,7 @@ class MemoryTransportDb {
             conversation_uuid: found.conversationId,
             packet_type: found.packetType,
             recipient_uuid: found.recipientUuid ?? null,
+            key_package_uuid: found.keyPackageUuid ?? null,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -224,7 +231,7 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_deliveries")) {
-          const [deliveryId, conversation, sender, recipientUuid, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
+          const [deliveryId, conversation, sender, recipientUuid, keyPackageUuid, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
           if ([...db.deliveries.values()].some((item) =>
             item.senderUuid === sender && item.clientMessageId === clientMessageId
           )) throw new Error("duplicate idempotency key");
@@ -233,6 +240,7 @@ class MemoryTransportDb {
             conversationId: conversation,
             senderUuid: sender,
             recipientUuid,
+            keyPackageUuid,
             clientMessageId,
             packetType,
             payload: new Uint8Array(payload),
@@ -508,6 +516,7 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
       "Content-Type": "application/octet-stream",
       "X-SKY-MLS-Type": "welcome",
       "X-SKY-Recipient-ID": "987654321",
+      "X-SKY-KeyPackage-ID": packageId,
       "Idempotency-Key": "welcome-message-id-0002",
     },
     body: payload,
@@ -518,6 +527,7 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
   assert.equal(db.receipts.has(body.deliveryId + ":" + account.accountUuid), false);
   assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), true);
   assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, "recipient-uuid");
+  assert.equal(db.deliveries.get(body.deliveryId).keyPackageUuid, packageId);
 });
 
 test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
@@ -556,13 +566,13 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   db.members.add(conversationId + ":owner-account");
   db.packages.set(packageId, {
     packageId,
-    accountUuid: "owner-account",
+    accountUuid: "recipient-uuid",
     payload: bytes,
     digest: "a".repeat(43),
     createdAt: now - 1000,
     expiresAt: now + 60_000,
-    claimedBy: null,
-    claimedAt: null,
+    claimedBy: account.accountUuid,
+    claimedAt: now,
     activeDevice: true,
     ownerPublicId: "987654321",
   });

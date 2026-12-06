@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS mls_deliveries (
   conversation_uuid TEXT NOT NULL REFERENCES conversations(conversation_uuid) ON DELETE CASCADE,
   sender_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
   recipient_uuid TEXT REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  key_package_uuid TEXT REFERENCES mls_key_packages(package_uuid) ON DELETE CASCADE,
   client_message_id TEXT NOT NULL
     CHECK (
       length(client_message_id) BETWEEN 16 AND 80
@@ -67,9 +68,9 @@ CREATE TABLE IF NOT EXISTS mls_deliveries (
   expires_at INTEGER NOT NULL,
   CHECK (expires_at > created_at AND expires_at <= created_at + 2592000000),
   CHECK (
-    (packet_type = 'welcome' AND recipient_uuid IS NOT NULL)
+    (packet_type = 'welcome' AND recipient_uuid IS NOT NULL AND key_package_uuid IS NOT NULL)
     OR
-    (packet_type <> 'welcome' AND recipient_uuid IS NULL)
+    (packet_type <> 'welcome' AND recipient_uuid IS NULL AND key_package_uuid IS NULL)
   ),
   CHECK (recipient_uuid IS NULL OR recipient_uuid <> sender_uuid),
   UNIQUE(sender_uuid, client_message_id)
@@ -104,6 +105,24 @@ WHEN NEW.recipient_uuid IS NOT NULL
   )
 BEGIN
   SELECT RAISE(ABORT, 'MLS delivery recipient is not a conversation member');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mls_deliveries_require_claimed_key_package
+BEFORE INSERT ON mls_deliveries
+WHEN NEW.packet_type = 'welcome'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM mls_key_packages kp
+    INNER JOIN account_devices device
+      ON device.device_uuid = kp.device_uuid
+    WHERE kp.package_uuid = NEW.key_package_uuid
+      AND kp.account_uuid = NEW.recipient_uuid
+      AND kp.claimed_by_account_uuid = NEW.sender_uuid
+      AND kp.claimed_at IS NOT NULL
+      AND device.revoked_at IS NULL
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'MLS Welcome must match a claimed KeyPackage from its recipient');
 END;
 
 CREATE TABLE IF NOT EXISTS mls_delivery_receipts (
