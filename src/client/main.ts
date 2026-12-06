@@ -343,15 +343,22 @@ logoutButton?.addEventListener("click", async () => {
   if (busy) return;
   busy = true;
   if (logoutButton) logoutButton.disabled = true;
+  let serverRevoked = false;
   try {
     await authApi.logout();
+    serverRevoked = true;
   } catch {
-    // Clear the in-memory key even if session revocation cannot reach the server.
+    // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
     accountMasterKey = null;
     busy = false;
     showTab("login");
-    setStatus("Сессия на этом устройстве завершена.", "locked");
+    setStatus(
+      serverRevoked
+        ? "Сервер подтвердил завершение сессии. Локальный ключ закрыт."
+        : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
+      serverRevoked ? "locked" : "offline",
+    );
     setAvailability(canRegister, canLogin);
   }
 });
