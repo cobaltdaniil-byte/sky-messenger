@@ -224,6 +224,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
       });
 
       let active = true;
+      const registrationExpiresAt = Date.now() + Math.max(0, serverStart.expiresInSeconds) * 1000;
       let registrationTicket: string | null = serverStart.registrationTicket;
       let registrationRecord: string | null = opaqueFinish.registrationRecord;
       let exportKey: string | null = opaqueFinish.exportKey;
@@ -247,6 +248,10 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         async complete(recoveryPhrase: string): Promise<CompletedRegistration> {
           if (!active || !registrationTicket || !registrationRecord || !exportKey || !privateProfile) {
             throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
+          }
+          if (Date.now() >= registrationExpiresAt) {
+            dispose();
+            throw new AuthFlowError("registration_ticket_expired", "Время регистрации истекло. Начни регистрацию заново.");
           }
           if (completing) {
             throw new AuthFlowError("registration_in_progress", "Регистрация уже завершается.");
