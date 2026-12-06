@@ -296,3 +296,24 @@
 2. Добавить тестируемую orchestration/UI state boundary и пройти свежие TypeScript, unit, Vite build и Wrangler dry-run проверки.
 3. Подключать реальный OPAQUE server public key и D1/Worker Secrets только после отдельного согласования.
 4. Спроектировать persistence для non-extractable master key; пока UI требует повторного входа после перезагрузки.
+
+
+## Дополнение: auth UI flow and session cleanup — 6 декабря 2026 г.
+
+- Последний сохранённый кодовый HEAD: `ab15cf8b4f1241664692e3992b9ba57adb99516b`.
+- Коммит `23b1222` подключил PWA UI к `authApi` и `authFlow`. Вход/регистрация включаются только при pinned OPAQUE key + `authenticationConfigured=true` + соответствующем server feature flag.
+- Регистрация просит имя, логин, телефон, пароль и необязательный owner bootstrap token. Телефон передаётся только в private profile envelope; открытый номер и recovery phrase не отправляются API.
+- Recovery onboarding запускается после OPAQUE registration-start, закрывает вкладки, показывает BIP-39 фразу, проверяет слова №3/№5/№11 и только потом вызывает локальную подготовку конвертов/registration-finish.
+- Коммит `2dcc022` очищает pending registration и recovery state при pagehide/cancel.
+- Коммит `649eb4f` исправил навигацию к разделу восстановления.
+- Коммит `ab15cf8` различает подтверждённый server logout и локальную очистку ключа без подтверждения сервера.
+- Последний подтверждённый зелёный Actions run остаётся #28 (`47653548423`) на commit `1fecfe7`. Для кодовых HEAD после него GitHub Actions run не найден; свежая интеграция UI не имеет подтверждённого CI. Cloudflare Workers Builds check для промежуточного auth-flow commit ранее завершился ошибкой без лога.
+- На текущем сервере `registration=false`, `authentication=false`, OPAQUE build pin пустой. Поэтому UI по-прежнему должен отключать реальный вход/регистрацию. D1 и Worker Secrets не создавались.
+- `main`, production Worker и cloud resources не менялись.
+
+### Следующий незакрытый этап
+
+1. Получить актуальный GitHub Actions run для текущей ветки; пока его нет, не отмечать новые UI изменения как проверенные.
+2. Добавить тестируемую pure UI availability state и проверки payload/no plaintext на границе регистрации.
+3. Реализовать хранение/блокировку master key при перезагрузке, прежде чем обещать восстановление сессии.
+4. После CI и отдельного согласования — D1, OPAQUE secrets/public key pin и тестовая регистрация владельца.

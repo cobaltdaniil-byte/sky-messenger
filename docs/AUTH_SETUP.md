@@ -253,3 +253,15 @@ phone_source (manual или android_hint) является заявленным 
 - После регистрации/входа master `CryptoKey` остаётся in-memory. После reload пользователь должен заново пройти OPAQUE login. Persistent storage ещё не реализовано.
 - Настоящая регистрация пока закрыта: production server returns false for both registration/authentication, D1 и Worker Secrets не созданы, OPAQUE pin пустой.
 - Текущий UI integration commit не имеет подтверждённого свежего GitHub Actions run; не считать его протестированным до появления нового CI результата.
+
+
+## 15. UI/API integration notes
+
+- PWA forms call `authFlow` only after status and pinned-key gates pass.
+- The signup form requires a phone number and passes it only as private profile content to the client-side envelope builder; API receives ciphertext only.
+- Recovery onboarding is shown after OPAQUE registration-start; completion builds envelopes locally and only then calls registration-finish.
+- During recovery, navigation tabs are hidden. Cancel/pagehide disposes both the local recovery session and pending registration state.
+- Login restores the account master key in memory after OPAQUE succeeds and the server password envelope is unwrapped.
+- Logout always clears the local master key. The UI only says that server-side session revocation succeeded after a successful logout API response; network failure is reported as unconfirmed.
+- Master key persistence is not implemented. After a reload, the user must authenticate again.
+- Current production/server status flags and missing OPAQUE key pin keep actual auth disabled. Recent UI changes are not CI-verified until a new Actions run appears.
