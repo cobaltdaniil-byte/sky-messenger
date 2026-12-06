@@ -57,8 +57,8 @@ export async function verifyDeviceRegistration(
     const valid = await crypto.subtle.verify(
       { name: "Ed25519" },
       key,
-      rawSignature,
-      deviceRegistrationPayload(accountPublicId, deviceId, publicKey, challenge),
+      asArrayBuffer(rawSignature),
+      asArrayBuffer(deviceRegistrationPayload(accountPublicId, deviceId, publicKey, challenge)),
     );
     if (!valid) return null;
 
