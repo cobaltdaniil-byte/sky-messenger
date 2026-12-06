@@ -241,3 +241,26 @@
 3. Отдельно разобрать owner bootstrap token и обязательный phoneSource/частный профиль, не помещая секреты в VITE bundle.
 4. Спроектировать storage abstraction для non-extractable master key; до этого не обещать сохранение master key между перезапусками PWA.
 5. Все реальные формы остаются выключенными до реального OPAQUE pin и настройки D1/Worker Secrets по отдельному согласованию.
+
+
+## Checkpoint: auth orchestration и API adapter — 6 декабря 2026 г.
+
+- Сохранённый кодовый HEAD: `58822c6e745c379b80c7349a2fa7e97330b53340`.
+- Ветка `feature/account-registration`; PR #1 остаётся draft против `main`; merge не выполнялся.
+- `src/client/auth-api.ts` добавляет typed same-origin API методы: status, registration start/finish, login start/finish, current account и logout. Запросы используют `credentials: same-origin` и `cache: no-store`.
+- DTO `RegistrationFinishInput` содержит только registration ticket, OPAQUE record, три ciphertext envelopes и phoneSource; recovery phrase и plaintext private profile в типе отсутствуют.
+- `src/client/auth-flow.ts` связывает server status gate, OPAQUE client и key envelopes. До старта проверяет build-time pin; затем требует `authenticationConfigured` и соответствующий server feature flag.
+- Регистрация хранит ticket/record/exportKey и pending key material в короткоживущем closure. При завершении API получает только ciphertext; при retry используются те же envelopes. `dispose()` очищает ссылки на pending material/private profile.
+- Login проходит OPAQUE start/finish, получает сериализованный password envelope и локально восстанавливает master key.
+- Auth-flow пока не смонтирован в основной UI. Серверный `GET /api/v1/status` в текущем коде возвращает `features.registration=false` и `features.authentication=false`; реальный OPAQUE pin пустой, поэтому реальные формы остаются закрытыми.
+- Для commit `58822c6e745c379b80c7349a2fa7e97330b53340` GitHub Actions runs по событиям `pull_request` и `push` не обнаружены (оба списка пусты). Cloudflare Workers Builds check `146096386481` завершился ошибкой без диагностического лога. Поэтому auth-flow не помечен как прошедший CI.
+- Последний подтверждённый зелёный GitHub Actions остаётся run #28 (`47653548423`) для recovery setup UI: 27/27 тестов.
+- D1 binding и Worker Secrets не создавались; `main` и production Worker не изменялись.
+
+### Следующее продолжение
+
+1. Разобраться, почему GitHub Actions workflow перестал стартовать на новых commit; не менять workflow без необходимости и объяснения.
+2. Получить CI для API adapter/auth-flow и исправить ошибки до интеграции с UI.
+3. Смонтировать recovery onboarding внутри регистрации и подключить auth-flow только за server status gate.
+4. После проверки определить безопасное хранение non-extractable master key для PWA/Android.
+5. Только затем, после отдельного согласования, создавать D1/Worker Secrets и включать регистрацию.

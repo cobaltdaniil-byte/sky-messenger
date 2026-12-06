@@ -229,3 +229,15 @@ phone_source (manual или android_hint) является заявленным 
 - UI не может запретить фотографии экрана внешним устройством. Он объясняет хранение офлайн и не предлагает копирование/экспорт.
 
 Последняя проверка: GitHub Actions run `47653548423`, 27/27 тестов, TypeScript и Vite/Worker dry-run.
+
+
+## 13. Auth API adapter и orchestration
+
+- `src/client/auth-api.ts` — typed same-origin API adapter для текущих маршрутов Worker.
+- `src/client/auth-flow.ts` — orchestration OPAQUE + server API + key-envelope modules.
+- Перед регистрацией/входом flow проверяет независимый build-time OPAQUE key pin и server status feature flag.
+- Registration finish payload не содержит recovery phrase, открытый телефон или private profile; только ciphertext envelopes и phoneSource.
+- Login unwraps password envelope на клиенте после успешного OPAQUE exchange.
+- Компоненты пока не соединены с основным UI, и текущий Worker всегда возвращает features registration/authentication = false. Не включать реальные формы до настройки D1/secrets/pin и прохождения CI.
+- CI для auth-flow commit `58822c6` ещё не получен; не считать реализацию проверенной.
+
