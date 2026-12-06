@@ -519,3 +519,21 @@
 2. Подключить vault к сохранению PrivateKeyPackage и ClientState только в тестовом/изолированном MLS lifecycle; пока не включать публичные сообщения в UI.
 3. Подключить обязательный remote AuthenticationService ко всем credential-bearing MLS операциям и проверить unknown/revoked device rejection.
 4. Провести handshake и encrypted send/receive между двумя независимыми аккаунтами/устройствами до включения пользовательской отправки сообщений.
+
+
+## Verified checkpoint: MLS IndexedDB persistence and account isolation tests — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `568a5eed4b501105ac44e6a2843206c4f2095923` (`test: verify encrypted MLS vault persistence and isolation`).
+- Добавлен `test/mls-state-store.test.mjs`: проверяется сохранение/повторное чтение/точечное удаление через IndexedDB API, составной ключ account + record, а также изоляция двух аккаунтов с одинаковым record ID.
+- Тест через `MlsStateVault` проверяет, что в store лежит только encrypted envelope, приватные байты KeyPackage не встречаются в сохранённой записи, а восстановленный пакет совпадает с исходным.
+- GitHub Actions run #137 (`47669721378`) завершился **SUCCESS**: TypeScript, **81/81 тестов**, migration checks и Wrangler Worker dry-run; реального Cloudflare deploy не было.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcaoa68ae00c73e8iur0`.
+- MLS private-state vault пока не используется UI и не включён в messaging flow. Два реальных аккаунта/устройства ещё не проходили MLS handshake или send/receive.
+- `main`, production Worker, D1 bindings и Worker Secrets не изменялись.
+
+### Следующий незакрытый этап
+
+1. Создать тестовый MLS group lifecycle manager, который использует зарегистрированную device identity, созданный KeyPackage, remote `AuthenticationService` и новый vault.
+2. Протестировать create/join/add-member/commit и restore ClientState после перезапуска, используя два независимых signing key pair и серверный registry stub; отдельно проверить отказ незарегистрированного/отозванного credential.
+3. Только после прохождения этого теста связывать MLS group state с messaging transport. До полного двухаккаунтного encrypted send/receive UI отправки сообщений остаётся отключённым.
