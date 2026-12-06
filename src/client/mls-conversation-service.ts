@@ -117,13 +117,9 @@ export async function prepareMlsConversationInvitation(
       !claimed.deviceId) {
     throw new Error("Claimed MLS KeyPackage metadata does not match the selected recipient");
   }
+  // Keep the durable prepared record immutable until the atomic commit batch.
+  // The claimed device ID is carried only in the in-memory payload passed to addMember.
   operation = { ...operation, deviceId: claimed.deviceId, updatedAt: Date.now() };
-  const preparedPayload = encodeMlsInvitationOperation(operation);
-  try {
-    await manager.saveInvitationOperation(recordId, preparedPayload);
-  } finally {
-    preparedPayload.fill(0);
-  }
 
   const group = await loadMlsConversationGroup(manager, conversationId) ??
     await createMlsConversationGroup(manager, conversationId);
