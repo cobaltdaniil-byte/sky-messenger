@@ -200,7 +200,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     );
 
     const outgoing = await groupA.send(encoder.encode("manager sends securely"));
-    const incoming = await groupB.processIncoming(outgoing);
+    let incoming;
+    try {
+      incoming = await groupB.processIncoming(outgoing);
+    } catch (error) {
+      throw new Error("first manager receive after Welcome failed", { cause: error });
+    }
     assert.equal(incoming.kind, "applicationMessage");
     if (incoming.kind === "applicationMessage") {
       assert.equal(decoder.decode(incoming.message), "manager sends securely");
@@ -211,7 +216,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     reloadedB = await managerB.loadGroup(groupA.recordId);
     assert.ok(reloadedB);
     const reply = await reloadedB.send(encoder.encode("reply after reload"));
-    const received = await groupA.processIncoming(reply);
+    let received;
+    try {
+      received = await groupA.processIncoming(reply);
+    } catch (error) {
+      throw new Error("manager receive after reloading the joiner failed", { cause: error });
+    }
     assert.equal(received.kind, "applicationMessage");
     if (received.kind === "applicationMessage") {
       assert.equal(decoder.decode(received.message), "reply after reload");
