@@ -259,6 +259,7 @@ test("login cannot contact the server while authentication is disabled", async (
       getStatus: async () => status,
       startLogin: async () => { serverTouched = true; throw new Error("unexpected"); },
     },
+    opaque: fakeOpaque(),
   });
 
   await assert.rejects(
