@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS mls_key_packages (
   attestation_signature TEXT NOT NULL CHECK (length(attestation_signature) = 86),
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  claimed_by_account_uuid TEXT REFERENCES accounts(account_uuid) ON DELETE SET NULL,
+  claimed_by_account_uuid TEXT, -- historical claim owner; no FK so deleting an account cannot unclaim a package
   claimed_at INTEGER,
   CHECK (expires_at > created_at AND expires_at <= created_at + 604800000),
   CHECK (
