@@ -8,6 +8,7 @@ import {
 } from "ts-mls";
 import { createAccountKeyMaterial, decryptMlsQueueBytes } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { decodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
 import {
@@ -427,11 +428,15 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       inboxRecords[0].envelope,
     );
     try {
-      const marker = JSON.parse(decoder.decode(inboxPayload));
-      assert.equal(marker.direction, "inbound");
-      assert.equal(marker.status, "processed");
-      assert.equal(marker.deliveryId, deliveryId);
-      assert.equal(marker.groupRecordId, groupA.recordId);
+      const marker = decodeMlsInboxRecord(inboxPayload);
+      assert.equal(marker.header.direction, "inbound");
+      assert.equal(marker.header.status, "processed");
+      assert.equal(marker.header.deliveryId, deliveryId);
+      assert.equal(marker.header.groupRecordId, groupA.recordId);
+      assert.equal(marker.header.version, 2);
+      assert.equal(marker.header.messageKind, "applicationMessage");
+      marker.applicationMessage?.fill(0);
+      marker.authenticatedData.fill(0);
     } finally {
       inboxPayload.fill(0);
     }
