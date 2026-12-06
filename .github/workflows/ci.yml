@@ -24,6 +24,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
+      - name: Install Chromium for PWA browser E2E
+        run: npx playwright install --with-deps chromium
       - name: Verify permanent local Worker and D1 environment
         run: npm run local:check
       - name: Run type, protocol, route and Worker-bundle checks
