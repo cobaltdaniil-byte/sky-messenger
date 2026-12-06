@@ -1,0 +1,246 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  getCiphersuiteImpl,
+  generateSignatureKeyPair,
+  protocolVersions,
+  wireformats,
+} from "ts-mls";
+import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
+import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import { encodeMlsWireMessage } from "../.test-build/src/client/mls-wire.js";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const deviceId = "123e4567-e89b-42d3-a456-426614174001";
+const packageId = "123e4567-e89b-42d3-a456-426614174002";
+const conversationId = "123e4567-e89b-42d3-a456-426614174003";
+const deliveryId = "123e4567-e89b-42d3-a456-426614174004";
+
+async function makeSession() {
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+  const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+  const fingerprint = Buffer.from(digest).toString("base64url");
+  return {
+    session: {
+      accountPublicId: "123456789",
+      deviceId,
+      fingerprint,
+      cipherSuite,
+      signatureKeyPair,
+      dispose() {
+        signatureKeyPair.signKey.fill(0);
+      },
+    },
+    publicKey: Buffer.from(signatureKeyPair.publicKey).toString("base64url"),
+  };
+}
+
+async function digest(bytes) {
+  return Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url");
+}
+
+function packageAttestationPayload(ownerPublicId, device, id, hash) {
+  return encoder.encode([
+    "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+    ownerPublicId,
+    device,
+    id,
+    hash,
+  ].join("\n"));
+}
+
+test("browser MLS transport signs a KeyPackage publication with the registered device key", async () => {
+  const { session, publicKey } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    let captured;
+    const api = createMlsTransportApi(async (url, init) => {
+      assert.equal(url, "/api/v1/mls/key-packages");
+      assert.equal(init.method, "POST");
+      assert.equal(init.credentials, "same-origin");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("Content-Type"), "application/octet-stream");
+      assert.equal(headers.get("X-SKY-Package-ID"), packageId);
+      assert.equal(headers.get("X-SKY-Device-ID"), deviceId);
+
+      const bytes = new Uint8Array(init.body);
+      const hash = await digest(bytes);
+      assert.deepEqual(bytes, encodeMlsWireMessage({
+        version: protocolVersions.mls10,
+        wireformat: wireformats.mls_key_package,
+        keyPackage: generated.publicPackage,
+      }));
+
+      const signature = Buffer.from(headers.get("X-SKY-Attestation"), "base64url");
+      const imported = await crypto.subtle.importKey(
+        "raw",
+        session.signatureKeyPair.publicKey,
+        { name: "Ed25519" },
+        false,
+        ["verify"],
+      );
+      const valid = await crypto.subtle.verify(
+        { name: "Ed25519" },
+        imported,
+        signature,
+        packageAttestationPayload(session.accountPublicId, deviceId, packageId, hash),
+      );
+      assert.equal(valid, true);
+      captured = { bytes, hash };
+      return new Response(JSON.stringify({
+        ok: true,
+        packageId,
+        digest: hash,
+        createdAt: 100,
+        expiresAt: 200,
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    });
+
+    const published = await api.publishKeyPackage(packageId, session, generated.publicPackage);
+    assert.deepEqual(published, {
+      packageId,
+      digest: captured.hash,
+      createdAt: 100,
+      expiresAt: 200,
+    });
+  } finally {
+    session.dispose();
+  }
+});
+
+test("browser MLS transport verifies claimed KeyPackage digest, credential and device signing key", async () => {
+  const { session, publicKey } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    const bytes = encodeMlsWireMessage({
+      version: protocolVersions.mls10,
+      wireformat: wireformats.mls_key_package,
+      keyPackage: generated.publicPackage,
+    });
+    const hash = await digest(bytes);
+    const api = createMlsTransportApi(async (url, init) => {
+      assert.equal(url, `/api/v1/conversations/${conversationId}/mls/key-packages/${packageId}/claim`);
+      assert.equal(init.method, "POST");
+      return new Response(JSON.stringify({
+        keyPackage: {
+          packageId,
+          ownerPublicId: session.accountPublicId,
+          deviceId,
+          signingKeyFingerprint: session.fingerprint,
+          signingPublicKey: publicKey,
+          digest: hash,
+          payload: Buffer.from(bytes).toString("base64url"),
+          createdAt: 100,
+          expiresAt: 200,
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    const claimed = await api.claimKeyPackage(conversationId, packageId);
+    assert.equal(claimed.packageId, packageId);
+    assert.deepEqual(claimed.publicPackage, generated.publicPackage);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("browser MLS transport rejects a claimed KeyPackage with a mismatched digest", async () => {
+  const { session, publicKey } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    const bytes = encodeMlsWireMessage({
+      version: protocolVersions.mls10,
+      wireformat: wireformats.mls_key_package,
+      keyPackage: generated.publicPackage,
+    });
+    const api = createMlsTransportApi(async () => new Response(JSON.stringify({
+      keyPackage: {
+        packageId,
+        ownerPublicId: session.accountPublicId,
+        deviceId,
+        signingKeyFingerprint: session.fingerprint,
+        signingPublicKey: publicKey,
+        digest: "A".repeat(43),
+        payload: Buffer.from(bytes).toString("base64url"),
+        createdAt: 100,
+        expiresAt: 200,
+      },
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+
+    await assert.rejects(() => api.claimKeyPackage(conversationId, packageId), /digest mismatch/u);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("browser MLS transport sends, polls and acknowledges opaque serialized MLS bytes", async () => {
+  const { session } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    const bytes = encodeMlsWireMessage({
+      version: protocolVersions.mls10,
+      wireformat: wireformats.mls_key_package,
+      keyPackage: generated.publicPackage,
+    });
+    const hash = await digest(bytes);
+    const calls = [];
+    const api = createMlsTransportApi(async (url, init) => {
+      calls.push({ url, init });
+      if (init.method === "POST" && url.endsWith("/mls/deliveries")) {
+        assert.equal(init.credentials, "same-origin");
+        assert.deepEqual(new Uint8Array(init.body), bytes);
+        return new Response(JSON.stringify({
+          ok: true,
+          deliveryId,
+          digest: hash,
+          createdAt: 100,
+          duplicate: false,
+        }), { status: 201, headers: { "Content-Type": "application/json" } });
+      }
+      if (init.method === "GET" && url.includes("/mls/deliveries?")) {
+        return new Response(JSON.stringify({
+          deliveries: [{
+            deliveryId,
+            clientMessageId: "client-message-id-0001",
+            type: "application",
+            senderPublicId: "123456789",
+            digest: hash,
+            payload: Buffer.from(bytes).toString("base64url"),
+            createdAt: 100,
+            expiresAt: 200,
+          }],
+          nextCursor: `100:${deliveryId}`,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (init.method === "POST" && url.endsWith(`/mls/deliveries/${deliveryId}/ack`)) {
+        return new Response(JSON.stringify({ ok: true, deliveredAt: 150 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error("Unexpected fake transport request");
+    });
+
+    const sent = await api.sendDelivery(
+      conversationId,
+      "application",
+      bytes,
+      "client-message-id-0001",
+    );
+    assert.equal(sent.deliveryId, deliveryId);
+    assert.equal(sent.digest, hash);
+
+    const polled = await api.pollDeliveries(conversationId);
+    assert.equal(polled.deliveries.length, 1);
+    assert.equal(polled.deliveries[0].message.wireformat, wireformats.mls_key_package);
+    assert.deepEqual(polled.deliveries[0].bytes, bytes);
+    assert.equal(polled.nextCursor, `100:${deliveryId}`);
+
+    await api.acknowledgeDelivery(conversationId, deliveryId);
+    assert.equal(calls.length, 3);
+  } finally {
+    session.dispose();
+  }
+});
