@@ -38,6 +38,22 @@
 
 После сохранения Git-интеграции Cloudflare может запускать сборки при изменении production-ветки. Первый деплой выполняется владельцем вручную из открытой панели Cloudflare.
 
+## Первый деплой
+
+**Статус:** успешно выполнен 6 декабря 2026 г. по логу Cloudflare Workers Builds.
+
+- Worker: `sky-messenger`.
+- URL: https://sky-messenger.sky-messenger.workers.dev
+- Version ID: `de35ca4e-1c4f-453b-a7c9-4db99ba5acc6`.
+- Статические ресурсы: `/index.html` и `/favicon.svg` загружены успешно.
+- Wrangler: `4.171.0`.
+- Команда: `npx wrangler deploy`.
+- Cloudflare сообщил `Success: Build completed`.
+- Предупреждение о включённых Preview URLs не блокировало релиз.
+- Загрузка dependency cache была пропущена после неудачной попытки; это не повлияло на Worker deployment.
+
+**Что ещё не подтверждено:** ручная проверка URL `/`, `/health` и `/api/v1/status` в браузере пользователя; запуск тестов в GitHub Actions. Успешный `wrangler deploy` не является доказательством прохождения unit-тестов.
+
 ## Следующий этап
 
 1. Установить зависимости и запустить npm run check.
