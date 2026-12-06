@@ -173,12 +173,10 @@ export async function prepareMlsConversationInvitation(
   }
 }
 
-/** Lists validated durable invitation operations for one conversation. */
-export async function listMlsConversationInvitationOperations(
+/** Lists every validated durable invitation operation without requiring a network conversation index. */
+export async function listMlsInvitationOperations(
   manager: Pick<MlsGroupManager, "listInvitationOperations">,
-  conversationId: string,
 ): Promise<MlsInvitationOperation[]> {
-  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
   const records = await manager.listInvitationOperations();
   const operations: MlsInvitationOperation[] = [];
   try {
@@ -188,7 +186,7 @@ export async function listMlsConversationInvitationOperations(
         if (record.recordId !== mlsInvitationOperationRecordId(operation.operationId)) {
           throw new Error("MLS invitation ledger record ID does not match its payload");
         }
-        if (operation.conversationId === conversationId) operations.push(operation);
+        operations.push(operation);
       } finally {
         record.payload.fill(0);
       }
@@ -197,6 +195,16 @@ export async function listMlsConversationInvitationOperations(
   } catch (error) {
     throw error;
   }
+}
+
+/** Lists validated durable invitation operations for one conversation. */
+export async function listMlsConversationInvitationOperations(
+  manager: Pick<MlsGroupManager, "listInvitationOperations">,
+  conversationId: string,
+): Promise<MlsInvitationOperation[]> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  return (await listMlsInvitationOperations(manager))
+    .filter((operation) => operation.conversationId === conversationId);
 }
 
 /** Accepts every currently pending targeted Welcome, retrying safely by delivery ID. */
