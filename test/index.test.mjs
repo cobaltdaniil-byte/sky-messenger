@@ -61,3 +61,24 @@ test("non-API paths fall back to static assets", async () => {
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "SKY static page");
 });
+
+test("messaging endpoints require an authenticated session", async () => {
+  const response = await worker.fetch(makeRequest("/api/v1/contacts"), { DB: {} });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "not_authenticated");
+});
+
+test("cross-origin messaging requests are rejected before database access", async () => {
+  const request = new Request("https://sky-messenger.test/api/v1/contacts/request", {
+    method: "POST",
+    headers: {
+      Origin: "https://attacker.example",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ publicId: "123456789" }),
+  });
+  const response = await worker.fetch(request, {});
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "origin_not_allowed");
+});
+
