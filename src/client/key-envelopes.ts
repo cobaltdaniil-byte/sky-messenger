@@ -363,7 +363,7 @@ export async function encryptPrivateProfile(
 ): Promise<EncryptedEnvelope> {
   const plaintext = serializePrivateProfile(privateProfile);
   try {
-    return await encryptWithMasterKey(masterKey, plaintext);
+    return await encryptWithMasterKey(masterKey, plaintext, "private-profile");
   } finally {
     plaintext.fill(0);
   }
