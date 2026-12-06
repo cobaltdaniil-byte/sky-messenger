@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
-import { getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
+import { defaultCredentialTypes, getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
 import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import {
+  flushMlsConversationOutbox,
+  prepareMlsConversationInvitation,
+  sendMlsConversationMessage,
+  syncMlsConversation,
+} from "../.test-build/src/client/mls-conversation-service.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -48,7 +57,10 @@ class MemoryTransportDb {
     this.exclusions = new Map();
     this.receipts = new Map();
     this.rates = new Map();
-    this.publicIds = new Map([["987654321", "recipient-uuid"]]);
+    this.publicIds = new Map([
+      [account.publicId, account.accountUuid],
+      ["987654321", "recipient-uuid"],
+    ]);
   }
 
   prepare(query) {
@@ -211,7 +223,7 @@ class MemoryTransportDb {
                 created_at: item.createdAt,
                 expires_at: item.expiresAt,
                 key_package_uuid: item.keyPackageUuid ?? null,
-                sender_public_id: account.publicId,
+                sender_public_id: [...db.publicIds.entries()].find(([, uuid]) => uuid === item.senderUuid)?.[0] ?? account.publicId,
               })),
           };
         }
