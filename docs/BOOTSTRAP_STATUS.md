@@ -264,3 +264,12 @@
 3. Смонтировать recovery onboarding внутри регистрации и подключить auth-flow только за server status gate.
 4. После проверки определить безопасное хранение non-extractable master key для PWA/Android.
 5. Только затем, после отдельного согласования, создавать D1/Worker Secrets и включать регистрацию.
+
+
+## Дополнение по GitHub Actions — 6 декабря 2026 г.
+
+- Workflow `.github/workflows/ci.yml` имеет состояние `active`, trigger: `pull_request` для PR в `main`.
+- Последний найденный Actions run на feature-ветке: #28 (`47653548423`), он проверял commit `1fecfe7b0f9282d2ce1631e6e38dce458c6869a6` и завершился успешно (27/27 тестов).
+- Для auth-flow commit `58822c6e745c379b80c7349a2fa7e97330b53340` GitHub Actions run не найден; его CI статус остаётся непроверенным.
+- Cloudflare Workers Builds check для `58822c6` — `146096386481`, conclusion `failure`, без доступных аннотаций/лога.
+- Следующий commit должен получить свежий GitHub Actions run; не считать прежний run #28 проверкой нового кода.
