@@ -121,7 +121,7 @@ export interface MlsGroupManager {
   loadInvitationOperation(recordId: string): Promise<Uint8Array | null>;
   listInvitationOperations(): Promise<Array<{ recordId: string; payload: Uint8Array }>>;
   /** Lists only safe metadata for pending targeted Welcome deliveries; payload bytes stay internal. */
-  listPendingWelcomes(conversationId: string, limit?: number): Promise<PendingMlsWelcome[]>;
+  listPendingWelcomes(conversationId: string, limit?: number, after?: string): Promise<PendingMlsWelcome[]>;
   /** Lists unclaimed public KeyPackages visible to the active account in a shared conversation. */
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   /** Atomically claims one public KeyPackage; the returned object contains no private key material. */
@@ -678,7 +678,10 @@ function createGroupSession(
         for (const delivery of batch.deliveries) {
           try {
             if (delivery.type === "welcome") {
-              throw new Error("MLS Welcome must be accepted with acceptWelcomeDelivery before regular inbox sync");
+              // Welcome is handled by the device-targeted pre-pass. A delivery
+              // for another device stays unacknowledged, but must not block
+              // later application packets on this account-scoped receipt feed.
+              continue;
             }
             const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
               conversationId,
@@ -1103,14 +1106,14 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       }
     },
 
-    async listPendingWelcomes(conversationId, limit = 50) {
+    async listPendingWelcomes(conversationId, limit = 50, after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
         throw new Error("Invalid MLS conversation ID");
       }
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
         throw new Error("Invalid MLS Welcome page size");
       }
-      const batch = await transport.pollDeliveries(conversationId, undefined, limit);
+      const batch = await transport.pollDeliveries(conversationId, after, limit);
       try {
         return batch.deliveries
           .filter((delivery) => delivery.type === "welcome" && delivery.keyPackageId !== null)
