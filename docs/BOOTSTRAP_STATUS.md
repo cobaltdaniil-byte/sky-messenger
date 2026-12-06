@@ -605,3 +605,14 @@
 2. Спроектировать opaque delivery contract для сериализованных MLS KeyPackages, Welcome, Commit и application messages: сервер может маршрутизировать/хранить байты, но не расшифровывает содержимое.
 3. Реализовать API/DB изменения отдельно и покрыть тестами same-origin + authenticated-session, sender/recipient membership, payload size, replay/idempotency, rate limits, device revocation and expiry. Использовать только текущую ветку и тестовые/preview environment; production D1 config не трогать.
 4. После этого провести двухбраузерный end-to-end через реальный HTTP delivery и реальную серверную проверку account_devices. Только затем возвращаться к UI.
+
+## Checkpoint: проект контракта непрозрачной MLS-доставки — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся Draft против `main`.
+- Исходный HEAD: `3c4525762f5baab736e9b294786d5ddbfaa37447`; новый коммит меняет только `docs/MLS_TRANSPORT_CONTRACT.md` и этот журнал.
+- Подтверждена разница между существующим JSON `EncryptedEnvelope` messaging API и сериализованными MLS wire bytes; эти модели нельзя смешивать.
+- Зафиксирован проект KeyPackage publish/list/one-time claim и отдельного opaque delivery/poll/ack API, с BLOB storage, ACL по conversation membership, idempotency по client ID + digest и ограничениями размера.
+- Отдельно описан текущий account-scoped session boundary: пока нет proof-of-possession, нельзя называть транспорт device-bound.
+- **Код Worker, миграции D1 и клиентский transport не менялись.** `main`, production Worker, D1 bindings, Worker Secrets и платные ресурсы не затрагивались.
+- Следующий этап после согласования продуктовых ограничений: отдельная миграция `0004`, Worker endpoints и негативные/race/idempotency tests на `feature/account-registration`.
+
