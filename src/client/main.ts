@@ -26,6 +26,14 @@ app.innerHTML = `
         <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
       </header>
 
+      <section class="install-panel" id="install-panel" hidden aria-live="polite">
+        <div>
+          <strong>Установи SKY на телефон</strong>
+          <p id="install-help">Открой SKY как приложение — с отдельной иконкой и полноэкранным режимом.</p>
+        </div>
+        <button class="install-button" id="install-button" type="button" hidden>Установить</button>
+      </section>
+
       <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
         <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
         <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
@@ -365,6 +373,65 @@ logoutButton?.addEventListener("click", async () => {
 window.addEventListener("pagehide", pendingCleanup);
 
 void refreshAuthAvailability();
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+const installPanel = document.querySelector<HTMLElement>("#install-panel");
+const installButton = document.querySelector<HTMLButtonElement>("#install-button");
+const installHelp = document.querySelector<HTMLElement>("#install-help");
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+
+function isRunningAsInstalledApp(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+function configureInstallExperience(): void {
+  if (!installPanel || isRunningAsInstalledApp()) return;
+  const userAgent = navigator.userAgent;
+  const isAppleMobile = /iPhone|iPad|iPod/iu.test(userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (isAppleMobile) {
+    installPanel.hidden = false;
+    if (installHelp) installHelp.textContent =
+      "На iPhone нажми «Поделиться» в Safari, затем «На экран Домой» и подтверди добавление SKY.";
+    if (installButton) installButton.hidden = true;
+  }
+}
+
+configureInstallExperience();
+
+window.addEventListener("beforeinstallprompt", (event: Event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event as BeforeInstallPromptEvent;
+  if (installPanel) installPanel.hidden = false;
+  if (installHelp) installHelp.textContent =
+    "Добавь SKY на главный экран Android. Приложение откроется отдельно от вкладок браузера.";
+  if (installButton) installButton.hidden = false;
+});
+
+installButton?.addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  const prompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  installButton.disabled = true;
+  try {
+    await prompt.prompt();
+    await prompt.userChoice;
+  } finally {
+    installButton.disabled = false;
+    if (installPanel) installPanel.hidden = true;
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  if (installPanel) installPanel.hidden = true;
+});
 
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
