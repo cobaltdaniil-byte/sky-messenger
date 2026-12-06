@@ -41,7 +41,7 @@ app.innerHTML = `
           <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
           <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
         </form>
-        <button class="text-button" type="button" data-tab="recovery-info">Восстановить доступ</button>
+        <button class="text-button" type="button" data-tab="recoveryInfo">Восстановить доступ</button>
       </section>
 
       <section id="panel-register" class="form-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
@@ -317,6 +317,7 @@ registerForm?.addEventListener("submit", async (event) => {
         pending.dispose();
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
+        showFormError(registerMessage, "");
         showTab("register");
       },
     });
