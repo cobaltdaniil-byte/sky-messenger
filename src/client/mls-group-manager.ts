@@ -69,6 +69,8 @@ export interface MlsGroupSession {
   processIncomingDelivery(message: MlsFramedMessage, deliveryId: string): Promise<MlsIncomingResult | null>;
   /** Sends prepared outbox records in order; failed records remain queued for an idempotent retry. */
   flushOutbox(conversationId: string): Promise<number>;
+  /** Polls opaque deliveries, commits MLS state locally, then acknowledges each delivery. */
+  syncInbox(conversationId: string, after?: string, limit?: number): Promise<{ processed: number; acknowledged: number; nextCursor: string | null }>;
   close(): Promise<void>;
 }
 
@@ -84,7 +86,7 @@ export interface MlsGroupManagerOptions {
   masterKey: CryptoKey;
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
-  transport?: Pick<MlsTransportApi, "sendDelivery">;
+  transport?: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery">;
 }
 
 function isRecordId(value: unknown): value is string {
@@ -128,7 +130,7 @@ function createGroupSession(
   accountPublicId: string,
   masterKey: CryptoKey,
   vault: MlsStateVault,
-  transport: Pick<MlsTransportApi, "sendDelivery">,
+  transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery">,
 ): MlsGroupSession {
   let stateLease = initialLease;
   let closed = false;
@@ -355,6 +357,26 @@ function createGroupSession(
       return runExclusive(() => processIncomingInternal(message, deliveryId));
     },
 
+    syncInbox(conversationId, after, limit = 25) {
+      return runExclusive(async () => {
+        const batch = await transport.pollDeliveries(conversationId, after, limit);
+        let processed = 0;
+        let acknowledged = 0;
+        for (const delivery of batch.deliveries) {
+          try {
+            const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId);
+            if (result !== null) processed += 1;
+            // ACK only after the encrypted ClientState + inbox marker commit.
+            // If this request fails, a later poll is deduplicated by deliveryId.
+            await transport.acknowledgeDelivery(conversationId, delivery.deliveryId);
+            acknowledged += 1;
+          } finally {
+            delivery.bytes.fill(0);
+          }
+        }
+        return { processed, acknowledged, nextCursor: batch.nextCursor };
+      });
+    },
     flushOutbox(conversationId) {
       return runExclusive(async () => {
         const records = await vault.listQueueRecords(masterKey, accountPublicId, "transport-outbox");

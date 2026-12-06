@@ -157,7 +157,21 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   const masterB = await makeMasterKey(0x52);
   const transportAttempts = [];
   let transportAttempt = 0;
+  let polledDelivery = null;
+  let deliveryAcknowledged = false;
+  let ackAttempt = 0;
   const testTransport = {
+    async pollDeliveries() {
+      return {
+        deliveries: deliveryAcknowledged || !polledDelivery ? [] : [{ ...polledDelivery, bytes: polledDelivery.bytes.slice() }],
+        nextCursor: null,
+      };
+    },
+    async acknowledgeDelivery() {
+      ackAttempt += 1;
+      if (ackAttempt === 1) throw new Error("simulated lost ACK response");
+      deliveryAcknowledged = true;
+    },
     async sendDelivery(conversationId, type, bytes, clientMessageId) {
       transportAttempts.push({ conversationId, type, bytes: bytes.slice(), clientMessageId });
       transportAttempt += 1;
@@ -182,6 +196,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     masterKey: masterB.masterKey,
     vault,
     fetcher: createRegistryFetch(registry),
+    transport: testTransport,
   });
   const managerBWithWrongMasterKey = createMlsGroupManager({
     session: sessionB,
@@ -297,6 +312,19 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const outgoing = await groupA.send(encoder.encode("manager sends securely"));
     const outgoingFrame = encodeMlsWireMessage(outgoing);
     const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
+    const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
+    const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+    polledDelivery = {
+      deliveryId,
+      clientMessageId: "incoming-client-message-0001",
+      type: "application",
+      senderPublicId: accountA,
+      digest: "A".repeat(43),
+      bytes: outgoingFrame.slice(),
+      message: decodedOutgoing,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    };
     const outboundRecords = [...store.records.values()].filter(
       (record) => record.kind === "transport-outbox" &&
         record.accountPublicId === accountA &&
@@ -324,7 +352,6 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     } finally {
       outboundPayloadBytes.fill(0);
     }
-    const conversationId = "523e4567-e89b-42d3-a456-426614174004";
     await assert.rejects(() => groupA.flushOutbox(conversationId), /simulated lost transport response/u);
     assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, outboundRecord.recordId),
       "failed delivery attempt must leave its outbox item available");
@@ -351,7 +378,6 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     if (incoming.kind === "applicationMessage") {
       assert.equal(decoder.decode(incoming.message), "manager sends securely");
     }
-    const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
     const inboxRecords = [...store.records.values()].filter(
       (record) => record.kind === "transport-inbox" &&
         record.accountPublicId === accountB &&
@@ -374,6 +400,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     }
     assert.equal(await groupB.processIncomingDelivery(decodedOutgoing, deliveryId), null,
       "duplicate delivery must be skipped before MLS ratchet processing");
+    await assert.rejects(() => groupB.syncInbox(conversationId), /simulated lost ACK response/u);
+    const ackRetry = await groupB.syncInbox(conversationId);
+    assert.deepEqual(ackRetry, { processed: 0, acknowledged: 1, nextCursor: null });
+    assert.equal(deliveryAcknowledged, true,
+      "redelivery after an uncertain ACK must be deduplicated then acknowledged");
     const conflictingMessage = await groupA.send(encoder.encode("different bytes with reused delivery ID"));
     await assert.rejects(
       () => groupB.processIncomingDelivery(conflictingMessage, deliveryId),

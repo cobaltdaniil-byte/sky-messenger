@@ -757,3 +757,13 @@
 - Run 47679626838 для commit 13d994e891daeb1d8080f117ecfbf178604efec0 завершился failure на TypeScript.
 - `loadGroup()` не передавал новый transport dependency в `createGroupSession()`; добавлена передача того же injected/default transport.
 - IndexedDB `getAll()` возвращает `IDBRequest<any[]>`; generic `runStoreOperation` уточнён до `MlsStateRecord[]` вместо `unknown`.
+
+
+## Outbox pump CI and inbound ACK orchestration — 6 декабря 2026 г.
+
+- Run 47679742277 для commit e07041cb7678476e8ae7598be7ca989d6c43c14e завершился **SUCCESS**: TypeScript, тесты, migration checks и Wrangler dry-run пройдены.
+- `MlsGroupSession.syncInbox(conversationId, after, limit)` получает серверную страницу opaque deliveries, обрабатывает каждую через atomic inbox marker + ClientState transaction и отправляет ACK только после локального commit.
+- При ошибке ACK метод прекращает страницу; повторный poll проходит через `processIncomingDelivery()`, видит durable marker, не вызывает MLS ratchet повторно и отправляет ACK снова.
+- Добавлен тест с потерянным ACK-ответом: первая обработка уже зафиксирована локально, вторая доставка дедуплицируется и подтверждается без повторного ratchet.
+- Транспортная интеграция пока является явным API уровня group session; автоматический scheduler/background worker и UI wiring ещё не включены.
+- Только feature/account-registration; main, production Worker/D1 и secrets/bindings не изменялись.
