@@ -478,3 +478,22 @@
 - Важно: KeyPackage ещё не связан с реальным созданием/присоединением MLS-групп. PrivateKeyPackage и Group/ratchet state не должны сохраняться открытыми; безопасное envelope-хранилище для этих материалов ещё не реализовано. E2EE обмен между двумя аккаунтами пока не подтверждён.
 - Следующий шаг после проверки CI: закончить тест KeyPackage фабрики; затем отдельно спроектировать шифрование private KeyPackage + ClientState/group state под account master key; только после этого связывать фабрику с MLS group lifecycle.
 
+
+
+## Verified checkpoint: MLS KeyPackage factory passes CI — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`, merge не выполнялся.
+- Кодовый commit: `f161e8f4a5fc248da156fe191efbb175709643bc` (`fix: narrow MLS credential union before identity check`).
+- Исправлена проверка Basic Credential в `src/client/mls-key-package.ts`: TypeScript теперь сначала проверяет наличие поля `identity` через structural guard, затем сверяет credential type и байты identity.
+- GitHub Actions run #128 (`47668865211`) завершился **SUCCESS** для этого commit; job `146143041281` завершён успешно. Typecheck, тесты, migration checks и Wrangler Worker dry-run пройдены.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcao66s0916s73dsruh0`. Production Worker не разворачивался.
+- Предыдущие CI runs #126/#127 завершились failure на ошибке TypeScript narrowing; исправление подтверждено успешным run #128. Более ранний emergency checkpoint не следует считать зелёным.
+- KeyPackage factory по-прежнему не подключена к реальному MLS create/join/commit/message lifecycle. PrivateKeyPackage и ClientState/group/ratchet state не сохраняются; E2EE обмен между двумя независимыми аккаунтами пока не подтверждён.
+- `main`, production Worker, D1 bindings и Worker Secrets не изменялись.
+
+### Следующий незакрытый этап
+
+1. Реализовать отдельное IndexedDB-хранилище MLS private state, не меняя существующий формат `device-keys`; каждую запись хранить только как AES-GCM envelope.
+2. Добавить domain-separated purpose для PrivateKeyPackage и ClientState, использовать штатные ts-mls binary codecs и жёсткие лимиты размера до расшифрования/декодирования.
+3. Проверить восстановление, tamper detection, account/group binding, удаление и отсутствие plaintext private state в IndexedDB.
+4. Только после этого подключать create/join group и удалённый AuthenticationService; затем двухаккаунтный handshake и send/receive тест.
