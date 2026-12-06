@@ -463,3 +463,18 @@
 2. Определить формат безопасного хранения MLS private KeyPackage, group state и ratchet state: только encrypted IndexedDB envelopes под account master key; не сохранять plaintext private state.
 3. Подключить удалённый AuthenticationService к фактическим MLS group lifecycle вызовам и протестировать отказы unknown/revoked device на create/join/commit.
 4. После этого провести двухаккаунтный/двухустройственный MLS handshake + send/receive тест; до успеха не заявлять E2EE готовым и не включать отправку сообщений в UI.
+
+
+## Emergency checkpoint: MLS KeyPackage factory — 6 декабря 2026 г.
+
+- Сохранённая ветка: `feature/account-registration`; текущий исходный HEAD перед записью: `21d66ba81fc50edd6b6bea684fed41e5b7086bc0`.
+- PR #1 остаётся открытым Draft; merge не выполнялся. `main` и production не менялись.
+- Добавлен `src/client/mls-key-package.ts`: фабрика `createDeviceKeyPackage(session)` вызывает ts-mls `generateKeyPackageWithKey` с уже зарегистрированным signing key pair устройства.
+- Фабрика проверяет совпадение `leafNode.signaturePublicKey`, Basic Credential identity (account public ID, device UUID, registered signing-key fingerprint) и ссылку на тот же signing private key. При несовпадении обнуляет возвращённые HPKE private bytes и завершает операцию ошибкой.
+- Добавлен тест в `test/device-mls-interop.test.mjs`, проверяющий фабрику приложения, не только прямой вызов библиотеки.
+- Последний code commit: `21d66ba81fc50edd6b6bea684fed41e5b7086bc0` (`fix: narrow MLS credential type before reading identity`). Run `47667036459` для этого commit при создании checkpoint был `in_progress`; conclusion: `not completed`. Успех CI пока не подтверждён.
+- Последняя полностью подтверждённая контрольная точка остаётся `cca912d764a35142fd1d440b0c9b89bc800bf600`: GitHub Actions #122 SUCCESS, 76/76 тестов, Render preview LIVE. После неё контрольная запись `43e281d75b3f5d6b70a803d39968c8e571583219` также имела CI SUCCESS и Render LIVE.
+- Ранее успешно проверены серверный MLS credential registry и client adapter endpoint, автоматическая регистрация устройства, повторное использование зашифрованного Ed25519 key pair и PWA build.
+- Важно: KeyPackage ещё не связан с реальным созданием/присоединением MLS-групп. PrivateKeyPackage и Group/ratchet state не должны сохраняться открытыми; безопасное envelope-хранилище для этих материалов ещё не реализовано. E2EE обмен между двумя аккаунтами пока не подтверждён.
+- Следующий шаг после проверки CI: закончить тест KeyPackage фабрики; затем отдельно спроектировать шифрование private KeyPackage + ClientState/group state под account master key; только после этого связывать фабрику с MLS group lifecycle.
+
