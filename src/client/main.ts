@@ -80,8 +80,17 @@ app.innerHTML = `
 
       <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
         <h2>Восстановление доступа</h2>
-        <p class="section-copy">Для восстановления старых ключей нужна полная 12-словная фраза. Она проверяется локально и никогда не отправляется серверу.</p>
-        <p class="privacy-note">Полный сценарий восстановления на новом устройстве ещё не подключён.</p>
+        <p class="section-copy">Введи логин и все 12 слов. Фраза проверяется и используется только локально; сервер получит одноразовую криптографическую подпись, но не сами слова и не производный секрет.</p>
+        <form id="recovery-form" autocomplete="off">
+          <label for="recovery-login">Логин аккаунта</label>
+          <input id="recovery-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="Твой логин" required />
+          <label for="recovery-phrase">Полная recovery phrase (12 слов по порядку)</label>
+          <textarea id="recovery-phrase" name="recovery-phrase" rows="4" maxlength="240" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Введи 12 слов через пробел" required></textarea>
+          <p class="field-help">Не вставляй фразу в чаты и не делай скриншоты. После восстановления она будет очищена из формы.</p>
+          <button class="primary-button" id="recovery-submit" type="submit" disabled>Восстановление временно отключено</button>
+          <p class="form-message" id="recovery-message" role="status" aria-live="polite"></p>
+        </form>
+        <p class="privacy-note">Recovery phrase восстанавливает master key и приватный профиль. История старых сообщений и MLS-состояние не восстанавливаются без отдельной зашифрованной резервной копии или передачи с доверенного устройства.</p>
         <button class="text-button" type="button" data-tab="login">Вернуться ко входу</button>
       </section>
 
@@ -164,6 +173,11 @@ const panels = {
 
 const loginForm = document.querySelector<HTMLFormElement>("#login-form");
 const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const recoveryForm = document.querySelector<HTMLFormElement>("#recovery-form");
+const recoveryButton = document.querySelector<HTMLButtonElement>("#recovery-submit");
+const recoveryMessage = document.querySelector<HTMLElement>("#recovery-message");
+const recoveryLoginInput = document.querySelector<HTMLInputElement>("#recovery-login");
+const recoveryPhraseInput = document.querySelector<HTMLTextAreaElement>("#recovery-phrase");
 const loginButton = document.querySelector<HTMLButtonElement>("#login-submit");
 const registerButton = document.querySelector<HTMLButtonElement>("#register-submit");
 const loginMessage = document.querySelector<HTMLElement>("#login-message");
@@ -228,6 +242,10 @@ function setAvailability(registration: boolean, authentication: boolean): void {
   if (registerButton) {
     registerButton.disabled = !canRegister || busy;
     registerButton.textContent = canRegister ? "Создать аккаунт" : "Регистрация временно отключена";
+  }
+  if (recoveryButton) {
+    recoveryButton.disabled = !canLogin || busy;
+    recoveryButton.textContent = canLogin ? "Восстановить доступ" : "Восстановление временно отключено";
   }
 }
 
@@ -761,6 +779,50 @@ contactForm?.addEventListener("submit", async (event) => {
     if (contactMessage) contactMessage.textContent = publicError(error);
   } finally {
     busy = false;
+  }
+});
+
+recoveryForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canLogin || busy) return;
+
+  const login = (recoveryLoginInput?.value ?? "").trim();
+  let recoveryPhrase = recoveryPhraseInput?.value ?? "";
+  if (!login || !recoveryPhrase) {
+    showFormError(recoveryMessage, "Введи логин и полную 12-словную recovery phrase.");
+    return;
+  }
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(recoveryMessage, "Проверяем фразу локально и подтверждаем recovery challenge…");
+
+  try {
+    const recovered = await authFlow.recover({ login, recoveryPhrase });
+    recoveryPhrase = "";
+    if (recoveryPhraseInput) recoveryPhraseInput.value = "";
+    accountMasterKey = recovered.masterKey;
+    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен");
+    try {
+      await ensureActiveDevice(recovered.account.id, recovered.masterKey);
+      setStatus(
+        "Master key восстановлен. Новое криптографическое устройство создано и подтверждено. Старая история требует отдельной зашифрованной резервной копии.",
+        "online",
+      );
+    } catch (deviceError) {
+      setStatus(
+        "Ключ аккаунта восстановлен, но новое устройство не подтверждено: " + publicError(deviceError),
+        "offline",
+      );
+    }
+    await refreshMessenger();
+  } catch (error) {
+    showFormError(recoveryMessage, publicError(error));
+  } finally {
+    recoveryPhrase = "";
+    if (recoveryPhraseInput) recoveryPhraseInput.value = "";
+    busy = false;
+    setAvailability(canRegister, canLogin);
   }
 });
 
