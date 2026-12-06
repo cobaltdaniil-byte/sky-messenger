@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as opaque from "@serenity-kit/opaque";
+import { chromium } from "playwright";
 import { AuthApiError, createAuthApi } from "../.test-build/src/client/auth-api.js";
 import { createAuthFlow } from "../.test-build/src/client/auth-flow.js";
 import {
@@ -333,21 +334,19 @@ async function main() {
     await writeFile(join(tempRoot, ".dev.vars"), tempVars, { mode: 0o600 });
     await mkdir(statePath, { recursive: true });
 
-    try {
-      await readFile(join(root, "dist", "index.html"));
-    } catch {
-      const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-      const build = spawn(npm, ["run", "build"], {
-        cwd: root,
-        env: process.env,
-        stdio: "inherit",
-      });
-      const code = await new Promise((resolveExit, rejectExit) => {
-        build.once("error", rejectExit);
-        build.once("close", resolveExit);
-      });
-      if (code !== 0) throw new Error("Vite build failed before local auth E2E");
-    }
+    // Build the real PWA with the exact ephemeral OPAQUE server identity used by
+    // this isolated Worker. Never reuse dist built with a different or missing pin.
+    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+    const build = spawn(npm, ["run", "build"], {
+      cwd: root,
+      env: { ...process.env, VITE_OPAQUE_SERVER_PUBLIC_KEY: serverPublicKey },
+      stdio: "inherit",
+    });
+    const buildCode = await new Promise((resolveExit, rejectExit) => {
+      build.once("error", rejectExit);
+      build.once("close", resolveExit);
+    });
+    if (buildCode !== 0) throw new Error("Vite build failed before local auth E2E");
 
     const configArgs = ["--config", configPath];
     await runWrangler([
