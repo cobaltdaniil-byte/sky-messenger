@@ -15,7 +15,7 @@ test("OPAQUE registration and login derive the same client/server session key", 
   const password = "SKY-test-password-2026!";
 
   const { clientRegistrationState, registrationRequest } =
-    opaque.client.startRegistration({ password });
+    opaque.client.startRegistration({ password, keyStretching: "memory-constrained" });
 
   assert.equal(typeof registrationRequest, "string");
   assert.equal(registrationRequest.includes(password), false);
@@ -35,7 +35,7 @@ test("OPAQUE registration and login derive the same client/server session key", 
 
   assert.equal(typeof registrationRecord, "string");
 
-  const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password });
+  const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password, keyStretching: "memory-constrained" });
   assert.equal(typeof startLoginRequest, "string");
   assert.equal(startLoginRequest.includes(password), false);
 
@@ -84,7 +84,7 @@ test("OPAQUE rejects an incorrect password on the client", async () => {
     password,
   });
 
-  const login = opaque.client.startLogin({ password: "incorrect-password" });
+  const login = opaque.client.startLogin({ password: "incorrect-password", keyStretching: "memory-constrained" });
   const serverLogin = opaque.server.startLogin({
     serverSetup,
     userIdentifier,

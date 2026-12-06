@@ -2,7 +2,7 @@ import * as opaqueModule from "@serenity-kit/opaque";
 import { constantTimeEqual } from "../auth/encoding.js";
 
 interface OpaqueClientRuntime {
-  startRegistration(input: { password: string }): {
+  startRegistration(input: { password: string; keyStretching: "memory-constrained" }): {
     clientRegistrationState: unknown;
     registrationRequest: string;
   };
@@ -15,7 +15,7 @@ interface OpaqueClientRuntime {
     exportKey: string;
     serverStaticPublicKey: string;
   };
-  startLogin(input: { password: string }): {
+  startLogin(input: { password: string; keyStretching: "memory-constrained" }): {
     clientLoginState: unknown;
     startLoginRequest: string;
   };
@@ -97,7 +97,7 @@ export async function startOpaqueRegistration(password: string): Promise<OpaqueR
   if (!password) throw new Error("A password is required");
 
   await opaque.ready;
-  return opaque.client.startRegistration({ password });
+  return opaque.client.startRegistration({ password, keyStretching: "memory-constrained" });
 }
 
 export async function finishOpaqueRegistration(input: {
@@ -133,7 +133,7 @@ export async function startOpaqueLogin(password: string): Promise<OpaqueLoginSta
   if (!password) throw new Error("A password is required");
 
   await opaque.ready;
-  return opaque.client.startLogin({ password });
+  return opaque.client.startLogin({ password, keyStretching: "memory-constrained" });
 }
 
 export async function finishOpaqueLogin(input: {
