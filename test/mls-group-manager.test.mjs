@@ -1,0 +1,235 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  generateSignatureKeyPair,
+  getCiphersuiteImpl,
+} from "ts-mls";
+import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
+import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
+const toBase64Url = (bytes) => Buffer.from(bytes).toString("base64url");
+
+async function createSession(accountPublicId, deviceId, cipherSuite) {
+  const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+  const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+  return {
+    accountPublicId,
+    deviceId,
+    fingerprint: toBase64Url(new Uint8Array(digest)),
+    cipherSuite,
+    signatureKeyPair,
+    dispose() {
+      signatureKeyPair.signKey.fill(0);
+    },
+  };
+}
+
+function createRegistryFetch(registry) {
+  return async (url, init) => {
+    assert.equal(url, "/api/v1/mls/credentials/validate-batch");
+    const body = JSON.parse(init.body);
+    const validate = async (item) => {
+      if (
+        item?.credential?.credentialType !== 1 ||
+        typeof item.credential.identity !== "string" ||
+        typeof item.signaturePublicKey !== "string"
+      ) return false;
+
+      let identity;
+      let publicKey;
+      try {
+        identity = JSON.parse(Buffer.from(item.credential.identity, "base64url").toString("utf8"));
+        publicKey = Buffer.from(item.signaturePublicKey, "base64url");
+      } catch {
+        return false;
+      }
+      if (
+        identity?.version !== 1 ||
+        typeof identity.accountPublicId !== "string" ||
+        typeof identity.deviceId !== "string" ||
+        typeof identity.signingKeyFingerprint !== "string" ||
+        publicKey.length !== 32
+      ) return false;
+
+      const digest = await crypto.subtle.digest("SHA-256", publicKey);
+      const fingerprint = toBase64Url(new Uint8Array(digest));
+      const registered = registry.get(`${identity.accountPublicId}:${identity.deviceId}`);
+      return Boolean(
+        registered &&
+        registered.fingerprint === fingerprint &&
+        registered.fingerprint === identity.signingKeyFingerprint &&
+        registered.publicKey === toBase64Url(publicKey),
+      );
+    };
+
+    let valid = Array.isArray(body.credentials);
+    if (valid) {
+      for (const item of body.credentials) {
+        if (!await validate(item) || (item.oldCredential && !await validate(item.oldCredential))) {
+          valid = false;
+          break;
+        }
+      }
+    }
+    return new Response(JSON.stringify({ valid }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+}
+
+function createMemoryStore() {
+  const records = new Map();
+  const keyOf = (account, record) => `${account}:${record}`;
+  return {
+    records,
+    async get(account, record) {
+      const value = records.get(keyOf(account, record));
+      return value ? structuredClone(value) : null;
+    },
+    async put(value) {
+      records.set(keyOf(value.accountPublicId, value.recordId), structuredClone(value));
+    },
+    async remove(account, record) {
+      records.delete(keyOf(account, record));
+    },
+  };
+}
+
+async function makeMasterKey(byte) {
+  return createAccountKeyMaterial(
+    Buffer.alloc(64, byte).toString("base64url"),
+    recoveryPhrase,
+    {},
+  );
+}
+
+test("application MLS group manager prepares one-time packages, joins, persists and reloads group sessions", async () => {
+  const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE);
+  const accountA = "123456789";
+  const accountB = "987654321";
+  const sessionA = await createSession(
+    accountA,
+    "123e4567-e89b-42d3-a456-426614174000",
+    cipherSuite,
+  );
+  const sessionB = await createSession(
+    accountB,
+    "223e4567-e89b-42d3-a456-426614174001",
+    cipherSuite,
+  );
+  const registry = new Map([
+    [`${accountA}:${sessionA.deviceId}`, {
+      fingerprint: sessionA.fingerprint,
+      publicKey: toBase64Url(sessionA.signatureKeyPair.publicKey),
+    }],
+    [`${accountB}:${sessionB.deviceId}`, {
+      fingerprint: sessionB.fingerprint,
+      publicKey: toBase64Url(sessionB.signatureKeyPair.publicKey),
+    }],
+  ]);
+
+  const store = createMemoryStore();
+  const vault = createMlsStateVault(store);
+  const masterA = await makeMasterKey(0x41);
+  const masterB = await makeMasterKey(0x52);
+  const managerA = createMlsGroupManager({
+    session: sessionA,
+    masterKey: masterA.masterKey,
+    vault,
+    fetcher: createRegistryFetch(registry),
+  });
+  const managerB = createMlsGroupManager({
+    session: sessionB,
+    masterKey: masterB.masterKey,
+    vault,
+    fetcher: createRegistryFetch(registry),
+  });
+
+  let groupA;
+  let groupB;
+  let reloadedA;
+  let reloadedB;
+  try {
+    const groupId = encoder.encode("sky-group-manager-integration");
+    groupA = await managerA.createGroup(groupId);
+    assert.equal(groupA.epoch, 0n);
+
+    const packageRecordId = "key-package:one-time-device-b";
+    const preparedB = await managerB.prepareKeyPackage(packageRecordId);
+    assert.equal(preparedB.recordId, packageRecordId);
+
+    const registryKeyB = `${accountB}:${sessionB.deviceId}`;
+    const registeredB = registry.get(registryKeyB);
+    registry.delete(registryKeyB);
+    await assert.rejects(
+      () => groupA.addMember(preparedB.publicPackage),
+      /Could not validate credential/u,
+    );
+    registry.set(registryKeyB, registeredB);
+
+    const added = await groupA.addMember(preparedB.publicPackage);
+    assert.ok(added.welcome);
+    assert.equal(added.epoch, 1n);
+
+    groupB = await managerB.joinGroup({
+      groupRecordId: groupA.recordId,
+      privateKeyPackageRecordId: packageRecordId,
+      keyPackage: preparedB.publicPackage,
+      welcome: added.welcome.welcome,
+    });
+    assert.equal(groupB.epoch, groupA.epoch);
+
+    assert.equal(
+      await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId),
+      null,
+      "a successful Welcome join must consume and delete its one-time private KeyPackage",
+    );
+
+    const outgoing = await groupA.send(encoder.encode("manager sends securely"));
+    const incoming = await groupB.processIncoming(outgoing);
+    assert.equal(incoming.kind, "applicationMessage");
+    if (incoming.kind === "applicationMessage") {
+      assert.equal(decoder.decode(incoming.message), "manager sends securely");
+    }
+
+    await groupB.close();
+    groupB = null;
+    reloadedB = await managerB.loadGroup(groupA.recordId);
+    assert.ok(reloadedB);
+    const reply = await reloadedB.send(encoder.encode("reply after reload"));
+    const received = await groupA.processIncoming(reply);
+    assert.equal(received.kind, "applicationMessage");
+    if (received.kind === "applicationMessage") {
+      assert.equal(decoder.decode(received.message), "reply after reload");
+    }
+
+    await groupA.close();
+    groupA = null;
+    reloadedA = await managerA.loadGroup(added ? mlsRecordId(groupId) : "");
+    assert.ok(reloadedA);
+    assert.equal(reloadedA.epoch, 1n);
+
+    await assert.rejects(
+      () => managerB.loadGroup("group:invalid-record-for-another-group"),
+      /could not be decrypted|OperationError|authenticate|decrypt/iu,
+    );
+  } finally {
+    await reloadedA?.close();
+    await reloadedB?.close();
+    await groupA?.close();
+    await groupB?.close();
+    sessionA.dispose();
+    sessionB.dispose();
+  }
+});
+
+function mlsRecordId(groupId) {
+  return `group:${toBase64Url(groupId)}`;
+}
