@@ -7,7 +7,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
-import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation } from "./mls-conversation-service.js";
+import { listMlsInvitationOperations, recoverMlsConversationInvitation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -345,13 +345,9 @@ async function refreshInvitationRecovery(): Promise<void> {
         retry.disabled = true;
         retry.textContent = "Восстанавливаем…";
         try {
-          if (operation.status === "prepared") {
-            await prepareMlsConversationInvitation(currentManager, operation.conversationId,
-              operation.recipientPublicId, operation.keyPackageId, operation.operationId);
-          }
-          await flushMlsConversationOutbox(currentManager, operation.conversationId);
+          const delivered = await recoverMlsConversationInvitation(currentManager, operation);
           if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
-            "Сохранённые пакеты отправлены или подтверждены транспортом.";
+            "Обработка завершена. Отправлено или подтверждено пакетов: " + delivered + ".";
           await refreshMessenger();
         } catch (error) {
           retry.disabled = false;
