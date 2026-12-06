@@ -643,7 +643,7 @@ connection.execute(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
-        "package-claim-test",
+        "00000000-0000-4000-8000-000000000002",
         "owner-account",
         "device-owner-two",
         sqlite3.Binary(package_bytes),
@@ -675,7 +675,7 @@ WHERE package_uuid = ?
 claim_values = (
     "regular-account",
     challenge_now + 2,
-    "package-claim-test",
+    "00000000-0000-4000-8000-000000000002",
     challenge_now + 2,
     "regular-account",
     "conversation-mls-test",
@@ -805,7 +805,7 @@ connection.execute(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
-        "package-welcome-test",
+        "00000000-0000-4000-8000-000000000001",
         "regular-account",
         "device-user-one",
         sqlite3.Binary(b"welcome-recipient-key-package"),
@@ -830,7 +830,7 @@ connection.execute(
         "conversation-mls-test",
         "owner-account",
         "regular-account",
-        "package-welcome-test",
+        "00000000-0000-4000-8000-000000000001",
         "welcome-targeted-0001",
         "welcome",
         sqlite3.Binary(b"targeted-welcome"),
@@ -885,7 +885,7 @@ connection.execute(
         delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
     ) VALUES (?, ?, ?, ?)
     """,
-    ("commit-with-exclusion", "regular-account", "package-welcome-test", challenge_now + 10),
+    ("commit-with-exclusion", "regular-account", "00000000-0000-4000-8000-000000000001", challenge_now + 10),
 )
 connection.execute(
     """
@@ -944,7 +944,7 @@ try:
             delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
         ) VALUES (?, ?, ?, ?)
         """,
-        ("commit-invalid-exclusion", "regular-account", "package-claim-test", challenge_now + 20),
+        ("commit-invalid-exclusion", "regular-account", "00000000-0000-4000-8000-000000000002", challenge_now + 20),
     )
 except sqlite3.IntegrityError:
     pass
@@ -992,12 +992,12 @@ assert connection.execute(
 # The exclusion is durable after a one-time KeyPackage is consumed or pruned.
 connection.execute(
     "DELETE FROM mls_key_packages WHERE package_uuid = ?",
-    ("package-welcome-test",),
+    ("00000000-0000-4000-8000-000000000001",),
 )
 assert connection.execute(
     "SELECT excluded_account_uuid, key_package_uuid FROM mls_delivery_exclusions WHERE delivery_uuid = ?",
     ("commit-with-exclusion",),
-).fetchone() == ("regular-account", "package-welcome-test"), (
+).fetchone() == ("regular-account", "00000000-0000-4000-8000-000000000001"), (
     "Commit exclusion must survive deletion of the one-time KeyPackage row"
 )
 
@@ -1014,7 +1014,7 @@ try:
             "conversation-mls-test",
             "owner-account",
             "missing-account",
-            "package-welcome-test",
+            "00000000-0000-4000-8000-000000000001",
             "welcome-outsider-0001",
             "welcome",
             sqlite3.Binary(b"invalid"),
@@ -1041,7 +1041,7 @@ try:
             "conversation-mls-test",
             "owner-account",
             "regular-account",
-            "package-welcome-test",
+            "00000000-0000-4000-8000-000000000001",
             "application-with-recipient-0001",
             "application",
             sqlite3.Binary(b"invalid-routing"),
