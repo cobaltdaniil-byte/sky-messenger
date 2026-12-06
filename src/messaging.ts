@@ -111,9 +111,6 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     const rows = await env.DB.prepare(`
       SELECT c.conversation_uuid, c.kind, c.created_at,
         other.public_id AS other_public_id, other.display_name AS other_display_name,
-        (SELECT envelope_json FROM encrypted_messages m
-          WHERE m.conversation_uuid = c.conversation_uuid
-          ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
         (SELECT created_at FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_message_at
