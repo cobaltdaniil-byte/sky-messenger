@@ -1,4 +1,5 @@
 import type { ClientState, PrivateKeyPackage } from "ts-mls";
+import { encryptMlsQueueBytes } from "./key-envelopes.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import {
   decryptClientState,
@@ -34,6 +35,16 @@ export interface MlsStateVault {
     accountPublicId: string,
     recordId: string,
   ): Promise<DecryptedMlsState<ClientState> | null>;
+  /** Atomically persists a new group epoch and its encrypted transport queue item. */
+  saveClientStateWithQueueRecord(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    groupRecordId: string,
+    state: ClientState,
+    queueRecordId: string,
+    queueKind: "transport-outbox" | "transport-inbox",
+    queuePayload: Uint8Array,
+  ): Promise<void>;
   remove(accountPublicId: string, recordId: string): Promise<void>;
 }
 
@@ -92,6 +103,22 @@ export function createMlsStateVault(
         { accountPublicId, recordId },
         record.envelope,
       );
+    },
+
+    async saveClientStateWithQueueRecord(masterKey, accountPublicId, groupRecordId, state, queueRecordId, queueKind, queuePayload) {
+      if (queueKind !== "transport-outbox" && queueKind !== "transport-inbox") {
+        throw new Error("Invalid MLS transport queue direction");
+      }
+      const stateBinding = { accountPublicId, recordId: groupRecordId };
+      const queueBinding = { accountPublicId, recordId: queueRecordId };
+      const [stateEnvelope, queueEnvelope] = await Promise.all([
+        encryptClientState(masterKey, stateBinding, state),
+        encryptMlsQueueBytes(masterKey, queueBinding, queuePayload),
+      ]);
+      await store.putBatch([
+        { accountPublicId, recordId: groupRecordId, kind: "client-state", envelope: stateEnvelope },
+        { accountPublicId, recordId: queueRecordId, kind: queueKind, envelope: queueEnvelope },
+      ]);
     },
 
     remove(accountPublicId, recordId) {
