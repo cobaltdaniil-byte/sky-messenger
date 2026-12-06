@@ -220,7 +220,6 @@ function showAccount(name: string, id: string, message: string): void {
   if (accountHeading) accountHeading.textContent = message;
   if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
   if (logoutButton) logoutButton.disabled = false;
-  void refreshMessenger();
 }
 
 function showFormError(target: HTMLElement | null, message: string): void {
@@ -518,11 +517,11 @@ loginForm?.addEventListener("submit", async (event) => {
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
       setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено.", "online");
-      await refreshMessenger();
     } catch (deviceError) {
       // Keep login available, but MLS operations remain unavailable until this device is verified.
       setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
     }
+    await refreshMessenger();
   } catch (error) {
     showFormError(loginMessage, publicError(error));
   } finally {
@@ -595,11 +594,11 @@ registerForm?.addEventListener("submit", async (event) => {
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Регистрация завершена, устройство подтверждено. Код восстановления сохранён.", "online");
-          await refreshMessenger();
         } catch (deviceError) {
           // The account is already created; a later login can retry device registration.
           setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}`, "offline");
         }
+        await refreshMessenger();
       },
       onCancel: () => {
         pending.dispose();
