@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import {
   getCiphersuiteImpl,
   generateSignatureKeyPair,
+  generateKeyPackage,
+  processKeyPackage,
+  createCommit,
+  createGroup,
+  defaultCredentialTypes,
   protocolVersions,
   wireformats,
 } from "ts-mls";
@@ -170,6 +175,88 @@ test("browser MLS transport rejects a claimed KeyPackage with a mismatched diges
     }), { status: 200, headers: { "Content-Type": "application/json" } }));
 
     await assert.rejects(() => api.claimKeyPackage(conversationId, packageId), /digest mismatch/u);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("browser MLS transport targets Welcome delivery to one public account ID", async () => {
+  const { session } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    const context = {
+      cipherSuite: session.cipherSuite,
+      authService: {
+        batchSize: 32,
+        async validateCredentialBatch() { return { kind: "ok" }; },
+      },
+    };
+    const state = await createGroup({
+      context,
+      groupId: encoder.encode("sky-welcome-recipient-test"),
+      keyPackage: generated.publicPackage,
+      privateKeyPackage: generated.privatePackage,
+    });
+    const joiningPackage = await generateKeyPackage({
+      credential: {
+        credentialType: defaultCredentialTypes.basic,
+        identity: encoder.encode("joining-device-credential"),
+      },
+      cipherSuite: session.cipherSuite,
+    });
+    const proposal = await processKeyPackage({
+      context,
+      state,
+      keyPackage: joiningPackage.publicPackage,
+    });
+    const commit = await createCommit({
+      context,
+      state,
+      extraProposals: [proposal],
+    });
+    assert.ok(commit.welcome, "adding a member must produce a Welcome");
+    const welcomeBytes = encodeMlsWireMessage(commit.welcome);
+    for (const item of commit.consumed) item.fill(0);
+    generated.privatePackage.initPrivateKey.fill(0);
+    generated.privatePackage.hpkePrivateKey.fill(0);
+    joiningPackage.privatePackage.initPrivateKey.fill(0);
+    joiningPackage.privatePackage.hpkePrivateKey.fill(0);
+
+    const calls = [];
+    const api = createMlsTransportApi(async (url, init) => {
+      calls.push({ url, init });
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-SKY-MLS-Type"), "welcome");
+      assert.equal(headers.get("X-SKY-Recipient-ID"), "987654321");
+      assert.equal(init.credentials, "same-origin");
+      assert.deepEqual(new Uint8Array(init.body), welcomeBytes);
+      return new Response(JSON.stringify({
+        ok: true,
+        deliveryId,
+        digest: await digest(welcomeBytes),
+        createdAt: 100,
+        duplicate: false,
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    });
+
+    await assert.rejects(
+      () => api.sendDelivery(conversationId, "welcome", welcomeBytes, "welcome-client-message-0001"),
+      /requires a valid recipient/u,
+    );
+    await assert.rejects(
+      () => api.sendDelivery(conversationId, "application", welcomeBytes, "welcome-client-message-0002", "987654321"),
+      /supported only for Welcome/u,
+    );
+
+    const result = await api.sendDelivery(
+      conversationId,
+      "welcome",
+      welcomeBytes,
+      "welcome-client-message-0003",
+      "987654321",
+    );
+    assert.equal(result.deliveryId, deliveryId);
+    assert.equal(calls.length, 1);
   } finally {
     session.dispose();
   }

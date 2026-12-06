@@ -535,7 +535,7 @@ async function sendDelivery(
   } catch {
     // A concurrent retry may have won the unique idempotency key.
     const raced = await db.prepare(`
-      SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type
+      SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid
       FROM mls_deliveries
       WHERE sender_uuid = ? AND client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();

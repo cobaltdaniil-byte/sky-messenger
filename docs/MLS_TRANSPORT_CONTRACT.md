@@ -48,6 +48,8 @@ Worker хранит только сериализованный public KeyPackag
 
 POST передаёт исходные бинарные wire bytes с `Content-Type: application/octet-stream`; идентификатор клиента и тип пакета передаются отдельными ограниченными заголовками. Worker не пытается JSON.parse или декодировать MLS payload. В GET возвращаются только base64url bytes, тип, ID и время создания.
 
+Для `welcome` обязателен заголовок `X-SKY-Recipient-ID` с публичным ID нового участника. Worker проверяет, что получатель уже является участником той же беседы, сохраняет его в `recipient_uuid` и создаёт delivery receipt только для этого аккаунта. Для `proposal`, `commit` и `application` адресат запрещён: сервер создаёт receipts всем остальным участникам беседы, исключая отправителя. Это предотвращает широковещательную отправку Welcome существующим членам MLS-группы.
+
 Начальный whitelist типов: `proposal`, `commit`, `welcome`, `application`. KeyPackage остаётся в отдельном one-time endpoint.
 
 Для повторной отправки используется уникальный `clientMessageId`. Повтор с тем же ID и тем же digest возвращает исходный результат; тот же ID с другим payload отклоняется как конфликт. Так retry не создаёт дубликаты и не маскирует изменение содержимого.
@@ -57,7 +59,7 @@ POST передаёт исходные бинарные wire bytes с `Content-T
 Новая миграция должна быть отдельной (следующий номер — `0004`) и не менять уже применённые миграции:
 
 - `mls_key_packages`: package ID, account/device owner, opaque BLOB, SHA-256, created/expires/claimed timestamps; foreign keys к `accounts` и `account_devices`; уникальность package ID; индекс активных неистёкших пакетов устройства.
-- `mls_deliveries`: delivery ID, conversation ID, sender account, client message ID, тип пакета, opaque BLOB, SHA-256, created/expires timestamps; уникальность `(sender_account_uuid, client_message_id)`; индекс conversation + cursor.
+- `mls_deliveries`: delivery ID, conversation ID, sender account, nullable recipient account (обязателен только для Welcome), client message ID, тип пакета, opaque BLOB, SHA-256, created/expires timestamps; уникальность `(sender_account_uuid, client_message_id)`; индекс conversation + cursor.
 - `mls_delivery_receipts`: delivery ID, account UUID, delivered/read timestamps; составной primary key и foreign keys.
 
 Поле payload должно быть BLOB, не JSON-текстом. Сервер не сохраняет plaintext, MLS private keys, private KeyPackages или расшифрованные заголовки.

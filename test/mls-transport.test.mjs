@@ -63,7 +63,15 @@ class MemoryTransportDb {
             display_name: account.displayName,
           } : null;
         }
-        if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
+        if (sql.includes("SELECT a.account_uuid FROM accounts a")) {
+          const [conversation, recipientPublicId, sender] = values;
+          const recipientUuid = db.publicIds.get(recipientPublicId);
+          return recipientUuid && recipientUuid !== sender &&
+            db.members.has(conversation + ":" + recipientUuid)
+            ? { account_uuid: recipientUuid }
+            : null;
+        }
+        if (sql.includes("SELECT 1 AS ok FROM conversation_members"))
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
         }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {
@@ -91,7 +99,6 @@ class MemoryTransportDb {
             created_at: found.createdAt,
             conversation_uuid: found.conversationId,
             packet_type: found.packetType,
-            recipient_uuid: found.recipientUuid ?? null,
             recipient_uuid: found.recipientUuid ?? null,
           } : null;
         }
