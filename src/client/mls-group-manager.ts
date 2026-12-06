@@ -10,6 +10,7 @@ import {
   type KeyPackage,
   type PrivateKeyPackage,
   type MlsContext,
+  wireformats,
   type MlsFramedMessage,
   type MlsWelcomeMessage,
   type RatchetTree,
@@ -100,6 +101,8 @@ export interface MlsGroupManager {
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
   joinGroup(input: JoinMlsGroupInput): Promise<MlsGroupSession>;
   loadGroup(recordId: string): Promise<MlsGroupSession | null>;
+  /** Accepts a targeted Welcome, atomically stores the joined state and inbox marker, then ACKs. */
+  acceptWelcomeDelivery(conversationId: string, deliveryId: string): Promise<string>;
 }
 
 export interface MlsGroupManagerOptions {
@@ -485,6 +488,9 @@ function createGroupSession(
         let acknowledged = 0;
         for (const delivery of batch.deliveries) {
           try {
+            if (delivery.type === "welcome") {
+              throw new Error("MLS Welcome must be accepted with acceptWelcomeDelivery before regular inbox sync");
+            }
             const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
               conversationId,
               createdAt: delivery.createdAt,
@@ -882,6 +888,168 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         return groupSession;
       } finally {
         if (!transferredLock) await groupLock.release();
+      }
+    },
+
+    async acceptWelcomeDelivery(conversationId, deliveryId) {
+      if (!CONVERSATION_ID_PATTERN.test(conversationId) || !DELIVERY_ID_PATTERN.test(deliveryId)) {
+        throw new Error("Invalid MLS Welcome delivery identity");
+      }
+      const packageLock = await acquireMlsGroupLock(
+        lockManager, accountPublicId, `welcome-delivery:${deliveryId}`,
+      );
+      let batchBytes: Uint8Array[] = [];
+      let privateLease: DecryptedMlsState<PrivateKeyPackage> | null = null;
+      let publicLease: DecryptedMlsState<KeyPackage> | null = null;
+      let joinedGroupLock: MlsGroupLockLease | null = null;
+      let markerPayload: Uint8Array | null = null;
+      try {
+        const batch = await transport.pollDeliveries(conversationId, undefined, 50);
+        batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
+        const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
+        if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
+        if (delivery.type !== "welcome" ||
+            delivery.keyPackageId === null ||
+            delivery.message.wireformat !== wireformats.mls_welcome ||
+            !("welcome" in delivery.message) ||
+            !Number.isSafeInteger(delivery.createdAt) ||
+            delivery.createdAt < 0) {
+          throw new Error("Requested MLS delivery is not a valid targeted Welcome");
+        }
+
+        // If a prior attempt committed the joined state and inbox marker but
+        // lost its ACK response, recover from that marker and ACK only.
+        const inboxRecords = await vault.listQueueRecords(masterKey, accountPublicId, "transport-inbox");
+        let acceptedGroupRecordId: string | null = null;
+        try {
+          for (const record of inboxRecords) {
+            if (!record.recordId.startsWith("inbox:")) continue;
+            const marker = decodeMlsInboxRecord(record.payload);
+            try {
+              if (marker.header.deliveryId !== deliveryId) continue;
+              if (marker.header.version !== 2 ||
+                  marker.header.direction !== "inbound" ||
+                  marker.header.status !== "processed" ||
+                  !("messageKind" in marker.header) ||
+                  marker.header.messageKind !== "newState" ||
+                  marker.header.digest !== delivery.digest ||
+                  marker.header.conversationId !== conversationId ||
+                  marker.header.queueRecordId !== record.recordId ||
+                  !record.recordId.startsWith(`inbox:${marker.header.groupRecordId}:`)) {
+                throw new Error("MLS Welcome delivery ID collides with another inbox record");
+              }
+              if (acceptedGroupRecordId && acceptedGroupRecordId !== marker.header.groupRecordId) {
+                throw new Error("MLS Welcome delivery ID appears in multiple group inbox records");
+              }
+              acceptedGroupRecordId = marker.header.groupRecordId;
+            } finally {
+              marker.applicationMessage?.fill(0);
+              marker.authenticatedData.fill(0);
+            }
+          }
+        } finally {
+          for (const record of inboxRecords) record.payload.fill(0);
+        }
+
+        if (acceptedGroupRecordId) {
+          const restored = await vault.loadClientState(masterKey, accountPublicId, acceptedGroupRecordId);
+          if (!restored) throw new Error("MLS Welcome inbox marker exists without its committed group state");
+          restored.dispose();
+          await vault.remove(accountPublicId, mlsPrivateKeyPackageRecordId(delivery.keyPackageId));
+          await vault.remove(accountPublicId, mlsPublicKeyPackageRecordId(delivery.keyPackageId));
+          await transport.acknowledgeDelivery(conversationId, deliveryId);
+          return acceptedGroupRecordId;
+        }
+
+        privateLease = await vault.loadPrivateKeyPackage(
+          masterKey, accountPublicId, mlsPrivateKeyPackageRecordId(delivery.keyPackageId),
+        );
+        publicLease = await vault.loadPublicKeyPackage(
+          masterKey, accountPublicId, mlsPublicKeyPackageRecordId(delivery.keyPackageId),
+        );
+        if (!privateLease || !publicLease) {
+          throw new Error("Local private/public KeyPackage pair for this Welcome was not found");
+        }
+
+        const credential = publicLease.value.leafNode.credential;
+        if (!("identity" in credential) || !(credential.identity instanceof Uint8Array)) {
+          throw new Error("Stored MLS KeyPackage has no Basic Credential identity");
+        }
+        let identity: unknown;
+        try {
+          identity = JSON.parse(new TextDecoder().decode(credential.identity));
+        } catch {
+          throw new Error("Stored MLS KeyPackage Credential identity is malformed");
+        }
+        const identityRecord = identity && typeof identity === "object" && !Array.isArray(identity)
+          ? identity as Record<string, unknown> : null;
+        const signingPublicKey = publicLease.value.leafNode.signaturePublicKey;
+        const signingKeyBuffer = new ArrayBuffer(signingPublicKey.byteLength);
+        new Uint8Array(signingKeyBuffer).set(signingPublicKey);
+        const fingerprint = toBase64Url(new Uint8Array(
+          await crypto.subtle.digest("SHA-256", signingKeyBuffer),
+        ));
+        if (!identityRecord ||
+            identityRecord.version !== 1 ||
+            identityRecord.accountPublicId !== accountPublicId ||
+            identityRecord.deviceId !== session.deviceId ||
+            identityRecord.signingKeyFingerprint !== session.fingerprint ||
+            fingerprint !== session.fingerprint ||
+            toBase64Url(signingPublicKey) !== toBase64Url(session.signatureKeyPair.publicKey)) {
+          throw new Error("Stored MLS KeyPackage does not belong to the active registered device");
+        }
+
+        const nextState = await joinMlsGroup({
+          context,
+          welcome: delivery.message.welcome as Welcome,
+          keyPackage: publicLease.value,
+          privateKeys: privateLease.value,
+        });
+        const groupRecordId = mlsGroupRecordId(nextState.groupContext.groupId);
+        joinedGroupLock = await acquireMlsGroupLock(lockManager, accountPublicId, groupRecordId);
+        const existingGroup = await vault.loadClientState(masterKey, accountPublicId, groupRecordId);
+        if (existingGroup) {
+          existingGroup.dispose();
+          throw new Error("MLS Welcome resolves to a group that is already stored without this delivery marker");
+        }
+
+        const queueRecordId = `inbox:${groupRecordId}:${deliveryId}`;
+        markerPayload = encodeMlsInboxRecord({
+          groupRecordId,
+          queueRecordId,
+          deliveryId,
+          digest: delivery.digest,
+          processedAt: Date.now(),
+          messageKind: "newState",
+          conversationId,
+          createdAt: delivery.createdAt,
+        }, null, new Uint8Array(0));
+        await vault.saveClientStateWithQueueRecords(
+          masterKey,
+          accountPublicId,
+          groupRecordId,
+          nextState,
+          [{ recordId: queueRecordId, kind: "transport-inbox", payload: markerPayload }],
+        );
+        const persisted = await vault.loadClientState(masterKey, accountPublicId, groupRecordId);
+        if (!persisted) throw new Error("Joined MLS group state could not be restored");
+        persisted.dispose();
+
+        // The one-time local KeyPackage pair is consumed only after state+marker commit.
+        await vault.remove(accountPublicId, mlsPrivateKeyPackageRecordId(delivery.keyPackageId));
+        await vault.remove(accountPublicId, mlsPublicKeyPackageRecordId(delivery.keyPackageId));
+        await transport.acknowledgeDelivery(conversationId, deliveryId);
+        return groupRecordId;
+      } finally {
+        privateLease?.dispose();
+        publicLease?.dispose();
+        markerPayload?.fill(0);
+        for (const bytes of batchBytes) bytes.fill(0);
+        try {
+          await joinedGroupLock?.release();
+        } finally {
+          await packageLock.release();
+        }
       }
     },
   };

@@ -856,3 +856,14 @@
 - Перед Web Crypto digest ключ копируется в обычный `ArrayBuffer`; значение и алгоритм SHA-256 не меняются.
 - Первый run 47685914232 выявил только BufferSource type mismatch при SHA-256 digest публичного MLS signing key; ключ копируется в обычный ArrayBuffer перед Web Crypto вызовом в commit ea0fed828f4f3ca51baa7b89614e5ffe9df15bb4.
 - GitHub Actions run 47686143635 для commit ea0fed828f4f3ca51baa7b89614e5ffe9df15bb4 завершился SUCCESS: TypeScript, 108/108 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47686143635.
+
+
+## Targeted MLS Welcome acceptance and ACK recovery — 6 декабря 2026 г.
+
+- Added `MlsGroupManager.acceptWelcomeDelivery(conversationId, deliveryId)`; it polls the target delivery, requires `type=welcome` plus a valid `keyPackageId`, and loads the matching local encrypted private/public package pair.
+- The receiver verifies the stored KeyPackage Credential/device signing key against the active registered device and joins using the Welcome-embedded ratchet tree, with no out-of-band tree input.
+- New ClientState and a version-2 processed inbox marker are committed together in one encrypted IndexedDB batch before local one-time KeyPackage records are removed or the server ACK is sent.
+- On an uncertain ACK result, the next call finds and validates the durable marker and restored group state, repeats cleanup/ACK, and does not process the Welcome twice. Ordinary `syncInbox` rejects Welcome packets so they cannot be treated as application messages.
+- Manager integration test now exercises recipient publish -> Welcome delivery -> first lost ACK -> duplicate-deduplicated ACK retry -> load joined group, using the encrypted local pair.
+- Changes only on feature/account-registration; no main/production/D1/secrets/bindings/deploy changes.
+- CI for this checkpoint will be recorded after the full GitHub Actions run.

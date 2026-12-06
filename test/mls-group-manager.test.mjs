@@ -354,9 +354,18 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     recoveredQueuePayload.fill(0);
     queuePayload.fill(0);
 
-    const packageRecordId = "key-package:one-time-device-b";
-    const preparedB = await managerB.prepareKeyPackage(packageRecordId);
-    assert.equal(preparedB.recordId, packageRecordId);
+    const packageRecordId = `key-package:${keyPackageId}`;
+    const publicPackageRecordId = `public-key-package:${keyPackageId}`;
+    await managerB.publishKeyPackage(keyPackageId);
+    const preparedPublicLease = await vault.loadPublicKeyPackage(
+      masterB.masterKey, accountB, publicPackageRecordId,
+    );
+    assert.ok(preparedPublicLease);
+    const preparedB = {
+      recordId: packageRecordId,
+      publicPackage: structuredClone(preparedPublicLease.value),
+    };
+    preparedPublicLease.dispose();
 
     const keyPackageFrame = encodeMlsWireMessage({
       version: protocolVersions.mls10,
@@ -383,13 +392,38 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const decodedWelcome = decodeMlsWireMessage(welcomeFrame);
     assert.equal(decodedWelcome.wireformat, wireformats.mls_welcome);
 
-    groupB = await managerB.joinGroup({
-      groupRecordId: groupA.recordId,
-      privateKeyPackageRecordId: packageRecordId,
-      keyPackage: decodedKeyPackage.keyPackage,
-      welcome: decodedWelcome.welcome,
-    });
+    const welcomeDeliveryId = "923e4567-e89b-42d3-a456-426614174008";
+    const welcomeCreatedAt = Date.now();
+    const welcomeBytes = welcomeFrame.slice();
+    const welcomeDigest = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", welcomeBytes)));
+    polledDelivery = {
+      deliveryId: welcomeDeliveryId,
+      clientMessageId: "welcome-client-message-0001",
+      type: "welcome",
+      senderPublicId: accountA,
+      keyPackageId,
+      digest: welcomeDigest,
+      bytes: welcomeBytes.slice(),
+      message: decodedWelcome,
+      createdAt: welcomeCreatedAt,
+      expiresAt: welcomeCreatedAt + 60_000,
+    };
+    deliveryAcknowledged = false;
+    ackAttempt = 0;
+    await assert.rejects(
+      () => managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId),
+      /simulated lost ACK response/u,
+      "a lost Welcome ACK must not undo the locally committed group state",
+    );
+    const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId);
+    groupB = await managerB.loadGroup(joinedRecordId);
+    assert.ok(groupB);
     assert.equal(groupB.epoch, groupA.epoch);
+    assert.equal(joinedRecordId, groupA.recordId);
+    assert.equal(deliveryAcknowledged, true);
+    assert.equal(await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId), null);
+    assert.equal(await vault.loadPublicKeyPackage(masterB.masterKey, accountB, publicPackageRecordId), null);
+    ackAttempt = 0;
 
     const handshakeOutbox = [...store.records.values()].filter(
       (record) => record.accountPublicId === accountA &&
@@ -485,6 +519,17 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId),
       null,
       "a successful Welcome join must consume and delete its one-time private KeyPackage",
+    );
+
+    assert.equal(
+      await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId),
+      null,
+      "a successful Welcome join must consume and delete its one-time private KeyPackage",
+    );
+    assert.equal(
+      await vault.loadPublicKeyPackage(masterB.masterKey, accountB, publicPackageRecordId),
+      null,
+      "a successful Welcome join must consume the matching public KeyPackage record",
     );
 
     const outgoing = await groupA.send(encoder.encode("manager sends securely"));

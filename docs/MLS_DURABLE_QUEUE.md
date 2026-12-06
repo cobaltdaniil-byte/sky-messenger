@@ -146,3 +146,19 @@ Commit. This places the authenticated tree information into the Welcome
 GroupInfo, so a recipient can join using only the opaque Welcome delivery and
 its matching local KeyPackage material. No untrusted or separately transported
 tree is required for the initial group join.
+
+
+## Receiving a targeted MLS Welcome
+
+A recipient can now accept a server-polled Welcome by delivery ID. The client
+uses the server-provided claimed `keyPackageId` to locate the matching local
+encrypted private/public pair, verifies that its Credential and signing key
+belong to the currently registered device, and joins using the ratchet-tree
+extension embedded in Welcome. The joined ClientState and a processed inbox
+marker are committed in one IndexedDB batch before the one-time local pair is
+removed or the server delivery is ACKed.
+
+If the ACK response is lost, a repeated call finds the durable marker, verifies
+that its group state is present, retries cleanup and ACK, and does not invoke
+the MLS join/ratchet path again. Regular `syncInbox` rejects Welcome packets
+so they cannot accidentally be processed as ordinary group messages.
