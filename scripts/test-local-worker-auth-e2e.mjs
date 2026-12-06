@@ -426,8 +426,8 @@ async function main() {
       }
       throw new Error(
         "Local OPAQUE owner registration failed: " + reason +
-        "\\nSanitized local Worker output:\\n" + diagnostics +
-        "\\nSanitized local D1 state:\\n" + databaseState,
+        "\nSanitized local Worker output:\n" + diagnostics +
+        "\nSanitized local D1 state:\n" + databaseState,
       );
     }
     assert.equal(ownerRegistration.account.id, "1");
