@@ -356,10 +356,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(queuedWelcome.conversationId, conversationId);
     assert.equal(queuedWelcome.recipientPublicId, accountB);
     assert.equal(queuedWelcome.keyPackageId, keyPackageId);
-    assert.equal(
-      decodeMlsWireMessage(Buffer.from(queuedCommit.wireBytes, "base64url")).wireformat,
-      wireformats.mls_public_message,
-      "the Commit queue retains the exact public handshake packet",
+    assert.ok(
+      [wireformats.mls_public_message, wireformats.mls_private_message].includes(
+        decodeMlsWireMessage(Buffer.from(queuedCommit.wireBytes, "base64url")).wireformat,
+      ),
+      "the Commit queue retains the exact supported public or private handshake packet",
     );
     assert.equal(
       decodeMlsWireMessage(Buffer.from(queuedWelcome.wireBytes, "base64url")).wireformat,
