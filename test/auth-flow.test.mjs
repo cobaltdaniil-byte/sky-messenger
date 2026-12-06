@@ -267,3 +267,91 @@ test("login cannot contact the server while authentication is disabled", async (
   );
   assert.equal(serverTouched, false);
 });
+
+
+test("registration completion rejects concurrent finish attempts", async () => {
+  let releasePreparation;
+  let finishCount = 0;
+  const preparation = new Promise((resolve) => { releasePreparation = resolve; });
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRegistration: async () => ({
+        registrationTicket: "t".repeat(43),
+        registrationResponse: "registration-response",
+        serverStaticPublicKey: "pinned-server-key",
+        firstAccountSetup: false,
+        expiresInSeconds: 600,
+      }),
+      finishRegistration: async () => {
+        finishCount += 1;
+        return { ok: true, account, message: "created" };
+      },
+    },
+    opaque: fakeOpaque(),
+    envelopes: {
+      createAccountKeyMaterial: async () => preparation,
+    },
+  });
+
+  const pending = await flow.beginRegistration({
+    login: "regular-user",
+    displayName: "User",
+    password: "password",
+    phoneSource: "manual",
+    privateProfile: {},
+  });
+
+  const first = pending.complete("valid recovery phrase");
+  await assert.rejects(
+    () => pending.complete("valid recovery phrase"),
+    (error) => error instanceof AuthFlowError && error.code === "registration_in_progress",
+  );
+  releasePreparation(accountKeyMaterial);
+  await first;
+  assert.equal(finishCount, 1);
+});
+
+test("cancelling while local envelope preparation is pending prevents server registration", async () => {
+  let releasePreparation;
+  let finishCount = 0;
+  const preparation = new Promise((resolve) => { releasePreparation = resolve; });
+  const flow = createAuthFlow({
+    api: {
+      getStatus: async () => readyStatus(),
+      startRegistration: async () => ({
+        registrationTicket: "t".repeat(43),
+        registrationResponse: "registration-response",
+        serverStaticPublicKey: "pinned-server-key",
+        firstAccountSetup: false,
+        expiresInSeconds: 600,
+      }),
+      finishRegistration: async () => {
+        finishCount += 1;
+        return { ok: true, account, message: "created" };
+      },
+    },
+    opaque: fakeOpaque(),
+    envelopes: {
+      createAccountKeyMaterial: async () => preparation,
+    },
+  });
+
+  const pending = await flow.beginRegistration({
+    login: "regular-user",
+    displayName: "User",
+    password: "password",
+    phoneSource: "manual",
+    privateProfile: {},
+  });
+
+  const completion = pending.complete("valid recovery phrase");
+  pending.dispose();
+  releasePreparation(accountKeyMaterial);
+
+  await assert.rejects(
+    completion,
+    (error) => error instanceof AuthFlowError && error.code === "registration_session_closed",
+  );
+  assert.equal(finishCount, 0);
+});
