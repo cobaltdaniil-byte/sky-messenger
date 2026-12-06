@@ -5,6 +5,7 @@ import {
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
   listMlsConversationInvitationOperations,
+  listMlsInvitationOperations,
   sendMlsConversationMessage,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
@@ -292,5 +293,17 @@ test("invitation ledger listing validates record IDs and filters by conversation
   const listed = await listMlsConversationInvitationOperations({ async listInvitationOperations() { return records; } }, conversationId);
   assert.equal(listed.length, 1);
   assert.equal(listed[0].operationId, operationId);
+  assert.equal(records.every((item) => item.payload.every((byte) => byte === 0)), true);
+});
+
+test("invitation recovery listing reads the local encrypted ledger without a conversation API", async () => {
+  const otherId = "623e4567-e89b-42d3-a456-426614174104";
+  const entries = [
+    { version: 1, operationId, status: "prepared", conversationId, recipientPublicId, keyPackageId: packageId, deviceId: null, groupRecordId: mlsConversationGroupRecordId(conversationId), createdAt: 10, updatedAt: 10, committedAt: null, epoch: null, commitQueueRecordId: null, welcomeQueueRecordId: null },
+    { version: 1, operationId: "723e4567-e89b-42d3-a456-426614174104", status: "prepared", conversationId: otherId, recipientPublicId, keyPackageId: packageId, deviceId: null, groupRecordId: mlsConversationGroupRecordId(otherId), createdAt: 11, updatedAt: 11, committedAt: null, epoch: null, commitQueueRecordId: null, welcomeQueueRecordId: null },
+  ];
+  const records = entries.map((item) => ({ recordId: mlsInvitationOperationRecordId(item.operationId), payload: new TextEncoder().encode(JSON.stringify(item)) }));
+  const listed = await listMlsInvitationOperations({ async listInvitationOperations() { return records; } });
+  assert.deepEqual(listed.map((item) => item.operationId), entries.map((item) => item.operationId));
   assert.equal(records.every((item) => item.payload.every((byte) => byte === 0)), true);
 });
