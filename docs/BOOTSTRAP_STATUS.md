@@ -537,3 +537,24 @@
 1. Создать тестовый MLS group lifecycle manager, который использует зарегистрированную device identity, созданный KeyPackage, remote `AuthenticationService` и новый vault.
 2. Протестировать create/join/add-member/commit и restore ClientState после перезапуска, используя два независимых signing key pair и серверный registry stub; отдельно проверить отказ незарегистрированного/отозванного credential.
 3. Только после прохождения этого теста связывать MLS group state с messaging transport. До полного двухаккаунтного encrypted send/receive UI отправки сообщений остаётся отключённым.
+
+
+## Verified checkpoint: two-device MLS handshake, encrypted message and vault restore — 6 декабря 2026 г.
+
+- Рабочая ветка: `feature/account-registration`; PR #1 остаётся открытым Draft против `main`; merge не выполнялся.
+- Кодовый commit: `c3748968fa63c94f6dd1b0f67252920fdbd8e66a` (`test: count MLS members through public state API`).
+- Добавлен `test/mls-two-device-handshake.test.mjs`: два независимых signing key pair/аккаунта используют клиентскую фабрику `createDeviceKeyPackage` и реальный клиентский адаптер `createMlsAuthenticationService`; fetch stub моделирует серверный active-device registry с точной проверкой identity/fingerprint/public key.
+- Сценарий успешно проверяет: создание MLS-группы; fail-closed отказ при удалении второго устройства из реестра; восстановление записи устройства в тестовом реестре; обработку KeyPackage; Add proposal + Commit; Welcome и join второго устройства; сверку Group ID/epoch и двух участников через публичный `getGroupMembers()`; зашифрованное application message и расшифровку вторым устройством.
+- Затем оба ClientState шифруются и сохраняются через `MlsStateVault` с отдельными account master keys. Оба состояния загружаются из vault, и ещё одно зашифрованное сообщение проходит уже между восстановленными состояниями.
+- В тесте очищаются все возвращённые ts-mls `consumed` секретные буферы; удалённый AuthenticationService остаётся fail-closed.
+- GitHub Actions run #140 (`47670169458`) завершился **SUCCESS**: TypeScript, **82/82 теста**, migration checks и Wrangler Worker dry-run; реального Cloudflare deploy не было.
+- Render preview `sky-messenger-preview` для того же commit имеет статус **LIVE**, deploy `dep-dcaocccipgvc73akkht0`.
+- Это автоматизированный end-to-end протокольный тест в рамках одного CI процесса с независимыми аккаунтами/ключами и поддельным серверным registry/fetch transport. Он не подтверждает реальную работу Cloudflare D1, реальный сетевой transport между браузерами или production rollout.
+- `main`, production Worker, D1 bindings и Worker Secrets не изменялись. UI отправки сообщений остаётся отключённым.
+
+### Следующий незакрытый этап
+
+1. Создать приложение-уровневый MLS group session manager, который использует зарегистрированную ActiveDeviceSession, клиентский удалённый AuthenticationService и MlsStateVault для create/load/add/join/send/process operations. Пока это отдельный модуль без включения UI/transport.
+2. Обеспечить безопасный одноразовый lifecycle private KeyPackage: хранить его зашифрованным до Welcome/join, после успешного использования удалять локальную запись и очищать in-memory secrets по правилам ts-mls.
+3. Добавить тесты manager на повторное открытие, смену аккаунта, обработку неверного Welcome, unknown/revoked credential и повторное использование одноразового KeyPackage.
+4. После этого проектировать реальный encrypted message transport и двухбраузерный тест; UI отправки включать только после сквозной проверки через реальный серверный registry и transport.
