@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS accounts (
   opaque_registration_record TEXT NOT NULL,
   password_key_envelope TEXT NOT NULL,
   recovery_key_envelope TEXT NOT NULL,
-  recovery_public_key TEXT NOT NULL,
   private_profile_envelope TEXT NOT NULL,
   phone_source TEXT NOT NULL CHECK (phone_source IN ('manual', 'android_hint')),
   is_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_owner IN (0, 1)),
