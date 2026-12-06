@@ -758,8 +758,12 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         }
         const identityRecord = identity && typeof identity === "object" && !Array.isArray(identity)
           ? identity as Record<string, unknown> : null;
+        const signaturePublicKeyBuffer = new ArrayBuffer(
+          publicLease!.value.leafNode.signaturePublicKey.byteLength,
+        );
+        new Uint8Array(signaturePublicKeyBuffer).set(publicLease!.value.leafNode.signaturePublicKey);
         const actualFingerprint = toBase64Url(new Uint8Array(
-          await crypto.subtle.digest("SHA-256", publicLease!.value.leafNode.signaturePublicKey),
+          await crypto.subtle.digest("SHA-256", signaturePublicKeyBuffer),
         ));
         if (!identityRecord || identityRecord.version !== 1 ||
             identityRecord.accountPublicId !== accountPublicId ||

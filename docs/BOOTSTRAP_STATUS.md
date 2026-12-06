@@ -848,3 +848,10 @@
 - Tests cover purpose/AAD separation, atomic pair storage, encrypted-at-rest private and public bytes, manager restart and byte-identical publication retry, and server idempotency vs changed-payload conflict.
 - Только feature/account-registration; main, production Worker/D1, secrets/bindings и deploy не менялись.
 - CI для checkpoint будет записан после завершения GitHub Actions.
+
+
+## KeyPackage publication typecheck correction — 6 декабря 2026 г.
+
+- Run 47685914232 выявил только несовместимость TypeScript BufferSource для `Uint8Array<ArrayBufferLike>` при вычислении fingerprint публичного MLS signing key.
+- Перед Web Crypto digest ключ копируется в обычный `ArrayBuffer`; значение и алгоритм SHA-256 не меняются.
+- Повторный полный CI будет записан после завершения проверки исправленного commit.
