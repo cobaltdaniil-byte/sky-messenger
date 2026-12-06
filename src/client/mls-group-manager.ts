@@ -56,6 +56,7 @@ export interface MlsGroupSession {
   addMember(keyPackage: KeyPackage): Promise<{
     commit: MlsFramedMessage;
     welcome: MlsWelcomeMessage | undefined;
+    ratchetTree: RatchetTree;
     epoch: bigint;
   }>;
   send(message: Uint8Array, authenticatedData?: Uint8Array): Promise<MlsFramedMessage>;
@@ -168,9 +169,6 @@ function createGroupSession(
           context,
           state: stateLease.value,
           extraProposals: [proposal],
-          // Carry the current tree in Welcome so the joining device does not
-          // need an unauthenticated out-of-band tree fetch.
-          ratchetTreeExtension: true,
         });
 
         try {
@@ -178,6 +176,9 @@ function createGroupSession(
           return {
             commit: result.commit,
             welcome: result.welcome,
+            // The joining device receives this public tree alongside Welcome.
+            // ts-mls validates it against the signed GroupInfo tree hash.
+            ratchetTree: structuredClone(stateLease.value.ratchetTree),
             epoch: stateLease.value.groupContext.epoch,
           };
         } finally {
