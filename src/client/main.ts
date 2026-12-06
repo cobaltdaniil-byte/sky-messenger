@@ -4,6 +4,7 @@ import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
+import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -85,6 +86,31 @@ app.innerHTML = `
       <section id="account-panel" class="form-panel" hidden>
         <h2 id="account-heading">Аккаунт готов</h2>
         <p class="section-copy" id="account-copy"></p>
+        <section class="messenger-workspace" id="messenger-workspace" aria-label="Контакты и переписки">
+          <form class="contact-add-form" id="contact-add-form">
+            <label for="contact-sky-id">Добавить контакт по SKY ID</label>
+            <div class="contact-add-row">
+              <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="SKY ID" required />
+              <button class="install-button" type="submit">Найти</button>
+            </div>
+            <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
+          </form>
+          <div class="messenger-columns">
+            <section>
+              <h3>Контакты</h3>
+              <div id="contact-list" class="messenger-list"><p class="empty-state">Загружаем контакты…</p></div>
+            </section>
+            <section>
+              <h3>Переписки</h3>
+              <div id="conversation-list" class="messenger-list"><p class="empty-state">Загружаем переписки…</p></div>
+            </section>
+          </div>
+          <section class="conversation-preview" id="conversation-preview" hidden>
+            <h3 id="conversation-title">Переписка</h3>
+            <div id="message-history" class="message-history"></div>
+            <p class="privacy-note">Передача сообщений на сервере хранит только зашифрованный конверт. Обмен ключами между устройствами и расшифровка пока не подключены; отправка отключена до завершения E2EE.</p>
+          </section>
+        </section>
         <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
         <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
       </section>
@@ -176,6 +202,7 @@ function showAccount(name: string, id: string, message: string): void {
   if (accountHeading) accountHeading.textContent = message;
   if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
   if (logoutButton) logoutButton.disabled = false;
+  void refreshMessenger();
 }
 
 function showFormError(target: HTMLElement | null, message: string): void {
@@ -229,6 +256,132 @@ for (const button of tabButtons) {
     }
   });
 }
+
+
+const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form");
+const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
+const contactMessage = document.querySelector<HTMLElement>("#contact-message");
+const contactList = document.querySelector<HTMLElement>("#contact-list");
+const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
+const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
+const messageHistory = document.querySelector<HTMLElement>("#message-history");
+
+function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+async function refreshMessenger(): Promise<void> {
+  if (!accountMasterKey || !contactList || !conversationList) return;
+  contactList.replaceChildren();
+  conversationList.replaceChildren();
+  try {
+    const [contacts, conversations] = await Promise.all([
+      messagingApi.contacts(),
+      messagingApi.conversations(),
+    ]);
+    renderContacts(contacts);
+    renderConversations(conversations);
+  } catch (error) {
+    appendText(contactList, "p", publicError(error), "empty-state");
+    appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+  }
+}
+
+function renderContacts(contacts: ContactEntry[]): void {
+  if (!contactList) return;
+  contactList.replaceChildren();
+  if (!contacts.length) appendText(contactList, "p", "Пока нет контактов.", "empty-state");
+  for (const contact of contacts) {
+    const item = document.createElement("div");
+    item.className = "messenger-item";
+    const name = contact.other_display_name || "Пользователь SKY";
+    appendText(item, "strong", name);
+    appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
+    if (contact.status === "pending" && contact.direction === "incoming") {
+      const accept = appendText(item, "button", "Принять", "small-action") as HTMLButtonElement;
+      accept.type = "button";
+      accept.addEventListener("click", async () => {
+        accept.disabled = true;
+        try {
+          await messagingApi.acceptContact(contact.other_public_id);
+          await refreshMessenger();
+          if (contactMessage) contactMessage.textContent = "Контакт добавлен.";
+        } catch (error) {
+          accept.disabled = false;
+          if (contactMessage) contactMessage.textContent = publicError(error);
+        }
+      });
+    } else {
+      appendText(item, "span", contact.status === "accepted" ? "В контактах" :
+        contact.direction === "incoming" ? "Входящий запрос" : "Запрос отправлен", "item-meta");
+    }
+    contactList.append(item);
+  }
+}
+
+function renderConversations(conversations: ConversationEntry[]): void {
+  if (!conversationList) return;
+  conversationList.replaceChildren();
+  if (!conversations.length) appendText(conversationList, "p", "Переписок пока нет.", "empty-state");
+  for (const conversation of conversations) {
+    const button = appendText(
+      conversationList,
+      "button",
+      conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`,
+      "conversation-button",
+    ) as HTMLButtonElement;
+    button.type = "button";
+    button.addEventListener("click", () => void openConversation(conversation));
+  }
+}
+
+async function openConversation(conversation: ConversationEntry): Promise<void> {
+  if (!conversationPreview || !messageHistory || !conversationTitle) return;
+  conversationPreview.hidden = false;
+  conversationTitle.textContent = conversation.other_display_name || "Переписка";
+  messageHistory.replaceChildren();
+  try {
+    const messages = await messagingApi.messages(conversation.conversation_uuid);
+    if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
+    for (const message of messages) {
+      const mine = message.sender_uuid !== "";
+      const item = document.createElement("div");
+      item.className = "message-placeholder";
+      appendText(item, "strong", mine ? "Зашифрованное сообщение" : "Зашифрованное сообщение");
+      appendText(item, "span", new Date(message.created_at).toLocaleString(), "item-meta");
+      messageHistory.append(item);
+    }
+  } catch (error) {
+    appendText(messageHistory, "p", publicError(error), "empty-state");
+  }
+}
+
+contactForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!accountMasterKey || !contactInput || busy) return;
+  const publicId = contactInput.value.trim();
+  if (!/^(1|[0-9]{9})$/.test(publicId)) {
+    if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
+    return;
+  }
+  busy = true;
+  if (contactMessage) contactMessage.textContent = "Отправляем запрос…";
+  try {
+    await messagingApi.requestContact(publicId);
+    contactInput.value = "";
+    if (contactMessage) contactMessage.textContent = "Запрос отправлен.";
+    await refreshMessenger();
+  } catch (error) {
+    if (contactMessage) contactMessage.textContent = publicError(error);
+  } finally {
+    busy = false;
+  }
+});
 
 loginForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -358,6 +511,9 @@ logoutButton?.addEventListener("click", async () => {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
     accountMasterKey = null;
+    if (conversationPreview) conversationPreview.hidden = true;
+    if (contactList) contactList.replaceChildren();
+    if (conversationList) conversationList.replaceChildren();
     busy = false;
     showTab("login");
     setStatus(
