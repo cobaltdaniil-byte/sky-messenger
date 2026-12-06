@@ -497,7 +497,7 @@ function createGroupSession(
               status: "committed",
               updatedAt: committedAt,
               committedAt,
-              epoch: (stateLease.value.groupContext.epoch + 1n).toString(),
+              epoch: result.newState.groupContext.epoch.toString(),
               commitQueueRecordId,
               welcomeQueueRecordId,
             };
