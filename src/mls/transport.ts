@@ -460,6 +460,7 @@ async function sendDelivery(
   const packetType = request.headers.get("X-SKY-MLS-Type");
   const recipientPublicId = request.headers.get("X-SKY-Recipient-ID");
   const keyPackageId = request.headers.get("X-SKY-KeyPackage-ID");
+  const excludeRecipientPublicId = request.headers.get("X-SKY-Exclude-Recipient-ID");
   if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
       !packetType || !PACKET_TYPES.has(packetType)) {
     return json({ error: "invalid_delivery_headers" }, 400);
@@ -467,6 +468,8 @@ async function sendDelivery(
 
   let recipientUuid: string | null = null;
   let welcomeKeyPackageUuid: string | null = null;
+  let excludedRecipientUuid: string | null = null;
+  let excludedKeyPackageUuid: string | null = null;
   if (packetType === "welcome") {
     if (!isPublicAccountId(recipientPublicId)) {
       return json({ error: "welcome_recipient_required" }, 400);
@@ -497,8 +500,39 @@ async function sendDelivery(
     if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
     recipientUuid = recipient.account_uuid;
     welcomeKeyPackageUuid = keyPackageId;
-  } else if (recipientPublicId !== null || keyPackageId !== null) {
-    return json({ error: "recipient_only_allowed_for_welcome" }, 400);
+    if (excludeRecipientPublicId !== null) {
+      return json({ error: "commit_exclusion_not_allowed_for_welcome" }, 400);
+    }
+  } else if (packetType === "commit" && excludeRecipientPublicId !== null) {
+    if (!isPublicAccountId(excludeRecipientPublicId) || !keyPackageId || !isUuid(keyPackageId) ||
+        recipientPublicId !== null) {
+      return json({ error: "invalid_commit_exclusion_headers" }, 400);
+    }
+    const excluded = await db.prepare(`
+      SELECT kp.account_uuid
+      FROM mls_key_packages kp
+      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+      INNER JOIN conversation_members member
+        ON member.conversation_uuid = ? AND member.account_uuid = kp.account_uuid
+      INNER JOIN account_devices device
+        ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
+      WHERE a.public_id = ?
+        AND kp.package_uuid = ?
+        AND kp.claimed_by_account_uuid = ?
+        AND kp.claimed_at IS NOT NULL
+        AND kp.account_uuid <> ?
+    `).bind(
+      conversationId,
+      excludeRecipientPublicId,
+      keyPackageId,
+      account.accountUuid,
+      account.accountUuid,
+    ).first<{ account_uuid: string }>();
+    if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
+    excludedRecipientUuid = excluded.account_uuid;
+    excludedKeyPackageUuid = keyPackageId;
+  } else if (recipientPublicId !== null || keyPackageId !== null || excludeRecipientPublicId !== null) {
+    return json({ error: "recipient_routing_only_allowed_for_welcome_or_commit_exclusion" }, 400);
   }
 
   const body = await readBoundedBody(request, MAX_OPAQUE_PAYLOAD_BYTES);
@@ -514,9 +548,12 @@ async function sendDelivery(
   const digest = await digestBytes(body.bytes);
 
   const existing = await db.prepare(`
-    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid, key_package_uuid
-    FROM mls_deliveries
-    WHERE sender_uuid = ? AND client_message_id = ?
+    SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
+      d.packet_type, d.recipient_uuid, d.key_package_uuid,
+      exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid
+    FROM mls_deliveries d
+    LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+    WHERE d.sender_uuid = ? AND d.client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
   if (existing) {
     if (
@@ -524,6 +561,8 @@ async function sendDelivery(
       existing.packet_type !== packetType ||
       existing.recipient_uuid !== recipientUuid ||
       existing.key_package_uuid !== welcomeKeyPackageUuid ||
+      existing.excluded_account_uuid !== excludedRecipientUuid ||
+      existing.excluded_key_package_uuid !== excludedKeyPackageUuid ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -540,7 +579,7 @@ async function sendDelivery(
   const deliveryId = crypto.randomUUID();
   const expiresAt = now + DELIVERY_TTL_MS;
   try {
-    await db.batch([
+    const statements = [
       db.prepare(`
         INSERT INTO mls_deliveries (
           delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
@@ -559,27 +598,41 @@ async function sendDelivery(
         now,
         expiresAt,
       ),
-      db.prepare(`
-        INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
-        SELECT ?, account_uuid
-        FROM conversation_members
-        WHERE conversation_uuid = ?
-          AND account_uuid <> ?
-          AND (? IS NULL OR account_uuid = ?)
-      `).bind(
-        deliveryId,
-        conversationId,
-        account.accountUuid,
-        recipientUuid,
-        recipientUuid,
-      ),
-    ]);
+    ];
+    if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
+      statements.push(db.prepare(`
+        INSERT INTO mls_delivery_exclusions (
+          delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
+        ) VALUES (?, ?, ?, ?)
+      `).bind(deliveryId, excludedRecipientUuid, excludedKeyPackageUuid, now));
+    }
+    statements.push(db.prepare(`
+      INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
+      SELECT ?, account_uuid
+      FROM conversation_members
+      WHERE conversation_uuid = ?
+        AND account_uuid <> ?
+        AND (? IS NULL OR account_uuid = ?)
+        AND (? IS NULL OR account_uuid <> ?)
+    `).bind(
+      deliveryId,
+      conversationId,
+      account.accountUuid,
+      recipientUuid,
+      recipientUuid,
+      excludedRecipientUuid,
+      excludedRecipientUuid,
+    ));
+    await db.batch(statements);
   } catch {
     // A concurrent retry may have won the unique idempotency key.
     const raced = await db.prepare(`
-      SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type, recipient_uuid
-      FROM mls_deliveries
-      WHERE sender_uuid = ? AND client_message_id = ?
+      SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
+        d.packet_type, d.recipient_uuid, d.key_package_uuid,
+        exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid
+      FROM mls_deliveries d
+      LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+      WHERE d.sender_uuid = ? AND d.client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
     if (!raced) return json({ error: "delivery_store_unavailable" }, 503);
     if (
@@ -587,6 +640,8 @@ async function sendDelivery(
       raced.packet_type !== packetType ||
       raced.recipient_uuid !== recipientUuid ||
       raced.key_package_uuid !== welcomeKeyPackageUuid ||
+      raced.excluded_account_uuid !== excludedRecipientUuid ||
+      raced.excluded_key_package_uuid !== excludedKeyPackageUuid ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
