@@ -780,3 +780,39 @@ export function authenticationConfigured(env: Env): boolean {
     env.OPAQUE_DUMMY_REGISTRATION_RECORD,
   );
 }
+
+export interface AuthenticatedAccount {
+  accountUuid: string;
+  publicId: string;
+  displayName: string;
+}
+
+/** Resolve the existing secure session cookie for feature APIs without exposing its token. */
+export async function resolveAuthenticatedAccount(
+  request: Request,
+  env: Env,
+): Promise<AuthenticatedAccount | null> {
+  if (!env.DB) return null;
+  const token = getSessionToken(request);
+  if (!token) return null;
+
+  const tokenHash = await sha256Base64Url(token);
+  const account = await env.DB.prepare(`
+    SELECT a.account_uuid, a.public_id, a.display_name
+    FROM sessions s
+    INNER JOIN accounts a ON a.account_uuid = s.account_uuid
+    WHERE s.token_hash = ? AND s.expires_at > ?
+  `).bind(tokenHash, Date.now()).first<{
+    account_uuid: string;
+    public_id: string;
+    display_name: string;
+  }>();
+
+  if (!account) return null;
+  return {
+    accountUuid: account.account_uuid,
+    publicId: account.public_id,
+    displayName: account.display_name,
+  };
+}
+
