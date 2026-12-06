@@ -257,8 +257,8 @@ test("conversation sync accepts pending Welcomes before opening its joined group
   const calls = [];
   const group = makeGroup(calls);
   const result = await syncMlsConversation({
-    async listPendingWelcomes(id, limit) {
-      calls.push({ operation: "listPendingWelcomes", conversationId: id, limit });
+    async listPendingWelcomes(id, limit, after) {
+      calls.push({ operation: "listPendingWelcomes", conversationId: id, limit, after });
       return [{
         deliveryId: "323e4567-e89b-42d3-a456-426614174110",
         senderPublicId: recipientPublicId,
@@ -276,6 +276,9 @@ test("conversation sync accepts pending Welcomes before opening its joined group
     },
   }, conversationId, { after: "cursor", deliveryLimit: 12, messageLimit: 30 });
   assert.equal(result.joined, true);
+  assert.deepEqual(calls[0], {
+    operation: "listPendingWelcomes", conversationId, limit: 50, after: "cursor",
+  });
   assert.equal(result.acceptedWelcomes.length, 1);
   assert.deepEqual(result.skippedWelcomes, []);
   assert.equal(result.processed, 1);
