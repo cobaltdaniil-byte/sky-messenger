@@ -263,6 +263,41 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
     );
     assert.equal(result.deliveryId, deliveryId);
 
+    const commitBytes = encodeMlsWireMessage(commit.commit);
+    const commitCalls = [];
+    const commitApi = createMlsTransportApi(async (url, init) => {
+      commitCalls.push({ url, init });
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-SKY-MLS-Type"), "commit");
+      assert.equal(headers.get("X-SKY-Recipient-ID"), null);
+      assert.equal(headers.get("X-SKY-KeyPackage-ID"), packageId);
+      assert.equal(headers.get("X-SKY-Exclude-Recipient-ID"), "987654321");
+      assert.deepEqual(new Uint8Array(init.body), commitBytes);
+      return new Response(JSON.stringify({
+        ok: true, deliveryId, digest: await digest(commitBytes), createdAt: 101, duplicate: false,
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    });
+    const commitSent = await commitApi.sendDelivery(
+      conversationId, "commit", commitBytes, "commit-exclusion-client-0001",
+      undefined, packageId, "987654321",
+    );
+    assert.equal(commitSent.deliveryId, deliveryId);
+    assert.equal(commitCalls.length, 1);
+    await assert.rejects(
+      () => commitApi.sendDelivery(
+        conversationId, "commit", commitBytes, "commit-exclusion-client-0002",
+        undefined, undefined, "987654321",
+      ),
+      /requires one recipient SKY ID and its claimed KeyPackage ID/u,
+    );
+    await assert.rejects(
+      () => commitApi.sendDelivery(
+        conversationId, "application", commitBytes, "commit-exclusion-client-0003",
+        undefined, packageId, "987654321",
+      ),
+      /supported only for Welcome or Commit/u,
+    );
+
     const welcomePollApi = createMlsTransportApi(async () => new Response(JSON.stringify({
       deliveries: [{
         deliveryId,
