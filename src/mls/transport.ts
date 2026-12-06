@@ -298,7 +298,8 @@ async function listKeyPackages(
   }
 
   const rows = await db.prepare(`
-    SELECT kp.package_uuid, a.public_id, kp.payload_sha256, kp.created_at, kp.expires_at
+    SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
+      d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
     FROM mls_key_packages kp
     INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
     INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
@@ -316,6 +317,9 @@ async function listKeyPackages(
     keyPackages: rows.results.map((row) => ({
       packageId: row.package_uuid,
       ownerPublicId: row.public_id,
+      deviceId: row.device_uuid,
+      signingKeyFingerprint: row.signing_key_fingerprint,
+      signingPublicKey: row.signing_public_key,
       digest: row.payload_sha256,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
@@ -376,7 +380,10 @@ async function claimKeyPackage(
   // Repeating the same claim after a lost response is idempotent for that recipient.
   const row = await db.prepare(`
     SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at,
-      a.public_id AS owner_public_id
+      a.public_id AS owner_public_id,
+      kp.device_uuid,
+      device.signing_key_fingerprint,
+      device.signing_public_key
     FROM mls_key_packages kp
     INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
     INNER JOIN conversation_members owner
@@ -400,6 +407,9 @@ async function claimKeyPackage(
     keyPackage: {
       packageId,
       ownerPublicId: row.owner_public_id,
+      deviceId: row.device_uuid,
+      signingKeyFingerprint: row.signing_key_fingerprint,
+      signingPublicKey: row.signing_public_key,
       digest: row.payload_sha256,
       payload: toBase64Url(payload),
       createdAt: row.created_at,
@@ -438,12 +448,16 @@ async function sendDelivery(
   const digest = await digestBytes(body.bytes);
 
   const existing = await db.prepare(`
-    SELECT delivery_uuid, payload_sha256, created_at
+    SELECT delivery_uuid, payload_sha256, created_at, conversation_uuid, packet_type
     FROM mls_deliveries
     WHERE sender_uuid = ? AND client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
   if (existing) {
-    if (!constantTimeEqual(String(existing.payload_sha256), digest)) {
+    if (
+      existing.conversation_uuid !== conversationId ||
+      existing.packet_type !== packetType ||
+      !constantTimeEqual(String(existing.payload_sha256), digest)
+    ) {
       return json({ error: "idempotency_conflict" }, 409);
     }
     return json({
@@ -490,7 +504,11 @@ async function sendDelivery(
       WHERE sender_uuid = ? AND client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
     if (!raced) return json({ error: "delivery_store_unavailable" }, 503);
-    if (!constantTimeEqual(String(raced.payload_sha256), digest)) {
+    if (
+      raced.conversation_uuid !== conversationId ||
+      raced.packet_type !== packetType ||
+      !constantTimeEqual(String(raced.payload_sha256), digest)
+    ) {
       return json({ error: "idempotency_conflict" }, 409);
     }
     return json({
