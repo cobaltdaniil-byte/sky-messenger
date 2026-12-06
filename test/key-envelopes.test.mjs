@@ -10,6 +10,7 @@ import {
   encryptMlsInvitationOperationBytes,
   decryptMlsInvitationOperationBytes,
   encryptPrivateProfile,
+  masterKeysMatch,
   restoreMasterKeyFromPassword,
   restoreMasterKeyFromRecovery,
 } from "../.test-build/src/client/key-envelopes.js";
@@ -245,3 +246,14 @@ test("MLS invitation operation records use a dedicated encrypted purpose and acc
   await assert.rejects(() => decryptMlsInvitationOperationBytes(account.masterKey, binding, wrongPurpose));
   payload.fill(0);
 });
+
+test("master key equality is checked without exporting either CryptoKey", async () => {
+  const first = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const same = await restoreMasterKeyFromRecovery(validPhrase, first.recoveryKeyEnvelope);
+  const other = await createAccountKeyMaterial(exportKey, validPhrase, { displayName: "Different account probe" });
+  assert.equal(first.masterKey.extractable, false);
+  assert.equal(same.extractable, false);
+  assert.equal(await masterKeysMatch(first.masterKey, same), true);
+  assert.equal(await masterKeysMatch(first.masterKey, other.masterKey), false);
+});
+
