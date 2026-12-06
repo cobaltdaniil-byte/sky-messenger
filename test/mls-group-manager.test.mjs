@@ -355,10 +355,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     queuePayload.fill(0);
 
     const packageRecordId = `key-package:${keyPackageId}`;
-    const publicPackageRecordId = `public-key-package:${keyPackageId}`;
+    const memberPublicPackageRecordId = `public-key-package:${keyPackageId}`;
     await managerB.publishKeyPackage(keyPackageId);
     const preparedPublicLease = await vault.loadPublicKeyPackage(
-      masterB.masterKey, accountB, publicPackageRecordId,
+      masterB.masterKey, accountB, memberPublicPackageRecordId,
     );
     assert.ok(preparedPublicLease);
     const preparedB = {
@@ -422,7 +422,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(joinedRecordId, groupA.recordId);
     assert.equal(deliveryAcknowledged, true);
     assert.equal(await vault.loadPrivateKeyPackage(masterB.masterKey, accountB, packageRecordId), null);
-    assert.equal(await vault.loadPublicKeyPackage(masterB.masterKey, accountB, publicPackageRecordId), null);
+    assert.equal(await vault.loadPublicKeyPackage(masterB.masterKey, accountB, memberPublicPackageRecordId), null);
     ackAttempt = 0;
 
     const handshakeOutbox = [...store.records.values()].filter(
@@ -527,7 +527,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "a successful Welcome join must consume and delete its one-time private KeyPackage",
     );
     assert.equal(
-      await vault.loadPublicKeyPackage(masterB.masterKey, accountB, publicPackageRecordId),
+      await vault.loadPublicKeyPackage(masterB.masterKey, accountB, memberPublicPackageRecordId),
       null,
       "a successful Welcome join must consume the matching public KeyPackage record",
     );
