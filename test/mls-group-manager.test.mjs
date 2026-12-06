@@ -10,6 +10,7 @@ import { createAccountKeyMaterial, decryptMlsQueueBytes } from "../.test-build/s
 import {
   createMlsConversationGroup,
   createMlsGroupManager,
+  MlsWelcomeKeyPackageNotFoundError,
   loadMlsConversationGroup,
   mlsConversationGroupId,
   mlsConversationGroupRecordId,
@@ -940,4 +941,64 @@ test("conversation-derived MLS Group IDs are stable, domain-separated and valida
     `SKY-MESSENGER|MLS-CONVERSATION|v1|${conversationId}`);
   assert.throws(() => mlsConversationGroupId("not-a-conversation-uuid"), /Invalid MLS conversation ID/u);
   assert.throws(() => mlsConversationGroupRecordId("not-a-conversation-uuid"), /Invalid MLS conversation ID/u);
+});
+
+ 
+test("a same-account device without the targeted KeyPackage leaves Welcome unacknowledged", async () => {
+  const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE);
+  const accountPublicId = "987654321";
+  const session = await createSession(
+    accountPublicId,
+    "923e4567-e89b-42d3-a456-426614174109",
+    cipherSuite,
+  );
+  const master = await makeMasterKey(0x63);
+  const conversationId = "523e4567-e89b-42d3-a456-426614174104";
+  const deliveryId = "323e4567-e89b-42d3-a456-426614174109";
+  const keyPackageId = "823e4567-e89b-42d3-a456-426614174109";
+  let acknowledgements = 0;
+  const transport = {
+    async pollDeliveries() {
+      return {
+        deliveries: [{
+          deliveryId,
+          clientMessageId: "WELCOME-DEVICE-0001",
+          type: "welcome",
+          senderPublicId: "123456789",
+          keyPackageId,
+          digest: toBase64Url(new Uint8Array(32)),
+          bytes: new Uint8Array([1, 2, 3]),
+          message: { wireformat: wireformats.mls_welcome, welcome: {} },
+          createdAt: 1_800_000_000_000,
+          expiresAt: 1_800_060_000_000,
+        }],
+        nextCursor: null,
+      };
+    },
+    async acknowledgeDelivery() {
+      acknowledgements += 1;
+    },
+    async sendDelivery() {
+      throw new Error("not used");
+    },
+  };
+  const manager = createMlsGroupManager({
+    session,
+    masterKey: master.masterKey,
+    vault: createMlsStateVault(createMemoryStore()),
+    locks: createTestLockManager(),
+    fetcher: createRegistryFetch(new Map()),
+    transport,
+  });
+
+  try {
+    await assert.rejects(
+      () => manager.acceptWelcomeDelivery(conversationId, deliveryId),
+      MlsWelcomeKeyPackageNotFoundError,
+    );
+    assert.equal(acknowledgements, 0,
+      "a device without the matching one-time KeyPackage must not ACK the account-scoped Welcome");
+  } finally {
+    session.dispose();
+  }
 });
