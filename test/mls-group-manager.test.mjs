@@ -460,7 +460,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(store.records.get(`${accountA}:${committedInvitation.welcomeQueueRecordId}`).kind, "transport-outbox");
     assert.equal(store.records.get(`${accountA}:${invitationRecordId}`).kind, "invitation-operation");
     const committedRaw = JSON.stringify(store.records.get(`${accountA}:${invitationRecordId}`));
-    assert.equal(committedRaw.includes(invitationOperationId), false, "IndexedDB must contain only the encrypted ledger payload");
+    assert.equal(committedRaw.includes(accountB), false, "IndexedDB must not expose invitation recipient metadata");
     invitationPayload.fill(0);
 
     const welcomeFrame = encodeMlsWireMessage(added.welcome);
