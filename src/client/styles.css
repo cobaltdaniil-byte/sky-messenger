@@ -175,3 +175,39 @@ input::placeholder { color: #a4b5c1; }
   .auth-card { padding: 30px 22px 22px; border-radius: 23px; }
   .security-footer { flex-direction: column; align-items: center; }
 }
+
+
+/* Recovery setup: show the phrase clearly without making it easy to copy accidentally. */
+.recovery-setup { display: grid; gap: 18px; }
+.recovery-setup h2 { margin: 0; font-size: 1.35rem; }
+.recovery-intro { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.6; }
+.recovery-word-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.recovery-word {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 9px;
+  border: 1px solid #e3eff7;
+  border-radius: 10px;
+  background: #fbfdff;
+  color: var(--ink);
+  font-size: .82rem;
+}
+.recovery-word-index { color: #90a6b5; font-size: .68rem; }
+.recovery-warning {
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: #fff8e9;
+  color: #84652b;
+  font-size: .78rem;
+  line-height: 1.55;
+}
+.recovery-check-form { display: grid; gap: 10px; }
+.recovery-check-field { display: grid; gap: 6px; }
+.recovery-error { min-height: 1.3em; color: #b94a48; font-size: .8rem; }
+.recovery-success { color: #247e5a; font-size: .9rem; line-height: 1.5; }
