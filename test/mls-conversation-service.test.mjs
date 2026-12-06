@@ -22,7 +22,17 @@ function makeGroup(calls, overrides = {}) {
     recordId: mlsConversationGroupRecordId(conversationId),
     epoch: 4n,
     async addMember(keyPackage, delivery) {
-      calls.push({ operation: "addMember", keyPackage, delivery });
+      calls.push({
+        operation: "addMember",
+        keyPackage,
+        delivery: {
+          ...delivery,
+          invitationOperation: delivery.invitationOperation ? {
+            ...delivery.invitationOperation,
+            payload: delivery.invitationOperation.payload.slice(),
+          } : undefined,
+        },
+      });
       return { commit: {}, welcome: {}, ratchetTree: {}, epoch: 5n };
     },
     async send(message, authenticatedData, sentConversationId) {
