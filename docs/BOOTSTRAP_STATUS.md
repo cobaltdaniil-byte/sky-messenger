@@ -854,4 +854,5 @@
 
 - Run 47685914232 выявил только несовместимость TypeScript BufferSource для `Uint8Array<ArrayBufferLike>` при вычислении fingerprint публичного MLS signing key.
 - Перед Web Crypto digest ключ копируется в обычный `ArrayBuffer`; значение и алгоритм SHA-256 не меняются.
-- Повторный полный CI будет записан после завершения проверки исправленного commit.
+- Первый run 47685914232 выявил только BufferSource type mismatch при SHA-256 digest публичного MLS signing key; ключ копируется в обычный ArrayBuffer перед Web Crypto вызовом в commit ea0fed828f4f3ca51baa7b89614e5ffe9df15bb4.
+- GitHub Actions run 47686143635 для commit ea0fed828f4f3ca51baa7b89614e5ffe9df15bb4 завершился SUCCESS: TypeScript, 108/108 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47686143635.
