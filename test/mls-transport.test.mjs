@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+import { getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
+import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
+import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -147,6 +150,9 @@ class MemoryTransportDb {
             created_at: item.createdAt,
             expires_at: item.expiresAt,
             owner_public_id: item.ownerPublicId,
+            device_uuid: item.deviceId,
+            signing_key_fingerprint: item.signingKeyFingerprint,
+            signing_public_key: item.signingPublicKey,
           };
         }
         if (sql.includes("SELECT delivered_at FROM mls_delivery_receipts")) {
@@ -160,6 +166,28 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("FROM mls_key_packages kp") &&
+            sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
+          const [conversation, requester, now, limit] = values;
+          return {
+            results: [...db.packages.values()]
+              .filter((item) => item.accountUuid !== requester &&
+                item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
+                db.members.has(conversation + ":" + item.accountUuid))
+              .sort((a, b) => a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
+              .slice(0, limit)
+              .map((item) => ({
+                package_uuid: item.packageId,
+                public_id: item.ownerPublicId,
+                device_uuid: item.deviceId,
+                signing_key_fingerprint: item.signingKeyFingerprint,
+                signing_public_key: item.signingPublicKey,
+                payload_sha256: item.digest,
+                created_at: item.createdAt,
+                expires_at: item.expiresAt,
+              })),
+          };
+        }
         if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.delivered_at IS NULL")) {
           const [conversation, accountUuid, now, afterAt, sameAt, afterId, limit] = values;
           return {
@@ -236,7 +264,9 @@ class MemoryTransportDb {
             claimedBy: null,
             claimedAt: null,
             activeDevice: true,
-            ownerPublicId: account.publicId,
+            ownerPublicId: db.currentAccount.publicId,
+            signingKeyFingerprint: db.device?.fingerprint ?? "",
+            signingPublicKey: db.device?.publicKey ?? "",
           });
           return { success: true, meta: { changes: 1 } };
         }
