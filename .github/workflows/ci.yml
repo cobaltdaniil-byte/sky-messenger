@@ -24,5 +24,7 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
+      - name: Verify permanent local Worker and D1 environment
+        run: npm run local:check
       - name: Run type, protocol, route and Worker-bundle checks
         run: npm run check
