@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 async function sourceFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -14,7 +15,7 @@ async function sourceFiles(directory) {
 }
 
 test("unsafe MLS testing authentication is never used by application source", async () => {
-  const files = await sourceFiles(new URL("../src", import.meta.url));
+  const files = await sourceFiles(fileURLToPath(new URL("../src", import.meta.url)));
   for (const file of files) {
     const content = await readFile(file, "utf8");
     assert.equal(
