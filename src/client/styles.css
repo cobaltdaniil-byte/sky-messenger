@@ -216,3 +216,34 @@ input::placeholder { color: #a4b5c1; }
 .form-message { min-height: 1.25em; margin: 4px 0 0; color: #b94a48; font-size: .8rem; line-height: 1.5; }
 .field-help { margin: -3px 0 3px; color: #8299a8; font-size: .74rem; line-height: 1.45; }
 .server-status[data-state="locked"] .status-indicator { background: #d29a51; }
+
+
+.install-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 22px;
+  padding: 13px 14px;
+  border: 1px solid #d8ebf7;
+  border-radius: 14px;
+  background: #f2f9fe;
+}
+.install-panel strong { display: block; color: #31566d; font-size: .82rem; }
+.install-panel p { margin: 4px 0 0; color: #71899a; font-size: .74rem; line-height: 1.45; }
+.install-button {
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--sky);
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.install-button:disabled { opacity: .65; cursor: wait; }
+@media (max-width: 370px) {
+  .install-panel { grid-template-columns: 1fr; }
+  .install-button { width: 100%; }
+}
