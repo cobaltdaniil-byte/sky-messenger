@@ -447,22 +447,38 @@ async function sendDelivery(
   }
 
   let recipientUuid: string | null = null;
+  let welcomeKeyPackageUuid: string | null = null;
   if (packetType === "welcome") {
     if (!isPublicAccountId(recipientPublicId)) {
       return json({ error: "welcome_recipient_required" }, 400);
     }
+    if (!keyPackageId || !isUuid(keyPackageId)) {
+      return json({ error: "welcome_key_package_required" }, 400);
+    }
     const recipient = await db.prepare(`
-      SELECT a.account_uuid
-      FROM accounts a
-      INNER JOIN conversation_members m ON m.account_uuid = a.account_uuid
-      WHERE m.conversation_uuid = ?
-        AND a.public_id = ?
-        AND a.account_uuid <> ?
-    `).bind(conversationId, recipientPublicId, account.accountUuid)
-      .first<{ account_uuid: string }>();
-    if (!recipient) return json({ error: "welcome_recipient_not_found" }, 404);
+      SELECT kp.account_uuid
+      FROM mls_key_packages kp
+      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+      INNER JOIN conversation_members m
+        ON m.conversation_uuid = ? AND m.account_uuid = kp.account_uuid
+      INNER JOIN account_devices device
+        ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
+      WHERE a.public_id = ?
+        AND kp.package_uuid = ?
+        AND kp.claimed_by_account_uuid = ?
+        AND kp.claimed_at IS NOT NULL
+        AND kp.account_uuid <> ?
+    `).bind(
+      conversationId,
+      recipientPublicId,
+      keyPackageId,
+      account.accountUuid,
+      account.accountUuid,
+    ).first<{ account_uuid: string }>();
+    if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
     recipientUuid = recipient.account_uuid;
-  } else if (recipientPublicId !== null) {
+    welcomeKeyPackageUuid = keyPackageId;
+  } else if (recipientPublicId !== null || keyPackageId !== null) {
     return json({ error: "recipient_only_allowed_for_welcome" }, 400);
   }
 

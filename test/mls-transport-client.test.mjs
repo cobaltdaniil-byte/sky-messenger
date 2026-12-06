@@ -228,6 +228,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       const headers = new Headers(init.headers);
       assert.equal(headers.get("X-SKY-MLS-Type"), "welcome");
       assert.equal(headers.get("X-SKY-Recipient-ID"), "987654321");
+      assert.equal(headers.get("X-SKY-KeyPackage-ID"), packageId);
       assert.equal(init.credentials, "same-origin");
       assert.deepEqual(new Uint8Array(init.body), welcomeBytes);
       return new Response(JSON.stringify({
@@ -244,6 +245,10 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       /requires a valid recipient/u,
     );
     await assert.rejects(
+      () => api.sendDelivery(conversationId, "welcome", welcomeBytes, "welcome-client-message-0004", "987654321"),
+      /requires the claimed KeyPackage ID/u,
+    );
+    await assert.rejects(
       () => api.sendDelivery(conversationId, "application", welcomeBytes, "welcome-client-message-0002", "987654321"),
       /supported only for Welcome/u,
     );
@@ -254,6 +259,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       welcomeBytes,
       "welcome-client-message-0003",
       "987654321",
+      packageId,
     );
     assert.equal(result.deliveryId, deliveryId);
     assert.equal(calls.length, 1);

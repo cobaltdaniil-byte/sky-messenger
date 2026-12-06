@@ -496,6 +496,20 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
 
 test("MLS Welcome deliveries require and fan out only to the intended conversation member", async () => {
   const db = new MemoryTransportDb();
+  const now = Date.now();
+  db.packages.set(packageId, {
+    packageId,
+    accountUuid: "recipient-uuid",
+    deviceId: "recipient-device",
+    payload: Uint8Array.from([9, 8, 7]),
+    digest: "a".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: account.accountUuid,
+    claimedAt: now - 500,
+    activeDevice: true,
+    ownerPublicId: "987654321",
+  });
   const payload = Uint8Array.from([1, 3, 5, 7]);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const missingRecipient = makeRequest(path, {
@@ -566,13 +580,13 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   db.members.add(conversationId + ":owner-account");
   db.packages.set(packageId, {
     packageId,
-    accountUuid: "recipient-uuid",
+    accountUuid: "owner-account",
     payload: bytes,
     digest: "a".repeat(43),
     createdAt: now - 1000,
     expiresAt: now + 60_000,
-    claimedBy: account.accountUuid,
-    claimedAt: now,
+    claimedBy: null,
+    claimedAt: null,
     activeDevice: true,
     ownerPublicId: "987654321",
   });

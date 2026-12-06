@@ -861,6 +861,7 @@ try:
             "conversation-mls-test",
             "owner-account",
             "missing-account",
+            "package-welcome-test",
             "welcome-outsider-0001",
             "welcome",
             sqlite3.Binary(b"invalid"),
