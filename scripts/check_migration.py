@@ -226,7 +226,7 @@ connection.execute(
         conversation_uuid, kind, direct_key, created_by, created_at
     ) VALUES (?, 'direct', ?, ?, ?)
     """,
-    ("direct-conversation", "owner-account:regular-account", "owner-account", challenge_now),
+    ("direct-conversation", "owner-account:regular-account:mls-schema-test", "owner-account", challenge_now),
 )
 connection.executemany(
     """
