@@ -280,12 +280,12 @@ async function createOpaqueServerMaterial() {
   return { serverSetup, serverPublicKey, dummyRecord };
 }
 
-async function runPwaBrowserE2E(baseUrl: string, login: string, password: string, phoneNumber: string) {
+async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
-  const requestBodies: string[] = [];
-  const pageErrors: string[] = [];
+  const requestBodies = [];
+  const pageErrors = [];
 
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("request", (request) => {
@@ -308,7 +308,7 @@ async function runPwaBrowserE2E(baseUrl: string, login: string, password: string
     await page.locator("#register-submit").waitFor({ state: "visible" });
     await page.waitForFunction(
       () => {
-        const button = document.querySelector<HTMLButtonElement>("#register-submit");
+        const button = document.querySelector("#register-submit");
         return button !== null && !button.disabled;
       },
       null,
