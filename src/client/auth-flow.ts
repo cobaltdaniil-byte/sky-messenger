@@ -4,6 +4,8 @@ import {
   type AuthApiStatus,
   type LoginStartResult,
   type PublicAccount,
+  type RecoveryFinishResult,
+  type RecoveryStartResult,
   type RegistrationFinishResult,
   type RegistrationStartResult,
 } from "./auth-api.js";
@@ -19,9 +21,13 @@ import {
 } from "./opaque-client.js";
 import {
   createAccountKeyMaterial,
+  decryptPrivateProfile,
   restoreMasterKeyFromPassword,
+  restoreMasterKeyFromRecovery,
   type AccountKeyMaterial,
 } from "./key-envelopes.js";
+import { validateRecoveryPhrase } from "./recovery.js";
+import { signRecoveryChallenge } from "./recovery-auth.js";
 
 export class AuthFlowError extends Error {
   readonly code: string;
@@ -65,6 +71,15 @@ export interface AuthenticatedClient {
   masterKey: CryptoKey;
 }
 
+export interface RecoveredClient extends AuthenticatedClient {
+  privateProfile: Record<string, unknown>;
+}
+
+export interface RecoveryInput {
+  login: string;
+  recoveryPhrase: string;
+}
+
 interface AuthApiPort {
   getStatus(): Promise<AuthApiStatus>;
   startRegistration(input: {
@@ -90,6 +105,12 @@ interface AuthApiPort {
     loginId: string;
     finishLoginRequest: string;
   }): Promise<{ account: PublicAccount; passwordKeyEnvelope: string }>;
+  startRecovery(input: { login: string }): Promise<RecoveryStartResult>;
+  finishRecovery(input: {
+    challengeId: string;
+    signature: string;
+  }): Promise<RecoveryFinishResult>;
+  enrollRecoveryKey(recoveryPublicKey: string): Promise<{ ok: true; alreadyEnrolled: boolean }>;
 }
 
 interface OpaquePort {
@@ -120,12 +141,26 @@ interface EnvelopePort {
     opaqueExportKey: string,
     envelope: EncryptedEnvelope,
   ): Promise<CryptoKey>;
+  restoreMasterKeyFromRecovery(
+    recoveryPhrase: string,
+    envelope: EncryptedEnvelope,
+  ): Promise<CryptoKey>;
+  decryptPrivateProfile(
+    masterKey: CryptoKey,
+    envelope: EncryptedEnvelope,
+  ): Promise<Record<string, unknown>>;
+}
+
+interface RecoveryPort {
+  validatePhrase(phrase: string): boolean;
+  signChallenge(phrase: string, challengeId: string, challengeNonce: string): Promise<string>;
 }
 
 export interface AuthFlowDependencies {
   api: AuthApiPort;
   opaque: OpaquePort;
   envelopes: EnvelopePort;
+  recovery: RecoveryPort;
 }
 
 const defaultDependencies: AuthFlowDependencies = {
@@ -139,7 +174,13 @@ const defaultDependencies: AuthFlowDependencies = {
   },
   envelopes: {
     createAccountKeyMaterial,
+    decryptPrivateProfile,
     restoreMasterKeyFromPassword,
+    restoreMasterKeyFromRecovery,
+  },
+  recovery: {
+    validatePhrase: validateRecoveryPhrase,
+    signChallenge: signRecoveryChallenge,
   },
 };
 
@@ -337,6 +378,54 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         account: serverFinish.account,
         masterKey,
       };
+    },
+
+    async recover(input: RecoveryInput): Promise<RecoveredClient> {
+      // Validate the full mnemonic and checksum locally before making any request.
+      if (!dependencies.recovery.validatePhrase(input.recoveryPhrase)) {
+        throw new AuthFlowError(
+          "invalid_recovery_phrase",
+          "Проверь все 12 слов и их порядок.",
+        );
+      }
+
+      requirePinnedClient(dependencies);
+      await requireFeature(dependencies, "authentication");
+
+      const challenge = await dependencies.api.startRecovery({ login: input.login });
+      let signature: string | null = null;
+      try {
+        signature = await dependencies.recovery.signChallenge(
+          input.recoveryPhrase,
+          challenge.challengeId,
+          challenge.challengeNonce,
+        );
+
+        const serverResult = await dependencies.api.finishRecovery({
+          challengeId: challenge.challengeId,
+          signature,
+        });
+
+        const recoveryEnvelope = parseStoredEnvelope(serverResult.recoveryKeyEnvelope);
+        const privateProfileEnvelope = parseStoredEnvelope(serverResult.privateProfileEnvelope);
+        const masterKey = await dependencies.envelopes.restoreMasterKeyFromRecovery(
+          input.recoveryPhrase,
+          recoveryEnvelope,
+        );
+        const privateProfile = await dependencies.envelopes.decryptPrivateProfile(
+          masterKey,
+          privateProfileEnvelope,
+        );
+
+        return {
+          account: serverResult.account,
+          masterKey,
+          privateProfile,
+        };
+      } finally {
+        // Signature is public challenge proof; drop its reference as soon as the call ends.
+        signature = null;
+      }
     },
   };
 }
