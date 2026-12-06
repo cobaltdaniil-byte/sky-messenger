@@ -657,3 +657,12 @@
 - GitHub API пометил общий workflow run как cancelled, несмотря на success у всех семи шагов job, включая Complete job. Поэтому это подтверждение успешного выполнения проверочного шага, но не формальный зелёный conclusion всего run; причина итогового cancelled не установлена.
 - Worker dry-run собрал 20 assets; общий размер upload 514.91 KiB (gzip 172.00 KiB). Binding в dry-run только ASSETS; реальный deployment не запускался.
 - Не начинать очередь доставки до формального выяснения CI conclusion? Нет: технические проверки основного шага прошли, но отдельный следующий коммит должен сперва быть маленьким и тестируемым; production/D1 по-прежнему не трогать.
+
+## Durable MLS queue design checkpoint — 6 декабря 2026 г.
+
+- Добавлен документ docs/MLS_DURABLE_QUEUE.md (commit 1a1c429c38016be2b16071d03a1ea25dc90fbe54): описаны атомарная запись ClientState + outbox/inbox, шифрование очереди, неизменяемые retry bytes/idempotency ID, ACK без повторной обработки ratchet и crash/two-tab тесты.
+- Важная текущая особенность кода: mls-group-manager.ts сохраняет новый ClientState до возврата outgoing/incoming результата; transport API вызывается отдельно. Это создаёт потерю outgoing packet при crash и replay-риск для inbound delivery. UI integration откладывается до устранения.
+- Текущий CI run 47677095976 для commit afe70142863fd8a4b266bc804b1e2edd9a7a5930 завершился conclusion=success. Подтверждены typecheck, 96/96 Node tests, migration checker, Vite build и Wrangler Worker dry-run.
+- Новый run 47677236182 для commit 1a1c429c38016be2b16071d03a1ea25dc90fbe54 на момент checkpoint queued.
+- Последовательность реализации: (1) IndexedDB v2 + атомарный multi-store transaction, (2) отдельное шифрование queue envelopes и AAD binding, (3) atomic group-manager send/process, (4) retry/ACK worker, (5) crash/restart и multi-tab tests, (6) UI/two-browser E2E.
+- Все изменения остаются в feature/account-registration; PR #1 открыт как Draft к main. Production Worker и D1 не затрагивались.
