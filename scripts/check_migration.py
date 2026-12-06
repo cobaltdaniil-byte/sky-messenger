@@ -712,14 +712,15 @@ try:
     connection.execute(
         """
         INSERT INTO mls_deliveries (
-            delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
-            packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+            client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "delivery-not-member",
             "conversation-mls-test",
             "missing-account",
+            None,
             None,
             "client-message-id-0002",
             "application",
