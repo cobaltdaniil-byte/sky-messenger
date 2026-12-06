@@ -465,3 +465,329 @@ else:
     raise AssertionError("Device registration challenges must reference an account")
 
 print("SKY per-device public identity schema checks passed.")
+
+
+# Apply the opaque MLS transport migration after auth, messaging and device schemas.
+mls_transport_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0004_mls_transport.sql"
+).read_text(encoding="utf-8")
+connection.executescript(mls_transport_sql)
+
+key_package_columns = {
+    row[1]: row[2] for row in connection.execute("PRAGMA table_info(mls_key_packages)").fetchall()
+}
+delivery_columns = {
+    row[1]: row[2] for row in connection.execute("PRAGMA table_info(mls_deliveries)").fetchall()
+}
+assert key_package_columns["payload"].upper() == "BLOB"
+assert delivery_columns["payload"].upper() == "BLOB"
+assert "plaintext" not in key_package_columns
+assert "private_key" not in key_package_columns
+assert "plaintext" not in delivery_columns
+assert "message_text" not in delivery_columns
+
+# Create one direct conversation for migration-level authorization checks.
+connection.execute(
+    "INSERT INTO conversations (conversation_uuid, kind, direct_key, created_by, created_at) VALUES (?, 'direct', ?, ?, ?)",
+    ("conversation-mls-test", "owner-account:regular-account", "owner-account", challenge_now),
+)
+connection.executemany(
+    "INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at) VALUES (?, ?, ?)",
+    [
+        ("conversation-mls-test", "owner-account", challenge_now),
+        ("conversation-mls-test", "regular-account", challenge_now),
+    ],
+)
+
+# Register a second active device for the regular account.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "device-user-one",
+        "regular-account",
+        "L" * 43,
+        "M" * 43,
+        challenge_now,
+        challenge_now,
+    ),
+)
+
+package_bytes = b"\x01\x02opaque-public-key-package"
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "package-mls-test",
+        "owner-account",
+        "device-owner-one",
+        sqlite3.Binary(package_bytes),
+        "N" * 43,
+        "O" * 86,
+        challenge_now,
+        challenge_now + 7 * 24 * 60 * 60 * 1000,
+    ),
+)
+stored_package = connection.execute(
+    "SELECT typeof(payload), payload FROM mls_key_packages WHERE package_uuid = ?",
+    ("package-mls-test",),
+).fetchone()
+assert stored_package == ("blob", package_bytes), "Public MLS KeyPackage must be stored as binary BLOB"
+
+# Reject non-BLOB payloads, oversized payloads, unknown devices and a device owned by another account.
+invalid_package_inserts = [
+    (
+        "package-text",
+        "owner-account",
+        "device-owner-one",
+        "not-a-binary-blob",
+        "P" * 43,
+        "Q" * 86,
+        challenge_now,
+        challenge_now + 60_000,
+    ),
+    (
+        "package-oversized",
+        "owner-account",
+        "device-owner-one",
+        sqlite3.Binary(b"x" * (256 * 1024 + 1)),
+        "R" * 43,
+        "S" * 86,
+        challenge_now,
+        challenge_now + 60_000,
+    ),
+    (
+        "package-unknown-device",
+        "owner-account",
+        "missing-device",
+        sqlite3.Binary(b"x"),
+        "T" * 43,
+        "U" * 86,
+        challenge_now,
+        challenge_now + 60_000,
+    ),
+    (
+        "package-cross-account-device",
+        "owner-account",
+        "device-user-one",
+        sqlite3.Binary(b"x"),
+        "V" * 43,
+        "W" * 86,
+        challenge_now,
+        challenge_now + 60_000,
+    ),
+]
+for values in invalid_package_inserts:
+    try:
+        connection.execute(
+            """
+            INSERT INTO mls_key_packages (
+                package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+                attestation_signature, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            values,
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("Invalid MLS KeyPackage payload/device ownership must be rejected")
+
+# A revoked device must not retain unclaimed public KeyPackages.
+connection.execute(
+    "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ?",
+    (challenge_now + 1, "device-owner-one"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_key_packages WHERE device_uuid = ?",
+    ("device-owner-one",),
+).fetchone() == (0,)
+
+# Re-register a test package from a different still-active owner device to test claim semantics.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "device-owner-two",
+        "owner-account",
+        "X" * 43,
+        "Y" * 43,
+        challenge_now,
+        challenge_now,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "package-claim-test",
+        "owner-account",
+        "device-owner-two",
+        sqlite3.Binary(package_bytes),
+        "Z" * 43,
+        "a" * 86,
+        challenge_now,
+        challenge_now + 7 * 24 * 60 * 60 * 1000,
+    ),
+)
+
+claim_sql = """
+UPDATE mls_key_packages
+SET claimed_by_account_uuid = ?, claimed_at = ?
+WHERE package_uuid = ?
+  AND claimed_at IS NULL
+  AND expires_at > ?
+  AND account_uuid <> ?
+  AND EXISTS (
+    SELECT 1 FROM conversation_members requester
+    WHERE requester.conversation_uuid = ?
+      AND requester.account_uuid = ?
+  )
+  AND EXISTS (
+    SELECT 1 FROM conversation_members owner
+    WHERE owner.conversation_uuid = ?
+      AND owner.account_uuid = mls_key_packages.account_uuid
+  )
+"""
+claim_values = (
+    "regular-account",
+    challenge_now + 2,
+    "package-claim-test",
+    challenge_now + 2,
+    "regular-account",
+    "conversation-mls-test",
+    "regular-account",
+    "conversation-mls-test",
+)
+first_claim = connection.execute(claim_sql, claim_values + ("conversation-mls-test",)).rowcount
+second_claim = connection.execute(claim_sql, claim_values + ("conversation-mls-test",)).rowcount
+assert first_claim == 1 and second_claim == 0, "MLS KeyPackage may be claimed only once"
+
+# Opaque deliveries are BLOB-only, conversation-scoped and idempotent per sender.
+delivery_bytes = b"\x03\x04opaque-mls-application"
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+        packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "delivery-mls-test",
+        "conversation-mls-test",
+        "owner-account",
+        "client-message-id-0001",
+        "application",
+        sqlite3.Binary(delivery_bytes),
+        "b" * 43,
+        challenge_now,
+        challenge_now + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+stored_delivery = connection.execute(
+    "SELECT typeof(payload), payload FROM mls_deliveries WHERE delivery_uuid = ?",
+    ("delivery-mls-test",),
+).fetchone()
+assert stored_delivery == ("blob", delivery_bytes), "MLS delivery must remain opaque binary data"
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "delivery-not-member",
+            "conversation-mls-test",
+            "missing-account",
+            "client-message-id-0002",
+            "application",
+            sqlite3.Binary(b"x"),
+            "c" * 43,
+            challenge_now,
+            challenge_now + 60_000,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Non-member must not insert MLS deliveries")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "delivery-duplicate-id",
+            "conversation-mls-test",
+            "owner-account",
+            "client-message-id-0001",
+            "application",
+            sqlite3.Binary(b"different"),
+            "d" * 43,
+            challenge_now,
+            challenge_now + 60_000,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Duplicate sender/client message ID must be rejected")
+
+# Receipts are account-scoped and limited to conversation participants.
+connection.execute(
+    "INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid) VALUES (?, ?)",
+    ("delivery-mls-test", "regular-account"),
+)
+try:
+    connection.execute(
+        "INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid) VALUES (?, ?)",
+        ("delivery-mls-test", "missing-account"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("MLS delivery receipt must reference a conversation member")
+
+try:
+    connection.execute(
+        "UPDATE mls_delivery_receipts SET read_at = ? WHERE delivery_uuid = ? AND account_uuid = ?",
+        (challenge_now + 100, "delivery-mls-test", "regular-account"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Read receipt cannot precede delivery receipt")
+
+connection.execute(
+    "UPDATE mls_delivery_receipts SET delivered_at = ? WHERE delivery_uuid = ? AND account_uuid = ?",
+    (challenge_now + 50, "delivery-mls-test", "regular-account"),
+)
+connection.execute(
+    "UPDATE mls_delivery_receipts SET read_at = ? WHERE delivery_uuid = ? AND account_uuid = ?",
+    (challenge_now + 100, "delivery-mls-test", "regular-account"),
+)
+
+print("SKY opaque MLS transport schema checks passed.")

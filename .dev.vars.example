@@ -1,6 +1,0 @@
-# Local-only example. Never put real values in Git or chat.
-# The deployed Worker receives these values as Worker Secrets.
-OPAQUE_SERVER_SETUP=
-OPAQUE_DUMMY_REGISTRATION_RECORD=
-AUTH_INDEX_SECRET=
-OWNER_BOOTSTRAP_TOKEN=
