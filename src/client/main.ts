@@ -340,14 +340,21 @@ function renderConversations(conversations: ConversationEntry[]): void {
   }
 }
 
-async function openConversation(conversation: ConversationEntry): Promise<void> {
-  if (!conversationPreview || !messageHistory || !conversationTitle) return;
-  conversationPreview.hidden = false;
-  conversationTitle.textContent = conversation.other_display_name || "Переписка";
-  messageHistory.replaceChildren();
+let activeConversationId: string | null = null;
+let conversationPoll: ReturnType<typeof setInterval> | null = null;
+let conversationPollBusy = false;
+
+async function refreshActiveConversation(): Promise<void> {
+  const conversationId = activeConversationId;
+  if (!conversationId || !accountMasterKey || !messageHistory || conversationPollBusy ||
+    document.visibilityState !== "visible") return;
+  conversationPollBusy = true;
   try {
-    const messages = await messagingApi.messages(conversation.conversation_uuid);
-    await messagingApi.markRead(conversation.conversation_uuid);
+    const messages = await messagingApi.messages(conversationId);
+    if (activeConversationId !== conversationId) return;
+    await messagingApi.markRead(conversationId);
+    if (activeConversationId !== conversationId) return;
+    messageHistory.replaceChildren();
     if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
     for (const message of messages) {
       const mine = message.sender_is_self === 1;
@@ -363,7 +370,25 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       messageHistory.append(item);
     }
   } catch (error) {
-    appendText(messageHistory, "p", publicError(error), "empty-state");
+    if (activeConversationId === conversationId) {
+      messageHistory.replaceChildren();
+      appendText(messageHistory, "p", publicError(error), "empty-state");
+    }
+  } finally {
+    conversationPollBusy = false;
+  }
+}
+
+async function openConversation(conversation: ConversationEntry): Promise<void> {
+  if (!conversationPreview || !messageHistory || !conversationTitle) return;
+  activeConversationId = conversation.conversation_uuid;
+  conversationPreview.hidden = false;
+  conversationTitle.textContent = conversation.other_display_name || "Переписка";
+  messageHistory.replaceChildren();
+  appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
+  await refreshActiveConversation();
+  if (conversationPoll === null) {
+    conversationPoll = setInterval(() => void refreshActiveConversation(), 5000);
   }
 }
 
@@ -517,6 +542,9 @@ logoutButton?.addEventListener("click", async () => {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
     accountMasterKey = null;
+    activeConversationId = null;
+    if (conversationPoll !== null) clearInterval(conversationPoll);
+    conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
     if (contactList) contactList.replaceChildren();
     if (conversationList) conversationList.replaceChildren();
