@@ -199,3 +199,100 @@ assert expired_claim == (0, 0), "An expired login challenge must not create a se
 
 print("SKY login challenge single-use checks passed.")
 
+# Apply the private-messaging migration against the same SQLite fixture.
+messaging_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0002_private_messaging.sql"
+).read_text(encoding="utf-8")
+connection.executescript(messaging_sql)
+
+message_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(encrypted_messages)").fetchall()
+}
+assert "envelope_json" in message_columns
+assert "plaintext_body" not in message_columns
+assert "message_text" not in message_columns
+
+connection.execute(
+    """
+    INSERT INTO contact_requests (
+        requester_uuid, recipient_uuid, status, created_at, updated_at
+    ) VALUES (?, ?, 'accepted', ?, ?)
+    """,
+    ("owner-account", "regular-account", challenge_now, challenge_now),
+)
+connection.execute(
+    """
+    INSERT INTO conversations (
+        conversation_uuid, kind, direct_key, created_by, created_at
+    ) VALUES (?, 'direct', ?, ?, ?)
+    """,
+    ("direct-conversation", "owner-account:regular-account", "owner-account", challenge_now),
+)
+connection.executemany(
+    """
+    INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+    VALUES (?, ?, ?)
+    """,
+    [
+        ("direct-conversation", "owner-account", challenge_now),
+        ("direct-conversation", "regular-account", challenge_now),
+    ],
+)
+connection.execute(
+    """
+    INSERT INTO encrypted_messages (
+        message_uuid, conversation_uuid, sender_uuid, client_message_id,
+        envelope_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "message-one",
+        "direct-conversation",
+        "owner-account",
+        "client-message-one",
+        '{"version":1,"ciphertext":"opaque-ciphertext"}',
+        challenge_now,
+    ),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM encrypted_messages WHERE conversation_uuid = ?",
+    ("direct-conversation",),
+).fetchone() == (1,)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO encrypted_messages (
+            message_uuid, conversation_uuid, sender_uuid, client_message_id,
+            envelope_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "message-two",
+            "direct-conversation",
+            "regular-account",
+            "client-message-one",
+            '{"version":1,"ciphertext":"other"}',
+            challenge_now,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A sender must not reuse a client message id")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+        VALUES (?, ?, ?)
+        """,
+        ("direct-conversation", "missing-account", challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Conversation members must reference existing accounts")
+
+print("SKY encrypted messaging schema checks passed.")
+
