@@ -343,13 +343,13 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
     assert.equal(sent.digest, hash);
 
     await assert.rejects(
-      () => api.sendDelivery(conversationId, "welcome", bytes, "client-message-id-0002"),
+      () => api.sendDelivery(conversationId, "welcome", bytes, "client-message-id-0002", "987654321", packageId),
       /does not match the serialized wire format/u,
     );
 
     const polled = await api.pollDeliveries(conversationId);
     assert.equal(polled.deliveries.length, 1);
-    assert.equal(polled.deliveries[0].message.wireformat, wireformats.mls_key_package);
+    assert.equal(polled.deliveries[0].message.wireformat, wireformats.mls_private_message);
     assert.deepEqual(polled.deliveries[0].bytes, bytes);
     assert.equal(polled.nextCursor, `100:${deliveryId}`);
 

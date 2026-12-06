@@ -34,6 +34,7 @@ function makeRequest(path, options = {}) {
 class MemoryTransportDb {
   constructor() {
     this.authenticated = true;
+    this.currentAccount = account;
     this.members = new Set([
       conversationId + ":" + account.accountUuid,
       conversationId + ":recipient-uuid",
@@ -58,9 +59,9 @@ class MemoryTransportDb {
       async first() {
         if (sql.includes("FROM sessions")) {
           return db.authenticated ? {
-            account_uuid: account.accountUuid,
-            public_id: account.publicId,
-            display_name: account.displayName,
+            account_uuid: db.currentAccount.accountUuid,
+            public_id: db.currentAccount.publicId,
+            display_name: db.currentAccount.displayName,
           } : null;
         }
         if (sql.includes("SELECT kp.account_uuid FROM mls_key_packages kp")) {
@@ -462,6 +463,12 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
   );
   assert.equal(wrongTypeResponse.status, 409);
 
+  // Poll as the recipient: the sender must not receive their own delivery receipt.
+  db.currentAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
   const pollRequest = makeRequest(path + "?limit=10");
   const polled = await handleMlsTransportRequest(
     pollRequest,
