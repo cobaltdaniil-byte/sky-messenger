@@ -9,7 +9,7 @@ const MAX_PROFILE_BYTES = 64 * 1024;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
-type EnvelopePurpose = "password-key" | "recovery-key" | "private-profile";
+type EnvelopePurpose = "password-key" | "recovery-key" | "private-profile" | "device-signing-key";
 
 export interface AccountKeyMaterial {
   /** Non-extractable HKDF CryptoKey. Keep it in memory until a reviewed secure-storage layer exists. */
@@ -85,13 +85,14 @@ async function deriveAesKeyFromBytes(
 async function deriveAesKeyFromMaster(
   masterKey: CryptoKey,
   salt: Uint8Array,
+  purpose: "private-profile" | "device-signing-key",
 ): Promise<CryptoKey> {
   return crypto.subtle.deriveKey(
     {
       name: "HKDF",
       hash: "SHA-256",
       salt: toArrayBuffer(salt),
-      info: toArrayBuffer(associatedData("private-profile")),
+      info: toArrayBuffer(associatedData(purpose)),
     },
     masterKey,
     { name: "AES-GCM", length: 256 },
@@ -189,15 +190,16 @@ async function decryptWithBytes(
 async function encryptWithMasterKey(
   masterKey: CryptoKey,
   plaintext: Uint8Array,
+  purpose: "private-profile" | "device-signing-key",
 ): Promise<EncryptedEnvelope> {
   const salt = getRandomBytes(SALT_BYTES);
   const nonce = getRandomBytes(NONCE_BYTES);
-  const key = await deriveAesKeyFromMaster(masterKey, salt);
+  const key = await deriveAesKeyFromMaster(masterKey, salt, purpose);
   const ciphertext = await crypto.subtle.encrypt(
     {
       name: "AES-GCM",
       iv: toArrayBuffer(nonce),
-      additionalData: toArrayBuffer(associatedData("private-profile")),
+      additionalData: toArrayBuffer(associatedData(purpose)),
       tagLength: 128,
     },
     key,
@@ -215,6 +217,7 @@ async function encryptWithMasterKey(
 async function decryptWithMasterKey(
   masterKey: CryptoKey,
   envelope: EncryptedEnvelope,
+  purpose: "private-profile" | "device-signing-key",
 ): Promise<Uint8Array> {
   const parsed = parseEnvelope(envelope);
   const key = await deriveAesKeyFromMaster(masterKey, parsed.salt);
@@ -371,13 +374,104 @@ export async function decryptPrivateProfile(
   masterKey: CryptoKey,
   envelope: EncryptedEnvelope,
 ): Promise<Record<string, unknown>> {
-  const plaintext = await decryptWithMasterKey(masterKey, envelope);
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, "private-profile");
   try {
     const parsed: unknown = JSON.parse(textDecoder.decode(plaintext));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Private profile payload is not an object");
     }
     return parsed as Record<string, unknown>;
+  } finally {
+    plaintext.fill(0);
+  }
+}
+
+
+export interface DeviceSigningKeyMaterial {
+  deviceId: string;
+  signingPublicKey: Uint8Array;
+  signingPrivateKey: Uint8Array;
+}
+
+const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+/**
+ * Encrypts the MLS device identity and signing private key with the account
+ * master key. The public/private pair and device ID are kept together inside
+ * the authenticated ciphertext so IndexedDB metadata cannot swap identities.
+ */
+export async function encryptDeviceSigningKey(
+  masterKey: CryptoKey,
+  material: DeviceSigningKeyMaterial,
+): Promise<EncryptedEnvelope> {
+  if (
+    !DEVICE_ID_PATTERN.test(material.deviceId) ||
+    !(material.signingPublicKey instanceof Uint8Array) ||
+    material.signingPublicKey.byteLength !== 32 ||
+    !(material.signingPrivateKey instanceof Uint8Array) ||
+    (material.signingPrivateKey.byteLength !== 32 && material.signingPrivateKey.byteLength !== 48)
+  ) {
+    throw new Error("Invalid MLS device signing key material");
+  }
+
+  const serialized = textEncoder.encode(JSON.stringify({
+    version: 1,
+    deviceId: material.deviceId,
+    signingPublicKey: encodeBase64Url(material.signingPublicKey),
+    signingPrivateKey: encodeBase64Url(material.signingPrivateKey),
+  }));
+
+  try {
+    return await encryptWithMasterKey(masterKey, serialized, "device-signing-key");
+  } finally {
+    serialized.fill(0);
+  }
+}
+
+/**
+ * Decrypts and validates MLS device key material locally. The returned private
+ * key bytes are caller-owned and must be cleared from memory when no longer used.
+ */
+export async function decryptDeviceSigningKey(
+  masterKey: CryptoKey,
+  envelope: EncryptedEnvelope,
+): Promise<DeviceSigningKeyMaterial> {
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, "device-signing-key");
+
+  try {
+    const parsed: unknown = JSON.parse(textDecoder.decode(plaintext));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Invalid encrypted MLS device record");
+    }
+
+    const record = parsed as Record<string, unknown>;
+    if (
+      Object.keys(record).sort().join(",") !== "deviceId,signingPrivateKey,signingPublicKey,version" ||
+      record.version !== 1 ||
+      typeof record.deviceId !== "string" ||
+      !DEVICE_ID_PATTERN.test(record.deviceId) ||
+      typeof record.signingPublicKey !== "string" ||
+      typeof record.signingPrivateKey !== "string"
+    ) {
+      throw new Error("Invalid encrypted MLS device record");
+    }
+
+    const signingPublicKey = decodeBase64Url(record.signingPublicKey);
+    const signingPrivateKey = decodeBase64Url(record.signingPrivateKey);
+    if (
+      signingPublicKey.byteLength !== 32 ||
+      (signingPrivateKey.byteLength !== 32 && signingPrivateKey.byteLength !== 48)
+    ) {
+      signingPublicKey.fill(0);
+      signingPrivateKey.fill(0);
+      throw new Error("Invalid encrypted MLS device key lengths");
+    }
+
+    return {
+      deviceId: record.deviceId,
+      signingPublicKey,
+      signingPrivateKey,
+    };
   } finally {
     plaintext.fill(0);
   }
