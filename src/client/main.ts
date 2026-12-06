@@ -349,10 +349,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     const messages = await messagingApi.messages(conversation.conversation_uuid);
     if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
     for (const message of messages) {
-      const mine = message.sender_uuid !== "";
+      const mine = message.sender_is_self === 1;
       const item = document.createElement("div");
-      item.className = "message-placeholder";
-      appendText(item, "strong", mine ? "Зашифрованное сообщение" : "Зашифрованное сообщение");
+      item.className = mine ? "message-placeholder is-mine" : "message-placeholder";
+      appendText(item, "strong", mine ? "Ты · зашифровано" : "Собеседник · зашифровано");
       appendText(item, "span", new Date(message.created_at).toLocaleString(), "item-meta");
       messageHistory.append(item);
     }
