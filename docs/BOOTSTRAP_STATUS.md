@@ -888,3 +888,13 @@
 - Дальше тот же сценарий проверяет targeted Welcome, durable group-state + inbox marker, потерянный ACK и успешный ACK retry, а также удаление одноразовой локальной пары после успешного join.
 - GitHub Actions run 47688083494 для HEAD `8d15ae6b4c9303dc27d24aaf0043f575ffb51bf4` завершился **SUCCESS** 6 декабря 2026 г. в 18:55:05 UTC: TypeScript, 109/109 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688083494.
 - Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
+
+## Детерминированная идентичность MLS-группы по SKY conversation — 6 декабря 2026 г.
+
+- Добавлен domain-separated `mlsConversationGroupId(conversationId)`: UUID беседы нормализуется в lowercase и преобразуется в стабильный MLS Group ID с префиксом `SKY-MESSENGER|MLS-CONVERSATION|v1|`.
+- `mlsConversationGroupRecordId(conversationId)` возвращает детерминированный ключ зашифрованной записи в IndexedDB; функции отклоняют некорректный UUID беседы.
+- `createMlsConversationGroup(manager, conversationId)` и `loadMlsConversationGroup(manager, conversationId)` дают клиенту безопасный единый путь создания/восстановления группы без ручного выбора Group ID.
+- Двухучастниковый интеграционный тест теперь создаёт группу приглашающего из conversation ID, принимает Welcome на втором аккаунте и восстанавливает группу по тому же conversation ID. Подтверждено совпадение record ID и MLS epoch на обоих устройствах.
+- Добавлен отдельный тест стабильности lowercase/uppercase UUID, domain separation и отказа при невалидном ID.
+- GitHub Actions run 47688321851 для HEAD `cb975772e449d02db8695f229b4dfabd8f441597` завершился **SUCCESS** 6 декабря 2026 г. в 18:57:19 UTC: TypeScript, 110/110 Node tests, migration checks, Vite build и Wrangler Worker dry-run пройдены. Worker не публиковался. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47688321851.
+- Изменения только в `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
