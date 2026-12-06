@@ -413,7 +413,7 @@ async function main() {
         "SELECT COUNT(*) AS account_count FROM accounts;",
         "SELECT COUNT(*) AS session_count FROM sessions;",
         "SELECT is_owner, accepted, CASE WHEN expires_at > " + Date.now() + " THEN 1 ELSE 0 END AS challenge_valid FROM registration_challenges;",
-      ].join("\\n") + "\\n", { mode: "0600" });
+      ].join("\n") + "\n", { mode: "0600" });
       let databaseState = "D1 diagnostic query failed.";
       try {
         databaseState = await runWrangler([
