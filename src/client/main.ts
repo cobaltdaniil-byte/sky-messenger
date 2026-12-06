@@ -7,7 +7,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
-import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -309,6 +309,11 @@ const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-
 const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
 const mlsRefreshPackagesButton = document.querySelector<HTMLButtonElement>("#mls-refresh-key-packages");
 const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox");
+const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-form");
+const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
+const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
+const mlsOutboxRetry = document.querySelector<HTMLButtonElement>("#mls-outbox-retry");
+const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
 
 function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
@@ -444,6 +449,8 @@ let activeConversation: ConversationEntry | null = null;
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
+let mlsSendBusy = false;
+let activeMlsJoined = false;
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
 
@@ -493,6 +500,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
           }
           await refreshInvitationRecovery();
           await refreshAvailableMlsKeyPackages();
+          await syncActiveMlsConversation();
         } catch (error) {
           invite.disabled = false;
           invite.textContent = "Повторить приглашение";
@@ -530,17 +538,55 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   }
 }
 
+function updateMlsComposerAvailability(joined: boolean): void {
+  activeMlsJoined = joined;
+  if (mlsMessageForm) mlsMessageForm.hidden = !joined;
+  if (mlsMessageSend) mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy;
+}
+
+function renderMlsMessages(messages: Awaited<ReturnType<typeof syncMlsConversation>>["messages"]): void {
+  if (!messageHistory) return;
+  messageHistory.replaceChildren();
+  if (!messages.length) {
+    appendText(messageHistory, "p", "Защищённая переписка готова. Напиши первое сообщение.", "empty-state");
+    return;
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for (const message of messages) {
+    const item = document.createElement("article");
+    item.className = message.direction === "outbound"
+      ? "message-placeholder is-mine"
+      : "message-placeholder";
+    appendText(item, "strong", message.direction === "outbound" ? "Ты" : "Собеседник");
+    appendText(item, "span", new Date(message.createdAt).toLocaleString(), "item-meta");
+    try {
+      appendText(item, "p", decoder.decode(message.message));
+    } catch {
+      appendText(item, "p", "Не удалось отобразить содержимое этого сообщения.", "empty-state");
+    }
+    messageHistory.append(item);
+  }
+  messageHistory.scrollTop = messageHistory.scrollHeight;
+}
+
 async function syncActiveMlsConversation(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+  if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy || mlsSendBusy ||
       document.visibilityState !== "visible") return;
   mlsSyncBusy = true;
   if (mlsSyncButton) mlsSyncButton.disabled = true;
+  if (mlsMessageSend) mlsMessageSend.disabled = true;
   let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
   try {
     synced = await syncMlsConversation(manager, conversation.conversation_uuid);
     if (activeConversationId !== conversation.conversation_uuid) return;
+    updateMlsComposerAvailability(synced.joined);
+    if (synced.joined) renderMlsMessages(synced.messages);
+    else if (!synced.messages.length && messageHistory) {
+      messageHistory.replaceChildren();
+      appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку.", "empty-state");
+    }
     if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
         ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
@@ -549,11 +595,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     } else if (synced.skippedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
         synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
+    } else if (!synced.joined) {
+      mlsSetupStatus.textContent = "Это устройство ещё не вступило в MLS-группу. Отправка сообщений закрыта до приёма Welcome.";
     } else if (synced.processed > 0 || synced.acknowledged > 0) {
       mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
         synced.processed + ", подтверждено: " + synced.acknowledged + ".";
     } else {
-      mlsSetupStatus.textContent = "Ожидаем приглашение или новые защищённые данные. Проверка завершена.";
+      mlsSetupStatus.textContent = "Защищённая переписка синхронизирована.";
     }
   } catch (error) {
     if (activeConversationId === conversation.conversation_uuid) {
@@ -566,6 +614,7 @@ async function syncActiveMlsConversation(): Promise<void> {
     }
     mlsSyncBusy = false;
     if (mlsSyncButton) mlsSyncButton.disabled = false;
+    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy;
   }
 }
 
@@ -573,40 +622,77 @@ mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackag
 mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
 mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
 
-async function refreshActiveConversation(): Promise<void> {
+mlsMessageForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const manager = mlsGroupManager;
   const conversationId = activeConversationId;
-  if (!conversationId || !accountMasterKey || !messageHistory || conversationPollBusy ||
-    document.visibilityState !== "visible") return;
-  conversationPollBusy = true;
+  const text = mlsMessageInput?.value ?? "";
+  if (!manager || !conversationId || !activeMlsJoined || !mlsMessageInput ||
+      !mlsMessageSend || mlsSendBusy || mlsSyncBusy || text.trim().length === 0) return;
+  const plaintext = new TextEncoder().encode(text);
+  mlsSendBusy = true;
+  mlsMessageSend.disabled = true;
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "Сохраняем зашифрованное сообщение на этом устройстве…";
+  let queued = false;
   try {
-    const messages = await messagingApi.messages(conversationId);
-    if (activeConversationId !== conversationId) return;
-    await messagingApi.markRead(conversationId);
-    if (activeConversationId !== conversationId) return;
-    messageHistory.replaceChildren();
-    if (!messages.length) appendText(messageHistory, "p", "Начни общение — здесь появится история сообщений.", "empty-state");
-    for (const message of messages) {
-      const mine = message.sender_is_self === 1;
-      const item = document.createElement("div");
-      item.className = mine ? "message-placeholder is-mine" : "message-placeholder";
-      appendText(item, "strong", mine ? "Ты · зашифровано" : "Собеседник · зашифровано");
-      appendText(item, "span", new Date(message.created_at).toLocaleString(), "item-meta");
-      if (mine) {
-        const receipt = message.read_count > 0 ? "Прочитано" :
-          message.delivered_count > 0 ? "Доставлено" : "Отправлено";
-        appendText(item, "span", receipt, "item-meta");
+    await queueMlsConversationMessage(manager, conversationId, plaintext);
+    queued = true;
+    mlsMessageInput.value = "";
+    if (mlsMessageStatus) mlsMessageStatus.textContent = "Сообщение надёжно сохранено локально. Отправляем зашифрованный пакет…";
+    try {
+      const delivered = await flushMlsConversationOutbox(manager, conversationId);
+      if (activeConversationId === conversationId) {
+        if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
+        if (mlsMessageStatus) mlsMessageStatus.textContent =
+          "Доставлено на транспорт. Отправлено пакетов: " + delivered + ".";
+        await syncActiveMlsConversation();
       }
-      messageHistory.append(item);
+    } catch (deliveryError) {
+      if (activeConversationId === conversationId) {
+        if (mlsOutboxRetry) mlsOutboxRetry.hidden = false;
+        if (mlsMessageStatus) mlsMessageStatus.textContent =
+          "Сообщение сохранено в зашифрованной очереди, но сеть пока не подтвердила отправку: " +
+          publicError(deliveryError) + ". Нажми «Повторить доставку».";
+      }
     }
   } catch (error) {
-    if (activeConversationId === conversationId) {
-      messageHistory.replaceChildren();
-      appendText(messageHistory, "p", publicError(error), "empty-state");
+    if (activeConversationId === conversationId && mlsMessageStatus) {
+      mlsMessageStatus.textContent = queued
+        ? "Сообщение сохранено локально, но действие не завершилось: " + publicError(error)
+        : "Не удалось надёжно сохранить сообщение. Текст оставлен в поле: " + publicError(error);
+      if (queued && mlsOutboxRetry) mlsOutboxRetry.hidden = false;
     }
   } finally {
-    conversationPollBusy = false;
+    plaintext.fill(0);
+    mlsSendBusy = false;
+    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined;
   }
-}
+});
+
+mlsOutboxRetry?.addEventListener("click", async () => {
+  const manager = mlsGroupManager;
+  const conversationId = activeConversationId;
+  if (!manager || !conversationId || !activeMlsJoined || mlsOutboxRetry.disabled || mlsSendBusy || mlsSyncBusy) return;
+  mlsOutboxRetry.disabled = true;
+  mlsOutboxRetry.textContent = "Повторяем…";
+  try {
+    const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    if (activeConversationId === conversationId) {
+      mlsOutboxRetry.hidden = true;
+      if (mlsMessageStatus) mlsMessageStatus.textContent =
+        "Сохранённая очередь доставлена на транспорт. Отправлено пакетов: " + delivered + ".";
+      await syncActiveMlsConversation();
+    }
+  } catch (error) {
+    if (activeConversationId === conversationId && mlsMessageStatus) {
+      mlsMessageStatus.textContent =
+        "Очередь осталась зашифрованной на устройстве. Повтори доставку позже: " + publicError(error);
+    }
+  } finally {
+    mlsOutboxRetry.disabled = false;
+    mlsOutboxRetry.textContent = "Повторить доставку";
+  }
+});
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
@@ -621,6 +707,9 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   conversationPreview.hidden = false;
   conversationTitle.textContent = conversation.other_display_name || "Переписка";
   messageHistory.replaceChildren();
+  updateMlsComposerAvailability(false);
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
   if (!mlsGroupManager) {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
@@ -637,13 +726,11 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
   appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
   await Promise.all([
-    refreshActiveConversation(),
     activeInvitationRole === "initiator" ? refreshAvailableMlsKeyPackages() : Promise.resolve(),
     syncActiveMlsConversation(),
   ]);
   if (conversationPoll === null) {
     conversationPoll = setInterval(() => {
-      void refreshActiveConversation();
       void syncActiveMlsConversation();
     }, 5000);
   }
@@ -819,6 +906,7 @@ logoutButton?.addEventListener("click", async () => {
     activeConversationId = null;
     activeConversation = null;
     activeInvitationRole = null;
+    updateMlsComposerAvailability(false);
     if (conversationPoll !== null) clearInterval(conversationPoll);
     conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
@@ -845,6 +933,7 @@ window.addEventListener("pagehide", () => {
   activeConversationId = null;
   activeConversation = null;
   activeInvitationRole = null;
+  updateMlsComposerAvailability(false);
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
