@@ -931,3 +931,14 @@
 - В текущем прерванном рабочем проходе изменения кода не записывались и не коммитились. Следующий этап — отдельный `invitation-ledger` record kind + purpose-separated AES-GCM envelope, затем атомарная запись ledger вместе с group ClientState и двумя outbox-пакетами Commit/Welcome.
 - Важный инвариант: если ledger фиксирует операцию как committed, восстановление только повторно отправляет сохранённые Commit/Welcome и никогда повторно не вызывает `addMember`. Повтор claim до коммита должен использовать тот же выбранный `packageId` и оставаться идемпотентным.
 - Только ветка `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
+
+
+## Durable invitation-operation ledger — investigation checkpoint — 7 декабря 2026 г.
+
+- Продолжение ведётся только в `feature/account-registration`; PR #1 остаётся draft против `main`. Production Worker, `main`, D1, Worker Secrets/bindings и deployment не затрагиваются.
+- Повторно проверены существующие MLS persistence primitives: `MlsStateStore.putBatch()` атомарно пишет до 8 encrypted records; `MlsStateVault.saveClientStateWithQueueRecords()` атомарно сохраняет group ClientState и Commit/Welcome outbox; MLS envelopes уже используют HKDF-SHA-256 + AES-256-GCM с AAD, включающим purpose/account/record ID.
+- Сейчас отсутствует отдельный `invitation-operation` record kind, purpose-separated envelope codec и vault API для сохранения/восстановления операции приглашения.
+- Существующий `prepareMlsConversationInvitation()` выбирает KeyPackage, выполняет claim и затем `group.addMember()`; если вкладка завершится после атомарного сохранения нового epoch/outbox, но до возврата результата, UI не имеет operation ID/ledger для безопасного восстановления результата.
+- Следующая реализация должна создавать стабильный operation ID до claim, хранить выбранные `conversationId`, recipient, `packageId` и device ID в зашифрованной записи, а переход в committed выполнять в одной IndexedDB транзакции с новым ClientState и точными Commit/Welcome outbox bytes. Восстановление committed операции должно только повторно отправлять сохранённые bytes и никогда не вызывать `addMember()` повторно.
+- Необходимо отдельно обработать незавершённый claim: повторять только тот же `packageId` (серверный claim идемпотентен для того же получателя), а конфликтующие operation ID/metadata отклонять. Не хранить plaintext, приватные KeyPackage-ключи или recovery phrase в ledger.
+- На этом checkpoint код не менялся; это зафиксированный план следующего небольшого кодового шага. CI для документационного коммита будет проверен после push.
