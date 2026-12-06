@@ -1,5 +1,10 @@
 import type { ClientState, KeyPackage, PrivateKeyPackage } from "ts-mls";
-import { decryptMlsQueueBytes, encryptMlsQueueBytes } from "./key-envelopes.js";
+import {
+  decryptMlsInvitationOperationBytes,
+  decryptMlsQueueBytes,
+  encryptMlsInvitationOperationBytes,
+  encryptMlsQueueBytes,
+} from "./key-envelopes.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import {
   decryptClientState,
@@ -17,6 +22,11 @@ import {
 export interface MlsQueueRecordInput {
   recordId: string;
   kind: "transport-outbox" | "transport-inbox";
+  payload: Uint8Array;
+}
+
+export interface MlsInvitationOperationInput {
+  recordId: string;
   payload: Uint8Array;
 }
 
@@ -86,6 +96,18 @@ export interface MlsStateVault {
     state: ClientState,
     queueRecords: MlsQueueRecordInput[],
   ): Promise<void>;
+  /** Atomically persists a new group epoch, Commit/Welcome outbox and committed invitation ledger entry. */
+  saveClientStateWithQueueRecordsAndInvitationOperation(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    groupRecordId: string,
+    state: ClientState,
+    queueRecords: MlsQueueRecordInput[],
+    invitation: MlsInvitationOperationInput,
+  ): Promise<void>;
+  saveInvitationOperation(masterKey: CryptoKey, accountPublicId: string, recordId: string, payload: Uint8Array): Promise<void>;
+  loadInvitationOperation(masterKey: CryptoKey, accountPublicId: string, recordId: string): Promise<Uint8Array | null>;
+  listInvitationOperations(masterKey: CryptoKey, accountPublicId: string): Promise<Array<{ recordId: string; payload: Uint8Array }>>;
   remove(accountPublicId: string, recordId: string): Promise<void>;
 }
 
@@ -97,6 +119,44 @@ export interface MlsStateVault {
 export function createMlsStateVault(
   store: MlsStateStore = createIndexedDbMlsStateStore(),
 ): MlsStateVault {
+  async function saveStateWithQueueRecordsAndInvitationOperation(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    groupRecordId: string,
+    state: ClientState,
+    queueRecords: MlsQueueRecordInput[],
+    invitation: MlsInvitationOperationInput,
+  ): Promise<void> {
+    if (!Array.isArray(queueRecords) || queueRecords.length !== 2 ||
+        queueRecords.some(record => !record ||
+          (record.kind !== "transport-outbox" && record.kind !== "transport-inbox") ||
+          typeof record.recordId !== "string" || record.recordId.length < 1 ||
+          !(record.payload instanceof Uint8Array) || record.payload.byteLength === 0)) {
+      throw new Error("MLS invitation commit must contain exactly two valid queue records");
+    }
+    if (!invitation || typeof invitation.recordId !== "string" || invitation.recordId.length < 1 ||
+        !(invitation.payload instanceof Uint8Array) || invitation.payload.byteLength === 0) {
+      throw new Error("Invalid MLS invitation operation record");
+    }
+    const ids = [groupRecordId, invitation.recordId, ...queueRecords.map(record => record.recordId)];
+    if (new Set(ids).size !== ids.length) throw new Error("MLS invitation batch contains duplicate record IDs");
+    const [stateEnvelope, ...otherEnvelopes] = await Promise.all([
+      encryptClientState(masterKey, { accountPublicId, recordId: groupRecordId }, state),
+      ...queueRecords.map(record => encryptMlsQueueBytes(masterKey,
+        { accountPublicId, recordId: record.recordId }, record.payload)),
+      encryptMlsInvitationOperationBytes(masterKey,
+        { accountPublicId, recordId: invitation.recordId }, invitation.payload),
+    ]);
+    const invitationEnvelope = otherEnvelopes.pop()!;
+    await store.putBatch([
+      { accountPublicId, recordId: groupRecordId, kind: "client-state", envelope: stateEnvelope },
+      ...queueRecords.map((record, index) => ({
+        accountPublicId, recordId: record.recordId, kind: record.kind, envelope: otherEnvelopes[index]!,
+      })),
+      { accountPublicId, recordId: invitation.recordId, kind: "invitation-operation", envelope: invitationEnvelope },
+    ]);
+  }
+
   async function saveStateWithQueueRecords(
     masterKey: CryptoKey,
     accountPublicId: string,
@@ -222,6 +282,40 @@ export function createMlsStateVault(
         throw error;
       }
     },
+    async saveClientStateWithQueueRecordsAndInvitationOperation(masterKey, accountPublicId, groupRecordId, state, queueRecords, invitation) {
+      await saveStateWithQueueRecordsAndInvitationOperation(masterKey, accountPublicId, groupRecordId, state, queueRecords, invitation);
+    },
+
+    async saveInvitationOperation(masterKey, accountPublicId, recordId, payload) {
+      if (!(payload instanceof Uint8Array) || payload.byteLength === 0) throw new Error("Invalid MLS invitation operation payload");
+      const envelope = await encryptMlsInvitationOperationBytes(masterKey, { accountPublicId, recordId }, payload);
+      await store.put({ accountPublicId, recordId, kind: "invitation-operation", envelope });
+    },
+
+    async loadInvitationOperation(masterKey, accountPublicId, recordId) {
+      const record = await store.get(accountPublicId, recordId);
+      if (!record) return null;
+      if (record.kind !== "invitation-operation") throw new Error("MLS state record has the wrong invitation-operation kind");
+      return decryptMlsInvitationOperationBytes(masterKey, { accountPublicId, recordId }, record.envelope);
+    },
+
+    async listInvitationOperations(masterKey, accountPublicId) {
+      const records = await store.listByAccount(accountPublicId);
+      const decrypted = [];
+      try {
+        for (const record of records) {
+          if (record.kind !== "invitation-operation") continue;
+          const payload = await decryptMlsInvitationOperationBytes(masterKey,
+            { accountPublicId, recordId: record.recordId }, record.envelope);
+          decrypted.push({ recordId: record.recordId, payload });
+        }
+        return decrypted;
+      } catch (error) {
+        for (const record of decrypted) record.payload.fill(0);
+        throw error;
+      }
+    },
+
     async loadQueueRecord(masterKey, accountPublicId, queueRecordId) {
       const record = await store.get(accountPublicId, queueRecordId);
       if (!record) return null;
