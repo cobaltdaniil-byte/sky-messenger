@@ -388,6 +388,7 @@ export async function decryptPrivateProfile(
 
 
 export interface DeviceSigningKeyMaterial {
+  accountPublicId: string;
   deviceId: string;
   signingPublicKey: Uint8Array;
   signingPrivateKey: Uint8Array;
@@ -405,6 +406,7 @@ export async function encryptDeviceSigningKey(
   material: DeviceSigningKeyMaterial,
 ): Promise<EncryptedEnvelope> {
   if (
+    !/^(?:1|[0-9]{9})$/u.test(material.accountPublicId) ||
     !DEVICE_ID_PATTERN.test(material.deviceId) ||
     !(material.signingPublicKey instanceof Uint8Array) ||
     material.signingPublicKey.byteLength !== 32 ||
@@ -416,6 +418,7 @@ export async function encryptDeviceSigningKey(
 
   const serialized = textEncoder.encode(JSON.stringify({
     version: 1,
+    accountPublicId: material.accountPublicId,
     deviceId: material.deviceId,
     signingPublicKey: encodeBase64Url(material.signingPublicKey),
     signingPrivateKey: encodeBase64Url(material.signingPrivateKey),
@@ -446,8 +449,10 @@ export async function decryptDeviceSigningKey(
 
     const record = parsed as Record<string, unknown>;
     if (
-      Object.keys(record).sort().join(",") !== "deviceId,signingPrivateKey,signingPublicKey,version" ||
+      Object.keys(record).sort().join(",") !== "accountPublicId,deviceId,signingPrivateKey,signingPublicKey,version" ||
       record.version !== 1 ||
+      typeof record.accountPublicId !== "string" ||
+      !/^(?:1|[0-9]{9})$/u.test(record.accountPublicId) ||
       typeof record.deviceId !== "string" ||
       !DEVICE_ID_PATTERN.test(record.deviceId) ||
       typeof record.signingPublicKey !== "string" ||
@@ -468,6 +473,7 @@ export async function decryptDeviceSigningKey(
     }
 
     return {
+      accountPublicId: record.accountPublicId,
       deviceId: record.deviceId,
       signingPublicKey,
       signingPrivateKey,
