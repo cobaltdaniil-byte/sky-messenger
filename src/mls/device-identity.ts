@@ -2,6 +2,12 @@ import { constantTimeEqual, toBase64Url } from "../auth/encoding.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
+
 export interface MlsDeviceIdentity {
   version: 1;
   accountPublicId: string;
@@ -49,7 +55,7 @@ export async function parseMlsDeviceIdentity(
     const parsed: unknown = JSON.parse(decoder.decode(identityBytes));
     if (!hasExactIdentityShape(parsed)) return null;
 
-    const digest = await crypto.subtle.digest("SHA-256", signaturePublicKey);
+    const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(signaturePublicKey));
     const actualFingerprint = toBase64Url(new Uint8Array(digest));
     if (!constantTimeEqual(actualFingerprint, parsed.signingKeyFingerprint)) return null;
 
