@@ -26,8 +26,10 @@ test("unsafe MLS testing authentication is never used by application source", as
   }
 });
 
-test("ts-mls remains a test-only dependency until production identity validation exists", async () => {
+test("ts-mls is a PWA runtime dependency while the Worker keeps its runtime independent", async () => {
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(packageJson.devDependencies?.["ts-mls"], "2.0.0");
-  assert.equal(packageJson.dependencies?.["ts-mls"], undefined);
+  const workerEntry = await readFile(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.equal(packageJson.dependencies?.["ts-mls"], "2.0.0");
+  assert.equal(packageJson.devDependencies?.["ts-mls"], undefined);
+  assert.equal(workerEntry.includes('from "ts-mls"'), false);
 });
