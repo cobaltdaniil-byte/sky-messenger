@@ -995,3 +995,16 @@
 - При logout/pagehide ссылка на manager очищается вместе с активной device session. Серверные API, схема D1 и Worker runtime не изменялись.
 - UI implementation commits: `7302246473a426ccd9fbeeccae3e91a8b9847106` (main.ts) и `29226f487bbf9674729c962c3c1487a05e380a6b` (styles.css). CI run #268 / `47693373487` запущен для текущего кода; результат ожидается, поэтому этап пока не помечен как проверенный.
 - Изменения только в `feature/account-registration`; PR #1 остаётся Draft. Merge и production deployment не выполнялись.
+
+
+### Invitation recovery workspace — CI verification — 7 декабря 2026 г.
+
+- UI recovery is now wired to the authenticated device lifecycle. `main.ts` creates an in-memory `MlsGroupManager` only after device registration succeeds, clears it on logout/pagehide, and refreshes recovery UI after login/registration device setup.
+- Recovery reads the encrypted local ledger directly through new `listMlsInvitationOperations()`; it no longer depends on the remote conversations endpoint being available. Prepared entries retry the exact operation ID + recipient + KeyPackage; committed entries only flush the existing outbox. The refresh is performed before remote contacts/conversations fetch, so a network failure does not hide locally recoverable operations.
+- Added UI panel with prepared/committed state and explicit recovery/delivery actions. Added service test for offline ledger listing and byte-buffer clearing.
+- First CI run #270 exposed TS2345 because TypeScript inferred the default `crypto.randomUUID()` return as a UUID template literal. The service parameter is now explicitly `operationId: string` (commit `875a6ccf8cfb465a6c9a7f92b8505ab75d53c185`).
+- A race in account setup was corrected: the initial `showAccount()` no longer starts a competing messenger refresh before device manager creation; login/registration now refresh once after device registration attempt (commit `4ec68b4bfb7523d7284fe25d1c10cb77300c3d4f`).
+- Offline recovery listing implementation: `fc7f7d6ed18cebfe94c1ddab4dae7954ce941832`; UI consumes the full local ledger: `7d1a3761278993e8303eff661a83e02ac6cbfdca`; regression test: `65c4b7c7e97bc4f2dbe161d712426678a23325f8`.
+- GitHub Actions run #274 (`47693800332`) on HEAD `65c4b7c7e97bc4f2dbe161d712426678a23325f8` completed **SUCCESS**: TypeScript, **126/126 Node tests**, migration check, Vite build, and Wrangler Worker dry-run. Worker was not deployed.
+- UI commits: `7302246473a426ccd9fbeeccae3e91a8b9847106` (`main.ts`) and `29226f487bbf9674729c962c3c1487a05e380a6b` (styles). Current branch HEAD before this doc update: `65c4b7c7e97bc4f2dbe161d712426678a23325f8`.
+- PR #1 remains Draft against `main`; no merge. Production Worker, D1, secrets/bindings remain untouched.
