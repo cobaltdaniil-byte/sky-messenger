@@ -24,12 +24,12 @@
   },
   "dependencies": {
     "@serenity-kit/opaque": "1.1.0",
-    "@scure/bip39": "2.4.0"
+    "@scure/bip39": "2.4.0",
+    "ts-mls": "2.0.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "wrangler": "4.171.0",
-    "vite": "8.4.1",
-    "ts-mls": "2.0.0"
+    "vite": "8.4.1"
   }
 }
