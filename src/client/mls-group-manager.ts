@@ -21,7 +21,7 @@ import { createDeviceKeyPackage } from "./mls-key-package.js";
 import { createMlsAuthenticationService } from "./mls-authentication.js";
 import { mlsStateVault, type MlsQueueRecordInput, type MlsStateVault } from "./mls-vault.js";
 import { encodeMlsWireMessage } from "./mls-wire.js";
-import { createMlsTransportApi, type MlsPacketType, type MlsTransportApi } from "./mls-transport-api.js";
+import { createMlsTransportApi, type AvailableMlsKeyPackage, type ClaimedMlsKeyPackage, type MlsPacketType, type MlsTransportApi } from "./mls-transport-api.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import { acquireMlsGroupLock, type MlsGroupLockLease } from "./mls-group-lock.js";
 import { decodeMlsInboxRecord, encodeMlsInboxRecord } from "./mls-inbox-record.js";
@@ -96,6 +96,10 @@ export interface MlsGroupSession {
 }
 
 export interface MlsGroupManager {
+  /** Lists unclaimed public KeyPackages visible to the active account in a shared conversation. */
+  listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
+  /** Atomically claims one public KeyPackage; the returned object contains no private key material. */
+  claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
   prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
   publishKeyPackage(packageId: string): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
@@ -111,7 +115,7 @@ export interface MlsGroupManagerOptions {
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
   transport?: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
-    Partial<Pick<MlsTransportApi, "publishKeyPackage">>;
+    Partial<Pick<MlsTransportApi, "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage">>;
   /** Optional Web Locks implementation for deterministic tests; browsers use navigator.locks. */
   locks?: LockManager;
 }
@@ -674,6 +678,8 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
   const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch);
   const transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> = options.transport ?? defaultTransport;
   const publishKeyPackageTransport = options.transport?.publishKeyPackage ?? defaultTransport.publishKeyPackage;
+  const listKeyPackagesTransport = options.transport?.listKeyPackages ?? defaultTransport.listKeyPackages;
+  const claimKeyPackageTransport = options.transport?.claimKeyPackage ?? defaultTransport.claimKeyPackage;
   const context: MlsContext = {
     cipherSuite: session.cipherSuite,
     authService: createMlsAuthenticationService(options.fetcher ?? fetch),
@@ -699,6 +705,14 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
   }
 
   return {
+    listKeyPackages(conversationId, limit) {
+      return listKeyPackagesTransport(conversationId, limit);
+    },
+
+    claimKeyPackage(conversationId, packageId) {
+      return claimKeyPackageTransport(conversationId, packageId);
+    },
+
     async prepareKeyPackage(recordId) {
       await assertUnusedRecord(recordId, "key-package");
       const generated = await createDeviceKeyPackage(session);

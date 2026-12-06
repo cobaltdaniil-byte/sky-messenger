@@ -726,3 +726,64 @@ test("application MLS group manager prepares one-time packages, joins, persists 
 function mlsRecordId(groupId) {
   return `group:${toBase64Url(groupId)}`;
 }
+
+
+test("application MLS group manager exposes KeyPackage discovery and claim through its transport", async () => {
+  const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE);
+  const session = await createSession(
+    "123456789",
+    "323e4567-e89b-42d3-a456-426614174009",
+    cipherSuite,
+  );
+  const master = await makeMasterKey(0x63);
+  const conversationId = "523e4567-e89b-42d3-a456-426614174009";
+  const packageId = "723e4567-e89b-42d3-a456-426614174009";
+  const available = {
+    packageId,
+    ownerPublicId: "987654321",
+    deviceId: "223e4567-e89b-42d3-a456-426614174009",
+    signingKeyFingerprint: "A".repeat(43),
+    signingPublicKey: Buffer.alloc(32, 7).toString("base64url"),
+    digest: "B".repeat(43),
+    createdAt: 1_800_000_000_000,
+    expiresAt: 1_800_604_800_000,
+  };
+  const claimed = { ...available, publicPackage: { fixture: "public-only" } };
+  const calls = [];
+  const transport = {
+    async sendDelivery() {
+      throw new Error("sendDelivery is not used by this test");
+    },
+    async pollDeliveries() {
+      return { deliveries: [], nextCursor: null };
+    },
+    async acknowledgeDelivery() {},
+    async listKeyPackages(requestedConversationId, limit) {
+      calls.push({ operation: "list", conversationId: requestedConversationId, limit });
+      return [available];
+    },
+    async claimKeyPackage(requestedConversationId, requestedPackageId) {
+      calls.push({ operation: "claim", conversationId: requestedConversationId, packageId: requestedPackageId });
+      return claimed;
+    },
+  };
+  const manager = createMlsGroupManager({
+    session,
+    masterKey: master.masterKey,
+    vault: createMlsStateVault(createMemoryStore()),
+    locks: createTestLockManager(),
+    fetcher: createRegistryFetch(new Map()),
+    transport,
+  });
+
+  try {
+    assert.deepEqual(await manager.listKeyPackages(conversationId, 7), [available]);
+    assert.deepEqual(await manager.claimKeyPackage(conversationId, packageId), claimed);
+    assert.deepEqual(calls, [
+      { operation: "list", conversationId, limit: 7 },
+      { operation: "claim", conversationId, packageId },
+    ]);
+  } finally {
+    session.dispose();
+  }
+});
