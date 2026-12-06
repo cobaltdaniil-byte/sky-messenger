@@ -273,3 +273,26 @@
 - Для auth-flow commit `58822c6e745c379b80c7349a2fa7e97330b53340` GitHub Actions run не найден; его CI статус остаётся непроверенным.
 - Cloudflare Workers Builds check для `58822c6` — `146096386481`, conclusion `failure`, без доступных аннотаций/лога.
 - Следующий commit должен получить свежий GitHub Actions run; не считать прежний run #28 проверкой нового кода.
+
+
+## Checkpoint: UI integration behind authorization gates — 6 декабря 2026 г.
+
+- Последний сохранённый кодовый HEAD: `2dcc022fe179061ef15e3610b5b7083965c033d8`.
+- Ветка `feature/account-registration`; PR #1 остаётся draft, base `main`; merge не выполнялся.
+- `src/client/main.ts` теперь использует `authApi`, `authFlow`, `isOpaqueClientConfigured` и `mountRecoverySetup`.
+- Вход и регистрация включают кнопки только при одновременном выполнении двух условий: build-time OPAQUE key pin присутствует и серверный `/api/v1/status` сообщает `authenticationConfigured=true` плюс соответствующий feature flag.
+- Регистрация просит имя, логин, номер телефона и пароль. Номер телефона передаётся только в `privateProfile`, который шифруется локально в `privateProfileEnvelope`; API получает только envelope. Owner bootstrap token — отдельное необязательное поле, отправляется только в registration/start.
+- После registration/start экран закрывает переключение вкладок, показывает recovery phrase через отдельный мастер, затем проверяет слова №3, №5 и №11. После завершения API получает только OPAQUE registration record и три ciphertext envelopes.
+- Login использует OPAQUE flow и локально восстанавливает master key из серверного password envelope.
+- После входа/регистрации мастер-ключ хранится только в памяти вкладки; UI прямо сообщает, что после перезагрузки нужно войти снова. Постоянное secure storage пока не реализовано.
+- Pending registration и recovery state очищаются при отмене и событии `pagehide`; во время recovery-мастера вкладки скрыты, чтобы нельзя было случайно запустить параллельный flow.
+- На текущем Worker серверные feature flags `registration/authentication` всё ещё равны false, а реальный `VITE_OPAQUE_SERVER_PUBLIC_KEY` отсутствует. Поэтому реальные кнопки остаются выключенными.
+- Последний проверенный GitHub Actions run остаётся #28 (`47653548423`) для старого commit `1fecfe7`, 27/27 тестов. Для последних commit `58822c6`, `6dd623e`, `563e72d`, `23b1222` и `2dcc022` новый Actions run не найден; кодовая интеграция **не объявляется CI-проверенной**.
+- `main`, production Worker, D1 и Worker Secrets не изменялись.
+
+### Следующее продолжение
+
+1. Разобраться с запуском CI: workflow active, но Actions не создаёт новые runs на текущем PR head после #28. Не подменять отсутствие проверки заявлением о зелёном CI.
+2. Добавить тестируемую orchestration/UI state boundary и пройти свежие TypeScript, unit, Vite build и Wrangler dry-run проверки.
+3. Подключать реальный OPAQUE server public key и D1/Worker Secrets только после отдельного согласования.
+4. Спроектировать persistence для non-extractable master key; пока UI требует повторного входа после перезагрузки.

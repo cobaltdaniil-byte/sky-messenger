@@ -241,3 +241,15 @@ phone_source (manual или android_hint) является заявленным 
 - Компоненты пока не соединены с основным UI, и текущий Worker всегда возвращает features registration/authentication = false. Не включать реальные формы до настройки D1/secrets/pin и прохождения CI.
 - CI для auth-flow commit `58822c6` ещё не получен; не считать реализацию проверенной.
 
+
+
+## 14. PWA auth UI integration — текущее состояние
+
+- Основной экран находится в `src/client/main.ts`; он использует typed API adapter и auth orchestration.
+- Кнопки входа/регистрации включаются только при наличии `VITE_OPAQUE_SERVER_PUBLIC_KEY`, настроенном сервере и разрешающем feature flag.
+- Регистрация просит имя, логин, телефон и пароль; номер попадает в локально зашифрованный `privateProfileEnvelope`, не в открытый API payload.
+- Recovery setup подключается после OPAQUE registration response и перед registration/finish. Фраза передаётся только локальному key-envelope helper, не API.
+- Во время recovery flow вкладки скрыты; pending ticket и recovery state очищаются при отмене/pagehide.
+- После регистрации/входа master `CryptoKey` остаётся in-memory. После reload пользователь должен заново пройти OPAQUE login. Persistent storage ещё не реализовано.
+- Настоящая регистрация пока закрыта: production server returns false for both registration/authentication, D1 и Worker Secrets не созданы, OPAQUE pin пустой.
+- Текущий UI integration commit не имеет подтверждённого свежего GitHub Actions run; не считать его протестированным до появления нового CI результата.
