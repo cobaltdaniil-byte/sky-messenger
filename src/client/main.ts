@@ -447,6 +447,7 @@ function renderConversations(conversations: ConversationEntry[]): void {
 let activeConversationId: string | null = null;
 let activeConversation: ConversationEntry | null = null;
 let activeInvitationRole: "initiator" | "recipient" | null = null;
+let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
@@ -579,8 +580,10 @@ async function syncActiveMlsConversation(): Promise<void> {
   if (mlsMessageSend) mlsMessageSend.disabled = true;
   let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
   try {
-    synced = await syncMlsConversation(manager, conversation.conversation_uuid);
+    synced = await syncMlsConversation(manager, conversation.conversation_uuid,
+      activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
     if (activeConversationId !== conversation.conversation_uuid) return;
+    if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
     updateMlsComposerAvailability(synced.joined);
     if (synced.joined) renderMlsMessages(synced.messages);
     else if (!synced.messages.length && messageHistory) {
@@ -700,6 +703,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   activeConversationId = conversation.conversation_uuid;
   activeConversation = conversation;
+  activeMlsInboxCursor = undefined;
   const direction = conversation.other_public_id
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
   activeInvitationRole = direction === "incoming" ? "initiator"
@@ -908,6 +912,7 @@ logoutButton?.addEventListener("click", async () => {
     activeConversationId = null;
     activeConversation = null;
     activeInvitationRole = null;
+    activeMlsInboxCursor = undefined;
     updateMlsComposerAvailability(false);
     if (conversationPoll !== null) clearInterval(conversationPoll);
     conversationPoll = null;
@@ -935,6 +940,7 @@ window.addEventListener("pagehide", () => {
   activeConversationId = null;
   activeConversation = null;
   activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
   updateMlsComposerAvailability(false);
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
