@@ -21,6 +21,7 @@
     "local:secrets": "node scripts/generate-local-secrets.mjs",
     "local:migrate": "wrangler d1 migrations apply sky-auth-local --local --persist-to local/.wrangler --config local/wrangler.jsonc",
     "local:setup": "npm run local:secrets && npm run local:migrate",
+    "local:check": "npm run local:setup && npm run local:secrets && wrangler d1 migrations list sky-auth-local --local --persist-to local/.wrangler --config local/wrangler.jsonc",
     "local:dev": "npm run build && wrangler dev --config local/wrangler.jsonc --persist-to local/.wrangler --ip 127.0.0.1 --port 8787",
     "worker:dev": "npm run build && wrangler dev --port 8787",
     "build": "vite build",
