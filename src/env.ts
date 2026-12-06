@@ -5,6 +5,7 @@ export interface AssetsBinding {
 export interface D1PreparedStatement {
   bind(...values: Array<string | number | null | Uint8Array | ArrayBuffer>): D1PreparedStatement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   run<T = unknown>(): Promise<{ success: boolean; meta: { changes: number }; results?: T[] }>;
 }
 
