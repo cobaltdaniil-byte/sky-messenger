@@ -31,6 +31,30 @@ test("registration stays closed until D1 and OPAQUE secrets are configured", asy
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
+test("registration and login endpoints stay disabled without AUTH_ENABLED even when secrets exist", async () => {
+  for (const endpoint of [
+    "/api/v1/auth/registration/start",
+    "/api/v1/auth/login/start",
+  ]) {
+    const response = await worker.fetch(
+      makeRequest(
+        endpoint,
+        "POST",
+        { "Content-Type": "application/json", Origin: "https://sky-messenger.test" },
+        JSON.stringify({}),
+      ),
+      {
+        DB: {},
+        OPAQUE_SERVER_SETUP: "local-server-setup",
+        OPAQUE_DUMMY_REGISTRATION_RECORD: "local-dummy-record",
+        AUTH_INDEX_SECRET: "local-index-secret",
+      },
+    );
+    assert.equal(response.status, 503, endpoint);
+    assert.equal((await response.json()).error, "authentication_disabled", endpoint);
+  }
+});
+
 test("cross-origin registration requests are rejected before processing", async () => {
   const response = await worker.fetch(
     makeRequest(
