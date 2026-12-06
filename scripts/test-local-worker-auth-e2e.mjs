@@ -283,6 +283,7 @@ async function createOpaqueServerMaterial() {
 async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block" });
+  let recoveryContext = null;
   const page = await context.newPage();
   const requestBodies = [];
   const pageErrors = [];
@@ -422,16 +423,107 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
       "Logout must remove the browser session cookie",
     );
 
+    // A completely separate BrowserContext has no cookies, localStorage or IndexedDB
+    // from the first device. The twelve-word recovery phrase must be sufficient to
+    // restore the same account master key and create a fresh device identity.
+    recoveryContext = await browser.newContext({ serviceWorkers: "block" });
+    const recoveryPage = await recoveryContext.newPage();
+    recoveryPage.on("pageerror", (error) => pageErrors.push(error.message));
+    recoveryPage.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      try {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/v1/")) {
+          const body = request.postData();
+          if (body) requestBodies.push(body);
+        }
+      } catch {
+        // Ignore non-URL browser requests.
+      }
+    });
+    recoveryPage.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        if (!url.pathname.startsWith("/api/v1/")) return;
+        let code = "";
+        if (!response.ok()) {
+          const payload = await response.json().catch(() => null);
+          if (payload && typeof payload.error === "string") code = payload.error;
+        }
+        apiResponses.push({ path: url.pathname, status: response.status(), code });
+      } catch {
+        // Collect route/status metadata only.
+      }
+    });
+
+    await recoveryPage.goto(baseUrl, { waitUntil: "networkidle" });
+    assert.equal(await recoveryContext.cookies(baseUrl).then((items) =>
+      items.some((cookie) => cookie.name === "__Host-sky_session")), false);
+    await recoveryPage.locator('[data-tab="recoveryInfo"]').click();
+    await recoveryPage.locator("#recovery-login").fill(login);
+    await recoveryPage.locator("#recovery-phrase").fill(recoveryPhrase);
+    await recoveryPage.locator("#recovery-submit").click();
+
+    try {
+      await recoveryPage.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    } catch (error) {
+      const recoveryError = (await recoveryPage.locator("#recovery-message").textContent())?.trim() || "";
+      const recoveryStatus = (await recoveryPage.locator("#server-status").textContent())?.trim() || "";
+      throw new Error(
+        "Clean-context phrase recovery failed: " +
+        (error instanceof Error ? error.message : "unknown browser error") +
+        "; formError=" + recoveryError +
+        "; serverStatus=" + recoveryStatus +
+        "; apiResponses=" + JSON.stringify(apiResponses) +
+        "; pageErrors=" + JSON.stringify(pageErrors),
+      );
+    }
+
+    const recoveredAccountText = await recoveryPage.locator("#account-copy").textContent();
+    assert.ok(
+      recoveredAccountText?.includes(accountId),
+      "A clean browser context must recover the same SKY account",
+    );
+    assert.equal(
+      await recoveryPage.locator("#recovery-phrase").inputValue(),
+      "",
+      "The recovery phrase must be cleared from the browser form after success",
+    );
+    await recoveryPage.waitForFunction(
+      () => {
+        const status = document.querySelector("#server-status")?.textContent?.toLowerCase() ?? "";
+        return status.includes("новое криптографическое устройство создано и подтверждено");
+      },
+      null,
+      { timeout: 30000 },
+    );
+
+    const recoveredCookies = await recoveryContext.cookies(baseUrl);
+    const recoveredCookie = recoveredCookies.find((cookie) => cookie.name === "__Host-sky_session");
+    assert.ok(recoveredCookie, "Phrase recovery must create a new authenticated session");
+    assert.equal(recoveredCookie.httpOnly, true);
+    assert.equal(recoveredCookie.secure, true);
+    assert.equal(recoveredCookie.sameSite, "Strict");
+
+    await recoveryPage.locator("#logout-button").click();
+    await recoveryPage.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
+    assert.equal(
+      (await recoveryContext.cookies(baseUrl)).some((cookie) => cookie.name === "__Host-sky_session"),
+      false,
+      "Recovery session must be removable through logout",
+    );
+
     const allRequestBodies = requestBodies.join("\\n");
     assert.equal(allRequestBodies.includes(password), false, "Password must not appear in PWA API request bodies");
     assert.equal(allRequestBodies.includes(phoneNumber), false, "Phone number must not appear in PWA API request bodies");
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: registration form, twelve-word recovery confirmation, device registration, locked reload, wrong-password rejection, password login, device-key restore and logout.",
+      "Local Chromium PWA E2E passed: registration, twelve-word confirmation, locked reload, wrong-password rejection, password login, device-key restore, and phrase-only recovery on a clean browser context with a new device identity.",
     );
   } finally {
     recoveryPhrase = "";
+    await recoveryContext?.close();
     await context.close();
     await browser.close();
   }
