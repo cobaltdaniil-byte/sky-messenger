@@ -504,33 +504,13 @@ async function sendDelivery(
       return json({ error: "commit_exclusion_not_allowed_for_welcome" }, 400);
     }
   } else if (packetType === "commit" && excludeRecipientPublicId !== null) {
+    // Syntax-check now, but validate a fresh claim only after the idempotency
+    // lookup. A retry must still succeed after the one-time KeyPackage expires
+    // or is pruned, because the durable exclusion row already records its identity.
     if (!isPublicAccountId(excludeRecipientPublicId) || !keyPackageId || !isUuid(keyPackageId) ||
         recipientPublicId !== null) {
       return json({ error: "invalid_commit_exclusion_headers" }, 400);
     }
-    const excluded = await db.prepare(`
-      SELECT kp.account_uuid
-      FROM mls_key_packages kp
-      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
-      INNER JOIN conversation_members member
-        ON member.conversation_uuid = ? AND member.account_uuid = kp.account_uuid
-      INNER JOIN account_devices device
-        ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
-      WHERE a.public_id = ?
-        AND kp.package_uuid = ?
-        AND kp.claimed_by_account_uuid = ?
-        AND kp.claimed_at IS NOT NULL
-        AND kp.account_uuid <> ?
-    `).bind(
-      conversationId,
-      excludeRecipientPublicId,
-      keyPackageId,
-      account.accountUuid,
-      account.accountUuid,
-    ).first<{ account_uuid: string }>();
-    if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
-    excludedRecipientUuid = excluded.account_uuid;
-    excludedKeyPackageUuid = keyPackageId;
   } else if (recipientPublicId !== null || keyPackageId !== null || excludeRecipientPublicId !== null) {
     return json({ error: "recipient_routing_only_allowed_for_welcome_or_commit_exclusion" }, 400);
   }
@@ -550,9 +530,11 @@ async function sendDelivery(
   const existing = await db.prepare(`
     SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
       d.packet_type, d.recipient_uuid, d.key_package_uuid,
-      exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid
+      exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
+      excluded_account.public_id AS excluded_public_id
     FROM mls_deliveries d
     LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+    LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
     WHERE d.sender_uuid = ? AND d.client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
   if (existing) {
@@ -561,8 +543,8 @@ async function sendDelivery(
       existing.packet_type !== packetType ||
       existing.recipient_uuid !== recipientUuid ||
       existing.key_package_uuid !== welcomeKeyPackageUuid ||
-      existing.excluded_account_uuid !== excludedRecipientUuid ||
-      existing.excluded_key_package_uuid !== excludedKeyPackageUuid ||
+      existing.excluded_public_id !== excludeRecipientPublicId ||
+      existing.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -574,6 +556,34 @@ async function sendDelivery(
       createdAt: existing.created_at,
       duplicate: true,
     });
+  }
+
+  if (packetType === "commit" && excludeRecipientPublicId !== null && keyPackageId !== null) {
+    const excluded = await db.prepare(`
+      SELECT kp.account_uuid
+      FROM mls_key_packages kp
+      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+      INNER JOIN conversation_members member
+        ON member.conversation_uuid = ? AND member.account_uuid = kp.account_uuid
+      INNER JOIN account_devices device
+        ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
+      WHERE a.public_id = ?
+        AND kp.package_uuid = ?
+        AND kp.claimed_by_account_uuid = ?
+        AND kp.claimed_at IS NOT NULL
+        AND kp.expires_at > ?
+        AND kp.account_uuid <> ?
+    `).bind(
+      conversationId,
+      excludeRecipientPublicId,
+      keyPackageId,
+      account.accountUuid,
+      now,
+      account.accountUuid,
+    ).first<{ account_uuid: string }>();
+    if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
+    excludedRecipientUuid = excluded.account_uuid;
+    excludedKeyPackageUuid = keyPackageId;
   }
 
   const deliveryId = crypto.randomUUID();
@@ -629,9 +639,11 @@ async function sendDelivery(
     const raced = await db.prepare(`
       SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
         d.packet_type, d.recipient_uuid, d.key_package_uuid,
-        exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid
+        exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
+        excluded_account.public_id AS excluded_public_id
       FROM mls_deliveries d
       LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+      LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
       WHERE d.sender_uuid = ? AND d.client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
     if (!raced) return json({ error: "delivery_store_unavailable" }, 503);
@@ -640,8 +652,8 @@ async function sendDelivery(
       raced.packet_type !== packetType ||
       raced.recipient_uuid !== recipientUuid ||
       raced.key_package_uuid !== welcomeKeyPackageUuid ||
-      raced.excluded_account_uuid !== excludedRecipientUuid ||
-      raced.excluded_key_package_uuid !== excludedKeyPackageUuid ||
+      raced.excluded_public_id !== excludeRecipientPublicId ||
+      raced.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
