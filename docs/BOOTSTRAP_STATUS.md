@@ -942,3 +942,14 @@
 - Следующая реализация должна создавать стабильный operation ID до claim, хранить выбранные `conversationId`, recipient, `packageId` и device ID в зашифрованной записи, а переход в committed выполнять в одной IndexedDB транзакции с новым ClientState и точными Commit/Welcome outbox bytes. Восстановление committed операции должно только повторно отправлять сохранённые bytes и никогда не вызывать `addMember()` повторно.
 - Необходимо отдельно обработать незавершённый claim: повторять только тот же `packageId` (серверный claim идемпотентен для того же получателя), а конфликтующие operation ID/metadata отклонять. Не хранить plaintext, приватные KeyPackage-ключи или recovery phrase в ledger.
 - На этом checkpoint код не менялся; это зафиксированный план следующего небольшого кодового шага. CI для документационного коммита будет проверен после push.
+
+
+## Invitation ledger persistence primitives — 7 декабря 2026 г.
+
+- Добавлен отдельный HKDF/AES-256-GCM purpose `mls-invitation-operation` с account/record binding; сериализованные записи ограничены 16 KiB. Изменения: `src/client/key-envelopes.ts`.
+- IndexedDB record kind расширен значением `invitation-operation`; существующая схема БД не требует миграции, поскольку kind хранится как значение записи. Изменения: `src/client/mls-state-store.ts`.
+- Vault получил API для save/load/list зашифрованных invitation-operation records и отдельный batch API, который способен атомарно сохранить group ClientState, ровно два transport queue records и ledger entry в одной IndexedDB readwrite-транзакции. Изменения: `src/client/mls-vault.ts`.
+- Проверенные коммиты этого подэтапа: `988e8eae36c97f038feae183b5d439b4d29bedc4`, `82785d0e86cea1e791a1d973d1bb45b41270b327`, `39ba3530a9a384455b5cc109754db5b14aa428db`.
+- Эти изменения пока являются persistence primitives: orchestration и group-manager ещё не подключены, автоматическое восстановление операций ещё не реализовано. Следующий шаг — tests для encryption/vault, затем атомарно связать `addMember` с committed ledger и добавить list/recover API в manager/service.
+- CI документационного checkpoint `29e490110eae759cb8d7815958674cd0f521d823` завершился SUCCESS (run 47690404649); Typecheck/tests/Worker dry-run job прошёл. Текущие три кодовых коммита ожидают собственного CI после следующего checkpoint.
+- Только `feature/account-registration`; `main`, production Worker, D1, Secrets/bindings и deployment не затрагивались.
