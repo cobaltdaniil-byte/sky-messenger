@@ -12,6 +12,12 @@ import {
   type MlsStateStore,
 } from "./mls-state-store.js";
 
+export interface MlsQueueRecordInput {
+  recordId: string;
+  kind: "transport-outbox" | "transport-inbox";
+  payload: Uint8Array;
+}
+
 export interface MlsStateVault {
   savePrivateKeyPackage(
     masterKey: CryptoKey,
@@ -47,7 +53,7 @@ export interface MlsStateVault {
     accountPublicId: string,
     queueRecordId: string,
   ): Promise<{ kind: "transport-outbox" | "transport-inbox"; payload: Uint8Array } | null>;
-  /** Atomically persists a new group epoch and its encrypted transport queue item. */
+  /** Atomically persists a new group epoch and one encrypted queue item. */
   saveClientStateWithQueueRecord(
     masterKey: CryptoKey,
     accountPublicId: string,
@@ -56,6 +62,14 @@ export interface MlsStateVault {
     queueRecordId: string,
     queueKind: "transport-outbox" | "transport-inbox",
     queuePayload: Uint8Array,
+  ): Promise<void>;
+  /** Atomically persists a new group epoch and a bounded set of encrypted queue items. */
+  saveClientStateWithQueueRecords(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    groupRecordId: string,
+    state: ClientState,
+    queueRecords: MlsQueueRecordInput[],
   ): Promise<void>;
   remove(accountPublicId: string, recordId: string): Promise<void>;
 }
@@ -68,6 +82,46 @@ export interface MlsStateVault {
 export function createMlsStateVault(
   store: MlsStateStore = createIndexedDbMlsStateStore(),
 ): MlsStateVault {
+  async function saveStateWithQueueRecords(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    groupRecordId: string,
+    state: ClientState,
+    queueRecords: MlsQueueRecordInput[],
+  ): Promise<void> {
+    if (!Array.isArray(queueRecords) || queueRecords.length < 1 || queueRecords.length > 7) {
+      throw new Error("MLS state batch must contain between 1 and 7 queue records");
+    }
+    const seen = new Set<string>();
+    for (const record of queueRecords) {
+      if (!record || (record.kind !== "transport-outbox" && record.kind !== "transport-inbox") ||
+          typeof record.recordId !== "string" || record.recordId.length < 1 ||
+          !(record.payload instanceof Uint8Array) || record.payload.byteLength === 0) {
+        throw new Error("Invalid MLS transport queue record input");
+      }
+      if (seen.has(record.recordId)) throw new Error("Duplicate MLS transport queue record ID");
+      seen.add(record.recordId);
+    }
+    const stateEnvelopePromise = encryptClientState(
+      masterKey, { accountPublicId, recordId: groupRecordId }, state,
+    );
+    const queueEnvelopePromises = queueRecords.map(record =>
+      encryptMlsQueueBytes(masterKey, { accountPublicId, recordId: record.recordId }, record.payload),
+    );
+    const [stateEnvelope, ...queueEnvelopes] = await Promise.all([
+      stateEnvelopePromise, ...queueEnvelopePromises,
+    ]);
+    await store.putBatch([
+      { accountPublicId, recordId: groupRecordId, kind: "client-state", envelope: stateEnvelope },
+      ...queueRecords.map((record, index) => ({
+        accountPublicId,
+        recordId: record.recordId,
+        kind: record.kind,
+        envelope: queueEnvelopes[index]!,
+      })),
+    ]);
+  }
+
   return {
     async savePrivateKeyPackage(masterKey, accountPublicId, recordId, value) {
       const binding = { accountPublicId, recordId };
@@ -147,19 +201,13 @@ export function createMlsStateVault(
     },
 
     async saveClientStateWithQueueRecord(masterKey, accountPublicId, groupRecordId, state, queueRecordId, queueKind, queuePayload) {
-      if (queueKind !== "transport-outbox" && queueKind !== "transport-inbox") {
-        throw new Error("Invalid MLS transport queue direction");
-      }
-      const stateBinding = { accountPublicId, recordId: groupRecordId };
-      const queueBinding = { accountPublicId, recordId: queueRecordId };
-      const [stateEnvelope, queueEnvelope] = await Promise.all([
-        encryptClientState(masterKey, stateBinding, state),
-        encryptMlsQueueBytes(masterKey, queueBinding, queuePayload),
+      await saveStateWithQueueRecords(masterKey, accountPublicId, groupRecordId, state, [
+        { recordId: queueRecordId, kind: queueKind, payload: queuePayload },
       ]);
-      await store.putBatch([
-        { accountPublicId, recordId: groupRecordId, kind: "client-state", envelope: stateEnvelope },
-        { accountPublicId, recordId: queueRecordId, kind: queueKind, envelope: queueEnvelope },
-      ]);
+    },
+
+    async saveClientStateWithQueueRecords(masterKey, accountPublicId, groupRecordId, state, queueRecords) {
+      await saveStateWithQueueRecords(masterKey, accountPublicId, groupRecordId, state, queueRecords);
     },
 
     remove(accountPublicId, recordId) {

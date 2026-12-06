@@ -108,9 +108,11 @@ function createTestLockManager() {
 
 function createMemoryStore() {
   const records = new Map();
+  const batchWrites = [];
   const keyOf = (account, record) => `${account}:${record}`;
   return {
     records,
+    batchWrites,
     async get(account, record) {
       const value = records.get(keyOf(account, record));
       return value ? structuredClone(value) : null;
@@ -126,6 +128,7 @@ function createMemoryStore() {
       const keys = values.map((value) => keyOf(value.accountPublicId, value.recordId));
       if (new Set(keys).size !== keys.length) throw new Error("Duplicate batch key");
       const copies = values.map((value) => structuredClone(value));
+      batchWrites.push(copies.map((value) => keyOf(value.accountPublicId, value.recordId)));
       for (const value of copies) records.set(keyOf(value.accountPublicId, value.recordId), value);
     },
     async remove(account, record) {
@@ -189,8 +192,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       if (ackAttempt === 1) throw new Error("simulated lost ACK response");
       deliveryAcknowledged = true;
     },
-    async sendDelivery(conversationId, type, bytes, clientMessageId) {
-      transportAttempts.push({ conversationId, type, bytes: bytes.slice(), clientMessageId });
+    async sendDelivery(conversationId, type, bytes, clientMessageId, recipientPublicId, keyPackageId) {
+      transportAttempts.push({
+        conversationId, type, bytes: bytes.slice(), clientMessageId, recipientPublicId, keyPackageId,
+      });
       transportAttempt += 1;
       if (transportAttempt === 1) throw new Error("simulated lost transport response");
       return {
@@ -231,6 +236,9 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   let reloadedB;
   try {
     const groupId = encoder.encode("sky-group-manager-integration");
+    const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+    const keyPackageId = "723e4567-e89b-42d3-a456-426614174006";
+    const memberDelivery = { conversationId, recipientPublicId: accountB, keyPackageId };
     groupA = await managerA.createGroup(groupId);
     assert.equal(groupA.epoch, 0n);
 
@@ -295,12 +303,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const registeredB = registry.get(registryKeyB);
     registry.delete(registryKeyB);
     await assert.rejects(
-      () => groupA.addMember(decodedKeyPackage.keyPackage),
+      () => groupA.addMember(decodedKeyPackage.keyPackage, memberDelivery),
       /Could not validate credential/u,
     );
     registry.set(registryKeyB, registeredB);
 
-    const added = await groupA.addMember(decodedKeyPackage.keyPackage);
+    const added = await groupA.addMember(decodedKeyPackage.keyPackage, memberDelivery);
     assert.ok(added.welcome);
     assert.equal(added.epoch, 1n);
 
@@ -316,6 +324,75 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       ratchetTree: added.ratchetTree,
     });
     assert.equal(groupB.epoch, groupA.epoch);
+
+    const handshakeOutbox = [...store.records.values()].filter(
+      (record) => record.accountPublicId === accountA &&
+        record.kind === "transport-outbox" &&
+        record.recordId.startsWith(`outbox:${groupA.recordId}:`),
+    );
+    assert.equal(handshakeOutbox.length, 2, "adding a member must atomically queue both Commit and Welcome");
+    const handshakeQueueIds = handshakeOutbox.map((record) => record.recordId);
+    const handshakeBatch = store.batchWrites.find((keys) =>
+      keys.includes(`${accountA}:${groupA.recordId}`) &&
+      handshakeQueueIds.every((id) => keys.includes(`${accountA}:${id}`)),
+    );
+    assert.ok(handshakeBatch, "the new group epoch, Commit and Welcome must share one IndexedDB batch transaction");
+
+    const queuedHandshakePayloads = [];
+    for (const record of handshakeOutbox) {
+      const payloadBytes = await decryptMlsQueueBytes(
+        masterA.masterKey, { accountPublicId: accountA, recordId: record.recordId }, record.envelope,
+      );
+      try {
+        queuedHandshakePayloads.push(JSON.parse(decoder.decode(payloadBytes)));
+      } finally {
+        payloadBytes.fill(0);
+      }
+    }
+    const queuedCommit = queuedHandshakePayloads.find((payload) => payload.packetType === "commit");
+    const queuedWelcome = queuedHandshakePayloads.find((payload) => payload.packetType === "welcome");
+    assert.ok(queuedCommit && queuedWelcome, "both handshake packet types must be queued");
+    assert.equal(queuedCommit.conversationId, conversationId);
+    assert.equal(queuedWelcome.conversationId, conversationId);
+    assert.equal(queuedWelcome.recipientPublicId, accountB);
+    assert.equal(queuedWelcome.keyPackageId, keyPackageId);
+    assert.equal(
+      decodeMlsWireMessage(Buffer.from(queuedCommit.wireBytes, "base64url")).wireformat,
+      wireformats.mls_public_message,
+      "the Commit queue retains the exact public handshake packet",
+    );
+    assert.equal(
+      decodeMlsWireMessage(Buffer.from(queuedWelcome.wireBytes, "base64url")).wireformat,
+      wireformats.mls_welcome,
+      "the Welcome queue retains the exact targeted Welcome packet",
+    );
+
+    await assert.rejects(
+      () => groupA.flushOutbox(conversationId),
+      /simulated lost transport response/u,
+      "an uncertain Commit response must leave both handshake packets queued",
+    );
+    assert.equal(
+      (await vault.listQueueRecords(masterA.masterKey, accountA, "transport-outbox"))
+        .filter((record) => handshakeQueueIds.includes(record.recordId)).length,
+      2,
+    );
+    const groupRecordIdForHandshakeRecovery = groupA.recordId;
+    await groupA.close();
+    groupA = await managerA.loadGroup(groupRecordIdForHandshakeRecovery);
+    assert.ok(groupA, "group state and pending handshake packets must recover after restart");
+    assert.equal(await groupA.flushOutbox(conversationId), 2,
+      "retry must send the original Commit then the targeted Welcome");
+    assert.deepEqual(transportAttempts.map((attempt) => attempt.type), ["commit", "commit", "welcome"]);
+    assert.equal(transportAttempts[0].clientMessageId, transportAttempts[1].clientMessageId);
+    assert.deepEqual(transportAttempts[0].bytes, transportAttempts[1].bytes);
+    assert.equal(transportAttempts[2].recipientPublicId, accountB);
+    assert.equal(transportAttempts[2].keyPackageId, keyPackageId);
+    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[0]), null);
+    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[1]), null);
+    for (const attempt of transportAttempts) attempt.bytes.fill(0);
+    transportAttempts.length = 0;
+    transportAttempt = 0;
 
     const stateAForComparison = await vault.loadClientState(
       masterA.masterKey, accountA, groupA.recordId,
@@ -347,7 +424,6 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const outgoingFrame = encodeMlsWireMessage(outgoing);
     const decodedOutgoing = decodeMlsWireMessage(outgoingFrame);
     const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
-    const conversationId = "523e4567-e89b-42d3-a456-426614174004";
     polledDelivery = {
       deliveryId,
       clientMessageId: "incoming-client-message-0001",

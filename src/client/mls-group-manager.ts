@@ -17,9 +17,9 @@ import {
 import type { ActiveDeviceSession } from "./device-registration.js";
 import { createDeviceKeyPackage } from "./mls-key-package.js";
 import { createMlsAuthenticationService } from "./mls-authentication.js";
-import { mlsStateVault, type MlsStateVault } from "./mls-vault.js";
+import { mlsStateVault, type MlsQueueRecordInput, type MlsStateVault } from "./mls-vault.js";
 import { encodeMlsWireMessage } from "./mls-wire.js";
-import { createMlsTransportApi, type MlsTransportApi } from "./mls-transport-api.js";
+import { createMlsTransportApi, type MlsPacketType, type MlsTransportApi } from "./mls-transport-api.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import { acquireMlsGroupLock, type MlsGroupLockLease } from "./mls-group-lock.js";
 import { decodeMlsInboxRecord, encodeMlsInboxRecord } from "./mls-inbox-record.js";
@@ -65,10 +65,16 @@ export interface MlsStoredApplicationMessage {
   senderLeafIndex: number | undefined;
 }
 
+export interface MlsAddMemberDelivery {
+  conversationId: string;
+  recipientPublicId: string;
+  keyPackageId: string;
+}
+
 export interface MlsGroupSession {
   readonly recordId: string;
   readonly epoch: bigint;
-  addMember(keyPackage: KeyPackage): Promise<{
+  addMember(keyPackage: KeyPackage, delivery: MlsAddMemberDelivery): Promise<{
     commit: MlsFramedMessage;
     welcome: MlsWelcomeMessage | undefined;
     ratchetTree: RatchetTree;
@@ -168,17 +174,14 @@ function createGroupSession(
     return result;
   }
 
-  async function persistAndReplaceWithQueue(
+  async function persistAndReplaceWithQueueRecords(
     nextState: ClientState,
-    queueRecordId: string,
-    queueKind: "transport-outbox" | "transport-inbox",
-    queuePayload: Uint8Array,
+    queueRecords: MlsQueueRecordInput[],
   ): Promise<void> {
     let nextLease: DecryptedMlsState<ClientState> | null = null;
     try {
-      await vault.saveClientStateWithQueueRecord(
-        masterKey, accountPublicId, recordId, nextState,
-        queueRecordId, queueKind, queuePayload,
+      await vault.saveClientStateWithQueueRecords(
+        masterKey, accountPublicId, recordId, nextState, queueRecords,
       );
       nextLease = await vault.loadClientState(masterKey, accountPublicId, recordId);
       if (!nextLease) throw new Error("Persisted MLS group state could not be restored");
@@ -190,6 +193,17 @@ function createGroupSession(
     const previous = stateLease;
     stateLease = nextLease;
     previous.dispose();
+  }
+
+  async function persistAndReplaceWithQueue(
+    nextState: ClientState,
+    queueRecordId: string,
+    queueKind: "transport-outbox" | "transport-inbox",
+    queuePayload: Uint8Array,
+  ): Promise<void> {
+    await persistAndReplaceWithQueueRecords(nextState, [
+      { recordId: queueRecordId, kind: queueKind, payload: queuePayload },
+    ]);
   }
 
   async function persistAndReplace(nextState: ClientState): Promise<void> {
@@ -298,8 +312,20 @@ function createGroupSession(
       return stateLease.value.groupContext.epoch;
     },
 
-    addMember(keyPackage) {
+    addMember(keyPackage, delivery) {
       return runExclusive(async () => {
+        if (!CONVERSATION_ID_PATTERN.test(delivery.conversationId) ||
+            !/^(?:1|[0-9]{9})$/u.test(delivery.recipientPublicId) ||
+            !DELIVERY_ID_PATTERN.test(delivery.keyPackageId)) {
+          throw new Error("Invalid MLS member delivery context");
+        }
+
+        // Stable IDs are generated before advancing the MLS group state.
+        const createdAt = Date.now();
+        const commitQueueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
+        const welcomeQueueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
+        const commitClientMessageId = crypto.randomUUID();
+        const welcomeClientMessageId = crypto.randomUUID();
         const proposal = await processKeyPackage({
           context,
           state: stateLease.value,
@@ -311,14 +337,53 @@ function createGroupSession(
           extraProposals: [proposal],
         });
 
-        // Message objects can retain byte-array views into the prior
-        // ClientState (for example its group ID). Clone them before persistence
-        // replaces and disposes that state's backing buffer.
+        // The serialized Commit and Welcome are immutable retry inputs. Both
+        // must be queued with the advanced epoch before this method returns.
         const commitMessage = structuredClone(result.commit);
         const welcomeMessage = result.welcome ? structuredClone(result.welcome) : undefined;
+        let commitWireBytes: Uint8Array | null = null;
+        let welcomeWireBytes: Uint8Array | null = null;
+        let commitQueuePayload: Uint8Array | null = null;
+        let welcomeQueuePayload: Uint8Array | null = null;
 
         try {
-          await persistAndReplace(result.newState);
+          if (!welcomeMessage) throw new Error("MLS add-member operation did not produce a Welcome");
+          commitWireBytes = encodeMlsWireMessage(commitMessage);
+          welcomeWireBytes = encodeMlsWireMessage(welcomeMessage);
+          if (commitWireBytes.byteLength > 256 * 1024 || welcomeWireBytes.byteLength > 256 * 1024) {
+            throw new Error("MLS Commit or Welcome exceeds the transport size limit");
+          }
+          commitQueuePayload = new TextEncoder().encode(JSON.stringify({
+            version: 1,
+            direction: "outbound",
+            status: "prepared",
+            groupRecordId: recordId,
+            queueRecordId: commitQueueRecordId,
+            clientMessageId: commitClientMessageId,
+            packetType: "commit",
+            createdAt,
+            conversationId: delivery.conversationId,
+            wireBytes: toBase64Url(commitWireBytes),
+          }));
+          welcomeQueuePayload = new TextEncoder().encode(JSON.stringify({
+            version: 1,
+            direction: "outbound",
+            status: "prepared",
+            groupRecordId: recordId,
+            queueRecordId: welcomeQueueRecordId,
+            clientMessageId: welcomeClientMessageId,
+            packetType: "welcome",
+            createdAt: createdAt + 1,
+            conversationId: delivery.conversationId,
+            recipientPublicId: delivery.recipientPublicId,
+            keyPackageId: delivery.keyPackageId,
+            wireBytes: toBase64Url(welcomeWireBytes),
+          }));
+          const queueRecords: MlsQueueRecordInput[] = [
+            { recordId: commitQueueRecordId, kind: "transport-outbox", payload: commitQueuePayload },
+            { recordId: welcomeQueueRecordId, kind: "transport-outbox", payload: welcomeQueuePayload },
+          ];
+          await persistAndReplaceWithQueueRecords(result.newState, queueRecords);
           return {
             commit: commitMessage,
             welcome: welcomeMessage,
@@ -328,9 +393,12 @@ function createGroupSession(
             epoch: stateLease.value.groupContext.epoch,
           };
         } finally {
-          // consumedOnReject contains key material for the reject/rollback
-          // alternative, including arrays shared with the successful newState.
-          // Wiping it here would corrupt the active epoch's key schedule.
+          commitWireBytes?.fill(0);
+          welcomeWireBytes?.fill(0);
+          commitQueuePayload?.fill(0);
+          welcomeQueuePayload?.fill(0);
+          // consumedOnReject includes rollback material. Do not wipe shared
+          // successful ClientState arrays before that state is persisted.
           clearConsumed(result.consumed);
         }
       });
@@ -484,16 +552,38 @@ function createGroupSession(
       return runExclusive(async () => {
         const records = await vault.listQueueRecords(masterKey, accountPublicId, "transport-outbox");
         const prefix = "outbox:" + recordId + ":";
-        const pending: Array<{ queueRecordId: string; clientMessageId: string; createdAt: number; wireBytes: Uint8Array }> = [];
+        const pending: Array<{
+          queueRecordId: string;
+          clientMessageId: string;
+          packetType: MlsPacketType;
+          createdAt: number;
+          wireBytes: Uint8Array;
+          recipientPublicId?: string;
+          keyPackageId?: string;
+        }> = [];
         try {
           for (const record of records) {
             if (!record.recordId.startsWith(prefix)) continue;
             const payload = JSON.parse(new TextDecoder().decode(record.payload)) as Record<string, unknown>;
+            const packetType = payload.packetType;
+            const recipientPublicId = payload.recipientPublicId;
+            const keyPackageId = payload.keyPackageId;
             if (payload.version !== 1 || payload.direction !== "outbound" || payload.status !== "prepared" ||
                 payload.groupRecordId !== recordId || payload.queueRecordId !== record.recordId ||
-                payload.packetType !== "application" || typeof payload.clientMessageId !== "string" ||
+                (packetType !== "application" && packetType !== "commit" && packetType !== "welcome") ||
+                typeof payload.clientMessageId !== "string" ||
                 !CLIENT_MESSAGE_ID_PATTERN.test(payload.clientMessageId) || typeof payload.createdAt !== "number" ||
-                !Number.isFinite(payload.createdAt) || typeof payload.wireBytes !== "string") {
+                !Number.isSafeInteger(payload.createdAt) || payload.createdAt < 0 ||
+                typeof payload.wireBytes !== "string" ||
+                (payload.conversationId !== undefined &&
+                  (typeof payload.conversationId !== "string" ||
+                   !CONVERSATION_ID_PATTERN.test(payload.conversationId) ||
+                   payload.conversationId !== conversationId)) ||
+                (packetType === "welcome"
+                  ? typeof recipientPublicId !== "string" ||
+                    !/^(?:1|[0-9]{9})$/u.test(recipientPublicId) ||
+                    typeof keyPackageId !== "string" || !DELIVERY_ID_PATTERN.test(keyPackageId)
+                  : recipientPublicId !== undefined || keyPackageId !== undefined)) {
               throw new Error("Malformed encrypted MLS outbox record");
             }
             const wireBytes = decodeBase64Url(payload.wireBytes);
@@ -501,7 +591,15 @@ function createGroupSession(
               wireBytes.fill(0);
               throw new Error("MLS outbox packet is empty or oversized");
             }
-            pending.push({ queueRecordId: record.recordId, clientMessageId: payload.clientMessageId, createdAt: payload.createdAt, wireBytes });
+            pending.push({
+              queueRecordId: record.recordId,
+              clientMessageId: payload.clientMessageId,
+              packetType,
+              createdAt: payload.createdAt,
+              wireBytes,
+              ...(recipientPublicId === undefined ? {} : { recipientPublicId: recipientPublicId as string }),
+              ...(keyPackageId === undefined ? {} : { keyPackageId: keyPackageId as string }),
+            });
           }
         } catch (error) {
           for (const item of pending) item.wireBytes.fill(0);
@@ -513,7 +611,10 @@ function createGroupSession(
         let sent = 0;
         try {
           for (const item of pending) {
-            await transport.sendDelivery(conversationId, "application", item.wireBytes, item.clientMessageId);
+            await transport.sendDelivery(
+              conversationId, item.packetType, item.wireBytes, item.clientMessageId,
+              item.recipientPublicId, item.keyPackageId,
+            );
             await vault.remove(accountPublicId, item.queueRecordId);
             sent += 1;
           }

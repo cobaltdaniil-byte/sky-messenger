@@ -806,3 +806,14 @@
 - Первый CI run 47682594041 выявил пропущенные в TypeScript-интерфейсе поля длины бинарного заголовка; исправлено в commit 6f5562bdc3a46751c80fbbb2f60efa8f5f26d2ee.
 - Следующий run 47682729885 дошёл до 105/106 успешных тестов и выявил только устаревшую JSON-проверку в manager integration test; проверка переведена на бинарный декодер в commit dc3fe6aacbf64db665c9a9015cf75f93ea8e3bac.
 - GitHub Actions run 47682866899 для commit dc3fe6aacbf64db665c9a9015cf75f93ea8e3bac завершился SUCCESS: TypeScript, все 106 Node tests, migration checks и Worker dry-run пройдены. URL: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47682866899.
+
+
+## Durable MLS Commit and Welcome outbox — 6 декабря 2026 г.
+
+- `MlsGroupSession.addMember(keyPackage, delivery)` теперь требует conversation ID, public ID получателя и ID claimed KeyPackage; без валидного контекста handshake не продвигается.
+- Commit и targeted Welcome сериализуются один раз и сохраняются как две зашифрованные outbox-записи вместе с новым MLS ClientState в одной IndexedDB batch transaction.
+- Идемпотентные clientMessageId создаются до построения Commit. Welcome сохраняет неизменяемые recipientPublicId/keyPackageId; Commit не может содержать recipient routing.
+- `flushOutbox()` теперь отправляет application, Commit и Welcome; для Welcome передаёт исходные recipient/claimed-KeyPackage поля. Retry после неопределённого ответа повторяет тот же Commit, затем Welcome.
+- Manager integration test проверяет совместную batch запись state+двух пакетов, точные wire bytes, targeted Welcome routing, retry после закрытия/перезагрузки группы и удаление каждого queue item только после приёма сервером.
+- Только feature/account-registration. main, production Worker/D1, secrets/bindings и deploy не менялись.
+- CI для checkpoint будет записан после завершения GitHub Actions.

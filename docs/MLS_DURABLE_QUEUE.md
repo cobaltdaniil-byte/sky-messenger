@@ -120,3 +120,20 @@ binding and metadata, and returns owned plaintext byte copies to the caller.
 Callers must clear returned message and authenticated-data buffers after use.
 Old version-1 JSON markers remain valid for duplicate suppression, but cannot
 restore message bodies that were never persisted.
+
+
+## Durable Commit and Welcome publication
+
+Adding a member now requires immutable delivery context: the existing
+conversation ID, the recipient public account ID, and the one-time claimed
+KeyPackage ID. Before advancing the group state, the client allocates stable
+idempotency IDs for both packets. It serializes the Commit and targeted Welcome
+once, encrypts both outbox records, and commits them together with the new
+ClientState in one IndexedDB batch.
+
+Outbox replay now supports application, Commit, and Welcome packets. A Commit
+is broadcast to the conversation's existing members; a Welcome is sent only
+to the recipient and claimed KeyPackage identified in the persisted record.
+Retries reuse the same bytes and IDs. A record is removed only after server
+acceptance, so a lost Commit response leaves both handshake records available;
+a later retry resends the Commit idempotently and then publishes the Welcome.
