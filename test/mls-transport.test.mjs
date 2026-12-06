@@ -114,6 +114,9 @@ class MemoryTransportDb {
             item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
           );
           const exclusion = found ? db.exclusions.get(found.deliveryId) : null;
+          const excludedPublicId = exclusion
+            ? [...db.publicIds.entries()].find(([, uuid]) => uuid === exclusion.excludedAccountUuid)?.[0] ?? null
+            : null;
           return found ? {
             delivery_uuid: found.deliveryId,
             payload_sha256: found.digest,
@@ -124,6 +127,7 @@ class MemoryTransportDb {
             key_package_uuid: found.keyPackageUuid ?? null,
             excluded_account_uuid: exclusion?.excludedAccountUuid ?? null,
             excluded_key_package_uuid: exclusion?.keyPackageUuid ?? null,
+            excluded_public_id: excludedPublicId,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -698,6 +702,9 @@ test("MLS invitation Commit excludes only the joining account while still reachi
   assert.equal(db.receipts.has(body.deliveryId + ":" + existingMember), true,
     "all pre-existing conversation members must still receive the Commit");
 
+  // The target's one-time KeyPackage may be pruned after invitation. A
+  // retry of the same accepted Commit must still recover its idempotent result.
+  db.packages.delete(excludedPackageId);
   const retry = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
   assert.equal(retry.status, 200);
   assert.equal((await retry.json()).duplicate, true);
