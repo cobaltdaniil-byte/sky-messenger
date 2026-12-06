@@ -957,8 +957,10 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   const deliveryId = "323e4567-e89b-42d3-a456-426614174109";
   const keyPackageId = "823e4567-e89b-42d3-a456-426614174109";
   let acknowledgements = 0;
+  let requestedAfter;
   const transport = {
-    async pollDeliveries() {
+    async pollDeliveries(_conversationId, after) {
+      requestedAfter = after;
       return {
         deliveries: [{
           deliveryId,
@@ -972,7 +974,7 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
           createdAt: 1_800_000_000_000,
           expiresAt: 1_800_060_000_000,
         }],
-        nextCursor: null,
+        nextCursor: "1800060000000:323e4567-e89b-42d3-a456-426614174109",
       };
     },
     async acknowledgeDelivery() {
@@ -991,7 +993,23 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
     transport,
   });
 
+  let group;
   try {
+    const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-before-welcome");
+    assert.equal(pending.length, 1);
+    assert.equal(requestedAfter, "cursor-before-welcome",
+      "Welcome lookup must use the same pagination cursor as normal inbox sync");
+
+    group = await createMlsConversationGroup(manager, conversationId);
+    const inbox = await group.syncInbox(conversationId, "cursor-before-welcome", 10);
+    assert.deepEqual(inbox, {
+      processed: 0,
+      acknowledged: 0,
+      nextCursor: "1800060000000:323e4567-e89b-42d3-a456-426614174109",
+    }, "a non-target Welcome must not block later delivery pages or be ACKed");
+    await group.close();
+    group = null;
+
     await assert.rejects(
       () => manager.acceptWelcomeDelivery(conversationId, deliveryId),
       MlsWelcomeKeyPackageNotFoundError,
@@ -999,6 +1017,7 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
     assert.equal(acknowledgements, 0,
       "a device without the matching one-time KeyPackage must not ACK the account-scoped Welcome");
   } finally {
+    await group?.close();
     session.dispose();
   }
 });
