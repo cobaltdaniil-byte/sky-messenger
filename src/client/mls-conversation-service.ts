@@ -229,6 +229,31 @@ export async function acceptPendingMlsWelcomes(
   return accepted;
 }
 
+/**
+ * Recovers one durable invitation operation. A committed record only flushes
+ * its exact persisted outbox; a prepared record resumes with the same
+ * operation ID and KeyPackage ID before flushing.
+ */
+export async function recoverMlsConversationInvitation(
+  manager: Pick<MlsGroupManager,
+    "claimKeyPackage" | "loadGroup" | "createGroup" |
+    "saveInvitationOperation" | "loadInvitationOperation">,
+  operation: MlsInvitationOperation,
+): Promise<number> {
+  const validated = encodeMlsInvitationOperation(operation);
+  validated.fill(0);
+  if (operation.status === "prepared") {
+    await prepareMlsConversationInvitation(
+      manager,
+      operation.conversationId,
+      operation.recipientPublicId,
+      operation.keyPackageId,
+      operation.operationId,
+    );
+  }
+  return flushMlsConversationOutbox(manager, operation.conversationId);
+}
+
 /** Flushes durable application/Commit/Welcome packets for an existing conversation group. */
 export async function flushMlsConversationOutbox(
   manager: Pick<MlsGroupManager, "loadGroup">,
