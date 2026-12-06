@@ -592,17 +592,33 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   activeConversationId = conversation.conversation_uuid;
   activeConversation = conversation;
+  const direction = conversation.other_public_id
+    ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
+  activeInvitationRole = direction === "incoming" ? "initiator"
+    : direction === "outgoing" ? "recipient" : null;
+  if (mlsPublishButton) mlsPublishButton.hidden = activeInvitationRole !== "recipient";
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.hidden = activeInvitationRole !== "initiator";
   conversationPreview.hidden = false;
   conversationTitle.textContent = conversation.other_display_name || "Переписка";
   messageHistory.replaceChildren();
-  if (mlsSetupStatus) mlsSetupStatus.textContent = mlsGroupManager
-    ? "Готово к подключению устройств. Каждый участник должен опубликовать свой одноразовый ключ."
-    : "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
+  if (!mlsGroupManager) {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
+  } else if (activeInvitationRole === "initiator") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Ты принял запрос контакта и инициируешь защищённую переписку. Собеседник должен опубликовать одноразовый ключ своего устройства.";
+  } else if (activeInvitationRole === "recipient") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Ты отправлял запрос контакта. Опубликуй ключ этого устройства и ожидай приглашение. Начальную MLS-группу создаёт только тот, кто принял запрос.";
+  } else {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Не удалось определить роль участников. Защищённое подключение остановлено, чтобы не создать конфликтующие MLS-группы.";
+  }
   if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
   appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
   await Promise.all([
     refreshActiveConversation(),
-    refreshAvailableMlsKeyPackages(),
+    activeInvitationRole === "initiator" ? refreshAvailableMlsKeyPackages() : Promise.resolve(),
     syncActiveMlsConversation(),
   ]);
   if (conversationPoll === null) {
@@ -782,6 +798,7 @@ logoutButton?.addEventListener("click", async () => {
     accountMasterKey = null;
     activeConversationId = null;
     activeConversation = null;
+    activeInvitationRole = null;
     if (conversationPoll !== null) clearInterval(conversationPoll);
     conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
@@ -807,6 +824,7 @@ window.addEventListener("pagehide", () => {
   conversationPoll = null;
   activeConversationId = null;
   activeConversation = null;
+  activeInvitationRole = null;
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
