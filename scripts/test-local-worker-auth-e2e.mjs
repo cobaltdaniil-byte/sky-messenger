@@ -406,10 +406,28 @@ async function main() {
       ownerRegistration = await ownerPending.complete(ownerRecoveryPhrase);
     } catch (error) {
       const reason = error instanceof Error ? error.name + ": " + error.message : "unknown error";
-      const diagnostics = worker?.output?.slice(-10000) || "No local Worker diagnostics were captured.";
+      const diagnostics = worker?.output?.slice(-10000) || "Worker console output unavailable.";
+      const diagnosticSqlPath = join(tempRoot, "registration-diagnostic.sql");
+      await writeFile(diagnosticSqlPath, [
+        "SELECT owner_claimed FROM system_state WHERE id = 1;",
+        "SELECT COUNT(*) AS account_count FROM accounts;",
+        "SELECT COUNT(*) AS session_count FROM sessions;",
+        "SELECT is_owner, accepted, CASE WHEN expires_at > " + Date.now() + " THEN 1 ELSE 0 END AS challenge_valid FROM registration_challenges;",
+      ].join("\\n") + "\\n", { mode: "0600" });
+      let databaseState = "D1 diagnostic query failed.";
+      try {
+        databaseState = await runWrangler([
+          "d1", "execute", databaseName,
+          "--local", "--persist-to", statePath,
+          "--file", diagnosticSqlPath, "--yes", ...configArgs,
+        ]);
+      } catch (diagnosticError) {
+        databaseState = diagnosticError instanceof Error ? diagnosticError.message : "unknown diagnostic error";
+      }
       throw new Error(
         "Local OPAQUE owner registration failed: " + reason +
-        "\nSanitized local Worker output:\n" + diagnostics,
+        "\\nSanitized local Worker output:\\n" + diagnostics +
+        "\\nSanitized local D1 state:\\n" + databaseState,
       );
     }
     assert.equal(ownerRegistration.account.id, "1");
