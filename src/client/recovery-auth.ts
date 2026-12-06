@@ -21,40 +21,34 @@ function normalizeMnemonic(value: string): string {
  * Derives a separate RFC 8032 Ed25519 seed from the BIP-39 seed.
  * HKDF labels are purpose-separated from the existing recovery-envelope key.
  */
-async function deriveRecoverySigningSeed(recoveryPhrase: string): Promise<Uint8Array> {
-  const phrase = normalizeMnemonic(recoveryPhrase);
-  if (!validateRecoveryPhrase(phrase)) {
-    throw new Error("Recovery phrase is invalid");
+async function deriveRecoverySigningSeedFromBip39Seed(bip39Seed: Uint8Array): Promise<Uint8Array> {
+  if (!(bip39Seed instanceof Uint8Array) || bip39Seed.byteLength !== 64) {
+    throw new Error("Invalid BIP-39 seed");
   }
 
-  const bip39Seed = await mnemonicToSeedWebcrypto(phrase);
-  try {
-    const hkdfKey = await crypto.subtle.importKey(
-      "raw",
-      toArrayBuffer(bip39Seed),
-      "HKDF",
-      false,
-      ["deriveBits"],
-    );
-    const derived = await crypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: toArrayBuffer(RECOVERY_AUTH_SALT),
-        info: toArrayBuffer(RECOVERY_AUTH_INFO),
-      },
-      hkdfKey,
-      256,
-    );
-    return new Uint8Array(derived);
-  } finally {
-    bip39Seed.fill(0);
-  }
+  const hkdfKey = await crypto.subtle.importKey(
+    "raw",
+    toArrayBuffer(bip39Seed),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: toArrayBuffer(RECOVERY_AUTH_SALT),
+      info: toArrayBuffer(RECOVERY_AUTH_INFO),
+    },
+    hkdfKey,
+    256,
+  );
+  return new Uint8Array(derived);
 }
 
-/** Returns the stable 32-byte Ed25519 public key as canonical base64url. */
-export async function deriveRecoveryAuthPublicKey(recoveryPhrase: string): Promise<string> {
-  const signingSeed = await deriveRecoverySigningSeed(recoveryPhrase);
+/** Derives the public key from an already-held BIP-39 seed; caller owns and clears the seed. */
+export async function deriveRecoveryAuthPublicKeyFromSeed(bip39Seed: Uint8Array): Promise<string> {
+  const signingSeed = await deriveRecoverySigningSeedFromBip39Seed(bip39Seed);
   try {
     const publicKey = await ed25519.getPublicKeyAsync(signingSeed);
     try {
@@ -64,6 +58,20 @@ export async function deriveRecoveryAuthPublicKey(recoveryPhrase: string): Promi
     }
   } finally {
     signingSeed.fill(0);
+  }
+}
+
+/** Returns the stable 32-byte Ed25519 public key as canonical base64url. */
+export async function deriveRecoveryAuthPublicKey(recoveryPhrase: string): Promise<string> {
+  const phrase = normalizeMnemonic(recoveryPhrase);
+  if (!validateRecoveryPhrase(phrase)) {
+    throw new Error("Recovery phrase is invalid");
+  }
+  const bip39Seed = await mnemonicToSeedWebcrypto(phrase);
+  try {
+    return await deriveRecoveryAuthPublicKeyFromSeed(bip39Seed);
+  } finally {
+    bip39Seed.fill(0);
   }
 }
 
