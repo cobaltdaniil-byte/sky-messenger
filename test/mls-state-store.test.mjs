@@ -24,6 +24,16 @@ function fakeIndexedDb() {
       const data = records;
       const store = {
         createIndex() {},
+        index() {
+          const transaction = this.transaction;
+          return {
+            getAll(accountPublicId) {
+              return makeRequest(() => [...data.values()]
+                .filter((value) => value.accountPublicId === accountPublicId)
+                .map((value) => structuredClone(value)), transaction);
+            },
+          };
+        },
         get(key) {
           const transaction = this.transaction;
           return makeRequest(() => {
