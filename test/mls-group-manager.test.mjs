@@ -613,6 +613,16 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(senderHistory[0].direction, "outbound");
     assert.equal(decoder.decode(senderHistory[0].message), "manager sends securely");
     const senderHistoryMessageId = senderHistory[0].deliveryId;
+    const senderHistoryRecord = store.records.get(
+      `${accountA}:inbox:${groupA.recordId}:${senderHistoryMessageId}`,
+    );
+    assert.ok(senderHistoryRecord);
+    assert.equal(senderHistoryRecord.kind, "transport-inbox");
+    assert.equal(
+      JSON.stringify(senderHistoryRecord).includes("manager sends securely"),
+      false,
+      "outgoing plaintext must exist only inside the encrypted local vault envelope",
+    );
     for (const item of senderHistory) {
       item.message.fill(0);
       item.authenticatedData.fill(0);
@@ -650,6 +660,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       assert.equal(outboundPayload.status, "prepared");
       assert.equal(outboundPayload.packetType, "application");
       assert.match(outboundPayload.clientMessageId, /^[0-9a-f-]{36}$/i);
+      assert.equal(
+        JSON.stringify(outboundPayload).includes("manager sends securely"),
+        false,
+        "the server outbox may contain only opaque MLS ciphertext, never plaintext",
+      );
       assert.deepEqual(
         decodeMlsWireMessage(Buffer.from(outboundPayload.wireBytes, "base64url")),
         decodedOutgoing,
