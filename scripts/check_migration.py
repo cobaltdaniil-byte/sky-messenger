@@ -1453,6 +1453,11 @@ history_backup_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(history_backup_sql)
 
+history_backup_revision_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0010_mls_history_backup_manifest_revision.sql"
+).read_text(encoding="utf-8")
+connection.executescript(history_backup_revision_sql)
+
 active_backup_columns = {
     row[1] for row in connection.execute("PRAGMA table_info(mls_history_backup_active)").fetchall()
 }
@@ -1470,6 +1475,7 @@ assert "payload" in chunk_backup_columns
 assert "payload" not in active_backup_columns
 assert "manifest_signature" in staging_backup_columns
 assert "signing_public_key" in active_backup_columns
+assert "expected_revision" in active_backup_columns
 
 backup_snapshot_id = "123e4567-e89b-42d3-a456-426614174900"
 backup_now = challenge_now + 200
@@ -1597,10 +1603,10 @@ active_snapshot_id = "423e4567-e89b-42d3-a456-426614174903"
 connection.execute(
     """
     INSERT INTO mls_history_backup_active (
-        account_uuid, snapshot_uuid, device_uuid, revision, schema_version,
+        account_uuid, snapshot_uuid, device_uuid, revision, expected_revision, schema_version,
         chunk_count, total_bytes, total_sha256, envelope_salt, envelope_nonce,
         manifest_signature, signing_public_key, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
         "owner-account",
@@ -1719,3 +1725,67 @@ else:
     raise AssertionError("History backup rate limit action must be allowlisted")
 
 print("SKY encrypted MLS history backup schema checks passed.")
+
+# The signed expectedRevision is stored with the active manifest so a clean
+# device can reconstruct exactly the metadata which was originally signed.
+connection.execute(
+    """
+    INSERT INTO mls_history_backup_active (
+        account_uuid, snapshot_uuid, device_uuid, revision, expected_revision, schema_version,
+        chunk_count, total_bytes, total_sha256, envelope_salt, envelope_nonce,
+        manifest_signature, signing_public_key, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "regular-account",
+        "723e4567-e89b-42d3-a456-426614174906",
+        "device-user-one",
+        2,
+        1,
+        1,
+        1,
+        6,
+        "b" * 43,
+        "c" * 22,
+        "d" * 16,
+        "e" * 86,
+        "L" * 43,
+        backup_now + 2,
+    ),
+)
+assert connection.execute(
+    "SELECT revision, expected_revision FROM mls_history_backup_active WHERE account_uuid = ?",
+    ("regular-account",),
+).fetchone() == (2, 1)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_history_backup_active (
+            account_uuid, snapshot_uuid, device_uuid, revision, expected_revision, schema_version,
+            chunk_count, total_bytes, total_sha256, envelope_salt, envelope_nonce,
+            manifest_signature, signing_public_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "legacy-member-account",
+            "823e4567-e89b-42d3-a456-426614174907",
+            "missing-device",
+            2,
+            None,
+            1,
+            1,
+            6,
+            "f" * 43,
+            "g" * 22,
+            "h" * 16,
+            "i" * 86,
+            "J" * 43,
+            backup_now + 3,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An active backup revision must retain its exact signed expectedRevision")
+
