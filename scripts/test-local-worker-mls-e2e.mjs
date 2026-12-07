@@ -379,18 +379,9 @@ function buildSeedSql(accounts, conversationId) {
         [account.freshDeviceSessionHash, account.accountUuid, now, now + 86400000].map(sql).join(", ") + ");",
       );
     }
-    for (const device of account.siblingDevices ?? []) {
-      statements.push(
-        "INSERT INTO account_devices (device_uuid, account_uuid, signing_public_key, signing_key_fingerprint, created_at, last_seen_at) VALUES (" +
-        [device.deviceId, account.accountUuid, device.signingPublicKey, device.fingerprint, now, now]
-          .map(sql).join(", ") + ");",
-      );
-      statements.push(
-        "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid) VALUES (" +
-        [device.sessionHash, account.accountUuid, now, now + 86400000, device.deviceId]
-          .map(sql).join(", ") + ");",
-      );
-    }
+    // Additional sibling devices are inserted only immediately before each
+    // individual MLS invitation. Seeding them earlier would give them receipts
+    // for commits created before their own Welcome and simulate an invalid join order.
   }
   const directKey = accounts.map((item) => item.accountUuid).sort().join(":");
   statements.push(
@@ -665,11 +656,30 @@ async function main() {
     };
     const coordinatorDevice = accountA.siblingDevices[0];
     const targetDevice = accountA.siblingDevices[1];
-    if (!coordinatorDevice || !targetDevice) throw new Error("Local MLS E2E did not seed both sibling devices");
+    if (!coordinatorDevice || !targetDevice) throw new Error("Local MLS E2E did not prepare both sibling devices");
     const coordinator = makeSiblingManager(coordinatorDevice);
     const target = makeSiblingManager(targetDevice);
+    // Registration happens inside addSameAccountDeviceToGroup, just before
+    // each separate Welcome, so the second device never receives earlier epochs.
 
     const addSameAccountDeviceToGroup = async (siblingManager, label) => {
+      const device = siblingManager.account.siblingDevice;
+      const now = Date.now();
+      const siblingSeedPath = join(tempRoot, "seed-" + device.deviceId + ".sql");
+      const siblingSeedSql = [
+        "INSERT INTO account_devices (device_uuid, account_uuid, signing_public_key, signing_key_fingerprint, created_at, last_seen_at) VALUES (" +
+          [device.deviceId, accountA.accountUuid, device.signingPublicKey, device.fingerprint, now, now]
+            .map(sql).join(", ") + ");",
+        "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid) VALUES (" +
+          [device.sessionHash, accountA.accountUuid, now, now + 86400000, device.deviceId]
+            .map(sql).join(", ") + ");",
+      ].join("\n") + "\n";
+      await writeFile(siblingSeedPath, siblingSeedSql, { mode: 0o600 });
+      await runWrangler([
+        "d1", "execute", databaseName,
+        "--local", "--persist-to", statePath,
+        "--file", siblingSeedPath, "--yes", ...configArgs,
+      ]);
       const keyPackageId = randomUUID();
       const publishedSibling = await siblingManager.manager.publishKeyPackage(keyPackageId);
       if (publishedSibling.packageId !== keyPackageId) {

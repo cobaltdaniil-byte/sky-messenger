@@ -638,3 +638,9 @@
 
 - CI run #658 passed migration checks, typecheck, unit/protocol tests (202/202), Worker dry-run bundle and started the real local Worker + D1 scenario. The new multi-device sub-flow exposed `ValidationError: Cannot process message, epoch too old` during MLS inbox processing.
 - Added narrow phase markers to the local E2E so the next run identifies exactly which simulated device is processing the stale-epoch packet. No product logic or MLS validation has been weakened.
+
+### Local D1 sibling-device registration order correction — 2026-12-08
+
+- Root cause of CI #658: both simulated sibling device rows were seeded before the initial MLS conversation. The not-yet-joined second sibling therefore received a per-device Commit receipt from the earlier invitation that added the first sibling, then attempted to process that obsolete epoch after its later Welcome.
+- Updated the E2E fixture to create each sibling's D1 device/session row only immediately before its own KeyPackage publication and targeted Welcome. This matches the real registration/join order and preserves strict MLS epoch checks.
+- Diagnostic phase markers remain so any further issue is localized to the exact device/action.
