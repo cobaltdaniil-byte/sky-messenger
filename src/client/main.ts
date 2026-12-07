@@ -4,7 +4,7 @@ import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
-import { mountRecoverySetup } from "./recovery-setup.js";
+import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
 import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
@@ -259,7 +259,12 @@ function showAccount(name: string, id: string, message: string): void {
   if (logoutButton) logoutButton.disabled = false;
 }
 
-function mountRecoveryEnrollment(name: string, id: string): void {
+function mountRecoveryEnrollment(
+  name: string,
+  id: string,
+  masterKey: CryptoKey,
+  recoveryKeyEnvelope: string,
+): void {
   if (!recoveryRoot) {
     setStatus(
       "Вход выполнен, но мастер настройки recovery phrase недоступен. Повтори вход, чтобы завершить настройку восстановления.",
@@ -274,14 +279,14 @@ function mountRecoveryEnrollment(name: string, id: string): void {
   if (accountPanel) accountPanel.hidden = true;
   recoveryRoot.hidden = false;
 
-  activeRecoveryDispose = mountRecoverySetup({
+  activeRecoveryDispose = mountRecoveryEnrollmentPrompt({
     container: recoveryRoot,
     onComplete: async (phrase) => {
-      await authFlow.enrollRecoveryPhrase(phrase);
+      await authFlow.enrollRecoveryPhrase(phrase, masterKey, recoveryKeyEnvelope);
       activeRecoveryDispose = null;
       showAccount(name, id, "Вход выполнен");
       setStatus(
-        "Код восстановления настроен. 12 слов остались на этом устройстве и не отправлялись серверу.",
+        "Прежний код восстановления подтверждён. Фраза не отправлялась серверу.",
         "online",
       );
     },
@@ -890,7 +895,12 @@ loginForm?.addEventListener("submit", async (event) => {
     }
     await refreshMessenger();
     if (!result.recoveryConfigured) {
-      mountRecoveryEnrollment(result.account.name, result.account.id);
+      mountRecoveryEnrollment(
+        result.account.name,
+        result.account.id,
+        result.masterKey,
+        result.recoveryKeyEnvelope,
+      );
     }
   } catch (error) {
     showFormError(loginMessage, publicError(error));
