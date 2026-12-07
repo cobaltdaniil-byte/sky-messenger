@@ -90,11 +90,16 @@ function createTestLockManager() {
   };
 }
 
-function createTransport(deliveries) {
+function createTransport(deliveries, failFirst = false) {
+  let shouldFail = failFirst;
   return {
     async sendDelivery(conversation, type, bytes, clientMessageId, recipientPublicId, keyPackageId, excludedRecipientPublicId) {
       deliveries.push({ conversationId: conversation, type, bytes: bytes.slice(), clientMessageId,
         recipientPublicId, keyPackageId, excludedRecipientPublicId });
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error("simulated lost MLS Remove delivery response");
+      }
       return { deliveryId: crypto.randomUUID(), digest: toBase64Url(new Uint8Array(32)), createdAt: Date.now(), duplicate: false };
     },
     async pollDeliveries() { return { deliveries: [], nextCursor: null }; },
@@ -129,7 +134,7 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
   const ownerManager = createMlsGroupManager({ session: ownerSession, masterKey: masterOwner.masterKey,
     vault: ownerVault, locks: createTestLockManager(), fetcher, transport: createTransport([]) });
   const activeManager = createMlsGroupManager({ session: activeSession, masterKey: masterAccount.masterKey,
-    vault: activeVault, locks: createTestLockManager(), fetcher, transport: createTransport(deliveries) });
+    vault: activeVault, locks: createTestLockManager(), fetcher, transport: createTransport(deliveries, true) });
   const revokedManager = createMlsGroupManager({ session: revokedSession, masterKey: masterAccount.masterKey,
     vault: revokedVault, locks: createTestLockManager(), fetcher, transport: createTransport([]) });
 
@@ -174,21 +179,39 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
 
     await assert.rejects(() => activeManager.removeDeviceFromConversations(activeSession.deviceId),
       /current device cannot be removed/u);
+    // One session per group per active manager: close it before the cleanup manager reloads the same vault state.
+    await activeGroup.close();
+    activeGroup = null;
     const removal = await activeManager.removeDeviceFromConversations(revokedSession.deviceId);
     assert.equal(removal.scannedConversationGroups, 1);
     assert.equal(removal.groups.length, 1);
     assert.deepEqual(removal.groups[0].removedLeafIndices, [2]);
     assert.equal(BigInt(removal.groups[0].epoch), previousEpoch + 1n);
-    assert.equal(removal.groups[0].deliveryStatus, "submitted");
-    assert.equal(removal.groups[0].deliveredPackets, 1);
+    assert.equal(removal.groups[0].deliveryStatus, "queued");
+    assert.equal(removal.groups[0].deliveredPackets, 0);
     assert.equal(deliveries.length, 1);
     assert.equal(deliveries[0].type, "commit");
     assert.equal(deliveries[0].recipientPublicId, undefined);
     assert.equal(deliveries[0].keyPackageId, undefined);
     assert.equal(deliveries[0].excludedRecipientPublicId, undefined,
       "A Remove Commit is broadcast to remaining active devices, not sent as an invitation");
-    removalWireBytes = deliveries[0].bytes;
-    const removalCommit = decodeMlsWireMessage(removalWireBytes);
+    const firstClientMessageId = deliveries[0].clientMessageId;
+    removalWireBytes = deliveries[0].bytes.slice();
+
+    // The target leaf is now absent, but the exact encrypted Commit must still retry.
+    const retry = await activeManager.removeDeviceFromConversations(revokedSession.deviceId);
+    assert.equal(retry.groups.length, 1);
+    assert.deepEqual(retry.groups[0].removedLeafIndices, []);
+    assert.equal(retry.groups[0].deliveryStatus, "submitted");
+    assert.equal(retry.groups[0].deliveredPackets, 1);
+    assert.equal(deliveries.length, 2);
+    assert.equal(deliveries[1].clientMessageId, firstClientMessageId);
+    assert.deepEqual(deliveries[1].bytes, removalWireBytes,
+      "A retry must reuse exact Commit bytes and its original idempotency key");
+    const removalCommit = decodeMlsWireMessage(deliveries[1].bytes);
+    activeGroup = await activeManager.loadGroup(mlsConversationGroupRecordId(conversationId));
+    assert.ok(activeGroup);
+    assert.equal(activeGroup.epoch, previousEpoch + 1n);
 
     const ownerProcessed = await ownerGroup.processIncoming(removalCommit);
     const revokedProcessed = await revokedGroup.processIncoming(removalCommit);
@@ -215,10 +238,12 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
 
     const repeat = await activeManager.removeDeviceFromConversations(revokedSession.deviceId);
     assert.equal(repeat.groups.length, 0, "Repeating cleanup must not create another Commit or epoch");
-    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries.length, 2);
+    for (const delivery of deliveries) delivery.bytes.fill(0);
   } finally {
     removalWireBytes?.fill(0);
     futureWireBytes?.fill(0);
+    for (const delivery of deliveries) delivery.bytes.fill(0);
     await revokedGroup?.close();
     await activeGroup?.close();
     await ownerGroup?.close();
