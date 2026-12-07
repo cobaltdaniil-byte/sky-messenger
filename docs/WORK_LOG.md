@@ -291,3 +291,10 @@
 - PR #1 после коммита подтверждён как open / Draft, base main, head 10054bdba53ec6b2d0fe7235890012bba4b423ed; не слит.
 - Для точного commit SHA на момент записи fetch_commit_workflow_runs(event=pull_request) не вернул run. Следовательно, compile результата пока нет; не заявлять, что POC собирается. Физическое устройство не подключено, KeyMint hardware level и restart/reboot поведение не проверены.
 - Следующий конкретный шаг: получить один результат отдельного Android Keystore POC workflow для нового коммита. Если compile green — дальше реальное устройство Android 13+ для alias persistence, Ed25519 sign/verify, account/device scope rejection, delete/fail-closed и actual KeyMint level. После этого — MLS provider/vault round-trip и web↔Android MLS interop с неизменным ciphersuite/HPKE. Не расширять POC на продуктовый APK.
+### Однократная проверка запуска POC workflow — 2026-12-07
+
+- После сохранения предыдущей записи выполнен один адресный запрос списка Actions runs по точному code SHA 10054bdba53ec6b2d0fe7235890012bba4b423ed. Он обнаружил два PR запуска:
+- Android Keystore POC: run 47803005922, status in_progress на момент проверки. Ссылка: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47803005922
+- Общий CI: run 47803005914, status in_progress на момент проверки. Ссылка: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47803005914
+- Это уточняет предыдущую запись: `fetch_commit_workflow_runs` не показал запуск, но адресный список Actions runs по head_sha обнаружил оба активных run. Итогов ещё нет; не заявлять build/test success и не запускать дубликаты. Остановить мониторинг; вернуться к результату только при следующем рабочем запросе/новом этапе.
+- PR #1: open / Draft, base main; текущий branch HEAD после записи журнала — 9b61e4749733950cff26b0e7674d821a95e02305. Кодовый коммит 10054bd изменил только android-poc/app/build.gradle.kts.
