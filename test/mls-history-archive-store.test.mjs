@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createIndexedDbMlsHistoryArchiveStore } from "../.test-build/src/client/mls-history-archive-store.js";
+import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
+import {
+  restoreMlsHistoryBackupFromStore,
+  saveMlsHistoryBackupFromVault,
+} from "../.test-build/src/client/mls-history-backup.js";
 
 function fakeIndexedDb({ failPut = false } = {}) {
   const records = new Map();
@@ -212,4 +218,57 @@ test("archive store fails closed on corrupted IndexedDB snapshot metadata", asyn
   });
   const store = createIndexedDbMlsHistoryArchiveStore(fake.factory);
   await assert.rejects(() => store.getActive(accountPublicId), /Malformed MLS history archive/u);
+});
+
+
+test("vault backup is encrypted at rest in the dedicated IndexedDB database and restores through that store", async () => {
+  const fake = fakeIndexedDb();
+  const archiveStore = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x54).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { displayName: "archive database integration" },
+  );
+  const groupRecordId = "group:archive-store-test";
+  const conversationId = "523e4567-e89b-42d3-a456-426614174004";
+  const deliveryId = "323e4567-e89b-42d3-a456-426614174002";
+  const recordId = "inbox:" + groupRecordId + ":" + deliveryId;
+  const message = new TextEncoder().encode("history remains encrypted at rest");
+  const payload = encodeMlsInboxRecord({
+    groupRecordId,
+    queueRecordId: recordId,
+    deliveryId,
+    digest: "A".repeat(43),
+    processedAt: 1_800_000_000_000,
+    messageKind: "applicationMessage",
+    conversationId,
+    createdAt: 1_800_000_000_001,
+  }, message, new Uint8Array([3, 4]));
+  const vault = {
+    async listQueueRecords(_masterKey, accountId, kind) {
+      assert.equal(accountId, accountPublicId);
+      assert.equal(kind, "transport-inbox");
+      return [{ recordId, payload: payload.slice() }];
+    },
+  };
+
+  const saved = await saveMlsHistoryBackupFromVault(
+    vault, archiveStore, material.masterKey, accountPublicId,
+  );
+  assert.equal(saved.revision, 1);
+  assert.equal(fake.records.size, 1);
+  const stored = fake.records.get(accountPublicId);
+  assert.ok(stored);
+  assert.equal(JSON.stringify(stored).includes(Buffer.from(message).toString("base64url")), false);
+  assert.equal(JSON.stringify(stored).includes("history remains encrypted at rest"), false);
+
+  const restored = await restoreMlsHistoryBackupFromStore(
+    archiveStore, material.masterKey, accountPublicId,
+  );
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].recordId, recordId);
+  assert.deepEqual(restored[0].payload, payload);
+  restored.forEach(item => item.payload.fill(0));
+  payload.fill(0);
+  message.fill(0);
 });
