@@ -645,6 +645,14 @@ expired_recovery = consume_recovery_challenge(
 )
 assert expired_recovery == (0, 0), "An expired recovery challenge must not create a session"
 
+# Existing users remain valid accounts after the recovery-key migration.
+# This account deliberately starts with a NULL recovery_public_key.
+insert_account(
+    "legacy-member-account",
+    "948271635",
+    "legacy-member-login-hmac",
+)
+
 connection.execute(
     """
     INSERT INTO recovery_challenges (
