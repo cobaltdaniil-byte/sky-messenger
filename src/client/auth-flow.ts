@@ -110,7 +110,16 @@ interface AuthApiPort {
     challengeId: string;
     signature: string;
   }): Promise<RecoveryFinishResult>;
-  enrollRecoveryKey(recoveryPublicKey: string): Promise<{ ok: true; alreadyEnrolled: boolean }>;
+  startRecoveryEnrollment(): Promise<{
+    enrollmentId: string;
+    challengeNonce: string;
+    expiresInSeconds: number;
+  }>;
+  finishRecoveryEnrollment(input: {
+    enrollmentId: string;
+    recoveryPublicKey: string;
+    signature: string;
+  }): Promise<{ ok: true; alreadyEnrolled: boolean }>;
 }
 
 interface OpaquePort {
