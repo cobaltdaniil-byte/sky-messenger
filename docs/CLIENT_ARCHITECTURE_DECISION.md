@@ -18,7 +18,7 @@ The web product must be validated in an isolated test environment before an Andr
 
 ## 2. Preferred direction
 
-**Keep the existing Vite/TypeScript PWA as the shared web client. Prefer Capacitor 8 as the Android packaging and native-bridge layer, conditional on the security proof-of-concept in section 5.**
+**Keep the existing Vite/TypeScript PWA as the shared web client. Prefer the current Capacitor major (official documentation is v9 as of 7 December 2026) as the Android packaging and native-bridge layer, conditional on the security proof-of-concept in section 5. Re-check the current major and its toolchain immediately before starting the Android POC.**
 
 This direction avoids rewriting an existing client in Dart solely to produce an Android APK. Capacitor documents support for existing web applications without requiring Ionic, and provides an Android runtime plus plugin interfaces for native APIs. Platform-specific functionality can be implemented in Kotlin through local custom plugins where an official plugin is not sufficient.
 
@@ -56,14 +56,16 @@ This is appropriate browser-side envelope protection, but it does **not** prove 
 
 Android's Keystore system can keep key material outside the application process and can bind keys to secure hardware where the device supports it. Android's KeyMint documentation and platform issue tracker describe Curve25519 support for Ed25519 signatures and X25519 agreement on Android 13+; hardware backing depends on the device's KeyMint implementation. Device/API compatibility and alias retrieval behavior must be tested on actual target hardware. Merely seeing an Android API level is not proof of hardware-backed storage.
 
-There is also a concrete integration consideration in the current MLS library:
+There is also a concrete integration boundary in the exact `ts-mls@2.0.0` release pinned by this repository:
 
-- The repository pins `ts-mls@2.0.0`.
-- `ts-mls` provides a replaceable `CryptoProvider` and allows custom ciphersuite primitives, including signatures and HPKE.
-- Its signature interface accepts signing-key bytes (`Uint8Array`), while its HPKE interface uses private/public `CryptoKey` objects. The default signature implementation imports or consumes private bytes in the JavaScript runtime.
-- Therefore, adding a generic "secure storage" plugin is not enough. The Android design needs a native-key-aware crypto adapter, or a different reviewed crypto implementation, so MLS operations can use Keystore-held keys without exporting raw private key material into JavaScript.
+- `ts-mls` provides a replaceable `CryptoProvider`; the provider can supply custom signature and HPKE implementations without changing the MLS wire ciphersuite.
+- The `Signature` interface accepts its signing key as `Uint8Array`. The current `ActiveDeviceSession` holds the registered Ed25519 private-key bytes, and device registration passes those bytes to the ciphersuite signature implementation.
+- The `Hpke` interface exposes `CryptoKey` values for private/public keys, but also has `exportPrivateKey(): Promise<Uint8Array>` and `importPrivateKey(Uint8Array)`.
+- Crucially, `PrivateKeyPackage` has three serialized byte fields: `initPrivateKey`, `hpkePrivateKey`, and `signaturePrivateKey`. `generateKeyPackageWithKey` exports the two HPKE private keys into byte arrays and places the device signing key into the third field. The package encoder serializes all three; the existing vault encrypts the serialized package at rest. On restore, those bytes are decoded for active MLS operations.
+- Therefore, a native signing adapter alone does not prove that the entire MLS device-key lifecycle is hardware-backed. A custom provider would need a defined and authenticated way to serialize/re-resolve native key handles for both signature and HPKE operations, preserve them across process death, and fail closed when a handle is missing or revoked. A handle must never be treated as raw key bytes.
+- The account master key and group state have separate lifecycles. This decision does not claim that every transient group secret is stored in hardware; any residual runtime/at-rest exposure must be documented and threat-modelled explicitly.
 
-Potential implementation: a local Kotlin plugin manages native Keystore key aliases and offers narrowly scoped operations (generate, sign, X25519 agreement/HPKE operations, delete, inspect hardware backing). A custom `ts-mls` provider may use opaque, non-secret handles to refer to native keys. This is only a hypothesis until a working end-to-end proof exists; do not encode aliases as if they were private-key bytes or rely on unsafe casts without type and lifecycle tests.
+A possible design is a local Kotlin plugin that owns Android Keystore aliases and offers narrowly scoped operations. A custom `ts-mls` `CryptoProvider` could translate authenticated opaque handles into native signing/key-agreement operations while retaining the existing MLS ciphersuite. This is only a hypothesis. The provider interfaces, key-package serialization, alias lifecycle, HPKE KEM behaviour and restart/restore paths must be proven together; no hand-written replacement for HPKE is allowed.
 
 **Do not change the existing MLS ciphersuite or weaken key protection just to make a wrapper work.** Any protocol or ciphersuite change requires a separate compatibility and security review.
 
@@ -83,13 +85,14 @@ The proof-of-concept must be small, isolated, and must not change the production
 
 On real Android devices, not only an emulator:
 
-- Generate Ed25519 and X25519 device keys through Android Keystore where supported.
-- Record whether each key is hardware-backed; fail closed or show an explicit reduced-protection state when the agreed security level is unavailable.
-- Sign and verify the exact domain-separated device-registration payload used by the current Worker.
-- Exercise X25519/HPKE operations required by the current MLS ciphersuite.
-- Verify that private-key bytes are never returned to JavaScript, written to IndexedDB, emitted to logs, or included in API requests.
-- Verify key alias persistence across process death, application restart and device reboot, plus correct behavior after logout, account recovery, device revocation and application reinstall.
-- Verify that a missing/revoked key handle fails closed and cannot silently create a replacement device identity.
+- Generate an Ed25519 device identity key in Android Keystore and verify the exact domain-separated device-registration signature accepted by the current Worker.
+- Test X25519 key agreement in Android Keystore on representative devices. Record the actual KeyMint security level/attestation: Android 13+ can support Curve25519, but hardware backing is present only on devices whose KeyMint implementation provides it; software-backed support is not to be reported as hardware-backed.
+- Test the Ed25519 generated-key alias retrieval path on the real Android versions in scope. The Android issue tracker notes that a generated-key alias retrieval bug fix is rolling out with Android 17; verify actual devices rather than assuming all API 33+ builds behave identically.
+- Exercise the existing MLS HPKE operations. The POC must determine whether the current `ts-mls` HPKE abstraction can use a non-exportable native X25519 key, not merely whether Android Keystore can generate one.
+- Round-trip the exact `PrivateKeyPackage` lifecycle: create, encode, encrypt in the local vault, close the process, restore, decode, re-resolve any native handles, and successfully use the package. Cover both `initPrivateKey` and `hpkePrivateKey`, not only the signing key.
+- Verify that raw native private-key bytes are never returned to JavaScript, stored in IndexedDB, emitted to logs, or included in API requests. Serialized handle identifiers must be opaque, account/device-bound, non-secret, and unusable as cryptographic key material on their own.
+- Verify alias persistence across process death and reboot, plus correct logout, account recovery, device revocation, key rotation and application reinstall behaviour. Missing/revoked handles must fail closed; the app must not silently create a replacement identity.
+- If the native HPKE path cannot be implemented by composing reviewed primitives and the existing MLS interfaces, stop and document the limitation. Do not write a bespoke HPKE implementation or silently fall back to exporting private keys.
 
 ### 5.3. Prove MLS compatibility
 
@@ -102,7 +105,7 @@ Using the same ciphersuite and protocol as the current web implementation:
 - Verify device revocation and group membership changes.
 - Verify there is no fallback to a different ciphersuite or weaker authentication when native key operations are unavailable.
 
-The web and Android implementations must remain interoperable. A private-key handle must not be mistaken for an exportable raw key when serializing state.
+The web and Android implementations must remain interoperable. The serialized private-key package must preserve a valid, device-bound key reference across restart without embedding raw native private-key material. The old device's native aliases must not be copied to a new device during account recovery; the new device receives a new identity and follows the separate MLS group rejoin flow.
 
 ### 5.4. Prove native platform integrations
 
@@ -116,9 +119,11 @@ After the cryptographic gate passes:
 
 ## 6. Platform limits and product implications
 
-Capacitor 8 officially lists Android 7+ support, but its minimum supported OS is not the same as the minimum level at which a device provides the required hardware-backed Curve25519 behavior. The final Android support matrix must be determined by the Keystore/MLS proof, not by the wrapper's minimum API level.
+The current official Capacitor documentation is **v9**. It lists Android API 26+ (Android 8+) support, Node.js 24+ and Android Studio 2026.1.4+ as current development requirements. The existing repository currently targets Node.js 22; do not silently upgrade the existing web CI/toolchain just to satisfy the future Android shell. When the Android POC begins, use a separately verified Node 24+/Android SDK toolchain or explicitly test and approve a coordinated repository-wide upgrade. Re-check the current Capacitor major, toolchain and Android target SDK immediately before implementation.
 
-Capacitor's Background Runner documents bounded Android execution and a minimum repeating interval of 15 minutes; the operating system and vendor battery policies remain in control. This is not a continuous background service. Real-time incoming activity must rely on push/OS facilities and recoverable synchronization when the app resumes.
+Capacitor's Android API 26+ minimum is only WebView/runtime compatibility. It is not the minimum secure Android version for this design: Curve25519 KeyMint support, hardware security level, Ed25519 alias behaviour and MLS provider compatibility must determine the actual supported device matrix. Some Android 13+ devices may only provide software-backed Curve25519.
+
+The Capacitor Background Runner is bounded OS-scheduled work, not a persistent JavaScript process. The operating system and vendor battery policies control execution; recurring tasks are best-effort and must not be treated as real-time messaging transport. Real-time incoming activity must rely on push/OS facilities and recoverable synchronization when the app resumes.
 
 Push provider payloads must not contain message bodies or cryptographic secrets. Camera, files, contacts and notification permissions must be requested only when the user invokes the corresponding feature and must be documented in the privacy model.
 
@@ -147,11 +152,18 @@ Until the proof-of-concept passes:
 
 ## 9. Technical references
 
-- Capacitor Android: https://capacitorjs.com/docs/android
-- Capacitor FAQ (official platforms and existing web-app support): https://capacitorjs.com/docs/v8/getting-started/faqs
-- Capacitor plugins and custom native code: https://capacitorjs.com/docs/plugins and https://capacitorjs.com/docs/v8/android/custom-code
-- Capacitor push notifications: https://capacitorjs.com/docs/v8/apis/push-notifications
-- Capacitor background runner and limits: https://capacitorjs.com/docs/v8/apis/background-runner
+- Capacitor v9 overview: https://capacitorjs.com/docs
+- Capacitor Android support and local Android runtime: https://capacitorjs.com/docs/android
+- Capacitor v9 environment requirements (Node.js and Android Studio): https://capacitorjs.com/docs/getting-started/environment-setup
+- Capacitor custom/native plugins (Java/Kotlin bridge): https://capacitorjs.com/docs/plugins
+- Capacitor push notifications: https://capacitorjs.com/docs/apis/push-notifications
+- Capacitor background runner: https://capacitorjs.com/docs/apis/background-runner
+- Android Keystore and KeyMint security: https://source.android.com/docs/security/features/keystore
+- Android KeyMint feature/security-level description: https://source.android.com/docs/security/features/keystore/features
+- Android Curve25519 Ed25519/X25519 support and alias-retrieval note (tracker issue 356158095, update 6 May 2026): https://issuetracker.google.com/issues/356158095
+- Exact `ts-mls@2.0.0` custom crypto provider: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/docs/17-custom-crypto-provider.md
+- Exact `ts-mls@2.0.0` signature and HPKE interfaces: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/crypto/signature.ts and https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/crypto/hpke.ts
+- Exact `ts-mls@2.0.0` PrivateKeyPackage representation and codec: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/keyPackage.ts
 - Android Keystore: https://developer.android.com/privacy-and-security/keystore
 - Android hardware-backed KeyMint: https://source.android.com/docs/security/features/keystore
 - Android Curve25519/Ed25519 KeyStore support status: https://issuetracker.google.com/issues/356158095
