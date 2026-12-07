@@ -714,12 +714,64 @@ async function main() {
       throw new Error("Worker accepted a stale history backup revision instead of rejecting its CAS");
     }
 
+    let pendingClientUpload = null;
+    const pendingUploadStore = {
+      async getPendingUpload(accountId) {
+        return pendingClientUpload && pendingClientUpload.accountPublicId === accountId
+          ? structuredClone(pendingClientUpload)
+          : null;
+      },
+      async putPendingUpload(upload) {
+        if (pendingClientUpload &&
+            pendingClientUpload.manifest.snapshotId !== upload.manifest.snapshotId) return false;
+        pendingClientUpload = structuredClone(upload);
+        return true;
+      },
+      async removePendingUpload(accountId, snapshotId) {
+        if (!pendingClientUpload ||
+            pendingClientUpload.accountPublicId !== accountId ||
+            pendingClientUpload.manifest.snapshotId !== snapshotId) return false;
+        pendingClientUpload = null;
+        return true;
+      },
+    };
+    let loseFirstChunkResponse = true;
+    const interruptingBackupFetch = async (input, init = {}) => {
+      const response = await backupFetch(input, init);
+      if (loseFirstChunkResponse &&
+          init.method === "PUT" &&
+          String(input).includes("/chunks/0")) {
+        loseFirstChunkResponse = false;
+        throw new Error("simulated network interruption after chunk commit");
+      }
+      return response;
+    };
+    const interruptedBackupApi = createMlsHistoryBackupApi(interruptingBackupFetch);
+    let interruptionObserved = false;
+    try {
+      await interruptedBackupApi.upload({
+        session: accountA.session,
+        vault,
+        masterKey: masterA.masterKey,
+        pendingUploadStore,
+      });
+    } catch (error) {
+      interruptionObserved = String(error).includes("simulated network interruption");
+    }
+    if (!interruptionObserved || !pendingClientUpload) {
+      throw new Error("Interrupted client backup upload did not retain its encrypted pending snapshot");
+    }
+
     const historyBackupApi = createMlsHistoryBackupApi(backupFetch);
     const clientUpload = await historyBackupApi.upload({
       session: accountA.session,
       vault,
       masterKey: masterA.masterKey,
+      pendingUploadStore,
     });
+    if (pendingClientUpload !== null) {
+      throw new Error("Successful resumed client backup upload did not clear its pending snapshot");
+    }
     if (clientUpload.revision !== 3 || !clientUpload.snapshotId ||
         !Number.isSafeInteger(clientUpload.createdAt)) {
       throw new Error("Client MLS history backup API did not publish revision 3");

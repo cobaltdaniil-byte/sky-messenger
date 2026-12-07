@@ -17,6 +17,8 @@ import {
 import type {
   MlsHistoryArchiveSnapshot,
   MlsHistoryArchiveStore,
+  MlsHistoryPendingUpload,
+  MlsHistoryPendingUploadStore,
 } from "./mls-history-archive-store.js";
 
 const BASE_PATH = "/api/v1/mls/history-backups";
@@ -41,8 +43,10 @@ export interface UploadMlsHistoryBackupInput {
   session: ActiveDeviceSession;
   vault: Pick<MlsStateVault, "listQueueRecords">;
   masterKey: CryptoKey;
-  /** Optional IndexedDB cache; a successful remote upload does not depend on it. */
+  /** Optional cache of the last committed encrypted snapshot. */
   archiveStore?: Pick<MlsHistoryArchiveStore, "getActive" | "compareAndSwap">;
+  /** Persists the encrypted manifest/ciphertext so an interrupted upload can resume after reload. */
+  pendingUploadStore?: Pick<MlsHistoryPendingUploadStore, "getPendingUpload" | "putPendingUpload" | "removePendingUpload">;
 }
 
 export interface DownloadMlsHistoryBackupInput {
@@ -224,6 +228,54 @@ async function cacheSnapshot(
   return archiveStore.compareAndSwap(snapshot, expectedRevision);
 }
 
+async function readPendingCiphertext(
+  pending: MlsHistoryPendingUpload,
+  masterKey: CryptoKey,
+): Promise<Uint8Array> {
+  const manifestBytes = encodeMlsHistoryBackupManifest(pending.manifest);
+  let ciphertext: Uint8Array | null = null;
+  let records: MlsHistoryArchiveRecord[] = [];
+  try {
+    ciphertext = decodeMlsHistoryBackupBase64Url(
+      pending.envelope.ciphertext,
+      pending.manifest.totalBytes,
+    );
+    if (!ciphertext || await digestBytes(ciphertext) !== pending.manifest.ciphertextSha256) {
+      throw new Error("mls_history_backup_pending_digest_mismatch");
+    }
+    records = await restoreEncryptedMlsHistoryBackup(
+      masterKey,
+      {
+        accountPublicId: pending.manifest.accountPublicId,
+        snapshotId: pending.manifest.snapshotId,
+        revision: pending.manifest.revision,
+      },
+      pending.envelope,
+    );
+    for (const record of records) record.payload.fill(0);
+    records = [];
+    return ciphertext;
+  } catch (error) {
+    ciphertext?.fill(0);
+    throw error;
+  } finally {
+    manifestBytes.fill(0);
+    for (const record of records) record.payload.fill(0);
+  }
+}
+
+function sameManifest(left: MlsHistoryBackupManifest, right: MlsHistoryBackupManifest): boolean {
+  const leftBytes = encodeMlsHistoryBackupManifest(left);
+  const rightBytes = encodeMlsHistoryBackupManifest(right);
+  try {
+    return leftBytes.byteLength === rightBytes.byteLength &&
+      leftBytes.every((byte, index) => byte === rightBytes[index]);
+  } finally {
+    leftBytes.fill(0);
+    rightBytes.fill(0);
+  }
+}
+
 export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHistoryBackupApi {
   return {
     async upload(input) {
@@ -234,51 +286,138 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
         throw new Error("mls_history_backup_device_session_invalid");
       }
 
-      const remote = await getActiveManifest(fetcher, input.session.accountPublicId);
-      const expectedRevision = remote?.manifest.revision ?? null;
-      const revision = (expectedRevision ?? 0) + 1;
-      const snapshotId = crypto.randomUUID();
-      const createdAt = Date.now();
-      const envelope = await createEncryptedMlsHistoryBackupFromVault(
-        input.vault,
-        input.masterKey,
-        { accountPublicId: input.session.accountPublicId, snapshotId, revision },
-      );
-      const ciphertext = decodeMlsHistoryBackupBase64Url(
-        envelope.ciphertext,
-        Math.floor(envelope.ciphertext.length * 3 / 4),
-      );
-      if (!ciphertext || ciphertext.byteLength < 16 || ciphertext.byteLength > MAX_ARCHIVE_BYTES) {
-        ciphertext?.fill(0);
-        throw new Error("mls_history_backup_ciphertext_size_invalid");
+      const accountPublicId = input.session.accountPublicId;
+      const remote = await getActiveManifest(fetcher, accountPublicId);
+      const remoteRevision = remote?.manifest.revision ?? null;
+      let pending = await input.pendingUploadStore?.getPendingUpload(accountPublicId);
+
+      // Finalize may have committed on the server while its response was lost.
+      // Recognize the identical active snapshot and clean up its local pending entry.
+      if (pending && remote?.manifest.snapshotId === pending.manifest.snapshotId) {
+        if (remote.signature !== pending.signature ||
+            !sameManifest(remote.manifest, pending.manifest)) {
+          throw new Error("mls_history_backup_pending_active_mismatch");
+        }
+        const recoveredCiphertext = await readPendingCiphertext(pending, input.masterKey);
+        recoveredCiphertext.fill(0);
+        let cachedLocally = false;
+        if (input.archiveStore) {
+          try {
+            cachedLocally = await cacheSnapshot(input.archiveStore, {
+              accountPublicId,
+              snapshotId: pending.manifest.snapshotId,
+              revision: pending.manifest.revision,
+              createdAt: remote.createdAt,
+              envelope: pending.envelope,
+            });
+          } catch {
+            cachedLocally = false;
+          }
+        }
+        try {
+          await input.pendingUploadStore?.removePendingUpload(accountPublicId, pending.manifest.snapshotId);
+        } catch {
+          // A subsequent retry will recognize the already-active snapshot again.
+        }
+        return {
+          snapshotId: pending.manifest.snapshotId,
+          revision: pending.manifest.revision,
+          createdAt: remote.createdAt,
+          cachedLocally,
+        };
       }
 
+      if (pending && Date.now() - pending.createdAt > 7 * 24 * 60 * 60 * 1000) {
+        await input.pendingUploadStore?.removePendingUpload(accountPublicId, pending.manifest.snapshotId);
+        pending = null;
+      }
+
+      if (pending && pending.manifest.deviceId !== input.session.deviceId) {
+        throw new Error("mls_history_backup_pending_device_mismatch");
+      }
+      if (pending && pending.manifest.expectedRevision !== remoteRevision) {
+        await input.pendingUploadStore?.removePendingUpload(accountPublicId, pending.manifest.snapshotId);
+        throw new Error("mls_history_backup_revision_conflict_pending_removed");
+      }
+
+      let manifest: MlsHistoryBackupManifest;
+      let envelope: EncryptedEnvelope;
+      let signature: string;
+      let ciphertext: Uint8Array | null = null;
       let manifestBytes: Uint8Array | null = null;
       let signatureBytes: Uint8Array | null = null;
+      let createdAt: number;
+
       try {
-        const chunkCount = Math.ceil(ciphertext.byteLength / CHUNK_BYTES);
-        if (chunkCount < 1 || chunkCount > MAX_CHUNKS) {
-          throw new Error("mls_history_backup_chunk_count_invalid");
+        if (pending) {
+          manifest = pending.manifest;
+          envelope = pending.envelope;
+          signature = pending.signature;
+          createdAt = pending.createdAt;
+          const publicKey = encodeMlsHistoryBackupBase64Url(input.session.signatureKeyPair.publicKey);
+          if (!await verifyMlsHistoryBackupManifestSignature(manifest, publicKey, signature)) {
+            throw new Error("mls_history_backup_pending_signature_invalid");
+          }
+          manifestBytes = encodeMlsHistoryBackupManifest(manifest);
+          ciphertext = await readPendingCiphertext(pending, input.masterKey);
+        } else {
+          const expectedRevision = remoteRevision;
+          const revision = (expectedRevision ?? 0) + 1;
+          const snapshotId = crypto.randomUUID();
+          createdAt = Date.now();
+          envelope = await createEncryptedMlsHistoryBackupFromVault(
+            input.vault,
+            input.masterKey,
+            { accountPublicId, snapshotId, revision },
+          );
+          ciphertext = decodeMlsHistoryBackupBase64Url(
+            envelope.ciphertext,
+            Math.floor(envelope.ciphertext.length * 3 / 4),
+          );
+          if (!ciphertext || ciphertext.byteLength < 16 || ciphertext.byteLength > MAX_ARCHIVE_BYTES) {
+            throw new Error("mls_history_backup_ciphertext_size_invalid");
+          }
+
+          const chunkCount = Math.ceil(ciphertext.byteLength / CHUNK_BYTES);
+          if (chunkCount < 1 || chunkCount > MAX_CHUNKS) {
+            throw new Error("mls_history_backup_chunk_count_invalid");
+          }
+          manifest = {
+            accountPublicId,
+            deviceId: input.session.deviceId,
+            snapshotId,
+            revision,
+            expectedRevision,
+            schemaVersion: 1,
+            chunkCount,
+            totalBytes: ciphertext.byteLength,
+            ciphertextSha256: await digestBytes(ciphertext),
+            salt: envelope.salt,
+            nonce: envelope.nonce,
+          };
+          manifestBytes = encodeMlsHistoryBackupManifest(manifest);
+          signatureBytes = await input.session.cipherSuite.signature.sign(
+            input.session.signatureKeyPair.signKey,
+            manifestBytes,
+          );
+          signature = encodeMlsHistoryBackupBase64Url(signatureBytes);
+
+          if (input.pendingUploadStore) {
+            const saved = await input.pendingUploadStore.putPendingUpload({
+              accountPublicId,
+              createdAt,
+              manifest,
+              signature,
+              envelope,
+            });
+            if (!saved) throw new Error("mls_history_backup_pending_upload_conflict");
+          }
         }
-        const manifest: MlsHistoryBackupManifest = {
-          accountPublicId: input.session.accountPublicId,
-          deviceId: input.session.deviceId,
-          snapshotId,
-          revision,
-          expectedRevision,
-          schemaVersion: 1,
-          chunkCount,
-          totalBytes: ciphertext.byteLength,
-          ciphertextSha256: await digestBytes(ciphertext),
-          salt: envelope.salt,
-          nonce: envelope.nonce,
-        };
-        manifestBytes = encodeMlsHistoryBackupManifest(manifest);
-        signatureBytes = await input.session.cipherSuite.signature.sign(
-          input.session.signatureKeyPair.signKey,
-          manifestBytes,
-        );
-        const signature = encodeMlsHistoryBackupBase64Url(signatureBytes);
+
+        if (!ciphertext || ciphertext.byteLength !== manifest.totalBytes ||
+            await digestBytes(ciphertext) !== manifest.ciphertextSha256) {
+          throw new Error("mls_history_backup_pending_digest_mismatch");
+        }
 
         const startResponse = await fetcher(BASE_PATH + "/start", {
           method: "POST",
@@ -295,11 +434,11 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
           throw new Error(typeof error.error === "string" ? error.error : "mls_history_backup_start_failed");
         }
 
-        for (let index = 0; index < chunkCount; index += 1) {
+        for (let index = 0; index < manifest.chunkCount; index += 1) {
           const offset = index * CHUNK_BYTES;
           const chunk = ciphertext.subarray(offset, Math.min(ciphertext.byteLength, offset + CHUNK_BYTES));
           const chunkResponse = await fetcher(
-            BASE_PATH + "/" + encodeURIComponent(snapshotId) + "/chunks/" + index,
+            BASE_PATH + "/" + encodeURIComponent(manifest.snapshotId) + "/chunks/" + index,
             {
               method: "PUT",
               cache: "no-store",
@@ -315,7 +454,7 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
         }
 
         const finalizeResponse = await fetcher(
-          BASE_PATH + "/" + encodeURIComponent(snapshotId) + "/finalize",
+          BASE_PATH + "/" + encodeURIComponent(manifest.snapshotId) + "/finalize",
           {
             method: "POST",
             cache: "no-store",
@@ -324,18 +463,26 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
           },
         );
         const finalized = await readJson(finalizeResponse);
-        if (finalized.snapshotId !== snapshotId || finalized.revision !== revision ||
-            typeof finalized.createdAt !== "number" || !Number.isSafeInteger(finalized.createdAt)) {
+        if (finalized.snapshotId !== manifest.snapshotId ||
+            finalized.revision !== manifest.revision ||
+            typeof finalized.createdAt !== "number" ||
+            !Number.isSafeInteger(finalized.createdAt)) {
           throw new Error("mls_history_backup_finalize_response_mismatch");
+        }
+
+        try {
+          await input.pendingUploadStore?.removePendingUpload(accountPublicId, manifest.snapshotId);
+        } catch {
+          // If cleanup fails, the next upload will recognize the matching active snapshot.
         }
 
         let cachedLocally = false;
         if (input.archiveStore) {
           try {
             cachedLocally = await cacheSnapshot(input.archiveStore, {
-              accountPublicId: input.session.accountPublicId,
-              snapshotId,
-              revision,
+              accountPublicId,
+              snapshotId: manifest.snapshotId,
+              revision: manifest.revision,
               createdAt: finalized.createdAt,
               envelope,
             });
@@ -345,9 +492,14 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
             cachedLocally = false;
           }
         }
-        return { snapshotId, revision, createdAt: finalized.createdAt, cachedLocally };
+        return {
+          snapshotId: manifest.snapshotId,
+          revision: manifest.revision,
+          createdAt: finalized.createdAt,
+          cachedLocally,
+        };
       } finally {
-        ciphertext.fill(0);
+        ciphertext?.fill(0);
         manifestBytes?.fill(0);
         signatureBytes?.fill(0);
       }

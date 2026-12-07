@@ -504,6 +504,7 @@ historyBackupSaveButton?.addEventListener("click", async () => {
       vault: mlsStateVault,
       masterKey,
       archiveStore: historyBackupArchiveStore,
+      pendingUploadStore: historyBackupArchiveStore,
     });
     if (historyBackupStatus) {
       historyBackupStatus.textContent = result.cachedLocally
