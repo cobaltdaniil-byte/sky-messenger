@@ -705,9 +705,9 @@ async function main() {
     process.stdout.write("Cross-device MLS E2E: coordinator sibling joined.\n");
     await addSameAccountDeviceToGroup(target, "Target");
     process.stdout.write("Cross-device MLS E2E: target sibling joined.\n");
-    // The coordinator must catch up with the Commit that added the target leaf.
-    await syncMlsConversation(coordinator.manager, conversationId);
-    process.stdout.write("Cross-device MLS E2E: coordinator caught up to target-add epoch.\n");
+    // Deliberately leave the coordinator one epoch behind. The removal manager
+    // must synchronize its inbox before building the Remove Commit.
+    process.stdout.write("Cross-device MLS E2E: coordinator intentionally left one epoch behind.\n");
 
     process.stdout.write("Cross-device MLS E2E: revoking target sibling.\n");
     const revokeTarget = await authenticatedFetch(baseUrl, accountA.token)(

@@ -648,3 +648,9 @@
 ### Local D1 E2E sibling seed reference correction — 2026-12-08
 
 - Исправлена передача объекта sibling device в тестовый account context: отложенный D1 seed читает его signing public key/fingerprint/session hash через этот явный test-only reference. Production-код не затронут.
+
+### MLS removal now synchronizes the group before coordinator claim — 2026-12-08
+
+- Hardened `removeDeviceFromConversations`: every local conversation group processes pending MLS inbox deliveries before inspecting target leaves and claiming the server coordinator. This prevents a stale ClientState from constructing a Remove Commit from an obsolete epoch after another participant has recently committed a membership change.
+- The real local Worker + persistent D1 E2E now deliberately leaves the elected sibling coordinator one epoch behind after the target device joins. Its cleanup path must catch up from the inbox before creating the target-bound Remove Commit.
+- This is a production client safety correction plus an E2E ordering assertion; CI for the updated HEAD is required before calling the increment verified.

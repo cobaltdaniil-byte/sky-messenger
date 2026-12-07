@@ -1403,6 +1403,10 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           );
           transferredLock = true;
           try {
+            // Commit creation must use the current local epoch. Apply all previously
+            // queued MLS deliveries before inspecting the ratchet tree or claiming
+            // the durable server coordinator.
+            await group.syncInbox(conversationId);
             const removal = await group.removeDevice(deviceId, conversationId);
             if (removal.coordinatorStatus !== undefined) {
               // Another device has the durable claim or has already accepted the
