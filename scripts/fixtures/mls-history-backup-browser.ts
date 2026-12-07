@@ -1,7 +1,11 @@
 import { restoreMasterKeyFromPassword } from "../../src/client/key-envelopes.js";
 import { createMlsHistoryBackupApi } from "../../src/client/mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "../../src/client/mls-history-archive-store.js";
-import { decodeMlsInboxRecord } from "../../src/client/mls-inbox-record.js";
+import {
+  decodeMlsHistoryArchiveMessages,
+  renderMlsConversationMessages,
+  wipeMlsHistoryArchiveMap,
+} from "../../src/client/mls-history-view.js";
 
 interface RestoreInput {
   accountPublicId: string;
@@ -24,6 +28,10 @@ interface RestoreResult {
   cachedLocally: boolean;
   localSnapshotId: string | null;
   localRevision: number | null;
+  renderedConversationCount: number;
+  renderedMessageCount: number;
+  renderedReadOnlyCount: number;
+  renderedMessageTexts: string[];
 }
 
 declare global {
@@ -55,26 +63,31 @@ window.restoreHistoryBackupInFreshBrowser = async (input) => {
   });
   if (!result) throw new Error("Clean browser context could not find the remote history archive");
 
+  const archiveMessages = decodeMlsHistoryArchiveMessages(result.records);
   let applicationMessageCount = 0;
+  const renderedMessageTexts: string[] = [];
+  const conversationsRoot = document.querySelector<HTMLElement>("#restored-conversations");
+  if (!conversationsRoot) throw new Error("Conversation restore mount is missing");
+  conversationsRoot.replaceChildren();
+
   try {
-    for (const record of result.records) {
-      let decoded: ReturnType<typeof decodeMlsInboxRecord> | null = null;
-      try {
-        decoded = decodeMlsInboxRecord(record.payload);
-        if (!decoded.legacy &&
-            decoded.header.version === 2 &&
-            decoded.header.messageKind === "applicationMessage" &&
-            decoded.applicationMessage !== null) {
-          applicationMessageCount += 1;
-        }
-      } finally {
-        decoded?.applicationMessage?.fill(0);
-        decoded?.authenticatedData.fill(0);
-        record.payload.fill(0);
+    for (const [conversationId, messages] of archiveMessages) {
+      applicationMessageCount += messages.length;
+      const section = document.createElement("section");
+      section.dataset.conversationId = conversationId;
+      const heading = document.createElement("h2");
+      heading.textContent = "Переписка " + conversationId;
+      const history = document.createElement("div");
+      history.dataset.testid = "conversation-history";
+      renderMlsConversationMessages(history, messages);
+      for (const body of history.querySelectorAll("article p")) {
+        renderedMessageTexts.push(body.textContent ?? "");
       }
+      section.append(heading, history);
+      conversationsRoot.append(section);
     }
   } finally {
-    for (const record of result.records) record.payload.fill(0);
+    wipeMlsHistoryArchiveMap(archiveMessages);
   }
 
   const cached = await archiveStore.getActive(input.accountPublicId);
@@ -88,5 +101,10 @@ window.restoreHistoryBackupInFreshBrowser = async (input) => {
     cachedLocally: result.cachedLocally,
     localSnapshotId: cached?.snapshotId ?? null,
     localRevision: cached?.revision ?? null,
+    renderedConversationCount: conversationsRoot.querySelectorAll("section[data-conversation-id]").length,
+    renderedMessageCount: conversationsRoot.querySelectorAll("article.message-placeholder").length,
+    renderedReadOnlyCount: conversationsRoot.querySelectorAll("article .item-meta").length -
+      conversationsRoot.querySelectorAll("article strong").length,
+    renderedMessageTexts,
   };
 };
