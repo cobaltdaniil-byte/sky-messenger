@@ -478,3 +478,10 @@
 - Corrected the MLS transport account shape to include the nullable `deviceId` returned by `resolveAuthenticatedAccount`. This preserves the security check: bound sessions can only submit signed requests for their own active device; legacy/unbound sessions remain explicitly represented by `null`.
 - No runtime route, SQL, migration, cryptographic behavior, PWA UI, main branch, production Worker/D1, secrets, DNS, deployment, or Android POC changes. Re-run the complete CI on this exact branch head before treating session-bound device invalidation as verified.
 
+### CI #640: mirror the device-bound session resolver in MLS unit-test DB — 2026-12-08
+
+- CI for `12682d0` passed TypeScript and ran all 196 unit tests, with 191 passing and 5 failures in `test/mls-transport.test.mjs`: delivery, Welcome, Commit-exclusion, and group-manager tests received `403 device_session_mismatch`.
+- The production resolver now selects `sessions.device_uuid`, but the in-memory unit-test D1 mock for `FROM sessions` returned only account fields. Its missing `device_uuid` became `undefined`, which correctly failed the bound-session comparison in runtime code.
+- Updated only the mock row to return `db.currentAccount.deviceId ?? null`, accurately representing a legacy/unbound session while allowing tests with an explicit device binding to exercise the strict mismatch check. No production authorization condition is weakened.
+- Full CI must be rerun on the next exact HEAD; do not treat session revocation as fully verified until local Worker/D1 and Chromium E2E finish.
+

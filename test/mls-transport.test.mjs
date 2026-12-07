@@ -172,6 +172,7 @@ class MemoryTransportDb {
             account_uuid: db.currentAccount.accountUuid,
             public_id: db.currentAccount.publicId,
             display_name: db.currentAccount.displayName,
+            device_uuid: db.currentAccount.deviceId ?? null,
           } : null;
         }
         if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
