@@ -76,7 +76,7 @@ export function encodeMlsHistoryBackupManifest(
 export function encodeMlsHistoryBackupBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/gu, "-").replace(/\\//gu, "_").replace(/=+$/gu, "");
+  return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
 }
 
 /** Canonically decodes a fixed-length base64url field or returns null. */
