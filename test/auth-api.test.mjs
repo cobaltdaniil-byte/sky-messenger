@@ -123,9 +123,20 @@ test("login finish returns the serialized password envelope for local unwrap", a
     nonce: "n".repeat(16),
     ciphertext: "c".repeat(48),
   });
+  const recoveryEnvelope = JSON.stringify({
+    version: 1,
+    salt: "r".repeat(22),
+    nonce: "m".repeat(16),
+    ciphertext: "d".repeat(48),
+  });
   const api = createAuthApi(async (url, init) => {
     assert.equal(url, "/api/v1/auth/login/finish");
-    return jsonResponse({ account, passwordKeyEnvelope: serializedEnvelope });
+    return jsonResponse({
+      account,
+      passwordKeyEnvelope: serializedEnvelope,
+      recoveryKeyEnvelope: recoveryEnvelope,
+      recoveryConfigured: true,
+    });
   });
 
   const result = await api.finishLogin({
@@ -133,6 +144,8 @@ test("login finish returns the serialized password envelope for local unwrap", a
     finishLoginRequest: "opaque-finish-request",
   });
   assert.equal(result.passwordKeyEnvelope, serializedEnvelope);
+  assert.equal(result.recoveryKeyEnvelope, recoveryEnvelope);
+  assert.equal(result.recoveryConfigured, true);
 });
 
 test("logout uses same-origin cookie credentials and no-store", async () => {
