@@ -272,7 +272,7 @@ async function startBackup(
   }
 
   try {
-    await db.prepare(`
+    const inserted = await db.prepare(`
       INSERT INTO mls_history_backup_staging (
         snapshot_uuid, account_uuid, device_uuid, revision, expected_revision,
         schema_version, chunk_count, total_bytes, total_sha256, envelope_salt,
@@ -347,7 +347,7 @@ async function putBackupChunk(
   }
 
   try {
-    await db.prepare(`
+    const inserted = await db.prepare(`
       INSERT INTO mls_history_backup_chunks (snapshot_uuid, chunk_index, payload, payload_sha256)
       SELECT ?, ?, ?, ?
       WHERE EXISTS (
@@ -355,6 +355,10 @@ async function putBackupChunk(
         WHERE snapshot_uuid = ? AND account_uuid = ? AND expires_at > ?
       )
     `).bind(snapshotId, index, body.bytes, digest, snapshotId, account.accountUuid, now).run();
+    if (inserted.meta.changes !== 1) {
+      body.bytes.fill(0);
+      return json({ error: "backup_upload_not_found" }, 404);
+    }
   } catch {
     body.bytes.fill(0);
     return json({ error: "backup_chunk_conflict" }, 409);
@@ -536,7 +540,8 @@ async function getBackupChunk(
   `).bind(snapshotId, index).first<{ payload: unknown }>();
   const bytes = row ? asBytes(row.payload) : null;
   if (!bytes) return json({ error: "backup_chunk_not_found" }, 404);
-  return new Response(bytes, {
+  const responseBytes = bytes.slice();
+  return new Response(responseBytes.buffer as ArrayBuffer, {
     status: 200,
     headers: {
       "Content-Type": "application/octet-stream",
