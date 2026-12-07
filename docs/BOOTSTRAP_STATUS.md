@@ -1348,3 +1348,10 @@
 - Important: this is an isolated codec/contract, not an Android KeyStore implementation. It is not wired into production auth/MLS code. No claim is made that the Android proof has passed.
 - The POC explicitly includes the four private-state locations found in the pinned `ts-mls@2.0.0`: `PrivateKeyPackage.initPrivateKey`, `hpkePrivateKey`, `signaturePrivateKey`, and `ClientState.signaturePrivateKey`.
 - Next smallest step: integrate the codec with a fake bridge/provider test and prove the exact ts-mls PrivateKeyPackage + ClientState round-trip before writing native Kotlin code. Do not modify the active web crypto path.
+
+
+### Android MLS opaque-key POC — Ed25519 signature adapter checkpoint — 7 December 2026
+
+- Added `src/client/mls-native-signature-provider.ts`: a deliberately signature-only `ts-mls` CryptoProvider wrapper for the current SKY Ed25519 ciphersuite. It uses opaque handles for keygen/sign, standard Ed25519 verification, and rejects raw-byte signing keys or unsupported ciphersuites.
+- Added `test/mls-native-signature-provider.test.mjs`: test-only fake native bridge uses a non-exportable WebCrypto Ed25519 key behind a scope-checked map. Tests cover a real `ts-mls` KeyPackage signature, handle retention in `PrivateKeyPackage`, handle copy into `ClientState.signaturePrivateKey`, encrypted vault restore and signature after restore, cross-account rejection and fail-closed raw-key rejection.
+- This remains a test POC, not Android Keystore: test bridge reports software-backed. Default ts-mls HPKE still uses software X25519 private bytes; HPKE/native integration is not implemented and remains a mandatory no-go gate.
