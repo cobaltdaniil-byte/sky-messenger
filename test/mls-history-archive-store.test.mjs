@@ -202,7 +202,11 @@ test("archive store rejects malformed account IDs, snapshot IDs, envelopes and r
     envelope: { ...firstSnapshot.envelope, ciphertext: "not base64!" },
   }, null), /Malformed/u);
   await assert.rejects(() => store.compareAndSwap(firstSnapshot, 0), /expected MLS history archive revision/u);
-  await assert.rejects(() => store.compareAndSwap({ ...firstSnapshot, revision: 3 }, null), /advance exactly once/u);
+  assert.equal(await store.compareAndSwap(firstSnapshot, null), true);
+  await assert.rejects(
+    () => store.compareAndSwap({ ...firstSnapshot, createdAt: firstSnapshot.createdAt + 1 }, 1),
+    /advance beyond the cached revision/u,
+  );
 });
 
 test("archive store propagates IndexedDB quota failures and leaves no active snapshot", async () => {
@@ -286,7 +290,11 @@ test("local archive cache can import a later remote revision when earlier snapsh
   };
   assert.equal(await store.compareAndSwap(remoteRevisionSeven, null), true);
   assert.deepEqual(await store.getActive(accountPublicId), remoteRevisionSeven);
-  assert.equal(await store.compareAndSwap(nextSnapshot(7), 7), false);
+  const staleWriter = {
+    ...remoteRevisionSeven,
+    snapshotId: "b23e4567-e89b-42d3-a456-426614174904",
+  };
+  assert.equal(await store.compareAndSwap(staleWriter, 6), false);
   assert.equal(await store.compareAndSwap({
     ...remoteRevisionSeven,
     snapshotId: "a23e4567-e89b-42d3-a456-426614174903",
