@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateSignatureKeyPair, getCiphersuiteImpl } from "ts-mls";
+import { signAsync } from "@noble/ed25519";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
@@ -15,6 +16,10 @@ import {
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import {
+  encodeMlsHistoryBackupManifest,
+  verifyMlsHistoryBackupManifestSignature,
+} from "../.test-build/src/mls/history-backup-protocol.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databaseName = "sky-auth-local";
@@ -539,6 +544,178 @@ async function main() {
       item.message.fill(0);
       item.authenticatedData.fill(0);
     }
+
+    const backupFetch = authenticatedFetch(baseUrl, accountA.token);
+    const backupUrl = baseUrl + "/api/v1/mls/history-backups";
+    const backupPayload = randomBytes(300_000);
+    const backupManifest = {
+      accountPublicId: accountA.publicId,
+      deviceId: accountA.deviceId,
+      snapshotId: randomUUID(),
+      revision: 1,
+      expectedRevision: null,
+      schemaVersion: 1,
+      chunkCount: 2,
+      totalBytes: backupPayload.byteLength,
+      ciphertextSha256: sha256Base64Url(backupPayload),
+      salt: randomBytes(16).toString("base64url"),
+      nonce: randomBytes(12).toString("base64url"),
+    };
+    const backupManifestBytes = encodeMlsHistoryBackupManifest(backupManifest);
+    const backupSignature = Buffer.from(await signAsync(
+      backupManifestBytes,
+      accountA.session.signatureKeyPair.signKey,
+    )).toString("base64url");
+    backupManifestBytes.fill(0);
+
+    const startBackupResponse = await backupFetch(backupUrl + "/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ manifest: backupManifest, signature: backupSignature }),
+    });
+    if (startBackupResponse.status !== 201) {
+      throw new Error("Local Worker rejected a valid signed history backup start: " +
+        startBackupResponse.status + " " + await startBackupResponse.text());
+    }
+
+    for (let index = 0; index < backupManifest.chunkCount; index += 1) {
+      const start = index * 256 * 1024;
+      const end = Math.min(backupPayload.byteLength, start + 256 * 1024);
+      const chunk = Buffer.from(backupPayload.subarray(start, end));
+      const chunkResponse = await backupFetch(
+        backupUrl + "/" + backupManifest.snapshotId + "/chunks/" + index,
+        { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: chunk },
+      );
+      if (chunkResponse.status !== 201) {
+        throw new Error("Local Worker rejected valid history backup chunk " + index + ": " +
+          chunkResponse.status + " " + await chunkResponse.text());
+      }
+      chunk.fill(0);
+    }
+
+    const duplicateChunk = Buffer.from(backupPayload.subarray(0, 256 * 1024));
+    const duplicateResponse = await backupFetch(
+      backupUrl + "/" + backupManifest.snapshotId + "/chunks/0",
+      { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: duplicateChunk },
+    );
+    duplicateChunk.fill(0);
+    if (duplicateResponse.status !== 200) {
+      throw new Error("History backup chunk retry was not idempotent");
+    }
+
+    const finalizeResponse = await backupFetch(backupUrl + "/" + backupManifest.snapshotId + "/finalize", {
+      method: "POST",
+    });
+    if (finalizeResponse.status !== 200) {
+      throw new Error("Local Worker failed to finalize a complete signed history archive: " +
+        finalizeResponse.status + " " + await finalizeResponse.text());
+    }
+
+    const activeResponse = await backupFetch(backupUrl + "/active", { method: "GET" });
+    if (!activeResponse.ok) throw new Error("Local Worker did not expose the active MLS history archive");
+    const activeBackup = await activeResponse.json();
+    if (activeBackup.manifest.snapshotId !== backupManifest.snapshotId ||
+        activeBackup.manifest.revision !== 1 ||
+        activeBackup.signature !== backupSignature ||
+        activeBackup.signingPublicKey !== accountA.signingPublicKey ||
+        !await verifyMlsHistoryBackupManifestSignature(
+          activeBackup.manifest, activeBackup.signingPublicKey, activeBackup.signature,
+        )) {
+      throw new Error("Downloaded history backup manifest signature or metadata did not verify");
+    }
+
+    const downloadedChunks = [];
+    for (let index = 0; index < backupManifest.chunkCount; index += 1) {
+      const chunkResponse = await backupFetch(
+        backupUrl + "/" + backupManifest.snapshotId + "/chunks/" + index,
+        { method: "GET" },
+      );
+      if (!chunkResponse.ok) throw new Error("Local Worker could not download active history chunk " + index);
+      downloadedChunks.push(Buffer.from(await chunkResponse.arrayBuffer()));
+    }
+    const downloadedArchive = Buffer.concat(downloadedChunks);
+    if (!downloadedArchive.equals(backupPayload)) {
+      throw new Error("Downloaded encrypted history archive differs from uploaded ciphertext");
+    }
+    downloadedArchive.fill(0);
+    backupPayload.fill(0);
+
+    const nextPayload = randomBytes(4096);
+    const nextManifest = {
+      ...backupManifest,
+      snapshotId: randomUUID(),
+      revision: 2,
+      expectedRevision: 1,
+      chunkCount: 1,
+      totalBytes: nextPayload.byteLength,
+      ciphertextSha256: sha256Base64Url(nextPayload),
+      salt: randomBytes(16).toString("base64url"),
+      nonce: randomBytes(12).toString("base64url"),
+    };
+    const nextManifestBytes = encodeMlsHistoryBackupManifest(nextManifest);
+    const nextSignature = Buffer.from(await signAsync(
+      nextManifestBytes,
+      accountA.session.signatureKeyPair.signKey,
+    )).toString("base64url");
+    nextManifestBytes.fill(0);
+    const nextStart = await backupFetch(backupUrl + "/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ manifest: nextManifest, signature: nextSignature }),
+    });
+    if (nextStart.status !== 201) throw new Error("Second signed history backup revision did not start");
+    const nextChunk = Buffer.from(nextPayload);
+    const nextChunkResponse = await backupFetch(
+      backupUrl + "/" + nextManifest.snapshotId + "/chunks/0",
+      { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: nextChunk },
+    );
+    nextChunk.fill(0);
+    if (nextChunkResponse.status !== 201) throw new Error("Second signed history backup chunk was rejected");
+    const nextFinalize = await backupFetch(backupUrl + "/" + nextManifest.snapshotId + "/finalize", {
+      method: "POST",
+    });
+    if (nextFinalize.status !== 200) {
+      throw new Error("CAS did not publish the second encrypted backup revision: " +
+        nextFinalize.status + " " + await nextFinalize.text());
+    }
+    const latestResponse = await backupFetch(backupUrl + "/active", { method: "GET" });
+    const latestBackup = await latestResponse.json();
+    if (latestBackup.manifest.revision !== 2 ||
+        latestBackup.manifest.snapshotId !== nextManifest.snapshotId) {
+      throw new Error("Active history backup pointer did not advance to revision 2");
+    }
+    nextPayload.fill(0);
+
+    const crossAccountResponse = await authenticatedFetch(baseUrl, accountB.token)(
+      backupUrl + "/active", { method: "GET" },
+    );
+    if (crossAccountResponse.status !== 404) {
+      throw new Error("A different account could read another account's active history backup");
+    }
+
+    const staleManifest = {
+      ...nextManifest,
+      snapshotId: randomUUID(),
+      revision: 2,
+      expectedRevision: 1,
+    };
+    const staleBytes = encodeMlsHistoryBackupManifest(staleManifest);
+    const staleSignature = Buffer.from(await signAsync(
+      staleBytes, accountA.session.signatureKeyPair.signKey,
+    )).toString("base64url");
+    staleBytes.fill(0);
+    const staleStart = await backupFetch(backupUrl + "/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ manifest: staleManifest, signature: staleSignature }),
+    });
+    if (staleStart.status !== 409) {
+      throw new Error("Worker accepted a stale history backup revision instead of rejecting its CAS");
+    }
+
+    process.stdout.write(
+      "Local Worker + D1 MLS history backup E2E passed: signed start, chunk retry, finalize, manifest verification, two-chunk download, revision CAS and cross-account isolation.\\n",
+    );
 
     process.stdout.write(
       "Local Worker + persistent D1 MLS E2E passed: publish, claim, Commit/Welcome, two-way ciphertext, history restore and post-restart send.\n",
