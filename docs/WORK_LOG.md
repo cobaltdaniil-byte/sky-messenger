@@ -156,3 +156,14 @@
 - Technical Architecture указывает рекомендуемый путь Android APK через Capacitor + Kotlin bridge и PWA для iPhone, но помечает UI-стек как рекомендательный/проверяемый; release CI должен собирать APK на Linux, подписывать без хранения ключа в Git, публиковать checksum и build metadata.
 - Установлено, что фраза пользователя «последний этап — сборка APK» совместима с Android release gate, но точный исходный список из 24 пунктов в проверенных документах не найден.
 - Запрещено выдавать новую 24-пунктовую разбивку за исходную. Следующий шаг — проверить поздний блок §28 Product Spec и фактический статус реализации §28/последние checkpoint, после чего зафиксировать отдельно: (а) что подтверждено источниками, (б) какие конкретные пункты исходной 24-этапной дорожной карты отсутствуют и требуют восстановления из прежнего чата. Текущий инженерный следующий шаг берётся из README/BOOTSTRAP_STATUS, а не из выдуманного номера этапа.
+
+
+### Восстановление дорожной карты — исследование №2 — 2026-12-07
+
+- Прочитан checkpoint `docs/BOOTSTRAP_STATUS.md` в диапазоне 1320–1355.
+- Обнаружена важная историческая запись: в нём отдельно отмечены **Stage 1/23 закрыт** и **Stage 2/23** как текущая техническая архитектура/Android MLS native-key POC. Это единственное найденное пока явное нумерование этапов, но оно говорит о 23 technical stages, а не о 24; не считать автоматически исходным пользовательским планом без сверки следующих checkpoint-записей.
+- В этой же записи зафиксирован конкретный gate: не подключать Capacitor/Android project/APK до доказательства native key lifecycle Ed25519 + X25519/HPKE без экспорта raw private keys. Web-first validation — обязательна до Android packaging.
+- Найден следующий конкретный технический срез Stage 2: fake bridge/provider test для `mls-native-key-handles` + точный `ts-mls` PrivateKeyPackage/ClientState round-trip. Нативный Kotlin пока не писать и активный web crypto path не менять до прохождения этого теста.
+- В контракте MLS history backup подтверждено: новый browser после phrase recovery получает account master key, но не старое MLS device state; безопасный rejoin требует новой device identity и штатного KeyPackage/Commit/Welcome flow. Это совпадает с README next-step, но не отменяет более свежий Stage 2 Android key gate.
+- Это не дублирование прежнего просмотра: исследование выявило более свежую нумерацию Stage 1/23–2/23 и конкретный незакрытый POC вместо неопределённого общего «восстановления истории».
+- Никакие source files, workflow, PR state или deployment не менялись. Следующий шаг: проверить полную хвостовую историю BOOTSTRAP_STATUS, decision record и POC contract, чтобы установить точный текущий подпункт и не повторять уже сделанные native handle codec/signature adapter работы.
