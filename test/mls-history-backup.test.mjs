@@ -4,6 +4,7 @@ import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import {
   createEncryptedMlsHistoryBackup,
+  createEncryptedMlsHistoryBackupFromVault,
   restoreEncryptedMlsHistoryBackup,
 } from "../.test-build/src/client/mls-history-backup.js";
 import { generateRecoveryPhrase } from "../.test-build/src/client/recovery.js";
@@ -177,4 +178,46 @@ test("encrypted MLS history backup rejects malformed snapshot context before enc
     [record],
   ), /Invalid MLS history backup context/u);
   record.payload.fill(0);
+});
+
+
+test("vault export reads only inbox records, filters transient markers and wipes decrypted queue payloads", async () => {
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { displayName: "vault export test" },
+  );
+  const context = {
+    accountPublicId: "123456789",
+    snapshotId: "123e4567-e89b-42d3-a456-426614174002",
+    revision: 8,
+  };
+  const history = historyRecord("inbox:" + groupRecordId + ":vault-history");
+  const markerId = "inbox:" + groupRecordId + ":vault-state";
+  const marker = {
+    recordId: markerId,
+    payload: encodeMlsInboxRecord({
+      groupRecordId,
+      queueRecordId: markerId,
+      deliveryId,
+      digest: "C".repeat(43),
+      processedAt: 1_800_000_000_000,
+      messageKind: "newState",
+    }, null, new Uint8Array([1, 2])),
+  };
+  let requestedKind = "";
+  const vault = {
+    async listQueueRecords(_masterKey, accountPublicId, kind) {
+      assert.equal(accountPublicId, context.accountPublicId);
+      requestedKind = kind;
+      return [history, marker];
+    },
+  };
+  const envelope = await createEncryptedMlsHistoryBackupFromVault(vault, material.masterKey, context);
+  assert.equal(requestedKind, "transport-inbox");
+  assert.ok(history.payload.every(byte => byte === 0));
+  assert.ok(marker.payload.every(byte => byte === 0));
+  const restored = await restoreEncryptedMlsHistoryBackup(material.masterKey, context, envelope);
+  assert.deepEqual(restored.map(item => item.recordId), [history.recordId]);
+  restored.forEach(item => item.payload.fill(0));
 });
