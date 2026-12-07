@@ -838,8 +838,7 @@ async function main() {
     await cleanBackupContext.addCookies([{
       name: "__Host-sky_session",
       value: accountA.token,
-      url: backupBrowserServer.url,
-      path: "/",
+      url: backupBrowserServer.url + "/",
       httpOnly: true,
       secure: true,
       sameSite: "Strict",
