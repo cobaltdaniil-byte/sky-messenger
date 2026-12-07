@@ -79,6 +79,9 @@ export async function handleDeviceRequest(
       revoked_at: number | null;
     }>();
     if (!target) return json({ error: "device_not_found" }, 404);
+    if (account.deviceId === deviceId) {
+      return json({ error: "current_device_cannot_be_revoked" }, 409);
+    }
     if (target.revoked_at !== null) {
       return json({ ok: true, revoked: false, alreadyRevoked: true, deviceId, revokedAt: target.revoked_at });
     }

@@ -552,6 +552,16 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 30000 },
     );
+    await passwordPage.locator("#device-management-list .device-item").first()
+      .waitFor({ state: "visible", timeout: 15000 });
+    const firstDeviceId = await passwordPage.locator("#device-management-list .device-item")
+      .first().getAttribute("data-device-id");
+    assert.ok(firstDeviceId, "Password login must register and list its current device");
+    assert.equal(
+      await passwordPage.locator("#device-management-list .device-item[data-current-device='true']").count(),
+      1,
+      "The password-login device must be marked current",
+    );
     await passwordPage.waitForFunction(
       () => document.querySelector("#history-backup-status")?.textContent
         ?.includes("Сообщений в переписках: 1") === true,
@@ -584,15 +594,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       false,
       "Archived message plaintext must not be sent in clean-browser password login requests",
     );
-    await passwordPage.locator("#logout-button").click();
-    await passwordPage.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
-    assert.equal(
-      (await passwordContext.cookies(baseUrl)).some((cookie) => cookie.name === "__Host-sky_session"),
-      false,
-      "Clean password-login session must be removable through logout",
-    );
-    await passwordContext.close();
-    passwordContext = null;
+    // Keep this first device's cookie session alive until a second clean browser revokes it.
 
     // A completely separate BrowserContext has no cookies, localStorage or IndexedDB
     // from the first device. The twelve-word recovery phrase must be sufficient to
@@ -667,6 +669,57 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       },
       null,
       { timeout: 30000 },
+    );
+
+    await recoveryPage.waitForFunction(
+      () => document.querySelectorAll("#device-management-list .device-item").length === 2,
+      null,
+      { timeout: 15000 },
+    );
+    const currentDeviceItem = recoveryPage.locator("#device-management-list .device-item[data-current-device='true']");
+    await currentDeviceItem.waitFor({ state: "visible", timeout: 15000 });
+    const currentDeviceId = await currentDeviceItem.getAttribute("data-device-id");
+    assert.ok(currentDeviceId && currentDeviceId !== firstDeviceId,
+      "The clean recovery browser must register a second, distinct current device");
+    assert.equal(
+      await currentDeviceItem.locator(".device-revoke-button").count(),
+      0,
+      "The current device must not show a revoke button",
+    );
+    const currentRevokeStatus = await recoveryPage.evaluate(async (id) => {
+      const response = await fetch(`/api/v1/devices/${id}/revoke`, {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      return response.status;
+    }, currentDeviceId);
+    assert.equal(currentRevokeStatus, 409,
+      "The server must refuse revoking the device bound to the current session");
+
+    const oldDeviceItem = recoveryPage.locator(`#device-management-list .device-item[data-device-id="${firstDeviceId}"]`);
+    await oldDeviceItem.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await oldDeviceItem.locator(".device-revoke-button").count(), 1,
+      "A different active device must expose a revoke action");
+    recoveryPage.once("dialog", async (dialog) => {
+      assert.equal(dialog.type(), "confirm");
+      await dialog.accept();
+    });
+    await oldDeviceItem.locator(".device-revoke-button").click();
+    await recoveryPage.waitForFunction((id) => {
+      const item = [...document.querySelectorAll("#device-management-list .device-item")]
+        .find((element) => element.getAttribute("data-device-id") === id);
+      return item?.textContent?.includes("Отозвано") === true &&
+        item.querySelector(".device-revoke-button") === null;
+    }, firstDeviceId, { timeout: 20000 });
+    const revokedOldSessionStatus = await passwordPage.evaluate(async () =>
+      (await fetch("/api/v1/auth/me", { cache: "no-store", credentials: "same-origin" })).status
+    );
+    assert.equal(revokedOldSessionStatus, 401,
+      "Revoking the old device from the PWA must invalidate its still-open browser cookie session");
+    assert.equal(
+      await recoveryPage.locator("#device-management-list .device-item[data-current-device='true']").count(),
+      1,
+      "The new current device must remain active after revoking the old one",
     );
 
     await recoveryPage.waitForFunction(

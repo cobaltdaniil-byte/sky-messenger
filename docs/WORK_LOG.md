@@ -491,3 +491,10 @@
 - Removed only the automatic `pull_request` trigger from `.github/workflows/android-keystore-poc.yml`. Kept `workflow_dispatch` so an explicitly requested manual build remains possible. The artifact upload step and Android source files are unchanged.
 - The main `.github/workflows/ci.yml` workflow was not modified and retains its normal automatic PR CI trigger. This avoids future automatic Android APK generation during regular SKY Messenger commits.
 
+### PWA device management UI and current-device revoke guard — 2026-12-08
+
+- Added `src/client/device-management-api.ts`, a same-origin, no-store client adapter that validates device inventory metadata and revoke confirmations without exposing device private keys.
+- The account panel now lists each registered device, identifies the current session, displays key fingerprint prefix and created/last-seen/revoked timestamps, and offers a confirmation-gated revoke action only for other active devices. All API-derived labels use DOM `textContent`.
+- Added a server-side `current_device_cannot_be_revoked` guard: an authenticated session cannot revoke the device to which its own cookie is bound, even if another active device exists. The existing last-active-device atomic guard remains unchanged.
+- Expanded the clean-browser Worker/D1 Chromium E2E: password login registers device A; a separate phrase-recovery browser registers device B; device B sees both and is marked current; the UI refuses to offer self-revoke; the server rejects an explicit self-revoke with 409; the user confirms revocation of A; A's still-open cookie session receives 401 while B remains active.
+- Added client adapter unit tests for metadata validation, no-store same-origin GET, validated POST, malformed ID rejection and surfaced server guards. No Android POC source, main branch, production Worker/D1, secrets, DNS or deployment changes.

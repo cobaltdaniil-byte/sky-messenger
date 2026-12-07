@@ -3,6 +3,7 @@ import { authApi } from "./auth-api.js";
 import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
+import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
@@ -111,6 +112,19 @@ app.innerHTML = `
       <section id="account-panel" class="form-panel" hidden>
         <h2 id="account-heading">Аккаунт готов</h2>
         <p class="section-copy" id="account-copy"></p>
+        <section class="device-management-panel" aria-labelledby="device-management-title">
+          <div class="device-management-heading">
+            <div>
+              <h3 id="device-management-title">Устройства</h3>
+              <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+            </div>
+            <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+          </div>
+          <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+          <div class="device-management-list" id="device-management-list">
+            <p class="empty-state">Список появится после подтверждения устройства.</p>
+          </div>
+        </section>
         <section class="messenger-workspace" id="messenger-workspace" aria-label="Контакты и переписки">
           <form class="contact-add-form" id="contact-add-form">
             <label for="contact-sky-id">Добавить контакт по SKY ID</label>
@@ -215,6 +229,9 @@ const accountPanel = document.querySelector<HTMLElement>("#account-panel");
 const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
+const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
+const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
 const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#history-backup-save");
 const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
 const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
@@ -228,6 +245,7 @@ let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
+let deviceManagementBusy = false;
 let historyBackupBusy = false;
 let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>();
 
@@ -238,6 +256,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsGroupManager = null;
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
+  await refreshDeviceManagement();
 
   let localRestoredCount: number | null = null;
   try {
@@ -337,6 +356,143 @@ function showAccount(name: string, id: string, message: string): void {
   if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
   if (logoutButton) logoutButton.disabled = false;
 }
+
+function formatDeviceTimestamp(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
+}
+
+function renderManagedDevices(devices: ManagedDevice[]): void {
+  if (!deviceManagementList) return;
+  deviceManagementList.replaceChildren();
+  if (devices.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Для аккаунта ещё не зарегистрировано ни одного устройства.";
+    deviceManagementList.append(empty);
+    return;
+  }
+
+  for (const device of devices) {
+    const item = document.createElement("article");
+    item.className = "messenger-item device-item";
+    item.dataset.deviceId = device.id;
+    item.dataset.currentDevice = String(device.isCurrentDevice);
+
+    const heading = document.createElement("div");
+    heading.className = "device-item-heading";
+    const title = document.createElement("strong");
+    title.textContent = device.isCurrentDevice ? "Это текущее устройство" : "Устройство аккаунта";
+    heading.append(title);
+
+    const state = document.createElement("span");
+    state.className = "device-state";
+    if (device.revokedAt !== null) {
+      state.dataset.state = "revoked";
+      state.textContent = `Отозвано ${formatDeviceTimestamp(device.revokedAt)}`;
+    } else if (device.isCurrentDevice) {
+      state.dataset.state = "current";
+      state.textContent = "Текущая сессия";
+    } else {
+      state.dataset.state = "active";
+      state.textContent = "Активно";
+    }
+    heading.append(state);
+    item.append(heading);
+
+    const fingerprint = document.createElement("span");
+    fingerprint.className = "item-meta";
+    fingerprint.textContent = `Отпечаток ключа: ${device.fingerprint.slice(0, 12)}…`;
+    item.append(fingerprint);
+
+    const created = document.createElement("span");
+    created.className = "item-meta";
+    created.textContent = `Добавлено: ${formatDeviceTimestamp(device.createdAt)}`;
+    item.append(created);
+
+    const lastSeen = document.createElement("span");
+    lastSeen.className = "item-meta";
+    lastSeen.textContent = `Последняя активность: ${formatDeviceTimestamp(device.lastSeenAt)}`;
+    item.append(lastSeen);
+
+    if (device.revokedAt === null && !device.isCurrentDevice) {
+      const revokeButton = document.createElement("button");
+      revokeButton.type = "button";
+      revokeButton.className = "small-action device-revoke-button";
+      revokeButton.dataset.deviceId = device.id;
+      revokeButton.textContent = "Отозвать устройство";
+      revokeButton.disabled = deviceManagementBusy;
+      revokeButton.addEventListener("click", async () => {
+        if (deviceManagementBusy || !window.confirm(
+          "Отозвать это устройство? Его сессия завершится, а доступ к новым MLS-доставкам будет закрыт.",
+        )) return;
+        await revokeManagedDevice(device.id);
+      });
+      item.append(revokeButton);
+    }
+
+    deviceManagementList.append(item);
+  }
+}
+
+function setDeviceManagementBusy(value: boolean): void {
+  deviceManagementBusy = value;
+  if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = value || !activeDeviceSession;
+  for (const button of deviceManagementList?.querySelectorAll<HTMLButtonElement>("button") ?? []) {
+    button.disabled = value;
+  }
+}
+
+async function refreshDeviceManagement(): Promise<void> {
+  if (!deviceManagementList || deviceManagementBusy || !activeDeviceSession) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Обновляем список устройств…";
+  try {
+    const devices = await deviceManagementApi.listDevices();
+    renderManagedDevices(devices);
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = devices.length === 1
+        ? "Найдено одно устройство. Текущую сессию нельзя отозвать из неё самой."
+        : `Найдено устройств: ${devices.length}. Текущее устройство отмечено отдельно.`;
+    }
+  } catch (error) {
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = "Не удалось загрузить список устройств: " + publicError(error);
+    }
+    deviceManagementList.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Попробуй обновить список.";
+    deviceManagementList.append(empty);
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
+
+async function revokeManagedDevice(deviceId: string): Promise<void> {
+  if (deviceManagementBusy) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Отзываем устройство и завершаем его сессию…";
+  try {
+    const result = await deviceManagementApi.revokeDevice(deviceId);
+    const devices = await deviceManagementApi.listDevices();
+    renderManagedDevices(devices);
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = result.alreadyRevoked
+        ? "Устройство уже было отозвано."
+        : "Устройство отозвано. Его авторизационная сессия завершена.";
+    }
+  } catch (error) {
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = "Не удалось отозвать устройство: " + publicError(error);
+    }
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
+
+deviceManagementRefreshButton?.addEventListener("click", () => {
+  void refreshDeviceManagement();
+});
 
 function mountRecoveryEnrollment(
   name: string,
@@ -1207,6 +1363,9 @@ logoutButton?.addEventListener("click", async () => {
     if (conversationList) conversationList.replaceChildren();
     if (invitationRecoveryList) invitationRecoveryList.replaceChildren();
     if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+    if (deviceManagementList) deviceManagementList.replaceChildren();
+    if (deviceManagementStatus) deviceManagementStatus.textContent = "";
+    if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
     clearRestoredHistoryMessages();
     if (historyBackupStatus) historyBackupStatus.textContent = "";
     updateHistoryBackupControls();

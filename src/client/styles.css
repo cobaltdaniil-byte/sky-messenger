@@ -344,3 +344,37 @@ input::placeholder { color: #a4b5c1; }
   .history-backup-actions button { width: 100%; }
   .history-backup-message { max-width: 100%; }
 }
+
+
+.device-management-panel {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #f9fcff;
+}
+.device-management-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.device-management-heading h3 { margin: 0 0 5px; color: #486477; font-size: .9rem; }
+.device-management-heading p { max-width: 520px; margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.5; }
+.device-management-heading .small-action { margin: 0; flex: 0 0 auto; }
+.device-management-status { min-height: 1.3em; }
+.device-management-panel .form-message { margin: 0; }
+.device-management-list { display: grid; gap: 8px; min-width: 0; }
+.device-item { gap: 6px; }
+.device-item-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.device-item-heading strong { color: var(--ink); font-size: .82rem; }
+.device-state { color: var(--muted); font-size: .72rem; font-weight: 650; }
+.device-state[data-state="current"] { color: #247e5a; }
+.device-state[data-state="revoked"] { color: #a45b54; }
+.device-revoke-button { width: fit-content; color: #934a45; background: #fff1ef; }
+@media (max-width: 440px) {
+  .device-management-heading { display: grid; }
+  .device-management-heading .small-action { width: 100%; }
+}
