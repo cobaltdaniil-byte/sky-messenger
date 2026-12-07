@@ -237,8 +237,8 @@ export async function acceptPendingMlsWelcomes(
       await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId);
       acceptedWelcomes.push(welcome);
     } catch (error) {
-      // Delivery receipts are account-scoped, but a Welcome targets one
-      // device's one-time KeyPackage. Other devices must leave it un-ACKed.
+      // Legacy account-level receipts may be backfilled to multiple active devices.
+      // Only the device with the matching private KeyPackage can accept a Welcome.
       if (error instanceof MlsWelcomeKeyPackageNotFoundError) {
         skippedWelcomes.push(welcome);
         continue;

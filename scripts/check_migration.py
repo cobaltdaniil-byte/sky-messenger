@@ -1840,7 +1840,7 @@ connection.execute(
         sqlite3.Binary(b"device-specific-commit"),
         "p" * 43,
         backup_now + 5,
-        backup_expiry + 30 * 24 * 60 * 60 * 1000,
+        backup_now + 5 + 30 * 24 * 60 * 60 * 1000,
     ),
 )
 connection.execute(
@@ -1900,7 +1900,7 @@ connection.execute(
         sqlite3.Binary(b"device-specific-commit-invalid"),
         "q" * 43,
         backup_now + 6,
-        backup_expiry + 30 * 24 * 60 * 60 * 1000,
+        backup_now + 6 + 30 * 24 * 60 * 60 * 1000,
     ),
 )
 

@@ -680,9 +680,9 @@ function createGroupSession(
         for (const delivery of batch.deliveries) {
           try {
             if (delivery.type === "welcome") {
-              // Welcome is handled by the device-targeted pre-pass. A delivery
-              // for another device stays unacknowledged, but must not block
-              // later application packets on this account-scoped receipt feed.
+              // Legacy account-level Welcome receipts may be backfilled to several
+              // devices. Leave a sibling's Welcome unacknowledged, but continue
+              // processing later Commit and application packets for this device.
               continue;
             }
             const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
