@@ -217,8 +217,10 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
     const revokedProcessed = await revokedGroup.processIncoming(removalCommit);
     assert.equal(ownerProcessed.kind, "newState");
     assert.equal(revokedProcessed.kind, "newState");
-    assert.equal(ownerGroup.epoch, activeGroup.epoch);
-    assert.equal(revokedGroup.epoch, activeGroup.epoch);
+    assert.equal(ownerGroup.epoch, activeGroup.epoch,
+      "Remaining members must advance to the new epoch");
+    assert.equal(revokedGroup.epoch, previousEpoch,
+      "A removed member is marked removed and does not join the new epoch");
 
     const revokedLease = await revokedVault.loadClientState(
       masterAccount.masterKey, accountId, mlsConversationGroupRecordId(conversationId),
