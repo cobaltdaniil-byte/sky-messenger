@@ -195,3 +195,12 @@
 - Суммарный diff после c98 затрагивает только три пути: `docs/BOOTSTRAP_STATUS.md` (+6), `docs/WORK_LOG.md` (новый журнал и его записи), `src/client/device-registration.ts` (+1/-1). Это указывает, что после отменённого CI в исходнике есть один точечный cleanup diff; не требуется заново проверять весь POC или переписывать provider.
 - Текущая branch ref сопоставлена с известным c98 base; exact changed line ещё не проверена. Следующий шаг — сравнить только финальный блок `src/client/device-registration.ts` на base c98 и на текущей ветке, затем найти/проверить CI уже на актуальном code SHA или ближайшем соответствующем commit. Не запускать полный check, пока не установлено состояние CI на точном code commit.
 - Изменений source code в этом исследовательском шаге не выполнялось; был только read-only compare. `main` и production не затрагивались.
+
+
+### Исследование №6: exact cleanup diff и зелёный CI подтверждены — 2026-12-07
+
+- Сравнены точные строки `src/client/device-registration.ts` на base `c98f8a612392c51fa6e83c39f60acf63c4e576ab` и текущей ветке `2db89f2ac92f5d79178ec687cb5ed26bf0274ae9`.
+- Подтверждена ровно одна разница: в последнем `finally` cleanup expression изменён с optional `signatureKeyPair.signKey.fill(0)` на narrowed `activeSignatureKeyPair.signKey.fill(0)`. Остальные строки cleanup совпадают. Это точечная definite-assignment/zeroization правка, а не новый provider или crypto path.
+- Exact commit уже найден: `e3c23f4104fafd2cbffa4b94569f0ffd79cd8f4b`. PR CI #581 / run `47797432977` для этого SHA завершился **SUCCESS**. Более поздние branch commits в этой серии меняли только журнал; кодовый результат не менялся.
+- Следовательно, повторный CI на тот же source diff не нужен. #581 — точное доказательство, что cleanup fix проходит полную существующую проверку.
+- Следующий engineering action: начать отдельный Kotlin AndroidKeyStore POC для долгоживущего Ed25519 device key: generate/sign/inspect/delete, account+device scoped opaque handle, alias reload after app restart, explicit KeyInfo security level. Это тестовый native primitive harness, не Capacitor product shell и не release APK. Без физического Android устройства можно доказать только build/automated test; hardware level останется незакрытым до device validation.

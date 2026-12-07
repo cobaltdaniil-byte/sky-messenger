@@ -1385,3 +1385,10 @@
 
 
 - Follow-up cleanup fix: the registration `finally` block now wipes the narrowed, definitely assigned `activeSignatureKeyPair` instead of the optional pre-narrowing variable. This addresses the remaining TS2454 definite-assignment diagnostic found by the first native integration CI run.
+
+
+### Точная проверка cleanup diff — 7 декабря 2026 г.
+
+- Сравнение `src/client/device-registration.ts` на `c98f8a6` и branch HEAD `2db89f2` подтвердило единственную исходниковую разницу: в последнем `finally` cleanup optional variable заменена на `activeSignatureKeyPair`, уже суженную TypeScript.
+- Commit: `e3c23f4104fafd2cbffa4b94569f0ffd79cd8f4b`; GitHub Actions PR #581 / run `47797432977` на exact code SHA завершился **SUCCESS**.
+- Не запускать повторный полный CI без новых изменений. Следующий native proof gate — отдельный Kotlin AndroidKeyStore harness; он ещё не добавлен и не проверен на физическом устройстве.
