@@ -151,3 +151,54 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   }
   return true;
 }
+
+
+/** Renders the same conversation message projection used by the PWA. */
+export function renderMlsConversationMessages(
+  container: HTMLElement,
+  messages: MlsConversationDisplayMessage[],
+): void {
+  container.replaceChildren();
+  if (messages.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Защищённая переписка готова. Напиши первое сообщение.";
+    container.append(empty);
+    return;
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for (const message of messages) {
+    const item = document.createElement("article");
+    item.className = message.direction === "outbound"
+      ? "message-placeholder is-mine"
+      : "message-placeholder";
+
+    const author = document.createElement("strong");
+    author.textContent = message.direction === "outbound" ? "Ты" : "Собеседник";
+    item.append(author);
+
+    const timestamp = document.createElement("span");
+    timestamp.className = "item-meta";
+    timestamp.textContent = new Date(message.createdAt).toLocaleString();
+    item.append(timestamp);
+
+    if (message.archived) {
+      const label = document.createElement("span");
+      label.className = "item-meta";
+      label.textContent = "Архив · только чтение";
+      item.append(label);
+    }
+
+    const body = document.createElement("p");
+    try {
+      body.textContent = decoder.decode(message.message);
+    } catch {
+      body.className = "empty-state";
+      body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+    }
+    item.append(body);
+    container.append(item);
+  }
+  container.scrollTop = container.scrollHeight;
+}
