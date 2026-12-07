@@ -8,8 +8,14 @@ import { generateSignatureKeyPair, getCiphersuiteImpl } from "ts-mls";
 import { chromium } from "playwright";
 import { createServer as createViteServer } from "vite";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
-import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { createMlsGroupManager, loadMlsConversationGroup } from "../.test-build/src/client/mls-group-manager.js";
+import { createDeviceRegistrationManager } from "../.test-build/src/client/device-registration.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import {
+  decodeMlsHistoryArchiveMessages,
+  mergeMlsConversationMessages,
+  wipeMlsHistoryArchiveMap,
+} from "../.test-build/src/client/mls-history-view.js";
 import {
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
@@ -505,11 +511,11 @@ async function main() {
     const opaqueExportKeyA = randomBytes(64).toString("base64url");
     const masterA = await createAccountKeyMaterial(opaqueExportKeyA, recoveryPhrase, {});
     const masterB = await createAccountKeyMaterial(randomBytes(64).toString("base64url"), recoveryPhrase, {});
-    const makeManager = (account, masterKey, transport) => createMlsGroupManager({
-      session: account.session,
+    const makeManager = (account, masterKey, transport, localVault = vault, localLocks = locks, session = account.session) => createMlsGroupManager({
+      session,
       masterKey,
-      vault,
-      locks,
+      vault: localVault,
+      locks: localLocks,
       fetcher: authenticatedFetch(baseUrl, account.token),
       transport,
     });
@@ -880,6 +886,174 @@ async function main() {
     backupBrowser = null;
     await backupBrowserServer.server.close();
     backupBrowserServer = null;
+
+    // Now verify a genuinely new device can restore old read-only history,
+    // start with no MLS ClientState, and join only through its own targeted Welcome.
+    let freshDeviceSession = null;
+    let freshArchiveMap = null;
+    let freshBeforeWelcome = null;
+    let oldDeviceAfterCommit = null;
+    let freshAfterWelcome = null;
+    let freshLiveAfterWelcome = null;
+    try {
+      const currentHistoryApi = createMlsHistoryBackupApi(backupFetch);
+      const currentBackup = await currentHistoryApi.upload({
+        session: accountA.session,
+        vault,
+        masterKey: masterA.masterKey,
+      });
+      const freshDownload = await currentHistoryApi.download({
+        accountPublicId: accountA.publicId,
+        masterKey: masterA.masterKey,
+      });
+      if (!freshDownload ||
+          freshDownload.snapshotId !== currentBackup.snapshotId ||
+          freshDownload.revision !== currentBackup.revision) {
+        throw new Error("Latest real MLS history snapshot could not be restored on the new device");
+      }
+      freshArchiveMap = decodeMlsHistoryArchiveMessages(freshDownload.records);
+      const archivedConversation = freshArchiveMap.get(conversationId) ?? [];
+      const archivedTexts = archivedConversation.map(item => decoder.decode(item.message));
+      if (archivedConversation.length < 3 ||
+          !archivedTexts.includes("Local Worker + D1 MLS message A to B") ||
+          !archivedTexts.includes("Local Worker + D1 MLS message B to A") ||
+          !archivedTexts.includes("MLS survives manager restart on local D1") ||
+          archivedConversation.some(item => item.archived !== true)) {
+        throw new Error("The new device archive does not contain the completed two-way MLS history as read-only messages");
+      }
+
+      const freshDeviceRecords = new Map();
+      const freshDeviceKeyStore = {
+        async get(accountPublicId) {
+          const value = freshDeviceRecords.get(accountPublicId);
+          return value ? structuredClone(value) : null;
+        },
+        async put(record) {
+          freshDeviceRecords.set(record.accountPublicId, structuredClone(record));
+        },
+        async remove(accountPublicId) {
+          freshDeviceRecords.delete(accountPublicId);
+        },
+      };
+      const freshDeviceRegistration = createDeviceRegistrationManager({
+        fetcher: authenticatedFetch(baseUrl, accountA.token),
+        store: freshDeviceKeyStore,
+      });
+      freshDeviceSession = await freshDeviceRegistration.ensureRegistered(
+        accountA.publicId,
+        masterA.masterKey,
+      );
+      const freshVault = createMlsStateVault(createMemoryStore());
+      const freshLocks = createTestLockManager();
+      const freshTransport = createMlsTransportApi(authenticatedFetch(baseUrl, accountA.token));
+      const freshManager = makeManager(
+        accountA,
+        masterA.masterKey,
+        freshTransport,
+        freshVault,
+        freshLocks,
+        freshDeviceSession,
+      );
+
+      if (await loadMlsConversationGroup(freshManager, conversationId) !== null) {
+        throw new Error("A fresh device unexpectedly inherited old MLS group state");
+      }
+      freshBeforeWelcome = await syncMlsConversation(freshManager, conversationId);
+      if (freshBeforeWelcome.joined ||
+          freshBeforeWelcome.acceptedWelcomes.length !== 0 ||
+          await loadMlsConversationGroup(freshManager, conversationId) !== null) {
+        throw new Error("Restoring archived history incorrectly joined or created an MLS group before Welcome");
+      }
+
+      const freshPackageId = randomUUID();
+      const freshPublished = await freshManager.publishKeyPackage(freshPackageId);
+      if (freshPublished.packageId !== freshPackageId) {
+        throw new Error("Fresh device did not publish its own MLS KeyPackage");
+      }
+      const packagesForFreshDevice = await restartedB.listKeyPackages(conversationId, 20);
+      if (!packagesForFreshDevice.some(item =>
+        item.packageId === freshPackageId &&
+        item.ownerPublicId === accountA.publicId &&
+        item.deviceId === freshDeviceSession.deviceId
+      )) {
+        throw new Error("The existing group member could not find the newly registered device KeyPackage");
+      }
+
+      await prepareMlsConversationInvitation(
+        restartedB,
+        conversationId,
+        accountA.publicId,
+        freshPackageId,
+      );
+      const freshInvitationPackets = await flushMlsConversationOutbox(restartedB, conversationId);
+      if (freshInvitationPackets !== 2) {
+        throw new Error("The new device invitation did not durably deliver both Commit and targeted Welcome");
+      }
+
+      // Existing members receive the Commit; the old device must not consume
+      // the Welcome addressed to the new device's one-time KeyPackage.
+      oldDeviceAfterCommit = await syncMlsConversation(restartedA, conversationId);
+      if (!oldDeviceAfterCommit.joined ||
+          oldDeviceAfterCommit.skippedWelcomes.length !== 1 ||
+          oldDeviceAfterCommit.acceptedWelcomes.length !== 0) {
+        throw new Error("The existing device failed to process the Commit while leaving the new device Welcome unacknowledged");
+      }
+
+      freshAfterWelcome = await syncMlsConversation(freshManager, conversationId);
+      if (!freshAfterWelcome.joined ||
+          freshAfterWelcome.acceptedWelcomes.length !== 1 ||
+          freshAfterWelcome.skippedWelcomes.length !== 0 ||
+          await loadMlsConversationGroup(freshManager, conversationId) === null) {
+        throw new Error("The fresh device did not join the MLS group by accepting its targeted Welcome");
+      }
+
+      if (freshAfterWelcome.messages.some(item =>
+        archivedTexts.includes(decoder.decode(item.message))
+      )) {
+        throw new Error("Old archived messages were imported into the new device MLS ClientState");
+      }
+
+      const postWelcomeText = "Live MLS message after the fresh device accepted Welcome";
+      const postWelcomeBytes = encoder.encode(postWelcomeText);
+      try {
+        await sendMlsConversationMessage(restartedA, conversationId, postWelcomeBytes);
+      } finally {
+        postWelcomeBytes.fill(0);
+      }
+      freshLiveAfterWelcome = await syncMlsConversation(freshManager, conversationId);
+      if (!freshLiveAfterWelcome.joined ||
+          !freshLiveAfterWelcome.messages.some(item =>
+            item.direction === "inbound" && decoder.decode(item.message) === postWelcomeText
+          )) {
+        throw new Error("The fresh device could not decrypt a new live MLS message after Welcome");
+      }
+
+      const mergedAfterWelcome = mergeMlsConversationMessages(
+        freshLiveAfterWelcome.messages,
+        freshArchiveMap.get(conversationId) ?? [],
+      );
+      const mergedArchivedCount = mergedAfterWelcome.filter(item => item.archived).length;
+      const mergedLiveCount = mergedAfterWelcome.filter(item => !item.archived).length;
+      if (mergedArchivedCount !== archivedConversation.length ||
+          mergedLiveCount !== freshLiveAfterWelcome.messages.length ||
+          mergedAfterWelcome.filter(item => decoder.decode(item.message) === postWelcomeText).length !== 1) {
+        throw new Error("Read-only archive and post-Welcome live MLS history did not merge without duplication");
+      }
+
+      process.stdout.write(
+        "Fresh-device MLS rejoin E2E passed: remote read-only archive restored without ClientState; new device registered its own KeyPackage; old device processed Commit and left targeted Welcome untouched; fresh device joined only after Welcome, then decrypted a new live message ("
+        + mergedArchivedCount + " archived + " + mergedLiveCount + " live).\\n",
+      );
+    } finally {
+      for (const result of [freshBeforeWelcome, oldDeviceAfterCommit, freshAfterWelcome, freshLiveAfterWelcome]) {
+        for (const message of result?.messages ?? []) {
+          message.message.fill(0);
+          message.authenticatedData.fill(0);
+        }
+      }
+      wipeMlsHistoryArchiveMap(freshArchiveMap ?? new Map());
+      freshDeviceSession?.dispose();
+    }
 
     process.stdout.write(
       "Clean second-browser MLS history restore E2E passed: no prior IndexedDB, same recovered account master key, verified remote manifest/chunks/AAD and new encrypted IndexedDB snapshot (" +
