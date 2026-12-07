@@ -1259,3 +1259,13 @@
 - Отдельно: Cloudflare Workers Builds preview check для синхронизирующего commit `c257ddefd030be62d2fced3bccaddbc855cd922a` сообщил **Failed / Not deployed**. Это отдельная проверка Cloudflare, не GitHub Actions; никакого deployment не произошло. Причину нужно разобрать до merge/release.
 - `main`, production Worker/D1, production Secrets/bindings, DNS и платные ресурсы не изменялись.
 - Следующий шаг: подключить codec к account-scoped vault export и отдельному encrypted IndexedDB archive store, обеспечить атомарный import без смешения с активным MLS group state; затем реализовать local Worker/D1 chunk upload/download с device signature/CAS и только после этого Chromium two-context restore E2E.
+
+### Контрольная точка: export из MLS vault — 7 декабря 2026 г.
+
+- Кодовый HEAD: `1de174a1c21ad2fe92c0017e39f4a2c9ca739e64`, ветка `feature/account-registration`; PR #1 остаётся Draft/open/not merged.
+- GitHub Actions CI #470 (`47754563927`) завершился **SUCCESS** на этом HEAD: **161/161 Node tests**, TypeScript, migration checks, Worker dry-run, local Worker+D1 MLS E2E, local Worker+D1 OPAQUE E2E и Chromium PWA E2E прошли.
+- `createEncryptedMlsHistoryBackupFromVault` теперь читает decrypted queue records через существующий MlsStateVault только с kind `transport-inbox`, передаёт их в history-only codec и очищает все decrypted payload buffers в `finally`, в том числе при ошибке. Test fixture подтверждает, что transient `newState` marker не попадает в archive и исходные буферы обнулены.
+- Источник истории теперь соединён с локальным vault; snapshot зашифрован отдельным AES-GCM/HKDF purpose и привязан AAD к account/snapshot/revision. Размер ограничен с учётом GCM tag.
+- **Остаётся незавершённым:** encrypted snapshot пока возвращается вызывающему коду и не сохраняется в отдельном IndexedDB archive namespace; нет Worker/D1 upload/download endpoints, device-signed manifest/CAS и реального clean-browser backup restore. Нельзя обещать, что история уже синхронизируется на сервер или восстанавливается на новом устройстве.
+- Следующий шаг: отдельное локальное archive snapshot store с атомарной записью/чтением и тестами quota/corruption; после него — local Worker+D1 staging/chunk/finalize/download API с device signature и CAS. Не переносить active MLS ratchets/private KeyPackages в новый device.
+- Production, `main`, production Worker/D1, Secrets/bindings, DNS и paid resources не изменялись; deploy не выполнялся.
