@@ -1375,3 +1375,7 @@
 - The default browser manager continues using software keys for v1 records and rejects v2 native handles with an explicit error. No silent fallback or replacement identity is allowed.
 - Added an integration test that checks the real challenge/register payload with `verifyDeviceRegistration`, saves/restores the same handle across logins, and verifies browser fail-closed behaviour. The fake bridge remains software-backed test infrastructure only.
 - MLS HPKE/X25519 implementation and ciphersuite remain unchanged; ephemeral MLS private material stays in the account-bound encrypted MLS vault.
+
+
+- Saved implementation commit: `f8cc0f371df4d70e662014a1349baf250b20aa18` (native Ed25519 handle in encrypted device-key record v2, native device-registration manager, browser fail-closed behaviour, tests and scope correction).
+- Follow-up test correction commit: `7d2efd9826a4e1d24de7b20b6b165e4e908f61a5` (asserts the machine-readable device-registration error code).
