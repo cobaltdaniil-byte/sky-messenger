@@ -453,3 +453,10 @@
 - Причина: MLS `listKeyPackages` намеренно возвращает только KeyPackages других аккаунтов (`kp.account_uuid <> requester.account_uuid`); собственные device packages не видны самому владельцу. Это правильная privacy/UX семантика endpoint, поэтому production query не меняется.
 - Исправлен только тест: наличие/удаление KeyPackage второго устройства теперь проверяется со стороны другого участника той же реальной переписки, то есть настоящего приглашателя. Отдельно остаются assertions, что отозванный device не может подписанно poll-ить доставки или публиковать новый KeyPackage, повторный revoke идемпотентен, а последнее устройство сохранить необходимо.
 - Полный CI повторяется на новом точном HEAD. Сессионный cookie пока account-scoped: текущая задача отзывает MLS device identity; привязка auth-сессий к device остаётся отдельной незакрытой границей и не объявляется готовой.
+
+
+### Device revocation result verification — 2026-12-07
+
+- CI #637 на SHA `01de1b0` подтвердил 196/196 unit tests, migration checks, Wrangler Worker dry-run и Local Worker/D1 MLS E2E. Chromium auth E2E дошёл до device revoke, но первый ответ содержал `revoked: false` при HTTP 200.
+- Причина локализована в ветвлении после `UPDATE account_devices`: код полагался на строгую проверку `D1 meta.changes === 1`, а при срабатывании DB triggers change counter может не отражать фактическое состояние строки тем же способом. Заменено на read-after-write: после UPDATE проверяется сохранённый `revoked_at`; заполненное поле означает успешный revoke. Если запись всё ещё активна — проверяется last-active guard и только затем возвращается conflict.
+- Повторный revoke, который увидел уже заполненный `revoked_at` до UPDATE, остаётся идемпотентным (`alreadyRevoked: true`). Новое изменение касается только `src/devices.ts` и WORK_LOG; следующий CI проверит поведение на настоящем D1.

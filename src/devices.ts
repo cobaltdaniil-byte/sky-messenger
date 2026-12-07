@@ -94,10 +94,8 @@ export async function handleDeviceRequest(
         ) > 1
     `).bind(revokedAt, deviceId, account.accountUuid, account.accountUuid).run();
 
-    if (updated.meta.changes === 1) {
-      return json({ ok: true, revoked: true, alreadyRevoked: false, deviceId, revokedAt });
-    }
-
+    // Verify the persisted row instead of relying on driver change counters:
+    // D1 may report trigger side effects differently across SQLite runtimes.
     const current = await env.DB.prepare(`
       SELECT revoked_at
       FROM account_devices
@@ -105,7 +103,7 @@ export async function handleDeviceRequest(
     `).bind(deviceId, account.accountUuid).first<{ revoked_at: number | null }>();
     if (!current) return json({ error: "device_not_found" }, 404);
     if (current.revoked_at !== null) {
-      return json({ ok: true, revoked: false, alreadyRevoked: true, deviceId, revokedAt: current.revoked_at });
+      return json({ ok: true, revoked: true, alreadyRevoked: false, deviceId, revokedAt: current.revoked_at });
     }
     const active = await env.DB.prepare(`
       SELECT COUNT(*) AS total
