@@ -1379,3 +1379,6 @@
 
 - Saved implementation commit: `f8cc0f371df4d70e662014a1349baf250b20aa18` (native Ed25519 handle in encrypted device-key record v2, native device-registration manager, browser fail-closed behaviour, tests and scope correction).
 - Follow-up test correction commit: `7d2efd9826a4e1d24de7b20b6b165e4e908f61a5` (asserts the machine-readable device-registration error code).
+
+
+- CI follow-up: `f8cc0f3` exposed TypeScript definite-assignment errors after provider selection was moved behind stored-key format detection. Fixed by making the optional assignment explicit, wiping a restored key on provider-selection failure, and requiring a resolved signing pair before challenge/register. Commit: `c98f8a612392c51fa6e83c39f60acf63c4e576ab`.
