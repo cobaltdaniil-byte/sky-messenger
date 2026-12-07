@@ -15,6 +15,7 @@ import {
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import { createMlsHistoryBackupApi } from "../.test-build/src/client/mls-history-backup-api.js";
 import {
   encodeMlsHistoryBackupManifest,
   verifyMlsHistoryBackupManifestSignature,
@@ -712,6 +713,35 @@ async function main() {
     if (staleStart.status !== 409) {
       throw new Error("Worker accepted a stale history backup revision instead of rejecting its CAS");
     }
+
+    const historyBackupApi = createMlsHistoryBackupApi(backupFetch);
+    const clientUpload = await historyBackupApi.upload({
+      session: accountA.session,
+      vault,
+      masterKey: masterA.masterKey,
+    });
+    if (clientUpload.revision !== 3 || !clientUpload.snapshotId ||
+        !Number.isSafeInteger(clientUpload.createdAt)) {
+      throw new Error("Client MLS history backup API did not publish revision 3");
+    }
+
+    const clientDownload = await historyBackupApi.download({
+      accountPublicId: accountA.publicId,
+      masterKey: masterA.masterKey,
+    });
+    if (!clientDownload ||
+        clientDownload.revision !== 3 ||
+        clientDownload.snapshotId !== clientUpload.snapshotId ||
+        clientDownload.records.length === 0) {
+      throw new Error("Client MLS history backup API did not restore completed vault messages");
+    }
+    const restoredHistoryRecords = clientDownload.records.length;
+    clientDownload.records.forEach(record => record.payload.fill(0));
+
+    process.stdout.write(
+      "Client MLS history backup API E2E passed: vault encryption, signed multipart upload, manifest/chunk download, digest verification and authenticated history restore (" +
+      restoredHistoryRecords + " records).\\n",
+    );
 
     process.stdout.write(
       "Local Worker + D1 MLS history backup E2E passed: signed start, chunk retry, finalize, manifest verification, two-chunk download, revision CAS and cross-account isolation.\\n",
