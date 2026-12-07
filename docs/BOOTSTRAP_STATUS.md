@@ -1338,3 +1338,13 @@
 - До прохождения gate не устанавливать Capacitor зависимости, не генерировать Android project/APK и не ослаблять MLS/ключевую защиту. Web-first validation остаётся обязательной перед Android packaging.
 - Следующий шаг Stage 2: изолированный POC. Сначала проверить Capacitor v9 local asset shell отдельно от MLS. Затем проверить native Ed25519 device signing и всю `PrivateKeyPackage` цепочку, включая два X25519 HPKE key handles, encode/encrypt/restart/decode/re-resolve; проверить hardware-backed security level, cross-client MLS interoperability и fail-closed revoke/missing handle. Не писать собственный HPKE. Если полный native HPKE путь не подтверждается без экспорта raw private keys, остановить Capacitor release path и сравнить Kotlin/Rust/OpenMLS вариант. После успешного POC архитектуру можно фиксировать.
 - В рамках этой работы не менялись `main`, production Worker/D1, Secrets/bindings, DNS, платные ресурсы или deployment. PR #1 остаётся Draft/open/not merged.
+
+
+### Android MLS opaque-key POC — first incremental checkpoint — 7 December 2026
+
+- Added `src/client/mls-native-key-handles.ts`: fixed-width SKYKH v1 handle encoding (39 bytes), purpose-to-algorithm binding and a narrow native bridge type contract. Handle IDs are random 32-byte references, never aliases or key material.
+- Added `test/mls-native-key-handles.test.mjs`: round-trip checks for Ed25519 device signing and X25519 MLS init/HPKE handles; defensive-copy checks; malformed/raw-key bytes, unknown version/purpose, zero ID and algorithm mismatch rejection.
+- Added `docs/ANDROID_MLS_KEY_HANDLE_POC.md` defining the bridge contract and exact remaining Android/MLS gates.
+- Important: this is an isolated codec/contract, not an Android KeyStore implementation. It is not wired into production auth/MLS code. No claim is made that the Android proof has passed.
+- The POC explicitly includes the four private-state locations found in the pinned `ts-mls@2.0.0`: `PrivateKeyPackage.initPrivateKey`, `hpkePrivateKey`, `signaturePrivateKey`, and `ClientState.signaturePrivateKey`.
+- Next smallest step: integrate the codec with a fake bridge/provider test and prove the exact ts-mls PrivateKeyPackage + ClientState round-trip before writing native Kotlin code. Do not modify the active web crypto path.

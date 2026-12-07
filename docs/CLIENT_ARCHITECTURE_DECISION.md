@@ -169,3 +169,8 @@ Until the proof-of-concept passes:
 - Android Curve25519/Ed25519 KeyStore support status: https://issuetracker.google.com/issues/356158095
 - ts-mls custom crypto provider: https://github.com/LukaJCB/ts-mls/blob/main/docs/17-custom-crypto-provider.md
 - ts-mls signature and HPKE interfaces: https://github.com/LukaJCB/ts-mls/blob/main/src/crypto/signature.ts and https://github.com/LukaJCB/ts-mls/blob/main/src/crypto/hpke.ts
+
+
+## 10. Follow-on POC checkpoint
+
+The first isolated handle codec and native bridge contract are recorded in `docs/ANDROID_MLS_KEY_HANDLE_POC.md`. This is not a native Android implementation and does not yet prove KeyStore or MLS interoperability. The next step is a deterministic provider/vault round-trip test using the pinned `ts-mls@2.0.0` interfaces, still without wiring the handles into the active browser client.
