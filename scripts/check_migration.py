@@ -1824,6 +1824,27 @@ connection.execute(
 )
 connection.execute(
     """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "00000000-0000-4000-8000-000000000003",
+        "regular-account",
+        "device-user-one",
+        sqlite3.Binary(b"per-device-commit-key-package"),
+        "r" * 43,
+        "s" * 86,
+        backup_now,
+        backup_expiry,
+        "owner-account",
+        backup_now + 2,
+    ),
+)
+
+connection.execute(
+    """
     INSERT INTO mls_deliveries (
         delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
         client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
@@ -1853,7 +1874,7 @@ connection.execute(
         "commit-device-exclusion",
         "regular-account",
         "device-user-one",
-        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000003",
         backup_now + 5,
     ),
 )
@@ -1915,7 +1936,7 @@ try:
             "commit-device-invalid-exclusion",
             "regular-account",
             "device-user-two",
-            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000003",
             backup_now + 7,
         ),
     )

@@ -412,3 +412,10 @@
 - CI #631 на точном SHA `c1eab7e` подтвердил `npm test`: 195/195 passed. Затем `scripts/check_migration.py` остановился на CHECK `mls_deliveries.expires_at <= created_at + 2592000000`: две новые строки fixture рассчитывали срок от `backup_expiry` (`backup_now + 5 минут`), а `created_at` был `backup_now + 5/6 ms`. Обе даты истечения теперь считаются от своего `created_at` и остаются ровно в пределах 30-дневного production-лимита. Схема и TTL production не менялись.
 - Комментарии в `mls-conversation-service.ts` и `mls-group-manager.ts` уточнены: только legacy account-level receipts, перенесённые миграцией 0011, могут быть видны нескольким устройствам; новые receipts уже device-scoped. Соседнее устройство не ACK-ает Welcome без своего приватного KeyPackage, но продолжает обрабатывать предназначенные ему Commit и application packets.
 - Следующий запуск должен подтвердить полный порядок: 195 unit tests → migration checks → Worker dry-run bundle → local Worker/D1 multi-device MLS E2E → clean-browser auth/history E2E. До завершения всего цикла результат не считать зелёным.
+
+
+### CI #632: valid KeyPackage fixture for device exclusion — 2026-12-07
+
+- CI #632 подтвердил 195/195 unit tests и прошёл typecheck, Chromium и проверку постоянного D1 setup, но migration test остановился на trigger `MLS Commit exclusion must match the claimed target device`.
+- Причина: ранняя часть migration suite специально удаляет KeyPackage `...0001`, чтобы проверить, что прежняя account-level Commit exclusion сохраняется после удаления одноразового пакета. Новый тест миграции 0011 ошибочно повторно использовал удалённый UUID. Исправление создаёт отдельный active + claimed KeyPackage `...0003` для `device-user-one`; валидный exclusion ссылается на него, а негативный тест использует тот же пакет с подставленным `device-user-two` и должен быть отклонён trigger-ом. Production trigger не ослаблялся.
+- Повторить полный CI на новом HEAD. Ожидаемые следующие этапы после migration checks — Worker dry-run bundle, Local Worker/D1 multi-device MLS E2E и clean-browser password/recovery E2E.
