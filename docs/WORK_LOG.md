@@ -343,3 +343,14 @@
 - В этот checkpoint не менялись API routes/Worker, MLS protocol/ciphersuite, migrations, production bindings/secrets, DNS/deployment, `main` или статус PR. PR #1 остаётся open / Draft против `main`, не слит.
 - Следующий технический шаг: проверить TypeScript/Node tests на точном актуальном HEAD; исправить только выявленные regressions в архивном отображении/restore; затем добавить/расширить browser E2E для clean second browser → password/recovery login → automatic encrypted archive download → same conversation shows archived read-only messages → accepting a fresh Welcome re-enables live MLS composer. Не создавать продуктовый APK до этапов 18–21; финальная последовательность остаётся 23 этапа.
 - Важная граница готовности: текущее изменение связывает сохранённые архивные записи с существующими диалогами, но не выдаёт старую историю за продолжение старого MLS group state. Для отправки новых сообщений второе устройство по-прежнему должно выполнить отдельный действующий MLS Welcome/rejoin. Production ещё не настроен/проверен; публичный релиз и финальный APK не готовы.
+
+
+### Обновление архива до актуальной серверной ревизии при каждом входе — 2026-12-07
+
+- При повторной проверке пользовательского потока найден edge case: если на устройстве уже есть локальная валидная копия, предыдущая логика пропускала запрос к серверу. История, добавленная позже с другого устройства, могла не появиться на этом устройстве.
+- Исправлено в `src/client/main.ts`: после login/recovery сначала расшифровывается локальный cache (если есть), затем всегда запрашивается active remote snapshot через существующий `mlsHistoryBackupApi.download`. Серверная копия проходит существующие signature/digest/AAD/account/revision проверки и CAS cache logic; если remote новее, карта архивных записей обновляется. Если remote недоступен/отсутствует, ранее открытая локальная копия остаётся доступной и статус сообщает о проблеме; локальные сообщения не стираются сетевой ошибкой.
+- Commit: `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` — `fix(history): refresh remote archive revision on login`; изменён только `src/client/main.ts`. Коммит и файл должны быть перечитаны из GitHub после этой записи.
+- CI для exact code SHA `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` обнаружен: workflow runs указаны ниже по данным GitHub Actions. Пока не объявлять их успешными, пока GitHub не вернул completed/success.
+- Следующий шаг: проверить CI latest code SHA, затем закрыть конкретные найденные ошибки и расширить browser E2E на UI projection; не возвращаться к Android Keystore debug APK как к продукту. Android POC не использовать как release criterion для веб-версии.
+
+- Автоматические run IDs при checkpoint: CI #47836425883 (pending/pending); Android Keystore POC #47836425907 (pending/pending).
