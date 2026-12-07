@@ -867,7 +867,11 @@ async function main() {
         cleanContextResult.recordCount !== restoredHistoryRecords ||
         cleanContextResult.cachedLocally !== true ||
         cleanContextResult.localSnapshotId !== clientUpload.snapshotId ||
-        cleanContextResult.localRevision !== clientUpload.revision) {
+        cleanContextResult.localRevision !== clientUpload.revision ||
+        cleanContextResult.renderedConversationCount < 1 ||
+        cleanContextResult.renderedMessageCount !== cleanContextResult.applicationMessageCount ||
+        cleanContextResult.renderedReadOnlyCount !== cleanContextResult.applicationMessageCount ||
+        cleanContextResult.renderedMessageTexts.length !== cleanContextResult.applicationMessageCount) {
       throw new Error("Clean second-browser encrypted history restore did not match the remote snapshot: " +
         JSON.stringify(cleanContextResult));
     }
@@ -879,7 +883,9 @@ async function main() {
 
     process.stdout.write(
       "Clean second-browser MLS history restore E2E passed: no prior IndexedDB, same recovered account master key, verified remote manifest/chunks/AAD and new encrypted IndexedDB snapshot (" +
-      cleanContextResult.recordCount + " records).\\n",
+      cleanContextResult.recordCount + " records; " +
+      cleanContextResult.renderedMessageCount + " messages rendered read-only across " +
+      cleanContextResult.renderedConversationCount + " conversations).\\n",
     );
 
     process.stdout.write(
