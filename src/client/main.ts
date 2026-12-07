@@ -259,6 +259,43 @@ function showAccount(name: string, id: string, message: string): void {
   if (logoutButton) logoutButton.disabled = false;
 }
 
+function mountRecoveryEnrollment(name: string, id: string): void {
+  if (!recoveryRoot) {
+    setStatus(
+      "Вход выполнен, но мастер настройки recovery phrase недоступен. Повтори вход, чтобы завершить настройку восстановления.",
+      "offline",
+    );
+    return;
+  }
+
+  activeRecoveryDispose?.();
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (tabList) tabList.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  recoveryRoot.hidden = false;
+
+  activeRecoveryDispose = mountRecoverySetup({
+    container: recoveryRoot,
+    onComplete: async (phrase) => {
+      await authFlow.enrollRecoveryPhrase(phrase);
+      activeRecoveryDispose = null;
+      showAccount(name, id, "Вход выполнен");
+      setStatus(
+        "Код восстановления настроен. 12 слов остались на этом устройстве и не отправлялись серверу.",
+        "online",
+      );
+    },
+    onCancel: () => {
+      activeRecoveryDispose = null;
+      showAccount(name, id, "Вход выполнен");
+      setStatus(
+        "Recovery phrase не настроена. Аккаунт остаётся доступен, но для включения восстановления потребуется повторный вход.",
+        "offline",
+      );
+    },
+  });
+}
+
 function showFormError(target: HTMLElement | null, message: string): void {
   if (target) target.textContent = message;
 }
@@ -852,6 +889,9 @@ loginForm?.addEventListener("submit", async (event) => {
       setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
     }
     await refreshMessenger();
+    if (!result.recoveryConfigured) {
+      mountRecoveryEnrollment(result.account.name, result.account.id);
+    }
   } catch (error) {
     showFormError(loginMessage, publicError(error));
   } finally {
