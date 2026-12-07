@@ -691,10 +691,14 @@ async function main() {
     };
 
     await addSameAccountDeviceToGroup(coordinator, "Coordinator");
+    process.stdout.write("Cross-device MLS E2E: coordinator sibling joined.\n");
     await addSameAccountDeviceToGroup(target, "Target");
+    process.stdout.write("Cross-device MLS E2E: target sibling joined.\n");
     // The coordinator must catch up with the Commit that added the target leaf.
     await syncMlsConversation(coordinator.manager, conversationId);
+    process.stdout.write("Cross-device MLS E2E: coordinator caught up to target-add epoch.\n");
 
+    process.stdout.write("Cross-device MLS E2E: revoking target sibling.\n");
     const revokeTarget = await authenticatedFetch(baseUrl, accountA.token)(
       "/api/v1/devices/" + targetDevice.deviceId + "/revoke",
       { method: "POST", headers: { Accept: "application/json" } },
@@ -704,7 +708,9 @@ async function main() {
         revokeTarget.status + " " + await revokeTarget.text());
     }
 
+    process.stdout.write("Cross-device MLS E2E: elected coordinator preparing Remove Commit.\n");
     const coordinatedRemoval = await coordinator.manager.removeDeviceFromConversations(targetDevice.deviceId);
+    process.stdout.write("Cross-device MLS E2E: coordinator Remove Commit submitted.\n");
     if (coordinatedRemoval.groups.length !== 1 ||
         coordinatedRemoval.groups[0].deliveryStatus !== "submitted" ||
         coordinatedRemoval.groups[0].removedLeafIndices.length !== 1) {
@@ -723,7 +729,9 @@ async function main() {
 
     // A competing active account device sees the durable committed marker,
     // consumes the canonical Commit from its inbox, and cannot author a fork.
+    process.stdout.write("Cross-device MLS E2E: second device attempting cleanup.\n");
     const competingCleanup = await restartedA.removeDeviceFromConversations(targetDevice.deviceId);
+    process.stdout.write("Cross-device MLS E2E: second device observed coordinator.\n");
     if (competingCleanup.groups.length !== 1 ||
         competingCleanup.groups[0].deliveryStatus !== "awaiting_coordinator") {
       throw new Error("The second active device did not observe the elected MLS coordinator");
@@ -734,7 +742,9 @@ async function main() {
     if (competingAttempts.length !== 1) {
       throw new Error("The second active device created a competing MLS Remove Commit");
     }
+    process.stdout.write("Cross-device MLS E2E: third group member processing Remove Commit.\n");
     const memberAfterRemoval = await syncMlsConversation(restartedB, conversationId);
+    process.stdout.write("Cross-device MLS E2E: third member processed Remove Commit.\n");
     if (memberAfterRemoval.processed < 1) {
       throw new Error("The other conversation member did not receive the canonical coordinator Commit");
     }

@@ -633,3 +633,8 @@
 - Через другого участника переписки оба устройства добавляются в общую MLS-группу собственными KeyPackage/Welcome, затем один target sibling отзывается через реальный `/api/v1/devices/:id/revoke`.
 - Выбранное второе устройство запускает `removeDeviceFromConversations`; тест проверяет один target-bound Commit, отправленный именно его подписанной сессией. Основное устройство получает committed/owned-by-other result, применяет canonical Commit из inbox и не создаёт второй пакет. Другой участник также получает Commit; отозванная сессия больше не может poll.
 - Этот E2E использует настоящий локальный Wrangler Worker и SQLite-backed D1, а не только fake transport map. Проверка ещё должна пройти CI на текущем HEAD.
+
+### Local D1 cross-device E2E phase markers — 2026-12-08
+
+- CI run #658 passed migration checks, typecheck, unit/protocol tests (202/202), Worker dry-run bundle and started the real local Worker + D1 scenario. The new multi-device sub-flow exposed `ValidationError: Cannot process message, epoch too old` during MLS inbox processing.
+- Added narrow phase markers to the local E2E so the next run identifies exactly which simulated device is processing the stale-epoch packet. No product logic or MLS validation has been weakened.
