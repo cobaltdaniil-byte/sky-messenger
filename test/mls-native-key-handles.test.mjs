@@ -6,36 +6,34 @@ import {
   isNativeMlsKeyHandle,
 } from "../.test-build/src/client/mls-native-key-handles.js";
 
-const HANDLE_ID = Buffer.alloc(32, 0x5a).toString("base64url");
+const handle = {
+  version: 1,
+  algorithm: "Ed25519",
+  purpose: "device-signing",
+  handleId: Buffer.alloc(32, 0x5a).toString("base64url"),
+};
 
-const handles = [
-  { version: 1, algorithm: "Ed25519", purpose: "device-signing", handleId: HANDLE_ID },
-  { version: 1, algorithm: "X25519", purpose: "mls-init", handleId: Buffer.alloc(32, 0x6b).toString("base64url") },
-  { version: 1, algorithm: "X25519", purpose: "mls-hpke", handleId: Buffer.alloc(32, 0x7c).toString("base64url") },
-];
-
-test("native MLS key handles round-trip all supported key purposes without private bytes", () => {
-  for (const handle of handles) {
-    const encoded = encodeNativeMlsKeyHandle(handle);
-    const decoded = decodeNativeMlsKeyHandle(encoded);
-
-    assert.deepEqual(decoded, handle);
-    assert.equal(encoded.byteLength, 39);
-    assert.equal(isNativeMlsKeyHandle(encoded), true);
-    assert.notEqual(Buffer.from(encoded).toString("base64url"), handle.handleId);
-  }
+test("native Ed25519 device key handles round-trip without containing private-key bytes", () => {
+  const encoded = encodeNativeMlsKeyHandle(handle);
+  assert.deepEqual(decodeNativeMlsKeyHandle(encoded), handle);
+  assert.equal(encoded.byteLength, 39);
+  assert.equal(isNativeMlsKeyHandle(encoded), true);
+  assert.notEqual(Buffer.from(encoded).toString("base64url"), handle.handleId);
 });
 
-test("native MLS key handle encoding and decoding use defensive copies", () => {
-  const encoded = encodeNativeMlsKeyHandle(handles[0]);
+test("native device key handle encoding and decoding use defensive copies", () => {
+  const encoded = encodeNativeMlsKeyHandle(handle);
   const decoded = decodeNativeMlsKeyHandle(encoded);
   const firstDecodedId = decoded.handleId;
 
   encoded.fill(0);
-  assert.equal(decodeNativeMlsKeyHandle(encodeNativeMlsKeyHandle(handles[0])).handleId, firstDecodedId);
+  assert.equal(
+    decodeNativeMlsKeyHandle(encodeNativeMlsKeyHandle(handle)).handleId,
+    firstDecodedId,
+  );
 });
 
-test("native MLS key handles reject raw private-key bytes and malformed lengths", () => {
+test("native device key handles reject raw private-key bytes and malformed lengths", () => {
   for (const candidate of [
     new Uint8Array(32).fill(0x42),
     new Uint8Array(39),
@@ -47,39 +45,28 @@ test("native MLS key handles reject raw private-key bytes and malformed lengths"
   }
 });
 
-test("native MLS key handles reject unknown versions, purposes and all-zero IDs", () => {
-  const valid = encodeNativeMlsKeyHandle(handles[0]);
+test("native device key handles reject unknown versions, purposes and all-zero IDs", () => {
+  const valid = encodeNativeMlsKeyHandle(handle);
 
-  const badMagic = valid.slice();
-  badMagic[5] = 2;
-  assert.throws(() => decodeNativeMlsKeyHandle(badMagic));
+  const badVersion = valid.slice();
+  badVersion[5] = 2;
+  assert.throws(() => decodeNativeMlsKeyHandle(badVersion));
 
-  const badPurpose = valid.slice();
-  badPurpose[6] = 99;
-  assert.throws(() => decodeNativeMlsKeyHandle(badPurpose));
+  const x25519InitPurpose = valid.slice();
+  x25519InitPurpose[6] = 2;
+  assert.throws(() => decodeNativeMlsKeyHandle(x25519InitPurpose));
+
+  const x25519HpkePurpose = valid.slice();
+  x25519HpkePurpose[6] = 3;
+  assert.throws(() => decodeNativeMlsKeyHandle(x25519HpkePurpose));
 
   const zeroId = valid.slice();
   zeroId.fill(0, 7);
   assert.throws(() => decodeNativeMlsKeyHandle(zeroId));
 });
 
-test("native MLS key handles enforce purpose-to-algorithm binding", () => {
-  assert.throws(() => encodeNativeMlsKeyHandle({
-    version: 1,
-    algorithm: "X25519",
-    purpose: "device-signing",
-    handleId: HANDLE_ID,
-  }));
-  assert.throws(() => encodeNativeMlsKeyHandle({
-    version: 1,
-    algorithm: "Ed25519",
-    purpose: "mls-hpke",
-    handleId: HANDLE_ID,
-  }));
-  assert.throws(() => encodeNativeMlsKeyHandle({
-    version: 1,
-    algorithm: "Ed25519",
-    purpose: "device-signing",
-    handleId: "short",
-  }));
+test("native device key handle rejects invalid metadata and non-canonical IDs", () => {
+  assert.throws(() => encodeNativeMlsKeyHandle({ ...handle, algorithm: "X25519" }));
+  assert.throws(() => encodeNativeMlsKeyHandle({ ...handle, purpose: "mls-hpke" }));
+  assert.throws(() => encodeNativeMlsKeyHandle({ ...handle, handleId: "short" }));
 });

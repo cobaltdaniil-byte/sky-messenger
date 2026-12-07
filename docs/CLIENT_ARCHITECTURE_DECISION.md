@@ -85,14 +85,12 @@ The proof-of-concept must be small, isolated, and must not change the production
 
 On real Android devices, not only an emulator:
 
-- Generate an Ed25519 device identity key in Android Keystore and verify the exact domain-separated device-registration signature accepted by the current Worker.
-- Test X25519 key agreement in Android Keystore on representative devices. Record the actual KeyMint security level/attestation: Android 13+ can support Curve25519, but hardware backing is present only on devices whose KeyMint implementation provides it; software-backed support is not to be reported as hardware-backed.
+- Generate the long-lived Ed25519 device identity key through Android Keystore where supported.
+- Record the actual KeyMint security level/attestation for the Ed25519 key. Hardware backing is device/KeyMint-dependent; do not infer it from Android API level.
 - Test the Ed25519 generated-key alias retrieval path on the real Android versions in scope. The Android issue tracker notes that a generated-key alias retrieval bug fix is rolling out with Android 17; verify actual devices rather than assuming all API 33+ builds behave identically.
-- Exercise the existing MLS HPKE operations. The POC must determine whether the current `ts-mls` HPKE abstraction can use a non-exportable native X25519 key, not merely whether Android Keystore can generate one.
-- Round-trip the exact `PrivateKeyPackage` lifecycle: create, encode, encrypt in the local vault, close the process, restore, decode, re-resolve any native handles, and successfully use the package. Cover both `initPrivateKey` and `hpkePrivateKey`, not only the signing key.
-- Verify that raw native private-key bytes are never returned to JavaScript, stored in IndexedDB, emitted to logs, or included in API requests. Serialized handle identifiers must be opaque, account/device-bound, non-secret, and unusable as cryptographic key material on their own.
-- Verify alias persistence across process death and reboot, plus correct logout, account recovery, device revocation, key rotation and application reinstall behaviour. Missing/revoked handles must fail closed; the app must not silently create a replacement identity.
-- If the native HPKE path cannot be implemented by composing reviewed primitives and the existing MLS interfaces, stop and document the limitation. Do not write a bespoke HPKE implementation or silently fall back to exporting private keys.
+- Keep the pinned ts-mls X25519/HPKE provider unchanged for KeyPackage and tree/epoch-derived keys; persist its private state only in the existing account-master-key encrypted vault. Do not route generic ephemeral HPKE key generation into persistent Keystore aliases.
+- Verify that Ed25519 private-key bytes and raw native KeyStore aliases never return to JavaScript, IndexedDB, logs or API requests. Only an opaque account/device-bound handle may be stored inside the encrypted device record.
+- Verify handle persistence across process death and reboot, plus correct logout, account recovery, device revocation and application reinstall behaviour. Missing/revoked handles must fail closed; the app must not silently create a replacement identity.
 
 ### 5.3. Prove MLS compatibility
 
@@ -132,10 +130,10 @@ Push provider payloads must not contain message bodies or cryptographic secrets.
 Capacitor becomes the selected Android shell only after all of the following are true:
 
 1. Existing Vite assets run correctly when bundled locally in the APK.
-2. Native Ed25519 and X25519 operations pass on representative physical devices.
-3. The MLS crypto adapter works without exporting raw private keys or weakening the protocol.
-4. Android and browser clients complete the same MLS interoperability scenarios.
-5. App restart, key revocation, recovery and local-state handling are correct.
+2. Native Ed25519 device signing passes on representative physical devices with an explicitly reported KeyMint security level.
+3. Device-key handles persist and restore without exporting the Ed25519 private key; legacy software-key records remain compatible.
+4. Android and browser clients complete the same MLS interoperability scenarios using the unchanged pinned ciphersuite and HPKE provider.
+5. App restart, key revocation, recovery and local-state handling are correct; missing handles fail closed.
 6. CI can build and test the Android project reproducibly without introducing an unapproved paid service.
 
 If any mandatory crypto/key-management condition fails, stop the APK work and compare a native Kotlin client with a shared Rust/OpenMLS core. Do not ship a WebView wrapper that silently falls back to weaker key storage.
@@ -174,3 +172,10 @@ Until the proof-of-concept passes:
 ## 10. Follow-on POC checkpoint
 
 The first isolated handle codec and native bridge contract are recorded in `docs/ANDROID_MLS_KEY_HANDLE_POC.md`. This is not a native Android implementation and does not yet prove KeyStore or MLS interoperability. The next step is a deterministic provider/vault round-trip test using the pinned `ts-mls@2.0.0` interfaces, still without wiring the handles into the active browser client.
+
+
+## 10. Refined native-key scope
+
+The initial Android POC was narrowed after reviewing the exact `ts-mls@2.0.0` call graph. Only the persistent Ed25519 device identity key is currently targeted for Android Keystore handles. The MLS HPKE/X25519 provider remains unchanged: `deriveKeyPair(ikm)` is used for transient tree/epoch keys and generic `generateKeyPair()` also serves temporary encapsulation. A blanket Keystore override would incorrectly turn transient HPKE operations into persistent aliases. These MLS secrets remain protected at rest by the account-master-key encrypted vault.
+
+The concrete v2 encrypted device-record schema and native registration manager are described in `docs/ANDROID_MLS_KEY_HANDLE_POC.md`. This still requires the actual Kotlin bridge and physical-device KeyMint validation; the fake bridge is not hardware evidence.

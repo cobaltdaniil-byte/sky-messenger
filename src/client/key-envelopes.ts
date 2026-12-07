@@ -2,6 +2,7 @@ import { mnemonicToSeedWebcrypto } from "@scure/bip39";
 import { validateRecoveryPhrase } from "./recovery.js";
 import { deriveRecoveryAuthPublicKeyFromSeed } from "./recovery-auth.js";
 import type { EncryptedEnvelope } from "../auth/validation.js";
+import { decodeNativeMlsKeyHandle } from "./mls-native-key-handles.js";
 
 const MASTER_KEY_BYTES = 32;
 const SALT_BYTES = 16;
@@ -469,20 +470,18 @@ export async function decryptPrivateProfile(
 }
 
 
+export type DeviceSigningKeyFormat = "software" | "native-handle";
+
 export interface DeviceSigningKeyMaterial {
   accountPublicId: string;
   deviceId: string;
   signingPublicKey: Uint8Array;
   signingPrivateKey: Uint8Array;
+  keyFormat?: DeviceSigningKeyFormat;
 }
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
-/**
- * Encrypts the MLS device identity and signing private key with the account
- * master key. The public/private pair and device ID are kept together inside
- * the authenticated ciphertext so IndexedDB metadata cannot swap identities.
- */
 export async function encryptDeviceSigningKey(
   masterKey: CryptoKey,
   material: DeviceSigningKeyMaterial,
@@ -492,19 +491,47 @@ export async function encryptDeviceSigningKey(
     !DEVICE_ID_PATTERN.test(material.deviceId) ||
     !(material.signingPublicKey instanceof Uint8Array) ||
     material.signingPublicKey.byteLength !== 32 ||
-    !(material.signingPrivateKey instanceof Uint8Array) ||
-    (material.signingPrivateKey.byteLength !== 32 && material.signingPrivateKey.byteLength !== 48)
+    !(material.signingPrivateKey instanceof Uint8Array)
   ) {
     throw new Error("Invalid MLS device signing key material");
   }
 
-  const serialized = textEncoder.encode(JSON.stringify({
-    version: 1,
-    accountPublicId: material.accountPublicId,
-    deviceId: material.deviceId,
-    signingPublicKey: encodeBase64Url(material.signingPublicKey),
-    signingPrivateKey: encodeBase64Url(material.signingPrivateKey),
-  }));
+  let isNativeHandle = false;
+  try {
+    decodeNativeMlsKeyHandle(material.signingPrivateKey);
+    isNativeHandle = true;
+  } catch {
+    // The existing software-key representation is checked below.
+  }
+
+  const keyFormat = material.keyFormat ?? (isNativeHandle ? "native-handle" : "software");
+  if (keyFormat === "native-handle") {
+    if (!isNativeHandle) throw new Error("Invalid native device signing key handle");
+  } else if (
+    keyFormat !== "software" ||
+    isNativeHandle ||
+    (material.signingPrivateKey.byteLength !== 32 && material.signingPrivateKey.byteLength !== 48)
+  ) {
+    throw new Error("Invalid software MLS device signing key material");
+  }
+
+  const record = keyFormat === "native-handle"
+    ? {
+        version: 2,
+        keyFormat,
+        accountPublicId: material.accountPublicId,
+        deviceId: material.deviceId,
+        signingPublicKey: encodeBase64Url(material.signingPublicKey),
+        signingPrivateKey: encodeBase64Url(material.signingPrivateKey),
+      }
+    : {
+        version: 1,
+        accountPublicId: material.accountPublicId,
+        deviceId: material.deviceId,
+        signingPublicKey: encodeBase64Url(material.signingPublicKey),
+        signingPrivateKey: encodeBase64Url(material.signingPrivateKey),
+      };
+  const serialized = textEncoder.encode(JSON.stringify(record));
 
   try {
     return await encryptWithMasterKey(masterKey, serialized, "device-signing-key");
@@ -513,14 +540,10 @@ export async function encryptDeviceSigningKey(
   }
 }
 
-/**
- * Decrypts and validates MLS device key material locally. The returned private
- * key bytes are caller-owned and must be cleared from memory when no longer used.
- */
 export async function decryptDeviceSigningKey(
   masterKey: CryptoKey,
   envelope: EncryptedEnvelope,
-): Promise<DeviceSigningKeyMaterial> {
+): Promise<DeviceSigningKeyMaterial & { keyFormat: DeviceSigningKeyFormat }> {
   const plaintext = await decryptWithMasterKey(masterKey, envelope, "device-signing-key");
 
   try {
@@ -530,9 +553,16 @@ export async function decryptDeviceSigningKey(
     }
 
     const record = parsed as Record<string, unknown>;
+    const keys = Object.keys(record).sort().join(",");
+    const isSoftwareV1 =
+      record.version === 1 &&
+      keys === "accountPublicId,deviceId,signingPrivateKey,signingPublicKey,version";
+    const isNativeV2 =
+      record.version === 2 &&
+      record.keyFormat === "native-handle" &&
+      keys === "accountPublicId,deviceId,keyFormat,signingPrivateKey,signingPublicKey,version";
     if (
-      Object.keys(record).sort().join(",") !== "accountPublicId,deviceId,signingPrivateKey,signingPublicKey,version" ||
-      record.version !== 1 ||
+      (!isSoftwareV1 && !isNativeV2) ||
       typeof record.accountPublicId !== "string" ||
       !/^(?:1|[0-9]{9})$/u.test(record.accountPublicId) ||
       typeof record.deviceId !== "string" ||
@@ -545,10 +575,20 @@ export async function decryptDeviceSigningKey(
 
     const signingPublicKey = decodeBase64Url(record.signingPublicKey);
     const signingPrivateKey = decodeBase64Url(record.signingPrivateKey);
-    if (
-      signingPublicKey.byteLength !== 32 ||
-      (signingPrivateKey.byteLength !== 32 && signingPrivateKey.byteLength !== 48)
-    ) {
+    const keyFormat: DeviceSigningKeyFormat = isNativeV2 ? "native-handle" : "software";
+    let privateKeyValid = false;
+    if (keyFormat === "native-handle") {
+      try {
+        decodeNativeMlsKeyHandle(signingPrivateKey);
+        privateKeyValid = true;
+      } catch {
+        privateKeyValid = false;
+      }
+    } else {
+      privateKeyValid = signingPrivateKey.byteLength === 32 || signingPrivateKey.byteLength === 48;
+    }
+
+    if (signingPublicKey.byteLength !== 32 || !privateKeyValid) {
       signingPublicKey.fill(0);
       signingPrivateKey.fill(0);
       throw new Error("Invalid encrypted MLS device key lengths");
@@ -559,6 +599,7 @@ export async function decryptDeviceSigningKey(
       deviceId: record.deviceId,
       signingPublicKey,
       signingPrivateKey,
+      keyFormat,
     };
   } finally {
     plaintext.fill(0);

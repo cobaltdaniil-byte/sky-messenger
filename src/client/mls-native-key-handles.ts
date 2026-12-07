@@ -1,16 +1,17 @@
 /**
- * Versioned opaque handles for native-backed MLS private keys.
+ * Versioned opaque handles for native-backed device identity signing keys.
  *
  * The 32-byte handle ID is a random native-keystore reference, never key
  * material or a KeyStore alias. Persist encoded handles only inside the
- * existing account/device-bound encrypted MLS vault.
+ * account-bound encrypted device-key envelope.
  *
- * This module is deliberately not wired into the browser crypto provider.
- * Browser clients must continue to reject native handles until a platform
- * bridge has been implemented and reviewed.
+ * The first Android integration supports only the long-lived Ed25519 device
+ * identity key. MLS X25519/HPKE keys intentionally remain in ts-mls's existing
+ * provider and encrypted vault: many are deterministically derived from MLS
+ * tree/epoch secrets and are not persistent device identity keys.
  */
-export type NativeMlsKeyPurpose = "device-signing" | "mls-init" | "mls-hpke";
-export type NativeMlsKeyAlgorithm = "Ed25519" | "X25519";
+export type NativeMlsKeyPurpose = "device-signing";
+export type NativeMlsKeyAlgorithm = "Ed25519";
 
 export interface NativeMlsKeyHandle {
   readonly version: 1;
@@ -45,28 +46,20 @@ export interface NativeMlsKeyPairResult {
 }
 
 /**
- * Contract for a future Android Keystore bridge. The native implementation
- * must map handleId to a Keystore alias internally and bind that mapping to
- * the supplied account/device scope. It must never return private-key bytes.
- *
- * deriveSharedSecret returns only the transient X25519 DH result needed by
- * HPKE; callers must feed it directly into the reviewed HPKE KDF and wipe it.
- * A platform implementation may keep the full HPKE operation native instead.
+ * Narrow bridge for the persistent Ed25519 device identity key.
+ * The native implementation maps handleId to its internal Android Keystore
+ * alias and verifies account/device scope on every operation.
+ * Private-key bytes and raw Keystore aliases must never cross this interface.
  */
 export interface NativeMlsKeyBridge {
   generateKeyPair(input: {
     scope: NativeMlsKeyScope;
-    purpose: NativeMlsKeyPurpose;
+    purpose: "device-signing";
   }): Promise<NativeMlsKeyPairResult>;
   sign(input: {
     scope: NativeMlsKeyScope;
     handle: NativeMlsKeyHandle;
     message: Uint8Array;
-  }): Promise<Uint8Array>;
-  deriveSharedSecret(input: {
-    scope: NativeMlsKeyScope;
-    handle: NativeMlsKeyHandle;
-    peerPublicKey: Uint8Array;
   }): Promise<Uint8Array>;
   inspect(input: {
     scope: NativeMlsKeyScope;
@@ -81,16 +74,7 @@ export interface NativeMlsKeyBridge {
 const MAGIC = Uint8Array.of(0x53, 0x4b, 0x59, 0x4b, 0x48, 0x01); // "SKYKH" + version 1
 const HANDLE_ID_BYTES = 32;
 const ENCODED_HANDLE_BYTES = MAGIC.byteLength + 1 + HANDLE_ID_BYTES;
-const PURPOSE_TO_CODE: Record<NativeMlsKeyPurpose, number> = {
-  "device-signing": 1,
-  "mls-init": 2,
-  "mls-hpke": 3,
-};
-const CODE_TO_PURPOSE: Record<number, NativeMlsKeyPurpose | undefined> = {
-  1: "device-signing",
-  2: "mls-init",
-  3: "mls-hpke",
-};
+const DEVICE_SIGNING_PURPOSE_CODE = 1;
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -112,10 +96,6 @@ function fromBase64Url(value: string): Uint8Array {
   return bytes;
 }
 
-function expectedAlgorithm(purpose: NativeMlsKeyPurpose): NativeMlsKeyAlgorithm {
-  return purpose === "device-signing" ? "Ed25519" : "X25519";
-}
-
 function isAllZero(bytes: Uint8Array): boolean {
   let aggregate = 0;
   for (const byte of bytes) aggregate |= byte;
@@ -126,10 +106,10 @@ function validateHandle(handle: NativeMlsKeyHandle): void {
   if (
     !handle ||
     handle.version !== 1 ||
-    !Object.hasOwn(PURPOSE_TO_CODE, handle.purpose) ||
-    handle.algorithm !== expectedAlgorithm(handle.purpose)
+    handle.algorithm !== "Ed25519" ||
+    handle.purpose !== "device-signing"
   ) {
-    throw new Error("Invalid native MLS key handle metadata");
+    throw new Error("Invalid native device-signing handle metadata");
   }
   const id = fromBase64Url(handle.handleId);
   const invalid = isAllZero(id);
@@ -137,24 +117,21 @@ function validateHandle(handle: NativeMlsKeyHandle): void {
   if (invalid) throw new Error("Invalid native MLS key handle ID");
 }
 
-/**
- * Encodes a native key reference into the byte field used by ts-mls
- * PrivateKeyPackage and ClientState. The result contains no private key bytes.
- */
+/** Encodes a native Ed25519 key reference into the byte field used by ts-mls. */
 export function encodeNativeMlsKeyHandle(handle: NativeMlsKeyHandle): Uint8Array {
   validateHandle(handle);
   const id = fromBase64Url(handle.handleId);
   const encoded = new Uint8Array(ENCODED_HANDLE_BYTES);
   encoded.set(MAGIC, 0);
-  encoded[MAGIC.byteLength] = PURPOSE_TO_CODE[handle.purpose];
+  encoded[MAGIC.byteLength] = DEVICE_SIGNING_PURPOSE_CODE;
   encoded.set(id, MAGIC.byteLength + 1);
   id.fill(0);
   return encoded;
 }
 
 /**
- * Decodes only this exact versioned handle format. Raw Ed25519/X25519 private
- * key bytes and unknown/future formats are rejected rather than guessed.
+ * Decodes only the exact Ed25519 device-signing handle format.
+ * Raw private-key bytes and all other purpose/version codes fail closed.
  */
 export function decodeNativeMlsKeyHandle(encoded: Uint8Array): NativeMlsKeyHandle {
   if (!(encoded instanceof Uint8Array) || encoded.byteLength !== ENCODED_HANDLE_BYTES) {
@@ -163,8 +140,9 @@ export function decodeNativeMlsKeyHandle(encoded: Uint8Array): NativeMlsKeyHandl
   for (let index = 0; index < MAGIC.byteLength; index += 1) {
     if (encoded[index] !== MAGIC[index]) throw new Error("Invalid native MLS key handle magic or version");
   }
-  const purpose = CODE_TO_PURPOSE[encoded[MAGIC.byteLength]!];
-  if (!purpose) throw new Error("Unknown native MLS key handle purpose");
+  if (encoded[MAGIC.byteLength] !== DEVICE_SIGNING_PURPOSE_CODE) {
+    throw new Error("Unknown or unsupported native MLS key handle purpose");
+  }
   const id = encoded.slice(MAGIC.byteLength + 1);
   if (isAllZero(id)) {
     id.fill(0);
@@ -172,8 +150,8 @@ export function decodeNativeMlsKeyHandle(encoded: Uint8Array): NativeMlsKeyHandl
   }
   const handle: NativeMlsKeyHandle = {
     version: 1,
-    algorithm: expectedAlgorithm(purpose),
-    purpose,
+    algorithm: "Ed25519",
+    purpose: "device-signing",
     handleId: toBase64Url(id),
   };
   id.fill(0);

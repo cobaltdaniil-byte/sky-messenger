@@ -188,10 +188,50 @@ test("MLS device signing material is encrypted under a separate master-key purpo
   assert.notEqual(envelope.ciphertext, Buffer.from(signingPrivateKey).toString("base64url"));
   assert.deepEqual(
     await decryptDeviceSigningKey(account.masterKey, envelope),
-    { accountPublicId: "123456789", deviceId, signingPublicKey, signingPrivateKey },
+    { accountPublicId: "123456789", deviceId, signingPublicKey, signingPrivateKey, keyFormat: "software" },
   );
   await assert.rejects(() => decryptPrivateProfile(account.masterKey, envelope));
 });
+
+test("native device signing handle uses encrypted device-record payload version 2", async () => {
+  const account = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const { encodeNativeMlsKeyHandle } = await import(
+    "../.test-build/src/client/mls-native-key-handles.js"
+  );
+  const signingPublicKey = new Uint8Array(32).fill(9);
+  const handle = encodeNativeMlsKeyHandle({
+    version: 1,
+    algorithm: "Ed25519",
+    purpose: "device-signing",
+    handleId: Buffer.alloc(32, 0x66).toString("base64url"),
+  });
+
+  const envelope = await encryptDeviceSigningKey(account.masterKey, {
+    accountPublicId: "123456789",
+    deviceId: "123e4567-e89b-42d3-a456-426614174000",
+    signingPublicKey,
+    signingPrivateKey: handle,
+    keyFormat: "native-handle",
+  });
+  assert.equal(envelope.version, 1);
+
+  const restored = await decryptDeviceSigningKey(account.masterKey, envelope);
+  assert.equal(restored.keyFormat, "native-handle");
+  assert.deepEqual(restored.signingPrivateKey, handle);
+  assert.deepEqual(restored.signingPublicKey, signingPublicKey);
+
+  await assert.rejects(() => encryptDeviceSigningKey(account.masterKey, {
+    accountPublicId: "123456789",
+    deviceId: "123e4567-e89b-42d3-a456-426614174000",
+    signingPublicKey,
+    signingPrivateKey: handle,
+    keyFormat: "software",
+  }));
+  handle.fill(0);
+  restored.signingPrivateKey.fill(0);
+  signingPublicKey.fill(0);
+});
+
 
 test("MLS device signing material rejects tampering, malformed metadata and another account key", async () => {
   const account = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);

@@ -8,7 +8,14 @@ import { deviceRegistrationPayload } from "../device-identity.js";
 import {
   decryptDeviceSigningKey,
   encryptDeviceSigningKey,
+  type DeviceSigningKeyFormat,
 } from "./key-envelopes.js";
+import {
+  decodeNativeMlsKeyHandle,
+  type NativeMlsKeyBridge,
+  type NativeMlsKeyScope,
+} from "./mls-native-key-handles.js";
+import { createNativeEd25519SignatureProvider } from "./mls-native-signature-provider.js";
 import {
   createIndexedDbDeviceKeyStore,
   type DeviceKeyStore,
@@ -28,6 +35,7 @@ export interface ActiveDeviceSession {
   fingerprint: string;
   cipherSuite: CipherSuite;
   signatureKeyPair: SignatureKeyPair;
+  signingKeyFormat: DeviceSigningKeyFormat;
   dispose(): void;
 }
 
@@ -46,15 +54,36 @@ export class DeviceRegistrationError extends Error {
 interface DeviceRegistrationDependencies {
   fetcher: typeof fetch;
   store: DeviceKeyStore;
-  getCipherSuite: typeof getCiphersuiteImpl;
+  getCipherSuite: (
+    name: typeof CIPHERSUITE_NAME,
+    scope: NativeMlsKeyScope,
+    keyFormat: DeviceSigningKeyFormat,
+  ) => Promise<CipherSuite>;
+  preferredKeyFormat: DeviceSigningKeyFormat;
   generateKeyPair: typeof generateSignatureKeyPair;
+  deleteKeyPair: (
+    scope: NativeMlsKeyScope,
+    keyPair: SignatureKeyPair,
+    keyFormat: DeviceSigningKeyFormat,
+  ) => Promise<void>;
 }
 
 const defaultDependencies: DeviceRegistrationDependencies = {
   fetcher: fetch,
   store: createIndexedDbDeviceKeyStore(),
-  getCipherSuite: getCiphersuiteImpl,
+  getCipherSuite: async (name, _scope, keyFormat) => {
+    if (keyFormat === "native-handle") {
+      throw new DeviceRegistrationError(
+        "native_device_key_requires_native_provider",
+        409,
+        "Ключ этого устройства доступен только в приложении с нативным хранилищем ключей.",
+      );
+    }
+    return getCiphersuiteImpl(name);
+  },
+  preferredKeyFormat: "software",
   generateKeyPair: generateSignatureKeyPair,
+  deleteKeyPair: async () => {},
 };
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -133,10 +162,10 @@ export function createDeviceRegistrationManager(
         throw new DeviceRegistrationError("invalid_account_id", 400, "Идентификатор аккаунта некорректен.");
       }
 
-      const cipherSuite = await dependencies.getCipherSuite(CIPHERSUITE_NAME);
       const stored = await dependencies.store.get(accountPublicId);
       let signatureKeyPair: SignatureKeyPair;
       let deviceId: string;
+      let keyFormat: DeviceSigningKeyFormat;
       let shouldClearKeyOnExit = true;
 
       if (stored) {
@@ -151,12 +180,26 @@ export function createDeviceRegistrationManager(
           );
         }
         deviceId = material.deviceId;
+        keyFormat = material.keyFormat;
         signatureKeyPair = {
           signKey: material.signingPrivateKey,
           publicKey: material.signingPublicKey,
         };
       } else {
         deviceId = crypto.randomUUID();
+        keyFormat = dependencies.preferredKeyFormat;
+      }
+
+      const scope: NativeMlsKeyScope = { accountPublicId, deviceId };
+      let cipherSuite: CipherSuite;
+      try {
+        cipherSuite = await dependencies.getCipherSuite(CIPHERSUITE_NAME, scope, keyFormat);
+      } catch (error) {
+        if (stored) signatureKeyPair.signKey.fill(0);
+        throw error;
+      }
+
+      if (!stored) {
         signatureKeyPair = await dependencies.generateKeyPair(cipherSuite);
         try {
           const envelope = await encryptDeviceSigningKey(masterKey, {
@@ -164,10 +207,15 @@ export function createDeviceRegistrationManager(
             deviceId,
             signingPublicKey: signatureKeyPair.publicKey,
             signingPrivateKey: signatureKeyPair.signKey,
+            keyFormat,
           });
           await dependencies.store.put({ accountPublicId, envelope });
         } catch (error) {
-          // A storage or encryption failure must not leave a generated signing key in memory.
+          try {
+            await dependencies.deleteKeyPair(scope, signatureKeyPair, keyFormat);
+          } catch {
+            // Preserve the original storage error; no signing handle is returned.
+          }
           signatureKeyPair.signKey.fill(0);
           throw error;
         }
@@ -248,6 +296,7 @@ export function createDeviceRegistrationManager(
           fingerprint: expectedFingerprint,
           cipherSuite,
           signatureKeyPair,
+          signingKeyFormat: keyFormat,
           dispose() {
             if (disposed) return;
             disposed = true;
@@ -261,6 +310,33 @@ export function createDeviceRegistrationManager(
       }
     },
   };
+}
+
+/**
+ * Android-specific device manager. New devices use the native Ed25519
+ * handle provider; legacy software-key records keep using the normal provider.
+ * Browser/PWA code must continue using createDeviceRegistrationManager().
+ */
+export function createNativeDeviceRegistrationManager(
+  bridge: NativeMlsKeyBridge,
+  overrides: Partial<Pick<DeviceRegistrationDependencies, "fetcher" | "store">> = {},
+) {
+  return createDeviceRegistrationManager({
+    ...overrides,
+    preferredKeyFormat: "native-handle",
+    getCipherSuite: async (name, scope, keyFormat) => {
+      if (keyFormat === "software") return getCiphersuiteImpl(name);
+      return getCiphersuiteImpl(
+        name,
+        createNativeEd25519SignatureProvider({ bridge, scope }),
+      );
+    },
+    deleteKeyPair: async (scope, keyPair, keyFormat) => {
+      if (keyFormat !== "native-handle") return;
+      const handle = decodeNativeMlsKeyHandle(keyPair.signKey);
+      await bridge.delete({ scope, handle });
+    },
+  });
 }
 
 export const deviceRegistration = createDeviceRegistrationManager();

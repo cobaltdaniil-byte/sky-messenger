@@ -1,87 +1,67 @@
-# Android MLS opaque-key POC contract
+# Android MLS device-key POC contract
 
-**Status:** isolated TypeScript contract and codec tests added; no native Android bridge or MLS integration yet.  
+**Status:** TypeScript handle persistence and device-registration integration tests are in the feature branch. This is not yet a real Android Keystore implementation.  
 **Date:** 7 December 2026.
 
-## Goal
+## Scope of the first Android native-key integration
 
-Prove that the current `ts-mls@2.0.0` state codec can carry opaque references to Android Keystore keys through its existing byte fields without storing or exporting private-key material to JavaScript.
+The POC targets one long-lived key only: the Ed25519 device identity signing key registered with the SKY Worker.
 
-## Exact fields that need handle support
+That key signs the domain-separated device-registration challenge and is reused by the MLS client as its credential signing key. It is the persistent device identity key with a clear benefit from non-exportable Android Keystore storage.
 
-Inspection of the pinned `ts-mls@2.0.0` sources confirms:
+MLS X25519/HPKE keys are intentionally **not** turned into native handles in this first integration:
 
-- `PrivateKeyPackage.initPrivateKey`
-- `PrivateKeyPackage.hpkePrivateKey`
-- `PrivateKeyPackage.signaturePrivateKey`
-- `ClientState.signaturePrivateKey` (copied into persisted MLS group state and used by later signature operations)
+- `PrivateKeyPackage.initPrivateKey` and `hpkePrivateKey` are one-time KeyPackage private material. The current ts-mls package serializes them and the SKY vault encrypts the serialized package using the account master key.
+- `ts-mls@2.0.0` derives multiple transient X25519 key pairs from MLS tree/epoch secrets via `deriveKeyPair(ikm)` and serializes private-path key material as part of ClientState. These are group/epoch secrets, not the long-lived device identity key.
+- The generic HPKE `generateKeyPair` method is also used for transient sender encapsulation. A blanket native-Keystore override would mix one-time persisted KeyPackage generation with temporary HPKE operations and could create unmanaged Keystore aliases.
+- Therefore the current Android POC leaves the pinned HPKE provider and MLS ciphersuite unchanged. HPKE private state remains protected at rest by the existing account-master-key encrypted vault and is available in process memory only when needed by MLS.
 
-The existing vault serializes and AES-GCM encrypts the `PrivateKeyPackage` and `ClientState`. A handle codec is therefore only one part of the lifecycle; the native bridge must resolve the same durable handle after process restart and must reject cross-account/device use.
+A future native X25519 KEM can be reconsidered only with a precise lifecycle design covering generation, deterministic MLS derivation, sender encapsulation, deletion and restart. It is not a prerequisite for the current Android device-identity POC.
 
-## Handle wire format
+## Opaque device-key handle format
 
 `src/client/mls-native-key-handles.ts` defines a fixed-width, versioned 39-byte token:
 
 | Offset | Length | Meaning |
 |---|---:|---|
 | 0 | 6 | `SKYKH` magic plus format version 1 |
-| 6 | 1 | Purpose code: 1 device-signing, 2 MLS init, 3 MLS HPKE |
+| 6 | 1 | Purpose code 1: Ed25519 device signing |
 | 7 | 32 | Random native handle ID |
 
-Purpose determines the algorithm: device-signing is Ed25519; MLS init and HPKE keys are X25519. The token is not a KeyStore alias and does not encode private key bytes. Only this exact format is decoded; malformed, unknown-version, unknown-purpose, all-zero, and wrong-algorithm values fail closed.
+The handle is not a private key and not a KeyStore alias. The Kotlin bridge maps the random ID to its internal Android Keystore alias and checks the account/device binding for every operation. Unknown purpose/version codes, raw private-key bytes, all-zero IDs and non-canonical IDs fail closed.
 
-The serialized handle bytes must be stored only inside the existing account-bound encrypted vault. The native plugin maps the random ID to its internal Android Keystore alias. It must verify account and device binding on **every** operation; passing scope values from JavaScript is not sufficient unless the native side checks them against its own persisted mapping.
+## Encrypted device record compatibility
 
-## Native bridge contract
+The outer AES-GCM `EncryptedEnvelope` remains version 1.
 
-The TypeScript contract exposes only:
+Inside that envelope:
+- Existing plaintext device-key record v1 remains unchanged and readable for software Ed25519 keys (32 or 48 private-key bytes).
+- New plaintext record v2 uses `keyFormat: "native-handle"` and stores the 39-byte opaque handle plus the public key and account/device IDs.
+- The decrypted record format is used to choose the provider. Legacy software records continue to use the standard ts-mls provider. A native-handle record requires the native bridge.
+- The normal browser/PWA manager rejects a native-handle record. It never feeds the handle bytes to WebCrypto as if they were a private key.
+- New Android device registrations prefer native handles. A failed/missing native handle never silently generates a replacement identity.
 
-- generate a persistent native key pair and return its public key, opaque handle and actual security-level metadata;
-- sign a message using an Ed25519 handle;
-- derive an X25519 shared secret using an MLS HPKE handle and a peer public key;
-- inspect the handle's algorithm, purpose and actual security level;
-- delete a handle during device revocation or account/device cleanup.
+## Current code and test boundary
 
-The bridge must never return private-key bytes or a raw Keystore alias. Key handles must be unguessable, versioned, account/device-bound and unusable as cryptographic key material on their own. A missing, revoked or mismatched handle must fail closed rather than silently generating a replacement.
-
-The X25519 shared secret is a short-lived DH result, not the private key. If the selected HPKE implementation returns that value to JavaScript, the custom provider must immediately pass it to the existing reviewed HPKE KDF, avoid logging or persistence, and wipe buffers. A fully native HPKE operation is preferable where a reviewed Android implementation can be composed. Do not write a bespoke HPKE implementation.
-
-## Current implementation boundary
-
-The codec and bridge interface are deliberately not imported by the active device-registration or MLS group-manager paths. The current web PWA must continue to use its existing byte-key provider. This prevents a web browser from accepting an Android handle it cannot resolve.
+- `createNativeDeviceRegistrationManager` uses the scoped native Ed25519 signature provider after the device ID is known.
+- The current client challenge/register sequence is tested against `verifyDeviceRegistration`, which verifies the same `SKY-DEVICE-REGISTRATION-v1` payload used by the Worker.
+- The test fake stores a non-exportable WebCrypto Ed25519 key behind an in-memory handle map and intentionally reports `securityLevel: "software"`. It is only a deterministic bridge fixture, not evidence that Android Keystore or hardware backing works.
+- The native provider is only used when explicitly created; the existing browser device-registration manager remains software-only and fails closed on native handles.
 
 ## Remaining proof gates
 
-1. Implement and build a test-only Android Keystore bridge in an isolated POC project; do not generate or publish the product APK.
-2. Verify Ed25519 signatures against the exact current Worker device-registration payload.
-3. Verify X25519 KeyAgreement on physical devices and record KeyMint security level/attestation; never label software-backed keys as hardware-backed.
-4. Implement a custom `ts-mls` signature and HPKE provider that understands the handle format. Prove `generateKeyPair`, `importPrivateKey`, `exportPrivateKey`, `deriveKeyPair`, HPKE seal/open and the full `PrivateKeyPackage` encode/encrypt/restart/decode/re-resolve path.
-5. Prove that the handle for the signing key remains valid when `ts-mls` copies it into `ClientState.signaturePrivateKey`.
-6. Run Android-to-web and web-to-Android MLS interoperability tests; test revoke, recovery and missing-handle behaviour.
-7. Do not accept the adapter for release while any long-lived private Ed25519/X25519 key is exported to JavaScript or stored as plaintext.
+1. Implement a local Kotlin Android Keystore plugin for Ed25519 key generation, signing, inspection, deletion and durable handle mapping.
+2. On representative physical devices, record the actual KeyMint security level/attestation. Never describe a software-backed key as hardware-backed. Devices without the agreed protection level must show an explicit reduced-protection state or fail closed.
+3. Prove persistence across process death, application restart and device reboot; test missing handle, revoked handle, wrong account/device scope, logout and re-registration. No silent identity replacement.
+4. Build the Capacitor local-asset shell only in the isolated POC after the web client has completed its own test journey.
+5. Run full Android-to-web and web-to-Android MLS interoperability with the existing ciphersuite and standard HPKE provider.
+6. Confirm that encrypted device-key record v1 continues to restore on browsers and that v2 is accepted only by the native provider.
+7. Do not generate the product APK until the web PWA is validated and the Android key-storage POC passes.
 
-## Source pinned for the investigation
+## Pinned source facts
 
-- `ts-mls@2.0.0`: https://github.com/LukaJCB/ts-mls/tree/v2.0.0
-- `PrivateKeyPackage` fields and codecs: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/keyPackage.ts
-- `ClientState.signaturePrivateKey` and codec: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/clientState.ts
-- HPKE provider interface: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/crypto/hpke.ts
-- HPKE wrapper and `deriveKeyPair`: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/crypto/implementation/hpke.ts
-
-
-## Signature-only POC: current implementation checkpoint
-
-`src/client/mls-native-signature-provider.ts` wraps the pinned `ts-mls` default provider for the one current SKY Ed25519 ciphersuite and replaces only the signature primitive. Key generation returns the opaque handle bytes as `SignatureKeyPair.signKey`; signing decodes the handle and calls the bridge; verification remains the standard Ed25519 verifier. Unsupported ciphersuites and non-handle private-key input fail closed.
-
-The fake bridge tests keep a non-exportable WebCrypto Ed25519 `CryptoKey` behind a test-only map and enforce account/device scope on every signature. Tests exercise signing of a real `ts-mls` KeyPackage, copying the handle into `ClientState.signaturePrivateKey`, encrypting/restoring the state via the existing vault, and signing again after restore.
-
-This is deliberately **signature-only**: the default HPKE implementation still handles X25519 private keys as bytes. The fake bridge reports software backing and is not evidence of Android Keystore hardware support. No active web/production path imports this provider.
-
-
-## Signature-only POC: current implementation checkpoint
-
-`src/client/mls-native-signature-provider.ts` wraps the pinned `ts-mls` default provider for the one current SKY Ed25519 ciphersuite and replaces only the signature primitive. Key generation returns the opaque handle bytes as `SignatureKeyPair.signKey`; signing decodes the handle and calls the bridge; verification remains the standard Ed25519 verifier. Unsupported ciphersuites and non-handle private-key input fail closed.
-
-The fake bridge tests keep a non-exportable WebCrypto Ed25519 `CryptoKey` behind a test-only map and enforce account/device scope on every signature. Tests exercise signing of a real `ts-mls` KeyPackage, copying the handle into `ClientState.signaturePrivateKey`, encrypting/restoring the state via the existing vault, and signing again after restore.
-
-This is deliberately **signature-only**: the default HPKE implementation still handles X25519 private keys as bytes. The fake bridge reports software backing and is not evidence of Android Keystore hardware support. No active web/production path imports this provider.
+- `ts-mls@2.0.0` PrivateKeyPackage fields and generation: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/keyPackage.ts
+- `ts-mls@2.0.0` ClientState private path and signature key: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/clientState.ts and https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/privateKeyPath.ts
+- MLS HPKE derivation in the current package: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/createMessage.ts and https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/createCommit.ts
+- Android Keystore/KeyMint: https://source.android.com/docs/security/features/keystore
+- Capacitor native plugins: https://capacitorjs.com/docs/plugins

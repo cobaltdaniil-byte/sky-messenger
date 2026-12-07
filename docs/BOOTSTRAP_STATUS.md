@@ -1365,3 +1365,13 @@
 
 
 - POC implementation commit: `efec9578c15917c1454d17e2f2f4ebb54aa1fa8a` (SKYKH v1 codec + handle tests), followed by `25e0a03ff4db5fa9dca9134e0468f2eade25ee4f` (signature-only provider) and `8108032b469256a6520dd47c286de3bd2372c662` (public-API test correction). These changes remain isolated from runtime auth/MLS.
+
+
+### Android native device-registration integration saved — 7 December 2026
+
+- The POC scope is now only the long-lived Ed25519 device identity key. The previous X25519/MLS-init/MLS-HPKE handle idea has been removed from the current codec because ts-mls uses generic HPKE key generation for both persisted KeyPackages and transient/tree-derived operations.
+- Encrypted device-key record plaintext v1 (existing raw-key format) remains supported; plaintext v2 stores `keyFormat: "native-handle"` plus the opaque 39-byte Ed25519 handle. The outer AES-GCM envelope remains version 1.
+- `createNativeDeviceRegistrationManager` now creates the native signature provider with the exact account/device scope, stores the handle in the encrypted record, restores it on the next login, and deletes a newly generated native key if vault persistence fails.
+- The default browser manager continues using software keys for v1 records and rejects v2 native handles with an explicit error. No silent fallback or replacement identity is allowed.
+- Added an integration test that checks the real challenge/register payload with `verifyDeviceRegistration`, saves/restores the same handle across logins, and verifies browser fail-closed behaviour. The fake bridge remains software-backed test infrastructure only.
+- MLS HPKE/X25519 implementation and ciphersuite remain unchanged; ephemeral MLS private material stays in the account-bound encrypted MLS vault.
