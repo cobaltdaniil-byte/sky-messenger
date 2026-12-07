@@ -379,6 +379,18 @@ function buildSeedSql(accounts, conversationId) {
         [account.freshDeviceSessionHash, account.accountUuid, now, now + 86400000].map(sql).join(", ") + ");",
       );
     }
+    for (const device of account.siblingDevices ?? []) {
+      statements.push(
+        "INSERT INTO account_devices (device_uuid, account_uuid, signing_public_key, signing_key_fingerprint, created_at, last_seen_at) VALUES (" +
+        [device.deviceId, account.accountUuid, device.signingPublicKey, device.fingerprint, now, now]
+          .map(sql).join(", ") + ");",
+      );
+      statements.push(
+        "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid) VALUES (" +
+        [device.sessionHash, account.accountUuid, now, now + 86400000, device.deviceId]
+          .map(sql).join(", ") + ");",
+      );
+    }
   }
   const directKey = accounts.map((item) => item.accountUuid).sort().join(":");
   statements.push(
@@ -475,6 +487,20 @@ async function main() {
     accountA = await createAccount("111111111", "SKY Local A", cipherSuite);
     accountA.freshDeviceToken = randomBytes(32).toString("base64url");
     accountA.freshDeviceSessionHash = sha256Base64Url(accountA.freshDeviceToken);
+    accountA.siblingDevices = [];
+    for (let index = 0; index < 2; index += 1) {
+      const deviceId = randomUUID();
+      const token = randomBytes(32).toString("base64url");
+      const session = await createDeviceSession(accountA.publicId, deviceId, cipherSuite);
+      accountA.siblingDevices.push({
+        deviceId,
+        token,
+        session,
+        sessionHash: sha256Base64Url(token),
+        signingPublicKey: Buffer.from(session.signatureKeyPair.publicKey).toString("base64url"),
+        fingerprint: session.fingerprint,
+      });
+    }
     accountB = await createAccount("222222222", "SKY Local B", cipherSuite);
     const conversationId = randomUUID();
     await writeFile(seedPath, buildSeedSql([accountA, accountB], conversationId) + "\n", { mode: 0o600 });
@@ -498,15 +524,21 @@ async function main() {
       return async (input, init = {}) => {
         const headers = new Headers(init.headers);
         const packetType = headers.get("X-SKY-MLS-Type");
-        const isApplication = init.method === "POST" &&
-          String(input).includes("/mls/deliveries") && packetType === "application";
-        const bytes = isApplication && init.body instanceof ArrayBuffer
+        const isDelivery = init.method === "POST" && String(input).includes("/mls/deliveries");
+        const isApplication = isDelivery && packetType === "application";
+        const revocationTargetDeviceId = isDelivery && packetType === "commit"
+          ? headers.get("X-SKY-MLS-Revocation-Target-ID")
+          : null;
+        const isRevocationCommit = typeof revocationTargetDeviceId === "string";
+        const bytes = (isApplication || isRevocationCommit) && init.body instanceof ArrayBuffer
           ? new Uint8Array(init.body.slice(0))
           : null;
         attempts.push({
           accountUuid: account.accountUuid,
+          deviceId: account.deviceId,
           packetType,
-          idempotencyId: isApplication ? headers.get("Idempotency-Key") : null,
+          idempotencyId: isApplication || isRevocationCommit ? headers.get("Idempotency-Key") : null,
+          revocationTargetDeviceId,
           bytes,
         });
         return baseFetch(input, init);
@@ -607,6 +639,117 @@ async function main() {
       item.message.fill(0);
       item.authenticatedData.fill(0);
     }
+
+    // Exercise cross-device Remove coordination against the real local Worker
+    // and persistent D1. Two active sibling devices share the same SKY account;
+    // a third account member adds each device's own KeyPackage to the group.
+    const makeSiblingAccount = (device) => ({
+      ...accountA,
+      deviceId: device.deviceId,
+      token: device.token,
+      sessionHash: device.sessionHash,
+      signingPublicKey: device.signingPublicKey,
+      fingerprint: device.fingerprint,
+      session: device.session,
+    });
+    const makeSiblingManager = (device) => {
+      const siblingAccount = makeSiblingAccount(device);
+      const siblingFetch = authenticatedFetch(baseUrl, siblingAccount.token);
+      const siblingTransport = createMlsTransportApi(makeHttpFetch(siblingAccount), device.session);
+      const siblingVault = createMlsStateVault(createMemoryStore());
+      const siblingManager = makeManager(
+        siblingAccount, masterA.masterKey, siblingTransport,
+        siblingVault, createTestLockManager(), device.session, siblingFetch,
+      );
+      return { account: siblingAccount, fetcher: siblingFetch, transport: siblingTransport, manager: siblingManager };
+    };
+    const coordinatorDevice = accountA.siblingDevices[0];
+    const targetDevice = accountA.siblingDevices[1];
+    if (!coordinatorDevice || !targetDevice) throw new Error("Local MLS E2E did not seed both sibling devices");
+    const coordinator = makeSiblingManager(coordinatorDevice);
+    const target = makeSiblingManager(targetDevice);
+
+    const addSameAccountDeviceToGroup = async (siblingManager, label) => {
+      const keyPackageId = randomUUID();
+      const publishedSibling = await siblingManager.manager.publishKeyPackage(keyPackageId);
+      if (publishedSibling.packageId !== keyPackageId) {
+        throw new Error(label + " sibling did not publish its own MLS KeyPackage");
+      }
+      await prepareMlsConversationInvitation(
+        restartedB, conversationId, accountA.publicId, keyPackageId,
+      );
+      const sentPackets = await flushMlsConversationOutbox(restartedB, conversationId);
+      if (sentPackets !== 2) {
+        throw new Error(label + " sibling invitation did not deliver Commit and targeted Welcome");
+      }
+      await syncMlsConversation(restartedA, conversationId);
+      const joinedSibling = await syncMlsConversation(siblingManager.manager, conversationId);
+      if (!joinedSibling.joined || joinedSibling.acceptedWelcomes.length !== 1) {
+        throw new Error(label + " sibling did not join the shared MLS group");
+      }
+      return joinedSibling;
+    };
+
+    await addSameAccountDeviceToGroup(coordinator, "Coordinator");
+    await addSameAccountDeviceToGroup(target, "Target");
+    // The coordinator must catch up with the Commit that added the target leaf.
+    await syncMlsConversation(coordinator.manager, conversationId);
+
+    const revokeTarget = await authenticatedFetch(baseUrl, accountA.token)(
+      "/api/v1/devices/" + targetDevice.deviceId + "/revoke",
+      { method: "POST", headers: { Accept: "application/json" } },
+    );
+    if (!revokeTarget.ok) {
+      throw new Error("Local Worker could not revoke the target sibling device: " +
+        revokeTarget.status + " " + await revokeTarget.text());
+    }
+
+    const coordinatedRemoval = await coordinator.manager.removeDeviceFromConversations(targetDevice.deviceId);
+    if (coordinatedRemoval.groups.length !== 1 ||
+        coordinatedRemoval.groups[0].deliveryStatus !== "submitted" ||
+        coordinatedRemoval.groups[0].removedLeafIndices.length !== 1) {
+      throw new Error("The elected sibling device did not create and submit one standard MLS Remove Commit: " +
+        JSON.stringify(coordinatedRemoval.groups));
+    }
+    const revocationDeliveries = attempts.filter((item) =>
+      item.revocationTargetDeviceId === targetDevice.deviceId
+    );
+    if (revocationDeliveries.length !== 1 ||
+        revocationDeliveries[0].deviceId !== coordinatorDevice.deviceId ||
+        revocationDeliveries[0].packetType !== "commit" ||
+        !revocationDeliveries[0].bytes) {
+      throw new Error("Local D1 did not accept exactly one target-bound Remove Commit from the elected coordinator");
+    }
+
+    // A competing active account device sees the durable committed marker,
+    // consumes the canonical Commit from its inbox, and cannot author a fork.
+    const competingCleanup = await restartedA.removeDeviceFromConversations(targetDevice.deviceId);
+    if (competingCleanup.groups.length !== 1 ||
+        competingCleanup.groups[0].deliveryStatus !== "awaiting_coordinator") {
+      throw new Error("The second active device did not observe the elected MLS coordinator");
+    }
+    const competingAttempts = attempts.filter((item) =>
+      item.revocationTargetDeviceId === targetDevice.deviceId
+    );
+    if (competingAttempts.length !== 1) {
+      throw new Error("The second active device created a competing MLS Remove Commit");
+    }
+    const memberAfterRemoval = await syncMlsConversation(restartedB, conversationId);
+    if (memberAfterRemoval.processed < 1) {
+      throw new Error("The other conversation member did not receive the canonical coordinator Commit");
+    }
+    let revokedPollingBlocked = false;
+    try {
+      await target.transport.pollDeliveries(conversationId);
+    } catch {
+      revokedPollingBlocked = true;
+    }
+    if (!revokedPollingBlocked) {
+      throw new Error("The revoked sibling device could still poll new MLS deliveries");
+    }
+    process.stdout.write(
+      "Local Worker + persistent D1 cross-device MLS revocation E2E passed: two active sibling sessions, target leaf added, target server-revoked, one sibling elected and committed, competing device consumed the canonical Commit without a fork, and revoked polling denied.\n",
+    );
 
     const backupFetch = authenticatedFetch(baseUrl, accountA.token);
     const backupUrl = baseUrl + "/api/v1/mls/history-backups";
@@ -1107,6 +1250,7 @@ async function main() {
     restartMessage?.fill(0);
     for (const item of attempts) item.bytes?.fill(0);
     accountA?.session.dispose();
+    for (const device of accountA?.siblingDevices ?? []) device.session.dispose();
     accountB?.session.dispose();
     if (backupBrowser) await backupBrowser.close().catch(() => undefined);
     if (backupBrowserServer) await backupBrowserServer.server.close().catch(() => undefined);

@@ -626,3 +626,10 @@
 
 - CI run #656 executed the browser transport proof tests and Worker coordinator test successfully; 201 of 202 tests passed. One new group-manager assertion failed because the claim counter was scoped inside the fake transport factory rather than the test body.
 - Exposed the fake transport's claim counter through a test-owned array. Production code is unchanged in this correction.
+
+### Local Worker + persistent D1 cross-device MLS revocation E2E — 2026-12-08
+
+- Расширен локальный Worker+D1 E2E fixture: два дополнительных активных device sessions одного аккаунта сидируются с отдельными Ed25519 public keys и session cookies.
+- Через другого участника переписки оба устройства добавляются в общую MLS-группу собственными KeyPackage/Welcome, затем один target sibling отзывается через реальный `/api/v1/devices/:id/revoke`.
+- Выбранное второе устройство запускает `removeDeviceFromConversations`; тест проверяет один target-bound Commit, отправленный именно его подписанной сессией. Основное устройство получает committed/owned-by-other result, применяет canonical Commit из inbox и не создаёт второй пакет. Другой участник также получает Commit; отозванная сессия больше не может poll.
+- Этот E2E использует настоящий локальный Wrangler Worker и SQLite-backed D1, а не только fake transport map. Проверка ещё должна пройти CI на текущем HEAD.
