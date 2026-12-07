@@ -508,3 +508,7 @@
 
 - The cross-browser revoke test now captures the device UUID from the explicit `data-current-device="true"` row instead of relying on the first inventory sort position. This ensures it revokes exactly the session whose cookie remains open in the password browser.
 
+### Device inventory timestamp label clarification — 2026-12-08
+
+- Changed the device inventory timestamp caption from “Последняя активность” to “Последнее подтверждение”. The current D1 `last_seen_at` is refreshed when a device successfully re-registers/proves its key, not on every MLS poll; the UI now describes the actual source semantics without overstating real-time activity tracking.
+

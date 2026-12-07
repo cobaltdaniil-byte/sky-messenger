@@ -411,7 +411,7 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
 
     const lastSeen = document.createElement("span");
     lastSeen.className = "item-meta";
-    lastSeen.textContent = `Последняя активность: ${formatDeviceTimestamp(device.lastSeenAt)}`;
+    lastSeen.textContent = `Последнее подтверждение: ${formatDeviceTimestamp(device.lastSeenAt)}`;
     item.append(lastSeen);
 
     if (device.revokedAt === null && !device.isCurrentDevice) {
