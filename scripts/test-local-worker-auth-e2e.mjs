@@ -280,7 +280,7 @@ async function createOpaqueServerMaterial() {
   return { serverSetup, serverPublicKey, dummyRecord };
 }
 
-async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
+async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecoveryKeyLegacy) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block" });
   let recoveryContext = null;
@@ -369,6 +369,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
     assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
     const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
     assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
+    await markRecoveryKeyLegacy(accountId);
 
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
@@ -404,14 +405,26 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
     // encrypted IndexedDB device identity, then re-authenticate the device.
     await page.locator("#login-password").fill(password);
     await page.locator("#login-submit").click();
+    await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').waitFor({
+      state: "visible",
+      timeout: 30000,
+    });
+    await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').fill(recoveryPhrase);
+    await page.getByRole("button", { name: "Подтвердить прежнюю фразу" }).click();
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     const loggedInText = await page.locator("#account-copy").textContent();
     assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
-        ?.toLowerCase().includes("устройство подтверждено") === true,
+        ?.toLowerCase().includes("прежний код восстановления подтверждён") === true,
       null,
       { timeout: 30000 },
+    );
+    assert.ok(
+      apiResponses.some((response) =>
+        response.path === "/api/v1/auth/recovery/enroll/finish" && response.status === 200
+      ),
+      "Legacy recovery enrollment must complete through the authenticated challenge endpoint",
     );
 
     await page.locator("#logout-button").click();
@@ -519,7 +532,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber) {
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: registration, twelve-word confirmation, locked reload, wrong-password rejection, password login, device-key restore, and phrase-only recovery on a clean browser context with a new device identity.",
+      "Local Chromium PWA E2E passed: registration, twelve-word confirmation, legacy-account password login, existing recovery phrase enrollment, clean-context phrase recovery, and device identity restoration.",
     );
   } finally {
     recoveryPhrase = "";
@@ -782,7 +795,28 @@ async function main() {
     const browserLogin = "sky-browser-" + randomBytes(4).toString("hex");
     const browserPassword = "SKY-browser-password-for-local-e2e-2026!";
     const browserPhone = "+33600000003";
-    await runPwaBrowserE2E(baseUrl, browserLogin, browserPassword, browserPhone);
+    await runPwaBrowserE2E(
+      baseUrl,
+      browserLogin,
+      browserPassword,
+      browserPhone,
+      async (accountPublicId) => {
+        if (!/^[0-9]{9}$/u.test(accountPublicId)) {
+          throw new Error("Cannot prepare an invalid legacy test account ID");
+        }
+        const legacySqlPath = join(tempRoot, "mark-browser-account-legacy.sql");
+        await writeFile(
+          legacySqlPath,
+          `UPDATE accounts SET recovery_public_key = NULL WHERE public_id = '${accountPublicId}';\\n`,
+          { mode: 0o600 },
+        );
+        await runWrangler([
+          "d1", "execute", databaseName,
+          "--local", "--persist-to", statePath,
+          "--file", legacySqlPath, "--yes", ...configArgs,
+        ]);
+      },
+    );
 
     ownerRegistration.masterKey = null;
     loggedIn.masterKey = null;
