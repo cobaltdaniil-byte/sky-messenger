@@ -2245,7 +2245,7 @@ try:
         ) VALUES (?, ?, ?, ?, ?, ?)
         """,
         (
-            "conversation-mls-test", "regular-account", "device-user-one",
+            "conversation-mls-test", "regular-account", "device-user-three",
             "device-user-three", 1, backup_now + 17,
         ),
     )

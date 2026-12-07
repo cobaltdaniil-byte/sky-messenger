@@ -596,3 +596,8 @@
 - В signed request binding для delivery включён UUID отозванного устройства. Worker не принимает этот header для Application/Welcome/Commit с посторонней маршрутизацией; для целевого Remove Commit требуется действующий coordinator для точной пары conversation/target и активный signer, принадлежащий тому же аккаунту.
 - Opaque Commit insert, durable coordinator marker и receipts fan-out выполняются внутри одной D1 batch. Для отказанного claim receipts не создаются. Idempotency lookup сверяет цель, устройство-координатора и digest, поэтому иной Commit не может подменить уже принятый пакет.
 - Изменён только `src/mls/transport.ts` и журнал. Клиент пока не вызывает новый endpoint; интеграция и Worker transport tests остаются следующими шагами. CI для этого Worker increment ещё не запускался.
+
+### MLS coordinator migration-test correction — 2026-12-08
+
+- CI run #651 (commit ddecbd7) ran 201/201 application tests successfully and exposed one fixture-order issue in the new migration check: device-user-one had already been revoked by the preceding coordinator-transfer test, so it was not a valid example of an active target.
+- Corrected the negative fixture to use the still-active device-user-three row as the target. The schema migration itself applied successfully and all preceding coordinator tests reached the final negative case; rerun is attached to the following commit.
