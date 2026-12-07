@@ -512,3 +512,10 @@
 
 - Changed the device inventory timestamp caption from “Последняя активность” to “Последнее подтверждение”. The current D1 `last_seen_at` is refreshed when a device successfully re-registers/proves its key, not on every MLS poll; the UI now describes the actual source semantics without overstating real-time activity tracking.
 
+### Device management UI checkpoint — 2026-12-08
+
+- Current branch implementation includes the validated same-origin device-management API, account-panel inventory with a current-device marker, confirmation-gated revocation for other active devices, and a server-side guard against revoking the device bound to the current session.
+- The clean-browser E2E now uses the exact current device UUID and tests two concurrent browser sessions: revoke one device from the other, verify the old cookie session returns 401, and confirm the current device remains active.
+- API unit tests cover inventory metadata validation, same-origin no-store requests, malformed identifiers and error propagation. The timestamp caption reflects the server's actual key-confirmation timestamp semantics.
+- This is a source checkpoint only; the full CI for these UI changes still needs to run on the current HEAD before the feature is called verified.
+
