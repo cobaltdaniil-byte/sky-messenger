@@ -185,7 +185,8 @@ test("browser device registration fails closed when it encounters an Android-onl
   const browserManager = createDeviceRegistrationManager({ store, fetcher: network.fetcher });
   await assert.rejects(
     () => browserManager.ensureRegistered(accountPublicId, account.masterKey),
-    /native crypto provider/u,
+    (error) => error instanceof Error &&
+      error.code === "native_device_key_requires_native_provider",
   );
   assert.equal(bridge.generated, 1);
   assert.equal(bridge.signed, 1, "browser fallback must not sign using handle bytes");
