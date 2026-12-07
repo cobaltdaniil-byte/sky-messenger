@@ -229,3 +229,113 @@ export function mountRecoverySetup(options: RecoverySetupOptions): () => void {
   renderPhrase();
   return dispose;
 }
+
+export interface RecoveryEnrollmentPromptOptions {
+  container: HTMLElement;
+  onComplete: (phrase: string) => Promise<void>;
+  onCancel?: () => void;
+}
+
+/**
+ * Asks a legacy account holder to enter the original phrase that opens the
+ * already-stored recovery envelope. It never generates or displays a new phrase.
+ */
+export function mountRecoveryEnrollmentPrompt(
+  options: RecoveryEnrollmentPromptOptions,
+): () => void {
+  const { container, onComplete, onCancel } = options;
+  let active = true;
+  let busy = false;
+  let phraseInput: HTMLTextAreaElement | null = null;
+
+  function dispose(): void {
+    if (!active) return;
+    active = false;
+    if (phraseInput) phraseInput.value = "";
+    phraseInput = null;
+    container.replaceChildren();
+  }
+
+  container.setAttribute("aria-live", "polite");
+  container.replaceChildren();
+
+  const section = createElement("section", "recovery-setup");
+  section.append(createElement("h2", undefined, "Подтверди прежний код восстановления"));
+  section.append(createElement(
+    "p",
+    "recovery-intro",
+    "Введи те же 12 слов, которые сохранил при создании аккаунта. Новую фразу создавать нельзя: существующий зашифрованный ключ уже связан с прежней. Слова проверяются только на этом устройстве.",
+  ));
+  const warning = createElement(
+    "p",
+    "recovery-warning",
+    "Не отправляй эти слова никому и не вставляй их в чаты. SKY не передаёт фразу серверу.",
+  );
+  section.append(warning);
+
+  const form = createElement("form", "recovery-check-form");
+  form.noValidate = true;
+  const label = createElement("label", undefined, "Прежняя recovery phrase — 12 слов по порядку");
+  const input = createElement("textarea", "recovery-phrase-input");
+  input.name = "existing-recovery-phrase";
+  input.rows = 4;
+  input.maxLength = 240;
+  input.autocomplete = "off";
+  input.autocapitalize = "none";
+  input.spellcheck = false;
+  input.required = true;
+  input.placeholder = "Введи свои прежние 12 слов через пробел";
+  label.htmlFor = input.name;
+  phraseInput = input;
+  form.append(label, input);
+
+  const error = createElement("p", "recovery-error");
+  error.setAttribute("role", "alert");
+  error.setAttribute("aria-live", "assertive");
+  form.append(error);
+
+  const submit = createElement("button", "primary-button", "Подтвердить прежнюю фразу");
+  submit.type = "submit";
+  form.append(submit);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!active || busy) return;
+
+    const phrase = input.value.normalize("NFKD").trim().split(/\\s+/u).join(" ");
+    if (phrase.split(" ").length !== 12) {
+      error.textContent = "Нужно ввести все прежние 12 слов по порядку.";
+      return;
+    }
+
+    busy = true;
+    submit.disabled = true;
+    error.textContent = "Проверяем существующий зашифрованный ключ…";
+    try {
+      await onComplete(phrase);
+      input.value = "";
+      active = false;
+      phraseInput = null;
+      container.replaceChildren();
+    } catch (cause) {
+      error.textContent = cause instanceof Error && cause.name === "AuthFlowError"
+        ? cause.message
+        : "Не удалось подключить восстановление. Проверь прежние слова и повтори попытку.";
+      input.value = "";
+      busy = false;
+      submit.disabled = false;
+    }
+  });
+
+  const cancel = createElement("button", "text-button", "Не сейчас");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => {
+    dispose();
+    onCancel?.();
+  });
+
+  section.append(form, cancel);
+  container.append(section);
+  input.focus();
+
+  return dispose;
+}
