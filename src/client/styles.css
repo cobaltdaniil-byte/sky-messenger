@@ -208,6 +208,21 @@ input::placeholder { color: #a4b5c1; }
   line-height: 1.55;
 }
 .recovery-check-form { display: grid; gap: 10px; }
+.recovery-phrase-input {
+  width: 100%;
+  min-height: 116px;
+  padding: 12px 14px;
+  border: 1px solid #dfeaf2;
+  border-radius: 12px;
+  outline: none;
+  resize: vertical;
+  background: #fbfdff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .9rem;
+  line-height: 1.55;
+}
+.recovery-phrase-input:focus { border-color: #8ac8ec; box-shadow: 0 0 0 3px rgba(22, 143, 212, .1); }
 .recovery-check-field { display: grid; gap: 6px; }
 .recovery-error { min-height: 1.3em; color: #b94a48; font-size: .8rem; }
 .recovery-success { color: #247e5a; font-size: .9rem; line-height: 1.5; }
