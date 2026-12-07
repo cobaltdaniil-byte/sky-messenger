@@ -238,8 +238,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
 
-  // Prefer an already verified local encrypted snapshot. On a clean second
-  // browser/device, fetch the account's signed archive automatically after login.
+  let localRestoredCount: number | null = null;
   try {
     const cachedRecords = await restoreMlsHistoryBackupFromStore(
       historyBackupArchiveStore,
@@ -247,33 +246,40 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
       accountPublicId,
     );
     if (cachedRecords) {
-      const restoredCount = replaceRestoredHistoryMessages(cachedRecords);
-      if (historyBackupStatus) {
-        historyBackupStatus.textContent = restoredCount > 0
-          ? `Локальная резервная копия проверена. В переписках доступно архивных сообщений: ${restoredCount}.`
-          : "Локальная резервная копия проверена, но в ней нет отображаемых сообщений.";
-      }
-    } else {
-      const remote = await mlsHistoryBackupApi.download({
-        accountPublicId,
-        masterKey,
-        archiveStore: historyBackupArchiveStore,
-      });
-      if (remote) {
-        const restoredCount = replaceRestoredHistoryMessages(remote.records);
-        if (historyBackupStatus) {
-          historyBackupStatus.textContent = restoredCount > 0
-            ? `Зашифрованная история восстановлена автоматически. Сообщений в переписках: ${restoredCount}.`
-            : "Резервная копия проверена, но отображаемых сообщений в ней нет.";
-        }
-      } else if (historyBackupStatus) {
-        historyBackupStatus.textContent = "Резервной копии истории этого аккаунта пока нет.";
-      }
+      localRestoredCount = replaceRestoredHistoryMessages(cachedRecords);
     }
   } catch (error) {
     if (historyBackupStatus) {
       historyBackupStatus.textContent =
-        "Не удалось восстановить зашифрованную историю: " + publicError(error);
+        "Локальный архив не удалось проверить: " + publicError(error);
+    }
+  }
+
+  // Always check the server's active revision, even when a local cache exists.
+  // This updates a second device after another device has uploaded newer history.
+  try {
+    const remote = await mlsHistoryBackupApi.download({
+      accountPublicId,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+    });
+    if (remote) {
+      const restoredCount = replaceRestoredHistoryMessages(remote.records);
+      if (historyBackupStatus) {
+        historyBackupStatus.textContent = restoredCount > 0
+          ? `Зашифрованная история синхронизирована. Сообщений в переписках: ${restoredCount}.`
+          : "Резервная копия проверена, но отображаемых сообщений в ней нет.";
+      }
+    } else if (historyBackupStatus) {
+      historyBackupStatus.textContent = localRestoredCount !== null
+        ? `Локальная резервная копия открыта. Сообщений в переписках: ${localRestoredCount}; новой серверной копии пока нет.`
+        : "Резервной копии истории этого аккаунта пока нет.";
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = localRestoredCount !== null
+        ? `Открыта локальная резервная копия (${localRestoredCount} сообщений); серверную версию проверить не удалось: ${publicError(error)}`
+        : "Не удалось восстановить зашифрованную историю: " + publicError(error);
     }
   }
   updateHistoryBackupControls();
