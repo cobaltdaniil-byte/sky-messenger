@@ -485,3 +485,9 @@
 - Updated only the mock row to return `db.currentAccount.deviceId ?? null`, accurately representing a legacy/unbound session while allowing tests with an explicit device binding to exercise the strict mismatch check. No production authorization condition is weakened.
 - Full CI must be rerun on the next exact HEAD; do not treat session revocation as fully verified until local Worker/D1 and Chromium E2E finish.
 
+### Android Keystore POC workflow: remove automatic PR trigger — 2026-12-08
+
+- The Android Keystore POC workflow was unexpectedly running on every PR synchronization because its `pull_request.paths` filter matched the PR's overall diff, which already contains `android-poc/**` changes.
+- Removed only the automatic `pull_request` trigger from `.github/workflows/android-keystore-poc.yml`. Kept `workflow_dispatch` so an explicitly requested manual build remains possible. The artifact upload step and Android source files are unchanged.
+- The main `.github/workflows/ci.yml` workflow was not modified and retains its normal automatic PR CI trigger. This avoids future automatic Android APK generation during regular SKY Messenger commits.
+
