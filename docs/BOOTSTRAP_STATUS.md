@@ -1310,3 +1310,20 @@
 - Локальный Worker+D1 E2E имитирует network interruption после того, как первый чанк уже записан сервером, затем повторяет upload через новый API instance и проверяет завершение того же snapshot. CI #553 подтвердил полный сценарий; суммарно 179/179 тестов и все проверки прошли.
 - **Осталось:** отдельный clean second-browser archive restore E2E, безопасный group rejoin для нового устройства и решение, как показывать историю в реальном диалоге после rejoin. Сейчас восстановленная история остаётся предпросмотром, не подмешивается в active MLS group и не восстанавливает старые ratchets.
 - main, production Worker/D1, Secrets/bindings, DNS и deployment не изменялись; PR остаётся Draft.
+
+### Контрольная точка: clean second-browser encrypted history restore E2E — 7 декабря 2026 г.
+
+- Кодовый HEAD с реализацией теста: `639d0679ff92fb64c4a0734c77fd54c8af113bc0` (`test: isolate clean browser restore from secure cookie transport`). После этого сохранён документационный commit README `0ac7292f20fafad6dfc5b550f5c579ee58db94ee`; актуальный HEAD ветки на момент следующей записи должен проверяться отдельно. PR #1 остаётся открытым Draft против `main`, merge не выполнялся.
+- GitHub Actions push #563 (`47782574884`) и PR #564 (`47782584660`) на кодовом HEAD `639d0679ff92fb64c4a0734c77fd54c8af113bc0` завершились **SUCCESS**. Полный job прошёл: установка Node/dependencies/Chromium, проверка local Worker+D1, type/protocol/route/Worker checks и все local/browser E2E. В тестовом логе подтверждены **179/179 Node tests**, **0 failures** и отдельное сообщение `Clean second-browser MLS history restore E2E passed`.
+- Clean second-browser backup E2E открывает отдельный Chromium BrowserContext без предварительных cookies, IndexedDB и localStorage. Browser fixture получает remote active snapshot через local Worker API, проверяет manifest/device signature, chunks, digest и account/snapshot/revision AAD, расшифровывает архив и записывает его в собственную новую IndexedDB. CI подтвердил восстановление **3 history records**.
+- Важно о границе теста: он проверяет восстановление encrypted backup в чистом browser context, но пока не полный PWA пользовательский маршрут регистрации/phrase recovery/login на втором устройстве. Тестовый Vite proxy добавляет ephemeral session header только к запросам локального Worker; Secure `__Host-sky_session` production-cookie не ослаблялась и не проверяется этим HTTP fixture.
+- Предыдущий эксперимент с прямым `browserContext.addCookies` для Secure `__Host-sky_session` на HTTP localhost был неуспешен (CI #561/#562, SHA `f46ef3e...`). Этот вариант не считать рабочим. Исправленная архитектура теста сохранена в `639d067...`; промежуточный патч `f46ef3e...` в итоге заменён следующим коммитом.
+- Реализация сохраняет исходные ограничения контракта: backup содержит только completed history records; он не импортирует старые MLS ClientState/ratchets/private KeyPackages и не возвращает новое устройство в старые группы. Безопасный group rejoin остаётся отдельной задачей.
+- Неблокирующее предупреждение Vite о JS chunk больше 500 KiB остаётся. Wrangler dry-run является проверкой сборки, не production deployment.
+- PR #1 остаётся Draft; `main`, production Worker/D1, production Secrets/bindings, DNS и платные ресурсы не изменялись. Deployment не выполнялся.
+
+#### Следующий незакрытый этап
+
+1. Реализовать пользовательский PWA сценарий phrase recovery/login на новом устройстве и подключить restored archive к UI реальной переписки как архив, не смешивая его с активным MLS ClientState.
+2. Реализовать и проверить безопасный MLS group rejoin для нового device через штатный MLS flow; не копировать старые ratchets или private device keys.
+3. После этого проверить полный browser-to-browser journey на двух независимых browser contexts; затем отдельно планировать Android/iPhone validation и security review.
