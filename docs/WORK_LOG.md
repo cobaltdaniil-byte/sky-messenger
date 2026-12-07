@@ -178,3 +178,12 @@
 - `docs/CLIENT_ARCHITECTURE_DECISION.md` фиксирует Capacitor как preferred, но conditional path; native Ed25519 Keystore proof, process/reboot persistence, device interoperability и fail-closed lifecycle — обязательные release gates. APK packaging — финальный distribution stage после web validation.
 - Найдена новая цель проверки: не писать новый POC с нуля, а найти commit cleanup fix и его CI; после этого выполнить следующий незакрытый native-key proof gate из документов. Не повторять `npm run check` на неизменённом SHA.
 - Source code и production не менялись в рамках исследования; изменялся только `docs/WORK_LOG.md` предыдущими журналируемыми checkpoint-ами.
+
+
+### Исследование №4: CI и история native registration fix — 2026-12-07
+
+- Прочитан diff commit `c98f8a612392c51fa6e83c39f60acf63c4e576ab`: изменён только `src/client/device-registration.ts`; это narrowing `signatureKeyPair`, fail-closed error при отсутствии ключа и использование definite-assigned `activeSignatureKeyPair` в registration/dispose path.
+- GitHub Actions PR run для `c98f8a6` найден: run `47797262272`, conclusion **CANCELLED**. Push run для этого SHA не найден. Поэтому c98 нельзя считать зелёным проверенным checkpoint.
+- В `docs/BOOTSTRAP_STATUS.md` далее описан отдельный finally cleanup fix, но отдельный commit SHA в строке не указан. По commit-message search `cleanup`, `native`, `device signing key` exact correction не найден; это не доказательство отсутствия коммита, поэтому следующий шаг — сравнить текущую branch ref с `c98f8a6` и получить все последующие commits/files.
+- PR #1 повторно увиден открытым Draft; `main`/production не менялись. Из search result API не предоставлены PR `head_sha`, поэтому не выдавать его за подтверждённый HEAD.
+- Запрет повторения: не повторять исходный `c98f8a6` PR CI run без нового SHA; он уже CANCELLED и новый диагностический результат тем же запуском не получить.
