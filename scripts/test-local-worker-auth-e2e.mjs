@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -9,6 +9,9 @@ import * as opaque from "@serenity-kit/opaque";
 import { chromium } from "playwright";
 import { AuthApiError, createAuthApi } from "../.test-build/src/client/auth-api.js";
 import { createAuthFlow } from "../.test-build/src/client/auth-flow.js";
+import { createDeviceRegistrationManager } from "../.test-build/src/client/device-registration.js";
+import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
+import { createMlsHistoryBackupApi } from "../.test-build/src/client/mls-history-backup-api.js";
 import {
   createAccountKeyMaterial,
   decryptPrivateProfile,
@@ -280,7 +283,7 @@ async function createOpaqueServerMaterial() {
   return { serverSetup, serverPublicKey, dummyRecord };
 }
 
-async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecoveryKeyLegacy) {
+async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecoveryKeyLegacy, seedHistoryArchive) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block" });
   let recoveryContext = null;
@@ -462,6 +465,9 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 15000 },
     );
+    const seededHistory = await seedHistoryArchive();
+    assert.ok(seededHistory?.conversationId && seededHistory?.messageText,
+      "The clean-browser recovery scenario must have a signed remote archive in a real conversation");
     assert.ok(
       apiResponses.some((response) =>
         response.path === "/api/v1/auth/recovery/enroll/finish" && response.status === 200
@@ -553,6 +559,38 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       { timeout: 30000 },
     );
 
+    await recoveryPage.waitForFunction(
+      () => document.querySelector("#history-backup-status")?.textContent
+        ?.includes("Сообщений в переписках: 1") === true,
+      null,
+      { timeout: 30000 },
+    );
+    assert.ok(apiResponses.some((response) =>
+      response.path === "/api/v1/mls/history-backups/active" && response.status === 200
+    ), "Clean-context recovery must automatically download the authenticated remote archive");
+    const restoredConversation = recoveryPage.locator("#conversation-list button")
+      .filter({ hasText: "SKY Local User" });
+    await restoredConversation.waitFor({ state: "visible", timeout: 15000 });
+    await restoredConversation.click();
+    const restoredArticle = recoveryPage.locator("#message-history article")
+      .filter({ hasText: seededHistory.messageText });
+    await restoredArticle.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(
+      await restoredArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
+      1,
+      "Recovered messages must appear inside the matching real PWA conversation as read-only history",
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-message-form").isVisible(),
+      false,
+      "Restoring history must not unlock live MLS messaging before this device accepts a fresh Welcome",
+    );
+    assert.equal(
+      requestBodies.join("\\n").includes(seededHistory.messageText),
+      false,
+      "Archived message plaintext must not be sent in browser API request bodies",
+    );
+
     const recoveredCookies = await recoveryContext.cookies(baseUrl);
     const recoveredCookie = recoveredCookies.find((cookie) => cookie.name === "__Host-sky_session");
     assert.ok(recoveredCookie, "Phrase recovery must create a new authenticated session");
@@ -574,13 +612,121 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: registration, twelve-word confirmation, legacy-account password login, existing recovery phrase enrollment, clean-context phrase recovery, and device identity restoration.",
+      "Local Chromium PWA E2E passed: registration and password login, then clean-context recovery automatically downloaded the signed encrypted history archive, rendered its read-only message inside the real conversation, and kept live MLS messaging locked before a fresh Welcome.",
     );
   } finally {
     recoveryPhrase = "";
     await recoveryContext?.close();
     await context.close();
     await browser.close();
+  }
+}
+
+async function seedHistoryArchiveForFreshPwaDevice(input) {
+  const accountClient = createAuthClient(input.baseUrl, input.serverPublicKey);
+  const peerClient = createAuthClient(input.baseUrl, input.serverPublicKey);
+  let masterKey = null;
+  let deviceSession = null;
+  let inboxPayload = null;
+
+  try {
+    const accountLogin = await accountClient.flow.login({
+      login: input.login,
+      password: input.password,
+    });
+    masterKey = accountLogin.masterKey;
+    const peerLogin = await peerClient.flow.login({
+      login: input.peerLogin,
+      password: input.peerPassword,
+    });
+
+    const requestResponse = await accountClient.network.fetcher("/api/v1/contacts/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicId: peerLogin.account.id }),
+    });
+    if (!requestResponse.ok) {
+      throw new Error("Could not create the browser account's real test conversation: " +
+        requestResponse.status + " " + await requestResponse.text());
+    }
+
+    const acceptResponse = await peerClient.network.fetcher("/api/v1/contacts/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicId: accountLogin.account.id }),
+    });
+    if (!acceptResponse.ok) {
+      throw new Error("Could not accept the browser account's test contact: " +
+        acceptResponse.status + " " + await acceptResponse.text());
+    }
+    const accepted = await acceptResponse.json();
+    if (typeof accepted.conversationId !== "string") {
+      throw new Error("Contact acceptance did not return a real conversation ID");
+    }
+
+    const deviceStore = {
+      async get() { return null; },
+      async put() {},
+      async remove() {},
+    };
+    const deviceManager = createDeviceRegistrationManager({
+      fetcher: accountClient.network.fetcher,
+      store: deviceStore,
+    });
+    deviceSession = await deviceManager.ensureRegistered(accountLogin.account.id, masterKey);
+
+    const messageText = "Archived message restored on a clean browser";
+    const messageBytes = encoder.encode(messageText);
+    const authenticatedData = encoder.encode("SKY local history archive E2E");
+    const conversationId = accepted.conversationId;
+    const deliveryId = randomUUID();
+    const groupRecordId = "group:" + conversationId;
+    const recordId = "inbox:" + groupRecordId + ":" + deliveryId;
+    const createdAt = Date.now() - 60000;
+    const digest = createHash("sha256").update(messageBytes).digest("base64url");
+    inboxPayload = encodeMlsInboxRecord({
+      direction: "outbound",
+      status: "sent",
+      groupRecordId,
+      queueRecordId: recordId,
+      deliveryId,
+      digest,
+      processedAt: createdAt,
+      messageKind: "applicationMessage",
+      conversationId,
+      createdAt,
+      senderLeafIndex: 0,
+    }, messageBytes, authenticatedData);
+    messageBytes.fill(0);
+    authenticatedData.fill(0);
+
+    const vault = {
+      async listQueueRecords() {
+        return [{ recordId, payload: inboxPayload.slice() }];
+      },
+    };
+    const backupApi = createMlsHistoryBackupApi(accountClient.network.fetcher);
+    const uploaded = await backupApi.upload({
+      session: deviceSession,
+      vault,
+      masterKey,
+    });
+    if (uploaded.revision !== 1 || !uploaded.snapshotId) {
+      throw new Error("The auth E2E account's encrypted history archive was not published");
+    }
+
+    return {
+      conversationId,
+      messageText,
+      snapshotId: uploaded.snapshotId,
+      revision: uploaded.revision,
+    };
+  } finally {
+    inboxPayload?.fill(0);
+    deviceSession?.dispose();
+    masterKey = null;
+    await accountClient.api.logout().catch(() => {});
+    await peerClient.api.logout().catch(() => {});
   }
 }
 
@@ -858,6 +1004,14 @@ async function main() {
           "--file", legacySqlPath, "--yes", ...configArgs,
         ]);
       },
+      () => seedHistoryArchiveForFreshPwaDevice({
+        baseUrl,
+        serverPublicKey,
+        login: browserLogin,
+        password: browserPassword,
+        peerLogin: secondLogin,
+        peerPassword: secondPassword,
+      }),
     );
 
     ownerRegistration.masterKey = null;
