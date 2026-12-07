@@ -1013,6 +1013,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
   const createHttpFetch = (accountData, device) => async (input, init = {}) => {
     db.currentAccount = accountData;
     db.device = device;
+    if (device) db.devices.set(device.deviceId, device);
     const url = new URL(String(input), "https://sky.test");
     const headers = new Headers(init.headers);
     headers.set("Origin", "https://sky.test");
@@ -1026,8 +1027,8 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.ok(response, "the Worker must route the MLS API request");
     return response;
   };
-  const apiA = createMlsTransportApi(createHttpFetch(ownerAccount, deviceA));
-  const apiB = createMlsTransportApi(createHttpFetch(recipientAccount, deviceB));
+  const apiA = createMlsTransportApi(createHttpFetch(ownerAccount, deviceA), sessionA);
+  const apiB = createMlsTransportApi(createHttpFetch(recipientAccount, deviceB), sessionB);
   let privatePackageB;
   try {
     const generated = await createDeviceKeyPackage(sessionB);
@@ -1208,6 +1209,7 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
   const makeHttpFetch = (accountData, device) => async (input, init = {}) => {
     db.currentAccount = accountData;
     db.device = device;
+    if (device) db.devices.set(device.deviceId, device);
     const url = new URL(String(input), "https://sky.test");
     const headers = new Headers(init.headers);
     headers.set("Origin", "https://sky.test");
@@ -1242,8 +1244,8 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
     return response;
   };
 
-  const transportA = createMlsTransportApi(makeHttpFetch(ownerAccount, deviceA));
-  const transportB = createMlsTransportApi(makeHttpFetch(recipientAccount, deviceB));
+  const transportA = createMlsTransportApi(makeHttpFetch(ownerAccount, deviceA), sessionA);
+  const transportB = createMlsTransportApi(makeHttpFetch(recipientAccount, deviceB), sessionB);
   const makeManager = (session, masterKey, transport) => createMlsGroupManager({
     session,
     masterKey,
