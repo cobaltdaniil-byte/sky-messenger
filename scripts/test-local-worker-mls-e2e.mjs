@@ -181,16 +181,17 @@ async function findFreePort() {
   return port;
 }
 
-async function startHistoryBackupBrowserServer(workerUrl) {
+async function startHistoryBackupBrowserServer(workerUrl, sessionToken) {
   const port = await findFreePort();
   const proxy = {
     target: workerUrl,
     changeOrigin: true,
     configure(proxyServer) {
       proxyServer.on("proxyReq", (proxyRequest) => {
-        // The Worker validates Origin against its own request URL; the browser
-        // is isolated on a separate Vite origin for this clean-context test.
+        // The fresh browser context has no stored cookies. This test-only proxy
+        // supplies its ephemeral session only to requests forwarded to local Worker.
         proxyRequest.setHeader("Origin", workerUrl);
+        proxyRequest.setHeader("Cookie", "__Host-sky_session=" + sessionToken);
       });
     },
   };
@@ -200,8 +201,7 @@ async function startHistoryBackupBrowserServer(workerUrl) {
     appType: "mpa",
     logLevel: "error",
     server: {
-      // localhost is a trustworthy local origin, allowing the real Secure __Host- session cookie in Chromium.
-      host: "localhost",
+      host: "127.0.0.1",
       port,
       strictPort: true,
       proxy: {
@@ -213,7 +213,7 @@ async function startHistoryBackupBrowserServer(workerUrl) {
   await server.listen();
   return {
     server,
-    url: "http://localhost:" + port,
+    url: "http://127.0.0.1:" + port,
   };
 }
 
@@ -833,17 +833,11 @@ async function main() {
 
     // Verify the same encrypted archive can be recovered in a separate clean
     // Chromium BrowserContext with no prior IndexedDB or local-storage state.
-    backupBrowserServer = await startHistoryBackupBrowserServer(baseUrl);
+    backupBrowserServer = await startHistoryBackupBrowserServer(baseUrl, accountA.token);
     backupBrowser = await chromium.launch({ headless: true });
     const cleanBackupContext = await backupBrowser.newContext({ serviceWorkers: "block" });
-    await cleanBackupContext.addCookies([{
-      name: "__Host-sky_session",
-      value: accountA.token,
-      url: backupBrowserServer.url + "/",
-      httpOnly: true,
-      secure: true,
-      sameSite: "Strict",
-    }]);
+    // The local test proxy authenticates Worker API requests for this isolated
+    // context; no cookie, IndexedDB or local-storage state is seeded in Chromium.
     const cleanBackupPage = await cleanBackupContext.newPage();
     const cleanBackupPageErrors = [];
     cleanBackupPage.on("pageerror", error => cleanBackupPageErrors.push(error.message));
