@@ -1,3 +1,9 @@
+import type { EncryptedEnvelope } from "../auth/validation.js";
+import {
+  decryptMlsHistoryBackupBytes,
+  encryptMlsHistoryBackupBytes,
+  type MlsEnvelopeBinding,
+} from "./key-envelopes.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 
 export interface MlsHistoryArchiveInput {
@@ -10,7 +16,7 @@ export interface MlsHistoryArchiveRecord extends MlsHistoryArchiveInput {}
 const MAGIC = new Uint8Array([0x53, 0x4b, 0x59, 0x48]); // SKYH
 const VERSION = 1;
 const PREFIX_BYTES = 10;
-const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024 - 16;
 const MAX_RECORDS = 4096;
 const MAX_RECORD_BYTES = 256 * 1024;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
@@ -142,5 +148,59 @@ export function decodeMlsHistoryArchive(bytes: Uint8Array): MlsHistoryArchiveRec
   } catch (error) {
     for (const record of records) record.payload.fill(0);
     throw error;
+  }
+}
+
+
+export interface MlsHistoryBackupContext {
+  accountPublicId: string;
+  snapshotId: string;
+  revision: number;
+}
+
+const SNAPSHOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function historyBackupBinding(context: MlsHistoryBackupContext): MlsEnvelopeBinding {
+  if (!context ||
+      typeof context.accountPublicId !== "string" ||
+      !/^(?:1|[0-9]{9})$/u.test(context.accountPublicId) ||
+      typeof context.snapshotId !== "string" ||
+      !SNAPSHOT_ID_PATTERN.test(context.snapshotId) ||
+      !Number.isSafeInteger(context.revision) || context.revision < 1) {
+    throw new Error("Invalid MLS history backup context");
+  }
+  return {
+    accountPublicId: context.accountPublicId,
+    recordId: "history-backup:" + context.snapshotId + ":" + context.revision,
+  };
+}
+
+/** Encodes and encrypts a history-only snapshot; plaintext bytes are always wiped. */
+export async function createEncryptedMlsHistoryBackup(
+  masterKey: CryptoKey,
+  context: MlsHistoryBackupContext,
+  records: MlsHistoryArchiveInput[],
+): Promise<EncryptedEnvelope> {
+  const binding = historyBackupBinding(context);
+  const plaintext = encodeMlsHistoryArchive(records);
+  try {
+    return await encryptMlsHistoryBackupBytes(masterKey, binding, plaintext);
+  } finally {
+    plaintext.fill(0);
+  }
+}
+
+/** Authenticates, decrypts and validates a snapshot before returning owned records. */
+export async function restoreEncryptedMlsHistoryBackup(
+  masterKey: CryptoKey,
+  context: MlsHistoryBackupContext,
+  envelope: EncryptedEnvelope,
+): Promise<MlsHistoryArchiveRecord[]> {
+  const binding = historyBackupBinding(context);
+  const plaintext = await decryptMlsHistoryBackupBytes(masterKey, binding, envelope);
+  try {
+    return decodeMlsHistoryArchive(plaintext);
+  } finally {
+    plaintext.fill(0);
   }
 }
