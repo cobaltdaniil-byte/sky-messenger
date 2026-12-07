@@ -3,6 +3,7 @@ import { handleMessagingRequest } from "./messaging.js";
 import { handleDeviceRequest } from "./devices.js";
 import { handleMlsRequest } from "./mls/handlers.js";
 import { handleMlsTransportRequest } from "./mls/transport.js";
+import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -79,6 +80,9 @@ export default {
 
     const deviceResponse = await handleDeviceRequest(request, url, env);
     if (deviceResponse) return deviceResponse;
+
+    const mlsHistoryBackupResponse = await handleMlsHistoryBackupRequest(request, url, env);
+    if (mlsHistoryBackupResponse) return mlsHistoryBackupResponse;
 
     const mlsTransportResponse = await handleMlsTransportRequest(request, url, env);
     if (mlsTransportResponse) return mlsTransportResponse;
