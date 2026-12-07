@@ -1,5 +1,9 @@
 import type { EncryptedEnvelope } from "../auth/validation.js";
 import type { MlsStateVault } from "./mls-vault.js";
+import type {
+  MlsHistoryArchiveSnapshot,
+  MlsHistoryArchiveStore,
+} from "./mls-history-archive-store.js";
 import {
   decryptMlsHistoryBackupBytes,
   encryptMlsHistoryBackupBytes,
@@ -227,4 +231,57 @@ export async function createEncryptedMlsHistoryBackupFromVault(
   } finally {
     for (const record of queueRecords) record.payload.fill(0);
   }
+}
+
+
+export interface SavedMlsHistoryBackup {
+  snapshotId: string;
+  revision: number;
+  createdAt: number;
+}
+
+/**
+ * Creates and atomically saves the next encrypted history snapshot.
+ * Concurrent writers use the same observed revision; only one CAS can win.
+ * The previous snapshot remains active if this write loses the race.
+ */
+export async function saveMlsHistoryBackupFromVault(
+  vault: Pick<MlsStateVault, "listQueueRecords">,
+  archiveStore: Pick<MlsHistoryArchiveStore, "getActive" | "compareAndSwap">,
+  masterKey: CryptoKey,
+  accountPublicId: string,
+): Promise<SavedMlsHistoryBackup> {
+  const current = await archiveStore.getActive(accountPublicId);
+  const expectedRevision = current?.revision ?? null;
+  const revision = (expectedRevision ?? 0) + 1;
+  const snapshotId = crypto.randomUUID();
+  const createdAt = Date.now();
+  const context = { accountPublicId, snapshotId, revision };
+  const envelope = await createEncryptedMlsHistoryBackupFromVault(vault, masterKey, context);
+  const snapshot: MlsHistoryArchiveSnapshot = {
+    accountPublicId,
+    snapshotId,
+    revision,
+    createdAt,
+    envelope,
+  };
+  if (!await archiveStore.compareAndSwap(snapshot, expectedRevision)) {
+    throw new Error("MLS history archive changed during backup; retry from the latest revision");
+  }
+  return { snapshotId, revision, createdAt };
+}
+
+/** Restores and validates the active encrypted archive without importing MLS group state. */
+export async function restoreMlsHistoryBackupFromStore(
+  archiveStore: Pick<MlsHistoryArchiveStore, "getActive">,
+  masterKey: CryptoKey,
+  accountPublicId: string,
+): Promise<MlsHistoryArchiveRecord[] | null> {
+  const snapshot = await archiveStore.getActive(accountPublicId);
+  if (!snapshot) return null;
+  return restoreEncryptedMlsHistoryBackup(masterKey, {
+    accountPublicId: snapshot.accountPublicId,
+    snapshotId: snapshot.snapshotId,
+    revision: snapshot.revision,
+  }, snapshot.envelope);
 }
