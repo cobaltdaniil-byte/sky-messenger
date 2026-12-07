@@ -572,7 +572,7 @@ async function sendDelivery(
       keyPackageId,
       account.accountUuid,
       account.accountUuid,
-    ).first<{ account_uuid: string }>();
+    ).first<{ account_uuid: string; device_uuid: string }>();
     if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
     recipientUuid = recipient.account_uuid;
     recipientDeviceUuid = recipient.device_uuid;
@@ -661,7 +661,7 @@ async function sendDelivery(
       account.accountUuid,
       now,
       account.accountUuid,
-    ).first<{ account_uuid: string }>();
+    ).first<{ account_uuid: string; device_uuid: string }>();
     if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
     excludedRecipientUuid = excluded.account_uuid;
     excludedDeviceUuid = excluded.device_uuid;
