@@ -601,3 +601,9 @@
 
 - CI run #651 (commit ddecbd7) ran 201/201 application tests successfully and exposed one fixture-order issue in the new migration check: device-user-one had already been revoked by the preceding coordinator-transfer test, so it was not a valid example of an active target.
 - Corrected the negative fixture to use the still-active device-user-three row as the target. The schema migration itself applied successfully and all preceding coordinator tests reached the final negative case; rerun is attached to the following commit.
+
+### MLS Worker coordinator concurrency tests — 2026-12-08
+
+- Расширен Worker transport harness моделью durable coordinator rows и проверкой signed request binding для целевого отозванного устройства.
+- Добавлен тест с двумя отдельно зарегистрированными устройствами одного аккаунта и одной отозванной целью: первый claim становится владельцем, второй получает owned_elsewhere, чужой Commit получает 409 без delivery/receipts, владелец принимает ровно один Commit, sibling получает receipt, отозванная цель — нет, повтор использует тот же delivery, второй Commit блокируется, а повторный claim получает committed.
+- Fake DB остаётся только unit harness; следующий контроль — локальный Worker + D1 E2E, где SQL исполняется настоящим SQLite/D1.

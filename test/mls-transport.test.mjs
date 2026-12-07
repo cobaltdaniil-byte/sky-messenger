@@ -102,6 +102,7 @@ async function makeSignedDeviceRequest(path, session, options = {}) {
         requestHeaders["X-SKY-Recipient-ID"] ?? "",
         requestHeaders["X-SKY-KeyPackage-ID"] ?? "",
         requestHeaders["X-SKY-Exclude-Recipient-ID"] ?? "",
+        requestHeaders["X-SKY-MLS-Revocation-Target-ID"] ?? "",
       ].join("\n")
     : "";
   const proofPayload = deviceRequestProofPayload(
@@ -149,6 +150,7 @@ class MemoryTransportDb {
     this.packages = new Map();
     this.deliveries = new Map();
     this.exclusions = new Map();
+    this.coordinators = new Map();
     this.receipts = new Map();
     this.rates = new Map();
     this.publicIds = new Map([
@@ -203,6 +205,31 @@ class MemoryTransportDb {
             ? { signing_public_key: device.publicKey }
             : null;
         }
+        if (sql.includes("SELECT device_uuid FROM account_devices") &&
+            sql.includes("revoked_at IS NOT NULL")) {
+          const [deviceId, accountUuid] = values;
+          const device = db.devices.get(deviceId);
+          return device && device.accountUuid === accountUuid && !device.active
+            ? { device_uuid: deviceId }
+            : null;
+        }
+        if (sql.includes("SELECT coordinator_device_uuid, delivery_uuid, claim_generation")) {
+          const [conversation, accountUuid, targetDeviceId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          return item && item.accountUuid === accountUuid ? {
+            coordinator_device_uuid: item.coordinatorDeviceId,
+            delivery_uuid: item.deliveryId,
+            claim_generation: item.generation,
+          } : null;
+        }
+        if (sql.includes("SELECT delivery_uuid FROM mls_device_revocation_coordinators")) {
+          const [conversation, accountUuid, targetDeviceId, coordinatorDeviceId, deliveryId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          return item && item.accountUuid === accountUuid &&
+            item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === deliveryId
+            ? { delivery_uuid: deliveryId }
+            : null;
+        }
         if (sql.includes("SELECT account_uuid, device_uuid, payload_sha256, attestation_signature") &&
             sql.includes("FROM mls_key_packages WHERE package_uuid")) {
           const item = db.packages.get(values[0]);
@@ -229,6 +256,9 @@ class MemoryTransportDb {
             item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
           );
           const exclusion = found ? db.exclusions.get(found.deliveryId) : null;
+          const coordinator = found
+            ? [...db.coordinators.values()].find((item) => item.deliveryId === found.deliveryId)
+            : null;
           const excludedPublicId = exclusion
             ? [...db.publicIds.entries()].find(([, uuid]) => uuid === exclusion.excludedAccountUuid)?.[0] ?? null
             : null;
@@ -244,6 +274,8 @@ class MemoryTransportDb {
             excluded_key_package_uuid: exclusion?.keyPackageUuid ?? null,
             excluded_device_uuid: exclusion?.excludedDeviceUuid ?? null,
             excluded_public_id: excludedPublicId,
+            revocation_target_device_uuid: coordinator?.targetDeviceId ?? null,
+            revocation_coordinator_device_uuid: coordinator?.coordinatorDeviceId ?? null,
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
@@ -349,6 +381,72 @@ class MemoryTransportDb {
           db.nonces.set(key, createdAt);
           return { success: true, meta: { changes: 1 } };
         }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_device_revocation_coordinators")) {
+          const [conversation, accountUuid, targetDeviceId, coordinatorDeviceId, createdAt,
+            requesterId, requesterAccount, targetId, targetAccount, memberConversation, memberAccount] = values;
+          const requester = db.devices.get(requesterId);
+          const target = db.devices.get(targetId);
+          const key = conversation + ":" + targetDeviceId;
+          if (conversation !== memberConversation || accountUuid !== requesterAccount ||
+              accountUuid !== targetAccount || accountUuid !== memberAccount ||
+              !requester || !requester.active || requester.accountUuid !== accountUuid ||
+              !target || target.active || target.accountUuid !== accountUuid ||
+              !db.members.has(conversation + ":" + accountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (db.coordinators.has(key)) return { success: true, meta: { changes: 0 } };
+          db.coordinators.set(key, {
+            conversationId: conversation,
+            accountUuid,
+            targetDeviceId,
+            coordinatorDeviceId,
+            generation: 1,
+            deliveryId: null,
+            committedAt: null,
+            createdAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_revocation_coordinators SET coordinator_device_uuid = ?")) {
+          const [coordinatorDeviceId, conversation, accountUuid, targetDeviceId,
+            requesterId, requesterAccount, targetId, targetAccount, memberConversation, memberAccount] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const requester = db.devices.get(requesterId);
+          const target = db.devices.get(targetId);
+          if (!item || item.accountUuid !== accountUuid || item.coordinatorDeviceId !== null ||
+              item.deliveryId !== null || requesterId !== coordinatorDeviceId ||
+              requesterAccount !== accountUuid || targetAccount !== accountUuid ||
+              memberConversation !== conversation || memberAccount !== accountUuid ||
+              !requester || !requester.active || requester.accountUuid !== accountUuid ||
+              !target || target.active || target.accountUuid !== accountUuid ||
+              !db.members.has(conversation + ":" + accountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          item.coordinatorDeviceId = coordinatorDeviceId;
+          item.generation += 1;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_revocation_coordinators SET delivery_uuid = ?")) {
+          const [deliveryId, committedAt, conversation, accountUuid, targetDeviceId,
+            coordinatorDeviceId, requiredDeliveryId, deliveryConversation, deliverySender] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const delivery = db.deliveries.get(requiredDeliveryId);
+          const coordinator = db.devices.get(coordinatorDeviceId);
+          const target = db.devices.get(targetDeviceId);
+          if (!item || item.accountUuid !== accountUuid ||
+              item.coordinatorDeviceId !== coordinatorDeviceId || item.deliveryId !== null ||
+              requiredDeliveryId !== deliveryId || deliveryConversation !== conversation ||
+              deliverySender !== accountUuid || !delivery ||
+              delivery.conversationId !== conversation || delivery.senderUuid !== accountUuid ||
+              delivery.packetType !== "commit" || !coordinator || !coordinator.active ||
+              coordinator.accountUuid !== accountUuid || !target || target.active ||
+              target.accountUuid !== accountUuid) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          item.deliveryId = deliveryId;
+          item.committedAt = committedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
         if (sql.startsWith("DELETE FROM mls_rate_limits")) {
           return { success: true, meta: { changes: 0 } };
         }
@@ -411,10 +509,25 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_deliveries")) {
-          const [deliveryId, conversation, sender, recipientUuid, keyPackageUuid, clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
+          const [deliveryId, conversation, sender, recipientUuid, keyPackageUuid, clientMessageId,
+            packetType, payload, digest, createdAt, expiresAt] = values;
           if ([...db.deliveries.values()].some((item) =>
             item.senderUuid === sender && item.clientMessageId === clientMessageId
           )) throw new Error("duplicate idempotency key");
+          if (sql.includes("WHERE EXISTS")) {
+            const [, , ,] = [];
+            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId] = values.slice(11);
+            const item = db.coordinators.get(claimConversation + ":" + targetDeviceId);
+            const coordinator = db.devices.get(coordinatorDeviceId);
+            const target = db.devices.get(targetDeviceId);
+            if (!item || item.accountUuid !== claimAccount ||
+                item.coordinatorDeviceId !== coordinatorDeviceId || item.deliveryId !== null ||
+                claimConversation !== conversation || claimAccount !== sender ||
+                !coordinator || !coordinator.active || coordinator.accountUuid !== sender ||
+                !target || target.active || target.accountUuid !== sender) {
+              return { success: true, meta: { changes: 0 } };
+            }
+          }
           db.deliveries.set(deliveryId, {
             deliveryId,
             conversationId: conversation,
@@ -457,6 +570,16 @@ class MemoryTransportDb {
             deliveryId, conversation, senderDeviceId, recipientDeviceId, recipientDeviceIdAgain,
             excludedDeviceId, excludedDeviceIdAgain,
           ] = values;
+          if (sql.includes("mls_device_revocation_coordinators")) {
+            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId, requiredDeliveryId] = values.slice(7);
+            const item = db.coordinators.get(claimConversation + ":" + targetDeviceId);
+            if (!item || item.accountUuid !== claimAccount ||
+                item.coordinatorDeviceId !== coordinatorDeviceId ||
+                item.deliveryId !== requiredDeliveryId || requiredDeliveryId !== deliveryId ||
+                claimConversation !== conversation || coordinatorDeviceId !== senderDeviceId) {
+              return { success: true, meta: { changes: 0 } };
+            }
+          }
           for (const device of db.devices.values()) {
             if (device.active &&
                 db.members.has(conversation + ":" + device.accountUuid) &&
@@ -517,6 +640,104 @@ async function attestationFor(privateKey, rawPayload) {
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, payload));
   return { digest, signature: Buffer.from(signature).toString("base64url") };
 }
+
+test("revoked-device MLS coordinator elects one sender and accepts exactly one Remove Commit", async () => {
+  const db = new MemoryTransportDb();
+  const coordinatorA = await makeRegisteredTestDevice(account, deviceId);
+  const coordinatorB = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174010",
+  );
+  const target = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174011",
+  );
+  target.device.active = false;
+  activateTestDevice(db, account, coordinatorA);
+  db.devices.set(coordinatorB.device.deviceId, coordinatorB.device);
+  db.devices.set(target.device.deviceId, target.device);
+
+  const claimPath = `${CONVERSATION_PREFIX}${conversationId}/mls/device-revocations/${target.device.deviceId}/claim`;
+  const claim = async (record) => {
+    activateTestDevice(db, account, record);
+    const request = await makeSignedDeviceRequest(claimPath, record.session, { method: "POST" });
+    return handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+  };
+
+  try {
+    const firstClaim = await claim(coordinatorA);
+    assert.equal(firstClaim.status, 200);
+    assert.equal((await firstClaim.json()).status, "claimed");
+
+    const competingClaim = await claim(coordinatorB);
+    assert.equal(competingClaim.status, 200);
+    assert.equal((await competingClaim.json()).status, "owned_elsewhere");
+
+    const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+    const payload = Uint8Array.from([0x91, 0x22, 0x37, 0x44]);
+    const clientMessageId = "revocation-remove-commit-0001";
+    const send = async (record, body = payload, id = clientMessageId) => {
+      activateTestDevice(db, account, record);
+      return makeSignedDeviceRequest(path, record.session, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-SKY-MLS-Type": "commit",
+          "Idempotency-Key": id,
+          "X-SKY-MLS-Revocation-Target-ID": target.device.deviceId,
+        },
+        body,
+      });
+    };
+
+    const blockedRequest = await send(coordinatorB);
+    const blocked = await handleMlsTransportRequest(
+      blockedRequest, new URL(blockedRequest.url), { DB: db },
+    );
+    assert.equal(blocked.status, 409);
+    assert.equal((await blocked.json()).error, "device_revocation_coordinator_required");
+    assert.equal(db.deliveries.size, 0);
+    assert.equal(db.receipts.size, 0);
+
+    const acceptedRequest = await send(coordinatorA);
+    const accepted = await handleMlsTransportRequest(
+      acceptedRequest, new URL(acceptedRequest.url), { DB: db },
+    );
+    assert.equal(accepted.status, 201);
+    const acceptedBody = await accepted.json();
+    assert.equal(db.deliveries.size, 1);
+    assert.equal(db.coordinators.get(conversationId + ":" + target.device.deviceId).deliveryId, acceptedBody.deliveryId);
+    assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + coordinatorB.device.deviceId), true);
+    assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + target.device.deviceId), false);
+
+    const repeatedRequest = await send(coordinatorA);
+    const repeated = await handleMlsTransportRequest(
+      repeatedRequest, new URL(repeatedRequest.url), { DB: db },
+    );
+    assert.equal(repeated.status, 200);
+    assert.equal((await repeated.json()).duplicate, true);
+    assert.equal(db.deliveries.size, 1);
+
+    const competingCommitRequest = await send(
+      coordinatorA,
+      Uint8Array.from([0x12, 0x23, 0x34, 0x45]),
+      "revocation-remove-commit-0002",
+    );
+    const competingCommit = await handleMlsTransportRequest(
+      competingCommitRequest, new URL(competingCommitRequest.url), { DB: db },
+    );
+    assert.equal(competingCommit.status, 409);
+    assert.equal(db.deliveries.size, 1);
+
+    const committedClaim = await claim(coordinatorB);
+    assert.equal(committedClaim.status, 200);
+    assert.equal((await committedClaim.json()).status, "committed");
+  } finally {
+    coordinatorA.session.signatureKeyPair.signKey.fill(0);
+    coordinatorB.session.signatureKeyPair.signKey.fill(0);
+    target.session.signatureKeyPair.signKey.fill(0);
+  }
+});
 
 test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {
   const db = new MemoryTransportDb();
