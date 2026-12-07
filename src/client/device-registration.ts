@@ -163,7 +163,7 @@ export function createDeviceRegistrationManager(
       }
 
       const stored = await dependencies.store.get(accountPublicId);
-      let signatureKeyPair: SignatureKeyPair;
+      let signatureKeyPair: SignatureKeyPair | undefined;
       let deviceId: string;
       let keyFormat: DeviceSigningKeyFormat;
       let shouldClearKeyOnExit = true;
@@ -195,7 +195,7 @@ export function createDeviceRegistrationManager(
       try {
         cipherSuite = await dependencies.getCipherSuite(CIPHERSUITE_NAME, scope, keyFormat);
       } catch (error) {
-        if (stored) signatureKeyPair.signKey.fill(0);
+        if (stored) signatureKeyPair?.signKey.fill(0);
         throw error;
       }
 
@@ -220,6 +220,15 @@ export function createDeviceRegistrationManager(
           throw error;
         }
       }
+
+      if (!signatureKeyPair) {
+        throw new DeviceRegistrationError(
+          "device_signing_key_unavailable",
+          500,
+          "Не удалось восстановить ключ подписи устройства.",
+        );
+      }
+      const activeSignatureKeyPair = signatureKeyPair;
 
       try {
         const challengeResult = await postJson(
@@ -250,9 +259,9 @@ export function createDeviceRegistrationManager(
           );
         }
 
-        const publicKey = toBase64Url(signatureKeyPair.publicKey);
+        const publicKey = toBase64Url(activeSignatureKeyPair.publicKey);
         const payload = deviceRegistrationPayload(accountPublicId, deviceId, publicKey, challenge);
-        const signature = toBase64Url(await cipherSuite.signature.sign(signatureKeyPair.signKey, payload));
+        const signature = toBase64Url(await cipherSuite.signature.sign(activeSignatureKeyPair.signKey, payload));
 
         const registration = await postJson(
           dependencies.fetcher,
@@ -274,7 +283,7 @@ export function createDeviceRegistrationManager(
         }
 
         const device = asRecord(registration.body.device);
-        const expectedDigest = await crypto.subtle.digest("SHA-256", toArrayBuffer(signatureKeyPair.publicKey));
+        const expectedDigest = await crypto.subtle.digest("SHA-256", toArrayBuffer(activeSignatureKeyPair.publicKey));
         const expectedFingerprint = toBase64Url(new Uint8Array(expectedDigest));
         if (
           registration.body.ok !== true ||
@@ -295,12 +304,12 @@ export function createDeviceRegistrationManager(
           deviceId,
           fingerprint: expectedFingerprint,
           cipherSuite,
-          signatureKeyPair,
+          signatureKeyPair: activeSignatureKeyPair,
           signingKeyFormat: keyFormat,
           dispose() {
             if (disposed) return;
             disposed = true;
-            signatureKeyPair.signKey.fill(0);
+            activeSignatureKeyPair.signKey.fill(0);
           },
         };
       } finally {
