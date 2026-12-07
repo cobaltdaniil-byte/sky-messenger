@@ -648,7 +648,7 @@ assert expired_recovery == (0, 0), "An expired recovery challenge must not creat
 # Existing users remain valid accounts after the recovery-key migration.
 # This account deliberately starts with a NULL recovery_public_key.
 insert_account(
-    "legacy-member-account",
+    "legacy-recovery-account",
     "948271635",
     "legacy-member-login-hmac",
 )
@@ -660,11 +660,11 @@ connection.execute(
         created_at, expires_at
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("J" * 43, "legacy-member-account", "K" * 43, 0, challenge_now, challenge_now + 300_000),
+    ("J" * 43, "legacy-recovery-account", "K" * 43, 0, challenge_now, challenge_now + 300_000),
 )
 connection.commit()
 legacy_recovery = consume_recovery_challenge(
-    "J" * 43, "legacy-recovery-session", "legacy-member-account", "L" * 43, challenge_now
+    "J" * 43, "legacy-recovery-session", "legacy-recovery-account", "L" * 43, challenge_now
 )
 assert legacy_recovery == (0, 0), "An unenrolled legacy account must not recover with a fabricated key"
 
@@ -697,7 +697,7 @@ assert {
 # authenticated session; the migration keeps the challenge account-bound.
 connection.execute(
     "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    ("Z" * 43, "legacy-member-account", challenge_now, challenge_now + 600_000),
+    ("Z" * 43, "legacy-recovery-account", challenge_now, challenge_now + 600_000),
 )
 connection.execute(
     """
@@ -705,7 +705,7 @@ connection.execute(
         enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at, session_token_hash
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("M" * 43, "legacy-member-account", "N" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
+    ("M" * 43, "legacy-recovery-account", "N" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
 )
 connection.commit()
 
@@ -731,7 +731,7 @@ enrollment_claimed = connection.execute(
     (
         challenge_now,
         "M" * 43,
-        "legacy-member-account",
+        "legacy-recovery-account",
         challenge_now,
         "Z" * 43,
         "Z" * 43,
@@ -752,7 +752,7 @@ enrolled = connection.execute(
           AND consumed_at = ?
       )
     """,
-    ("M" * 43, "legacy-member-account", "M" * 43, "legacy-member-account", challenge_now),
+    ("M" * 43, "legacy-recovery-account", "M" * 43, "legacy-recovery-account", challenge_now),
 ).rowcount
 connection.execute(
     "DELETE FROM recovery_enrollment_challenges WHERE enrollment_id_hash = ? AND consumed_at = ?",
@@ -769,7 +769,7 @@ connection.execute(
         enrollment_id_hash, account_uuid, challenge_nonce, created_at, expires_at, session_token_hash
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("W" * 43, "legacy-member-account", "X" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
+    ("W" * 43, "legacy-recovery-account", "X" * 43, challenge_now, challenge_now + 300_000, "Z" * 43),
 )
 connection.commit()
 wrong_cookie_claim = connection.execute(
@@ -782,7 +782,7 @@ wrong_cookie_claim = connection.execute(
       AND consumed_at IS NULL
       AND expires_at > ?
     """,
-    (challenge_now + 1, "W" * 43, "legacy-member-account", "Y" * 43, challenge_now + 1),
+    (challenge_now + 1, "W" * 43, "legacy-recovery-account", "Y" * 43, challenge_now + 1),
 ).rowcount
 assert wrong_cookie_claim == 0, "A session-bound enrollment challenge must reject a different cookie"
 
@@ -794,7 +794,7 @@ connection.commit()
 
 assert connection.execute(
     "SELECT recovery_public_key FROM accounts WHERE account_uuid = ?",
-    ("legacy-member-account",),
+    ("legacy-recovery-account",),
 ).fetchone() == ("M" * 43,)
 
 # Replay cannot claim the removed challenge or overwrite an already enrolled key.
@@ -806,11 +806,11 @@ replayed_enrollment = connection.execute(
     WHERE enrollment_id_hash = ? AND account_uuid = ?
       AND consumed_at IS NULL AND expires_at > ?
     """,
-    (challenge_now + 1, "M" * 43, "legacy-member-account", challenge_now + 1),
+    (challenge_now + 1, "M" * 43, "legacy-recovery-account", challenge_now + 1),
 ).rowcount
 overwrite = connection.execute(
     "UPDATE accounts SET recovery_public_key = ? WHERE account_uuid = ? AND recovery_public_key IS NULL",
-    ("O" * 43, "legacy-member-account"),
+    ("O" * 43, "legacy-recovery-account"),
 ).rowcount
 connection.rollback()
 assert (replayed_enrollment, overwrite) == (0, 0), "Enrollment challenge must be single-use and key must be immutable"
