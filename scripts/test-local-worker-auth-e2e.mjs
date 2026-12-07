@@ -807,7 +807,7 @@ async function main() {
         const legacySqlPath = join(tempRoot, "mark-browser-account-legacy.sql");
         await writeFile(
           legacySqlPath,
-          `UPDATE accounts SET recovery_public_key = NULL WHERE public_id = '${accountPublicId}';\\n`,
+          `UPDATE accounts SET recovery_public_key = NULL WHERE public_id = '${accountPublicId}';`,
           { mode: 0o600 },
         );
         await runWrangler([
