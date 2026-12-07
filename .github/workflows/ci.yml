@@ -1,7 +1,7 @@
 name: CI
+# The open PR is the single automatic CI trigger for feature-branch changes.
+# Do not add a parallel push trigger: it would duplicate the full PR test run.
 on:
-  push:
-    branches: [feature/account-registration]
   pull_request:
     branches: [main]
   workflow_dispatch:
