@@ -18,6 +18,7 @@ import {
   decodeMlsHistoryArchiveMessages,
   mergeMlsConversationMessages,
   wipeMlsHistoryArchiveMap,
+  renderMlsConversationMessages,
   type MlsConversationDisplayMessage,
 } from "./mls-history-view.js";
 
@@ -792,28 +793,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
 
 function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
   if (!messageHistory) return;
-  messageHistory.replaceChildren();
-  if (!messages.length) {
-    appendText(messageHistory, "p", "Защищённая переписка готова. Напиши первое сообщение.", "empty-state");
-    return;
-  }
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  for (const message of messages) {
-    const item = document.createElement("article");
-    item.className = message.direction === "outbound"
-      ? "message-placeholder is-mine"
-      : "message-placeholder";
-    appendText(item, "strong", message.direction === "outbound" ? "Ты" : "Собеседник");
-    appendText(item, "span", new Date(message.createdAt).toLocaleString(), "item-meta");
-    if (message.archived) appendText(item, "span", "Архив · только чтение", "item-meta");
-    try {
-      appendText(item, "p", decoder.decode(message.message));
-    } catch {
-      appendText(item, "p", "Не удалось отобразить содержимое этого сообщения.", "empty-state");
-    }
-    messageHistory.append(item);
-  }
-  messageHistory.scrollTop = messageHistory.scrollHeight;
+  renderMlsConversationMessages(messageHistory, messages);
 }
 
 async function syncActiveMlsConversation(): Promise<void> {
