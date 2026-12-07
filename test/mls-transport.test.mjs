@@ -674,7 +674,7 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
 
     const tamperSource = await send();
     const tamperedHeaders = Object.fromEntries(tamperSource.headers.entries());
-    tamperedHeaders["X-SKY-MLS-Type"] = "commit";
+    tamperedHeaders["x-sky-mls-type"] = "commit";
     const tamperedRequest = makeRequest(path, { method: "POST", headers: tamperedHeaders, body: payload });
     const tampered = await handleMlsTransportRequest(tamperedRequest, new URL(tamperedRequest.url), { DB: db });
     assert.equal(tampered.status, 401);
