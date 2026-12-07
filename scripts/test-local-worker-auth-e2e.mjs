@@ -409,6 +409,31 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       state: "visible",
       timeout: 30000,
     });
+
+    // A valid but unrelated phrase must be rejected locally before the server
+    // issues a challenge. The prompt must remain usable for the original phrase.
+    const wrongRecoveryPhrase = generateRecoveryPhrase();
+    assert.notEqual(wrongRecoveryPhrase, recoveryPhrase);
+    await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').fill(wrongRecoveryPhrase);
+    await page.getByRole("button", { name: "Подтвердить прежнюю фразу" }).click();
+    await page.locator("#recovery-root .recovery-error").waitFor({ state: "visible" });
+    await page.waitForFunction(
+      () => document.querySelector("#recovery-root .recovery-error")?.textContent
+        ?.includes("не подходит к текущему аккаунту") === true,
+      null,
+      { timeout: 10000 },
+    );
+    assert.equal(
+      apiResponses.some((response) => response.path === "/api/v1/auth/recovery/enroll/start"),
+      false,
+      "An unrelated phrase must not request an enrollment challenge",
+    );
+    assert.equal(
+      await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').inputValue(),
+      "",
+      "A rejected phrase must be cleared from the prompt",
+    );
+
     await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').fill(recoveryPhrase);
     await page.getByRole("button", { name: "Подтвердить прежнюю фразу" }).click();
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
