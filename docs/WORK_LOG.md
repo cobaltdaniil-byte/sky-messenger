@@ -559,3 +559,9 @@
 
 - CI #646: typecheck и 200/201 тестов прошли; единственный отказ — ожидался текст removedFromGroup при обработке нового application packet. Фактический результат ts-mls для state, уже помеченного removedFromGroup и остающегося на предыдущей эпохе, — AEAD decrypt failed, поскольку у него нет message keys новой epoch.
 - E2E уточнён: сначала явно проверяется persisted removedFromGroup и предыдущая epoch; затем попытка обработать plaintext из новой epoch должна завершаться либо штатной ошибкой removedFromGroup, либо криптографическим отказом AEAD decrypt failed. Принятие или получение plaintext по-прежнему приводит к падению теста.
+
+
+### MLS Remove test closes active lease before idempotent retry — 2026-12-08
+
+- CI #647 прошёл все предыдущие MLS assertions, включая retry точных байтов/idempotency key и AEAD отказ удалённого leaf. Остался только lock guard в финальной no-op проверке: E2E пытался повторно открыть группу через manager, пока activeGroup session ещё оставалась открытой.
+- Тест теперь закрывает активную group lease перед финальным no-op retry; проверка повторного вызова и отсутствия второго Commit сохранена. Production locking и guard не менялись.

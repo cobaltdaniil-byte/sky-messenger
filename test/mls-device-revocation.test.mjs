@@ -238,6 +238,9 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
       /removed from group|AEAD decrypt failed/u,
       "The excluded device must not process application messages from the new epoch");
 
+    // Close the live group lease before the manager reloads the same encrypted state for the final no-op retry.
+    await activeGroup.close();
+    activeGroup = null;
     const repeat = await activeManager.removeDeviceFromConversations(revokedSession.deviceId);
     assert.equal(repeat.groups.length, 0, "Repeating cleanup must not create another Commit or epoch");
     assert.equal(deliveries.length, 2);
