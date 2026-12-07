@@ -27,14 +27,15 @@ export async function handleDeviceRequest(
   url: URL,
   env: Env,
 ): Promise<Response | null> {
-  if (!url.pathname.startsWith(PREFIX)) return null;
+  const collectionPath = PREFIX.slice(0, -1);
+  if (url.pathname !== collectionPath && !url.pathname.startsWith(PREFIX)) return null;
   if (!originIsAllowed(request)) return json({ error: "origin_not_allowed" }, 403);
   if (!env.DB) return json({ error: "database_not_configured" }, 503);
 
   const account = await resolveAuthenticatedAccount(request, env);
   if (!account) return json({ error: "not_authenticated" }, 401);
 
-  const endpoint = url.pathname.slice(PREFIX.length);
+  const endpoint = url.pathname === collectionPath ? "" : url.pathname.slice(PREFIX.length);
   if (endpoint === "") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const listed = await env.DB.prepare(`
@@ -60,7 +61,7 @@ export async function handleDeviceRequest(
     });
   }
 
-  const revokeMatch = endpoint.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\\/revoke$/i);
+  const revokeMatch = endpoint.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})[/]revoke$/i);
   if (revokeMatch) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const deviceId = revokeMatch[1]!;

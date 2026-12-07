@@ -438,3 +438,10 @@
 - Расширен `test/auth-routes.test.mjs`: проверка, что cross-origin GET inventory и POST revoke отклоняются до доступа к БД.
 - Изменены только `src/devices.ts`, `test/auth-routes.test.mjs`, `scripts/test-local-worker-auth-e2e.mjs` и этот журнал. Никаких изменений MLS ciphersuite/HPKE, PWA UI, main, production Worker/D1, secrets, DNS, deployment или Android POC.
 - Критерий текущего checkpoint: полный CI на точном HEAD должен подтвердить 195+ unit tests, миграции, Worker dry-run, local Worker/D1 MLS E2E и браузерный auth E2E включая revoke. Реальное управление участниками MLS group и epoch rotation остаются отдельным следующим срезом; этот API пока отзывает account device, а не исключает participant leaf из каждой существующей MLS group.
+
+
+### Device route normalization correction — 2026-12-07
+
+- Readback после коммита `f2de454` выявил два маршрутизационных дефекта до запуска CI: collection GET должен принимать канонический путь без завершающего slash, а regex path segment для `/revoke` не должен экранировать delimiter лишними обратными слешами.
+- Исправлено: `/api/v1/devices` и `/api/v1/devices/` теперь попадают в inventory handler; revoke regex использует literal slash character class `[/]`, исключая синтаксическую неоднозначность.
+- Изменён только `src/devices.ts` и этот журнал. Предыдущий коммит уже включил остальную реализацию и E2E; полный CI должен запускаться на новом исправленном HEAD.
