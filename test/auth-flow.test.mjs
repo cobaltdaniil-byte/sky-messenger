@@ -446,7 +446,6 @@ test("phrase recovery sends only a one-time signature and restores master key/pr
     recovery: {
       validatePhrase: (phrase) => phrase === recoveryPhrase,
       signChallenge: async (phrase, id, nonce) => {
-        operationOrder.push("sign-challenge");
         assert.equal(phrase, recoveryPhrase);
         assert.equal(id, challengeId);
         assert.equal(nonce, challengeNonce);
