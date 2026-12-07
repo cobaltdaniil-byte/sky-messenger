@@ -1798,6 +1798,16 @@ device_delivery_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(device_delivery_sql)
 
+device_bound_sessions_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0012_device_bound_sessions.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_bound_sessions_sql)
+session_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(sessions)").fetchall()
+}
+assert "device_uuid" in session_columns
+
+
 device_receipt_columns = {
     row[1] for row in connection.execute("PRAGMA table_info(mls_device_delivery_receipts)").fetchall()
 }
@@ -1979,9 +1989,32 @@ else:
     raise AssertionError("A device request nonce must be single-use")
 
 connection.execute(
+    """
+    INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
+    VALUES (?, ?, ?, ?, ?)
+    """,
+    ("session-device-user-one", "regular-account", backup_now + 7, backup_expiry, "device-user-one"),
+)
+connection.execute(
+    """
+    INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
+    VALUES (?, ?, ?, ?, ?)
+    """,
+    ("session-device-user-two", "regular-account", backup_now + 8, backup_expiry, "device-user-two"),
+)
+
+connection.execute(
     "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ?",
     (backup_now + 9, "device-user-two"),
 )
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE token_hash = ?",
+    ("session-device-user-two",),
+).fetchone() == (0,), "Revoking a device must delete its bound authentication sessions"
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE token_hash = ?",
+    ("session-device-user-one",),
+).fetchone() == (1,), "Revoking one device must retain sibling-device sessions"
 assert connection.execute(
     "SELECT COUNT(*) FROM mls_device_delivery_receipts WHERE device_uuid = ?",
     ("device-user-two",),
@@ -1990,5 +2023,19 @@ assert connection.execute(
     "SELECT COUNT(*) FROM mls_device_request_nonces WHERE device_uuid = ?",
     ("device-user-two",),
 ).fetchone() == (0,), "Revoking a device must clear its one-time request nonces"
+
+try:
+    connection.execute(
+        """
+        INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        ("revoked-device-session", "regular-account", backup_now + 10, backup_expiry, "device-user-two"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A revoked device must not receive a new bound authentication session")
+
 
 print("SKY per-device MLS delivery, Commit routing and replay-protection schema checks passed.")

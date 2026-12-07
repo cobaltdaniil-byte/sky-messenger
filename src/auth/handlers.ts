@@ -154,6 +154,46 @@ function getSessionToken(request: Request): string | null {
   return null;
 }
 
+/**
+ * Bind the current authenticated cookie session to the device whose signed
+ * registration has just been verified. Repeated registration on that device
+ * is idempotent; one session cannot silently switch to a different device.
+ */
+export async function bindAuthenticatedSessionToDevice(
+  request: Request,
+  env: Env,
+  accountUuid: string,
+  deviceId: string,
+): Promise<boolean> {
+  if (!env.DB) return false;
+  const token = getSessionToken(request);
+  if (!token) return false;
+  const tokenHash = await sha256Base64Url(token);
+  const now = Date.now();
+
+  await env.DB.prepare(`
+    UPDATE sessions
+    SET device_uuid = ?
+    WHERE token_hash = ?
+      AND account_uuid = ?
+      AND expires_at > ?
+      AND (device_uuid IS NULL OR device_uuid = ?)
+      AND EXISTS (
+        SELECT 1 FROM account_devices device
+        WHERE device.device_uuid = ?
+          AND device.account_uuid = ?
+          AND device.revoked_at IS NULL
+      )
+  `).bind(deviceId, tokenHash, accountUuid, now, deviceId, deviceId, accountUuid).run();
+
+  const session = await env.DB.prepare(`
+    SELECT device_uuid
+    FROM sessions
+    WHERE token_hash = ? AND account_uuid = ? AND expires_at > ?
+  `).bind(tokenHash, accountUuid, now).first<{ device_uuid: string | null }>();
+  return session?.device_uuid === deviceId;
+}
+
 function sessionCookie(token: string): string {
   return `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_LIFETIME_SECONDS}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 }
@@ -765,6 +805,14 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
+      AND (
+        s.device_uuid IS NULL OR EXISTS (
+          SELECT 1 FROM account_devices device
+          WHERE device.device_uuid = s.device_uuid
+            AND device.account_uuid = s.account_uuid
+            AND device.revoked_at IS NULL
+        )
+      )
   `).bind(tokenHash, Date.now()).first<AccountRow>();
 
   if (!account) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
@@ -1330,6 +1378,8 @@ export interface AuthenticatedAccount {
   accountUuid: string;
   publicId: string;
   displayName: string;
+  /** Null only for legacy or not-yet-registered login sessions. */
+  deviceId: string | null;
 }
 
 /** Resolve the existing secure session cookie for feature APIs without exposing its token. */
@@ -1343,14 +1393,23 @@ export async function resolveAuthenticatedAccount(
 
   const tokenHash = await sha256Base64Url(token);
   const account = await env.DB.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name
+    SELECT a.account_uuid, a.public_id, a.display_name, s.device_uuid
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
+      AND (
+        s.device_uuid IS NULL OR EXISTS (
+          SELECT 1 FROM account_devices device
+          WHERE device.device_uuid = s.device_uuid
+            AND device.account_uuid = s.account_uuid
+            AND device.revoked_at IS NULL
+        )
+      )
   `).bind(tokenHash, Date.now()).first<{
     account_uuid: string;
     public_id: string;
     display_name: string;
+    device_uuid: string | null;
   }>();
 
   if (!account) return null;
@@ -1358,6 +1417,7 @@ export async function resolveAuthenticatedAccount(
     accountUuid: account.account_uuid,
     publicId: account.public_id,
     displayName: account.display_name,
+    deviceId: account.device_uuid,
   };
 }
 

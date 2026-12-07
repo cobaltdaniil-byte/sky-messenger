@@ -365,14 +365,20 @@ function buildSeedSql(accounts, conversationId) {
       ].map(sql).join(", ") + ");",
     );
     statements.push(
-      "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES (" +
-      [account.sessionHash, account.accountUuid, now, now + 86400000].map(sql).join(", ") + ");",
-    );
-    statements.push(
       "INSERT INTO account_devices (device_uuid, account_uuid, signing_public_key, signing_key_fingerprint, created_at, last_seen_at) VALUES (" +
       [account.deviceId, account.accountUuid, account.signingPublicKey, account.fingerprint, now, now]
         .map(sql).join(", ") + ");",
     );
+    statements.push(
+      "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid) VALUES (" +
+      [account.sessionHash, account.accountUuid, now, now + 86400000, account.deviceId].map(sql).join(", ") + ");",
+    );
+    if (account.freshDeviceSessionHash) {
+      statements.push(
+        "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES (" +
+        [account.freshDeviceSessionHash, account.accountUuid, now, now + 86400000].map(sql).join(", ") + ");",
+      );
+    }
   }
   const directKey = accounts.map((item) => item.accountUuid).sort().join(":");
   statements.push(
@@ -467,6 +473,8 @@ async function main() {
 
     const cipherSuite = await getCiphersuiteImpl(cipherSuiteName);
     accountA = await createAccount("111111111", "SKY Local A", cipherSuite);
+    accountA.freshDeviceToken = randomBytes(32).toString("base64url");
+    accountA.freshDeviceSessionHash = sha256Base64Url(accountA.freshDeviceToken);
     accountB = await createAccount("222222222", "SKY Local B", cipherSuite);
     const conversationId = randomUUID();
     await writeFile(seedPath, buildSeedSql([accountA, accountB], conversationId) + "\n", { mode: 0o600 });
@@ -511,12 +519,20 @@ async function main() {
     const opaqueExportKeyA = randomBytes(64).toString("base64url");
     const masterA = await createAccountKeyMaterial(opaqueExportKeyA, recoveryPhrase, {});
     const masterB = await createAccountKeyMaterial(randomBytes(64).toString("base64url"), recoveryPhrase, {});
-    const makeManager = (account, masterKey, transport, localVault = vault, localLocks = locks, session = account.session) => createMlsGroupManager({
+    const makeManager = (
+      account,
+      masterKey,
+      transport,
+      localVault = vault,
+      localLocks = locks,
+      session = account.session,
+      fetcher = authenticatedFetch(baseUrl, account.token),
+    ) => createMlsGroupManager({
       session,
       masterKey,
       vault: localVault,
       locks: localLocks,
-      fetcher: authenticatedFetch(baseUrl, account.token),
+      fetcher,
       transport,
     });
     const managerA = makeManager(accountA, masterA.masterKey, transportA);
@@ -935,8 +951,9 @@ async function main() {
           freshDeviceRecords.delete(accountPublicId);
         },
       };
+      const freshDeviceFetch = authenticatedFetch(baseUrl, accountA.freshDeviceToken);
       const freshDeviceRegistration = createDeviceRegistrationManager({
-        fetcher: authenticatedFetch(baseUrl, accountA.token),
+        fetcher: freshDeviceFetch,
         store: freshDeviceKeyStore,
       });
       freshDeviceSession = await freshDeviceRegistration.ensureRegistered(
@@ -946,7 +963,7 @@ async function main() {
       const freshVault = createMlsStateVault(createMemoryStore());
       const freshLocks = createTestLockManager();
       const freshTransport = createMlsTransportApi(
-        authenticatedFetch(baseUrl, accountA.token),
+        freshDeviceFetch,
         freshDeviceSession,
       );
       const freshManager = makeManager(
@@ -956,6 +973,7 @@ async function main() {
         freshVault,
         freshLocks,
         freshDeviceSession,
+        freshDeviceFetch,
       );
       const hasFreshDeviceGroup = async () => {
         const group = await loadMlsConversationGroup(freshManager, conversationId);

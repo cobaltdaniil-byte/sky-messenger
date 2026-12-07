@@ -460,3 +460,14 @@
 - CI #637 на SHA `01de1b0` подтвердил 196/196 unit tests, migration checks, Wrangler Worker dry-run и Local Worker/D1 MLS E2E. Chromium auth E2E дошёл до device revoke, но первый ответ содержал `revoked: false` при HTTP 200.
 - Причина локализована в ветвлении после `UPDATE account_devices`: код полагался на строгую проверку `D1 meta.changes === 1`, а при срабатывании DB triggers change counter может не отражать фактическое состояние строки тем же способом. Заменено на read-after-write: после UPDATE проверяется сохранённый `revoked_at`; заполненное поле означает успешный revoke. Если запись всё ещё активна — проверяется last-active guard и только затем возвращается conflict.
 - Повторный revoke, который увидел уже заполненный `revoked_at` до UPDATE, остаётся идемпотентным (`alreadyRevoked: true`). Новое изменение касается только `src/devices.ts` и WORK_LOG; следующий CI проверит поведение на настоящем D1.
+
+
+### Device-bound authentication session invalidation — 2026-12-07
+
+- Добавлена миграция `0012_device_bound_sessions.sql`: `sessions.device_uuid` (nullable для старых/ещё не зарегистрированных login sessions), FK/index, triggers требуют active device при binding и удаляют bound sessions при `account_devices.revoked_at`.
+- `bindAuthenticatedSessionToDevice` связывает только текущую cookie session с device после успешно проверенной подписи регистрации; повтор на том же device idempotent, переключение одной сессии на другой device отклоняется. Успешная `GET /devices` помечает `isCurrentDevice`.
+- `getCurrentAccount` и `resolveAuthenticatedAccount` проверяют, что bound device остаётся активным. MLS signed request дополнительно сверяет device ID из подписи с device ID текущей сессии, если session bound.
+- Auth E2E теперь создаёт для второго устройства отдельный OPAQUE login/session: revoke удаляет его cookie session, при этом первичная сессия и устройство остаются активными; подписанный MLS poll с revoked device отвергается.
+- Local Worker/D1 MLS E2E получает отдельную заранее созданную unbound session row для fresh device вместо повторного использования cookie первого устройства; после регистрации она bind-ится к fresh device. Это сохраняет изоляцию двух реальных клиентских сессий.
+- Migration check подтверждает FK/trigger и то, что revoke удаляет только session rows целевого device, sibling-device session остаётся, а revoked device нельзя снова привязать к новой сессии.
+- Проверить полный CI на новом точном HEAD. Production Worker/D1, secrets, DNS, deployment, main и Android POC не меняются.

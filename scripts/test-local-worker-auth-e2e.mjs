@@ -812,7 +812,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, device revocation removed the secondary KeyPackage and blocked its signed MLS polling, the account retained one active device, and a second account delivered the targeted Welcome for the PWA live-send flow.",
+      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, revoking the secondary device removed its KeyPackage and bound auth cookie, signed MLS polling was rejected, the primary device remained active, and the PWA completed targeted Welcome/live-send flow.",
     );
   } finally {
     if (seededHistory && typeof seededHistory.disposePeer === "function") {
@@ -886,6 +886,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   let peerSession = null;
   let peerManager = null;
   let peerStateStore = null;
+  let peerSecondaryClient = null;
+  let peerSecondaryMasterKey = null;
   let peerSecondarySession = null;
   let peerSecondaryManager = null;
   let peerSecondaryStateStore = null;
@@ -971,22 +973,31 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       async put() {},
       async remove() {},
     };
+    peerSecondaryClient = createAuthClient(input.baseUrl, input.serverPublicKey);
+    const peerSecondaryLogin = await peerSecondaryClient.flow.login({
+      login: input.peerLogin,
+      password: input.peerPassword,
+    });
+    if (peerSecondaryLogin.account.id !== peerLogin.account.id) {
+      throw new Error("The separate device session must authenticate the same peer account");
+    }
+    peerSecondaryMasterKey = peerSecondaryLogin.masterKey;
     const secondaryRegistration = createDeviceRegistrationManager({
-      fetcher: peerClient.network.fetcher,
+      fetcher: peerSecondaryClient.network.fetcher,
       store: secondaryDeviceStore,
     });
     peerSecondarySession = await secondaryRegistration.ensureRegistered(
-      peerLogin.account.id,
-      peerMasterKey,
+      peerSecondaryLogin.account.id,
+      peerSecondaryMasterKey,
     );
     peerSecondaryStateStore = createMemoryMlsStateStore();
     peerSecondaryManager = createMlsGroupManager({
       session: peerSecondarySession,
-      masterKey: peerMasterKey,
+      masterKey: peerSecondaryMasterKey,
       vault: createMlsStateVault(peerSecondaryStateStore),
       locks: createTestLockManager(),
-      fetcher: peerClient.network.fetcher,
-      transport: createMlsTransportApi(peerClient.network.fetcher, peerSecondarySession),
+      fetcher: peerSecondaryClient.network.fetcher,
+      transport: createMlsTransportApi(peerSecondaryClient.network.fetcher, peerSecondarySession),
     });
 
     const secondaryPackageId = randomUUID();
@@ -1032,6 +1043,12 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const revokedDevice = deviceListAfter.devices.find((item) => item.id === peerSecondarySession.deviceId);
     assert.equal(typeof revokedDevice?.revokedAt, "number",
       "Revoked device state must be visible in the account's device inventory");
+    const revokedSessionResponse = await peerSecondaryClient.network.fetcher("/api/v1/auth/me", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    assert.equal(revokedSessionResponse.status, 401,
+      "Revoking a device must invalidate its bound authentication cookie session");
     const packagesAfterRevoke = await accountObserverTransport.listKeyPackages(conversationId, 20);
     assert.equal(
       packagesAfterRevoke.some((item) => item.packageId === secondaryPackageId),
@@ -1047,8 +1064,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
     await assert.rejects(
       () => peerSecondaryManager.publishKeyPackage(randomUUID()),
-      /device_not_active/u,
-      "A revoked device must not publish new MLS KeyPackages",
+      /not_authenticated/u,
+      "A revoked device's bound cookie session must not publish new MLS KeyPackages",
     );
 
     const repeatedRevoke = await peerClient.network.fetcher(
@@ -1161,6 +1178,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         peerStateStore = null;
         peerSecondaryStateStore?.clear();
         peerSecondaryStateStore = null;
+        await peerSecondaryClient?.api.logout().catch(() => {});
+        peerSecondaryClient = null;
+        peerSecondaryMasterKey = null;
         await peerClient.api.logout().catch(() => {});
       },
     };
@@ -1179,6 +1199,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       peerStateStore?.clear();
       peerSecondaryStateStore?.clear();
       peerSecondaryStateStore = null;
+      await peerSecondaryClient?.api.logout().catch(() => {});
+      peerSecondaryClient = null;
+      peerSecondaryMasterKey = null;
       await peerClient.api.logout().catch(() => {});
     }
   }

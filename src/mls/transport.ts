@@ -240,6 +240,9 @@ async function verifyDeviceRequest(
     WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
   `).bind(deviceId, account.accountUuid).first<{ signing_public_key: string }>();
   if (!device) return { response: json({ error: "device_not_active" }, 403) };
+  if (account.deviceId !== null && account.deviceId !== deviceId) {
+    return { response: json({ error: "device_session_mismatch" }, 403) };
+  }
   const publicKeyBytes = decodeBase64Url(device.signing_public_key);
   const signatureBytes = decodeBase64Url(signatureText);
   if (!publicKeyBytes || publicKeyBytes.byteLength !== 32 ||

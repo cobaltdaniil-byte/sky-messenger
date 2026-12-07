@@ -1,6 +1,10 @@
 import type { Env } from "./env.js";
 import { randomToken, sha256Base64Url } from "./auth/encoding.js";
-import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
+import {
+  bindAuthenticatedSessionToDevice,
+  originIsAllowed,
+  resolveAuthenticatedAccount,
+} from "./auth/handlers.js";
 import { readJsonObject } from "./auth/validation.js";
 import { verifyDeviceRegistration } from "./device-identity.js";
 
@@ -57,6 +61,7 @@ export async function handleDeviceRequest(
         createdAt: device.created_at,
         lastSeenAt: device.last_seen_at,
         revokedAt: device.revoked_at,
+        isCurrentDevice: device.device_uuid === account.deviceId,
       })),
     });
   }
@@ -219,6 +224,9 @@ export async function handleDeviceRequest(
       if (refreshed[0]?.meta.changes !== 1 || refreshed[1]?.meta.changes !== 1) {
         return json({ error: "device_challenge_replayed" }, 409);
       }
+      if (!await bindAuthenticatedSessionToDevice(request, env, account.accountUuid, body.deviceId)) {
+        return json({ error: "session_device_conflict" }, 409);
+      }
 
       return json({
         ok: true,
@@ -265,6 +273,17 @@ export async function handleDeviceRequest(
       }
     } catch {
       return json({ error: "device_already_registered" }, 409);
+    }
+
+    if (!await bindAuthenticatedSessionToDevice(request, env, account.accountUuid, body.deviceId)) {
+      // Do not leave a newly-created device active when its login session is
+      // already bound to another device.
+      await env.DB.prepare(`
+        UPDATE account_devices
+        SET revoked_at = ?
+        WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+      `).bind(now, body.deviceId, account.accountUuid).run();
+      return json({ error: "session_device_conflict" }, 409);
     }
 
     return json({
