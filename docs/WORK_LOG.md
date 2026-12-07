@@ -573,3 +573,12 @@
 - Сообщения интерфейса разделяют server revoke и MLS result. Они явно говорят, что проверены только group states этого устройства и не заявляют глобальное исключение из групп, чьи ClientState есть только на других устройствах аккаунта. Для уже отозванного устройства добавлена безопасная кнопка «Повторить MLS-проверку», использующая точный сохранённый Remove Commit и исходный idempotency key.
 - Chromium auth E2E расширен: после отзыва старое устройство исчезает из активных сессий; revoked row больше не имеет обычную revoke-кнопку, но показывает отдельный MLS retry control, который проходит повторный локальный scan. Старая cookie сессия остаётся HTTP 401.
 - Никаких изменений `main`, Worker routes, D1 schema, production secrets, инфраструктуры, DNS или deploy не вносилось. Это пока локальное per-device cleanup: discovery/coordinator для групп, которые существуют только на других активных устройствах, остаётся незакрытой частью.
+
+### MLS cross-device device-revocation coordination design — 2026-12-08
+
+- Зафиксирован протокол межустройственной координации в `docs/MLS_DEVICE_REVOCATION_COORDINATION.md`. Это дизайн-контрольная точка, не заявление о реализованной функции.
+- Выбран постоянный coordinator по паре conversation + revoked device: короткий TTL опасен, потому что клиент сохраняет следующий ClientState и Remove Commit до сетевой отправки. Истечение lock могло бы позволить второму устройству сформировать другой Commit из той же предыдущей epoch.
+- Перед claim клиент обязан проверить локальный MLS leaf/сохранённый outbox, чтобы устройство без соответствующей группы не заблокировало реального владельца состояния. Перенос coordinator разрешён только после server-side revoke прежнего owner и только если Commit ещё не принят.
+- Target UUID включается в Ed25519-подпись delivery; Worker должен атомарно связать opaque Commit delivery и durable committed marker. Существующий per-device receipt fan-out затем доставит тот же Commit активным sibling devices.
+- Следующий кодовый шаг: D1 migration + подписанный claim endpoint + атомарная фиксация принятого Commit; далее клиентская интеграция и local Worker/D1/Chromium проверки. До этого текущий cleanup остаётся ограниченным vault инициирующего устройства.
+- На этой контрольной точке изменены только новый документ и WORK_LOG; Worker, schema, client, main, production и инфраструктура не менялись.
