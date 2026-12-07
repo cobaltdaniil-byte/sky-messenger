@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
+import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import {
+  createEncryptedMlsHistoryBackup,
+  restoreEncryptedMlsHistoryBackup,
+} from "../.test-build/src/client/mls-history-backup.js";
+import { generateRecoveryPhrase } from "../.test-build/src/client/recovery.js";
 import {
   decodeMlsHistoryArchive,
   encodeMlsHistoryArchive,
@@ -118,4 +124,57 @@ test("MLS history archive decoder rejects tampering, truncation, unknown version
 test("MLS history archive refuses empty and oversized input collections", () => {
   assert.throws(() => encodeMlsHistoryArchive([]), /No completed/u);
   assert.throws(() => encodeMlsHistoryArchive(new Array(4097)), /record count/u);
+});
+
+
+test("encrypted MLS history backup restores only with the same account, snapshot and revision", async () => {
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { displayName: "backup test" },
+  );
+  const context = {
+    accountPublicId: "123456789",
+    snapshotId: "123e4567-e89b-42d3-a456-426614174002",
+    revision: 7,
+  };
+  const record = historyRecord("inbox:" + groupRecordId + ":encrypted-backup");
+  const envelope = await createEncryptedMlsHistoryBackup(material.masterKey, context, [record]);
+  const restored = await restoreEncryptedMlsHistoryBackup(material.masterKey, context, envelope);
+
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0]?.recordId, record.recordId);
+  assert.deepEqual(restored[0]?.payload, record.payload);
+  await assert.rejects(() => restoreEncryptedMlsHistoryBackup(
+    material.masterKey,
+    { ...context, accountPublicId: "987654321" },
+    envelope,
+  ));
+  await assert.rejects(() => restoreEncryptedMlsHistoryBackup(
+    material.masterKey,
+    { ...context, revision: 8 },
+    envelope,
+  ));
+  await assert.rejects(() => restoreEncryptedMlsHistoryBackup(
+    material.masterKey,
+    { ...context, snapshotId: "123e4567-e89b-42d3-a456-426614174003" },
+    envelope,
+  ));
+  restored.forEach(item => item.payload.fill(0));
+  record.payload.fill(0);
+});
+
+test("encrypted MLS history backup rejects malformed snapshot context before encryption", async () => {
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"),
+    generateRecoveryPhrase(),
+    { displayName: "backup test" },
+  );
+  const record = historyRecord("inbox:" + groupRecordId + ":context");
+  await assert.rejects(() => createEncryptedMlsHistoryBackup(
+    material.masterKey,
+    { accountPublicId: "123456789", snapshotId: "not-a-uuid", revision: 1 },
+    [record],
+  ), /Invalid MLS history backup context/u);
+  record.payload.fill(0);
 });
