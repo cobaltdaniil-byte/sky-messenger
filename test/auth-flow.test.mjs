@@ -254,6 +254,7 @@ test("login is gated by server feature status and unwraps the password envelope 
   const result = await flow.login({ login: "sky-owner", password: "password" });
   assert.equal(result.account.id, "1");
   assert.equal(result.masterKey, accountKeyMaterial.masterKey);
+  assert.equal(result.recoveryKeyEnvelope, serializedEnvelope);
   assert.equal(result.recoveryConfigured, false);
   assert.deepEqual(order, ["client-start", "server-start", "client-finish", "server-finish", "unwrap"]);
 });
@@ -445,6 +446,7 @@ test("phrase recovery sends only a one-time signature and restores master key/pr
     recovery: {
       validatePhrase: (phrase) => phrase === recoveryPhrase,
       signChallenge: async (phrase, id, nonce) => {
+        operationOrder.push("sign-challenge");
         assert.equal(phrase, recoveryPhrase);
         assert.equal(id, challengeId);
         assert.equal(nonce, challengeNonce);
@@ -510,11 +512,16 @@ test("recovery enrollment signs a one-time challenge locally and sends no recove
   const challengeNonce = "E".repeat(43);
   const recoveryPublicKey = "F".repeat(43);
   const signature = "G".repeat(86);
+  const serializedEnvelope = JSON.stringify(envelope);
+  const currentMasterKey = { id: "password-session-master-key" };
+  const phraseMasterKey = { id: "legacy-recovery-master-key" };
   const apiCalls = [];
+  const operationOrder = [];
 
   const flow = createAuthFlow({
     api: {
       startRecoveryEnrollment: async () => {
+        operationOrder.push("start-challenge");
         apiCalls.push({ method: "startRecoveryEnrollment" });
         return { enrollmentId, challengeNonce, expiresInSeconds: 300 };
       },
@@ -536,10 +543,34 @@ test("recovery enrollment signs a one-time challenge locally and sends no recove
         return signature;
       },
     },
+    envelopes: {
+      restoreMasterKeyFromRecovery: async (phrase, parsedEnvelope) => {
+        operationOrder.push("unwrap-existing-envelope");
+        assert.equal(phrase, recoveryPhrase);
+        assert.deepEqual(parsedEnvelope, envelope);
+        return phraseMasterKey;
+      },
+      masterKeysMatch: async (reference, candidate) => {
+        operationOrder.push("compare-master-keys");
+        assert.equal(reference, currentMasterKey);
+        assert.equal(candidate, phraseMasterKey);
+        return true;
+      },
+    },
   });
 
-  const result = await flow.enrollRecoveryPhrase(recoveryPhrase);
+  const result = await flow.enrollRecoveryPhrase(
+    recoveryPhrase,
+    currentMasterKey,
+    serializedEnvelope,
+  );
 
+  assert.deepEqual(operationOrder, [
+    "unwrap-existing-envelope",
+    "compare-master-keys",
+    "start-challenge",
+    "sign-challenge",
+  ]);
   assert.deepEqual(result, { ok: true, alreadyEnrolled: false });
   assert.deepEqual(apiCalls, [
     { method: "startRecoveryEnrollment" },
@@ -550,6 +581,66 @@ test("recovery enrollment signs a one-time challenge locally and sends no recove
   ]);
   assert.equal(JSON.stringify(apiCalls).includes(recoveryPhrase), false);
   assert.equal(JSON.stringify(apiCalls).includes("recoveryPhrase"), false);
+});
+
+test("recovery enrollment rejects a phrase that cannot open the existing envelope before a challenge", async () => {
+  let requestCount = 0;
+  let signatureCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      startRecoveryEnrollment: async () => {
+        requestCount += 1;
+        throw new Error("A mismatched phrase must not request an enrollment challenge");
+      },
+    },
+    recovery: {
+      validatePhrase: () => true,
+      derivePublicKey: async () => "F".repeat(43),
+      signChallenge: async () => {
+        signatureCount += 1;
+        throw new Error("A mismatched phrase must not sign a challenge");
+      },
+    },
+    envelopes: {
+      restoreMasterKeyFromRecovery: async () => {
+        throw new Error("AES-GCM authentication failed");
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => flow.enrollRecoveryPhrase("valid-but-wrong-phrase", { id: "session-key" }, JSON.stringify(envelope)),
+    (error) => error instanceof AuthFlowError && error.code === "recovery_phrase_mismatch",
+  );
+  assert.equal(requestCount, 0);
+  assert.equal(signatureCount, 0);
+});
+
+test("recovery enrollment rejects a phrase-derived key that does not match the password session", async () => {
+  let requestCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      startRecoveryEnrollment: async () => {
+        requestCount += 1;
+        throw new Error("A different master key must not request an enrollment challenge");
+      },
+    },
+    recovery: {
+      validatePhrase: () => true,
+      derivePublicKey: async () => "F".repeat(43),
+      signChallenge: async () => { throw new Error("Must not sign a mismatched key"); },
+    },
+    envelopes: {
+      restoreMasterKeyFromRecovery: async () => ({ id: "different-master-key" }),
+      masterKeysMatch: async () => false,
+    },
+  });
+
+  await assert.rejects(
+    () => flow.enrollRecoveryPhrase("valid-but-unrelated-phrase", { id: "session-key" }, JSON.stringify(envelope)),
+    (error) => error instanceof AuthFlowError && error.code === "recovery_phrase_mismatch",
+  );
+  assert.equal(requestCount, 0);
 });
 
 test("recovery enrollment rejects an invalid phrase before requesting a challenge", async () => {
