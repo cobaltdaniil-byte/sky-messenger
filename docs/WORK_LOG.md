@@ -498,3 +498,9 @@
 - Added a server-side `current_device_cannot_be_revoked` guard: an authenticated session cannot revoke the device to which its own cookie is bound, even if another active device exists. The existing last-active-device atomic guard remains unchanged.
 - Expanded the clean-browser Worker/D1 Chromium E2E: password login registers device A; a separate phrase-recovery browser registers device B; device B sees both and is marked current; the UI refuses to offer self-revoke; the server rejects an explicit self-revoke with 409; the user confirms revocation of A; A's still-open cookie session receives 401 while B remains active.
 - Added client adapter unit tests for metadata validation, no-store same-origin GET, validated POST, malformed ID rejection and surfaced server guards. No Android POC source, main branch, production Worker/D1, secrets, DNS or deployment changes.
+
+### Device inventory E2E: avoid assuming a two-device account — 2026-12-08
+
+- Tightened the device-management Chromium E2E to identify the password-login device by its captured UUID and wait until that exact row coexists with a different current device. The test account already retains its original registration device, so the complete inventory may contain more than two rows.
+- The revoke assertions remain targeted to the still-open password-login session and do not depend on unrelated historical active devices or a fixed inventory count.
+

@@ -671,11 +671,13 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       { timeout: 30000 },
     );
 
-    await recoveryPage.waitForFunction(
-      () => document.querySelectorAll("#device-management-list .device-item").length === 2,
-      null,
-      { timeout: 15000 },
-    );
+    await recoveryPage.waitForFunction((id) => {
+      const items = [...document.querySelectorAll("#device-management-list .device-item")];
+      const current = items.find((item) => item.getAttribute("data-current-device") === "true");
+      const oldDevice = items.find((item) => item.getAttribute("data-device-id") === id);
+      return Boolean(current && oldDevice &&
+        current.getAttribute("data-device-id") !== id);
+    }, firstDeviceId, { timeout: 15000 });
     const currentDeviceItem = recoveryPage.locator("#device-management-list .device-item[data-current-device='true']");
     await currentDeviceItem.waitFor({ state: "visible", timeout: 15000 });
     const currentDeviceId = await currentDeviceItem.getAttribute("data-device-id");
