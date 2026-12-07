@@ -337,7 +337,7 @@ test("pending history upload persists only a signed encrypted envelope and can b
       version: 1,
       salt: manifest.salt,
       nonce: manifest.nonce,
-      ciphertext: "E".repeat(22),
+      ciphertext: "A".repeat(22),
     },
   };
 
@@ -382,7 +382,7 @@ test("pending history upload store rejects tampered manifest and envelope contex
       version: 1,
       salt: manifest.salt,
       nonce: manifest.nonce,
-      ciphertext: "E".repeat(22),
+      ciphertext: "A".repeat(22),
     },
   };
   await assert.rejects(() => store.putPendingUpload({
