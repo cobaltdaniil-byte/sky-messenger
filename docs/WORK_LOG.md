@@ -419,3 +419,11 @@
 - CI #632 подтвердил 195/195 unit tests и прошёл typecheck, Chromium и проверку постоянного D1 setup, но migration test остановился на trigger `MLS Commit exclusion must match the claimed target device`.
 - Причина: ранняя часть migration suite специально удаляет KeyPackage `...0001`, чтобы проверить, что прежняя account-level Commit exclusion сохраняется после удаления одноразового пакета. Новый тест миграции 0011 ошибочно повторно использовал удалённый UUID. Исправление создаёт отдельный active + claimed KeyPackage `...0003` для `device-user-one`; валидный exclusion ссылается на него, а негативный тест использует тот же пакет с подставленным `device-user-two` и должен быть отклонён trigger-ом. Production trigger не ослаблялся.
 - Повторить полный CI на новом HEAD. Ожидаемые следующие этапы после migration checks — Worker dry-run bundle, Local Worker/D1 multi-device MLS E2E и clean-browser password/recovery E2E.
+
+
+### Full PWA Welcome acceptance and composer unlock test — 2026-12-07
+
+- CI #633 на SHA `9dd659e` завершился success. Подтверждены 195/195 unit tests, миграционные проверки (включая per-device receipts, Commit routing и replay protection), Worker dry-run bundle, Local Worker/D1 MLS E2E и Chromium auth/history E2E. В логах явно присутствуют: свежий device восстановил 3 archived read-only messages без ClientState, принял свой Welcome и расшифровал новую live message; архив и live state не смешались.
+- В `scripts/test-local-worker-auth-e2e.mjs` расширен настоящий Chromium PWA flow: второму аккаунту выделено реальное device identity и отдельный in-memory MLS vault; в чистом recovery-контексте UI публикует KeyPackage, peer account находит этот package и доставляет Commit + Welcome через Worker/D1. Playwright ждёт, пока реальное принятие Welcome покажет и активирует форму `#mls-message-form`, затем отправляет live message через UI; peer account обязан расшифровать её через свой MLS manager.
+- Проверяется, что до Welcome composer остаётся скрытым, после Welcome архивный текст сохраняет метку `Архив · только чтение`, новое live сообщение не маркируется как архивное, а plaintext archive/live message не появляется в POST request bodies. Peer device session и его временный vault очищаются в `finally`.
+- Следующий критерий — полный CI на новом HEAD. Не менять production/Worker/D1 deployment, PR остаётся Draft.

@@ -10,8 +10,16 @@ import { chromium } from "playwright";
 import { AuthApiError, createAuthApi } from "../.test-build/src/client/auth-api.js";
 import { createAuthFlow } from "../.test-build/src/client/auth-flow.js";
 import { createDeviceRegistrationManager } from "../.test-build/src/client/device-registration.js";
+import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
 import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
 import { createMlsHistoryBackupApi } from "../.test-build/src/client/mls-history-backup-api.js";
+import {
+  flushMlsConversationOutbox,
+  prepareMlsConversationInvitation,
+  syncMlsConversation,
+} from "../.test-build/src/client/mls-conversation-service.js";
+import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
 import {
   createAccountKeyMaterial,
   decryptPrivateProfile,
@@ -24,6 +32,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databaseName = "sky-auth-local";
 const databaseId = "00000000-0000-4000-8000-000000000001";
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 async function findFreePort() {
   const server = createServer();
@@ -322,6 +331,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
   });
 
   let recoveryPhrase = "";
+  let seededHistory = null;
   try {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await page.locator("#tab-register").click();
@@ -466,7 +476,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 15000 },
     );
-    const seededHistory = await seedHistoryArchive();
+    seededHistory = await seedHistoryArchive();
     assert.ok(seededHistory?.conversationId && seededHistory?.messageText,
       "The clean-browser recovery scenario must have a signed remote archive in a real conversation");
     assert.ok(
@@ -685,10 +695,100 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       false,
       "Restoring history must not unlock live MLS messaging before this device accepts a fresh Welcome",
     );
+
+    assert.equal(seededHistory.accountPublicId, accountId,
+      "The peer invitation must target the recovered PWA account");
+    await recoveryPage.waitForFunction(
+      () => {
+        const button = document.querySelector("#mls-publish-key-package");
+        return button !== null && !button.hidden && !button.disabled;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await recoveryPage.locator("#mls-publish-key-package").click();
+    await recoveryPage.waitForFunction(
+      () => document.querySelector("#mls-setup-status")?.textContent
+        ?.includes("Ключ этого устройства опубликован.") === true,
+      null,
+      { timeout: 15000 },
+    );
+
+    const invitation = await seededHistory.inviteFreshDevice(accountId);
+    assert.equal(invitation.queued, 2,
+      "A second account must deliver both the Commit and the Welcome to the fresh PWA device");
+    assert.ok(invitation.packageId && invitation.deviceId,
+      "The Welcome must target the published KeyPackage and its registered device");
+
+    await recoveryPage.waitForFunction(
+      () => {
+        const button = document.querySelector("#mls-sync-inbox");
+        return button !== null && !button.disabled;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await recoveryPage.locator("#mls-sync-inbox").click();
+    await recoveryPage.waitForFunction(
+      () => {
+        const form = document.querySelector("#mls-message-form");
+        const input = document.querySelector("#mls-message-input");
+        const send = document.querySelector("#mls-message-send");
+        return form !== null && !form.hidden &&
+          input !== null && !input.disabled &&
+          send !== null && !send.disabled;
+      },
+      null,
+      { timeout: 30000 },
+    );
+
+    assert.equal(
+      await restoredArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
+      1,
+      "Accepting the fresh Welcome must leave restored messages in the read-only archive",
+    );
+    const livePwaMessage = "PWA live message after accepting a targeted MLS Welcome";
+    await recoveryPage.locator("#mls-message-input").fill(livePwaMessage);
+    await recoveryPage.locator("#mls-message-send").click();
+    const liveArticle = recoveryPage.locator("#message-history article")
+      .filter({ hasText: livePwaMessage });
+    await liveArticle.waitFor({ state: "visible", timeout: 20000 });
+    assert.equal(
+      await liveArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
+      0,
+      "A new post-Welcome message must be rendered as live MLS content, not archived history",
+    );
+    await recoveryPage.waitForFunction(
+      () => {
+        const send = document.querySelector("#mls-message-send");
+        return send !== null && !send.disabled;
+      },
+      null,
+      { timeout: 20000 },
+    );
+
+    let peerReceivedLiveMessage = false;
+    const peerMessageDeadline = Date.now() + 15000;
+    while (!peerReceivedLiveMessage && Date.now() < peerMessageDeadline) {
+      peerReceivedLiveMessage = await seededHistory.peerReceivedMessage(livePwaMessage);
+      if (!peerReceivedLiveMessage) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
+      }
+    }
+    assert.equal(
+      peerReceivedLiveMessage,
+      true,
+      "The second account must decrypt the live message sent through the newly unlocked PWA composer",
+    );
     assert.equal(
       requestBodies.join("\\n").includes(seededHistory.messageText),
       false,
       "Archived message plaintext must not be sent in browser API request bodies",
+    );
+    assert.equal(
+      requestBodies.join("\\n").includes(livePwaMessage),
+      false,
+      "Live MLS plaintext must not be sent in browser API request bodies",
     );
 
     const recoveredCookies = await recoveryContext.cookies(baseUrl);
@@ -712,9 +812,12 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: registration and password login, then clean-context recovery automatically downloaded the signed encrypted history archive, rendered its read-only message inside the real conversation, and kept live MLS messaging locked before a fresh Welcome.",
+      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, a second account delivered the targeted Welcome, the PWA unlocked its composer only after joining, and its live message was decrypted by the peer.",
     );
   } finally {
+    if (seededHistory && typeof seededHistory.disposePeer === "function") {
+      await seededHistory.disposePeer().catch(() => {});
+    }
     recoveryPhrase = "";
     await passwordContext?.close();
     await recoveryContext?.close();
@@ -723,12 +826,67 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
   }
 }
 
+function createMemoryMlsStateStore() {
+  const records = new Map();
+  const keyOf = (accountId, recordId) => accountId + ":" + recordId;
+  return {
+    async get(accountId, recordId) {
+      const record = records.get(keyOf(accountId, recordId));
+      return record ? structuredClone(record) : null;
+    },
+    async listByAccount(accountId) {
+      return [...records.values()]
+        .filter((item) => item.accountPublicId === accountId)
+        .map((item) => structuredClone(item));
+    },
+    async put(record) {
+      records.set(keyOf(record.accountPublicId, record.recordId), structuredClone(record));
+    },
+    async putBatch(batch) {
+      if (!Array.isArray(batch) || batch.length < 1 || batch.length > 8) {
+        throw new Error("Invalid local MLS state-store batch");
+      }
+      const keys = batch.map((item) => keyOf(item.accountPublicId, item.recordId));
+      if (new Set(keys).size !== keys.length) throw new Error("Duplicate local MLS batch key");
+      for (const item of batch) {
+        records.set(keyOf(item.accountPublicId, item.recordId), structuredClone(item));
+      }
+    },
+    async remove(accountId, recordId) {
+      records.delete(keyOf(accountId, recordId));
+    },
+    clear() {
+      records.clear();
+    },
+  };
+}
+
+function createTestLockManager() {
+  const held = new Set();
+  return {
+    async request(name, _options, callback) {
+      if (held.has(name)) return callback(null);
+      held.add(name);
+      try {
+        return await callback({ name, mode: "exclusive" });
+      } finally {
+        held.delete(name);
+      }
+    },
+  };
+}
+
 async function seedHistoryArchiveForFreshPwaDevice(input) {
   const accountClient = createAuthClient(input.baseUrl, input.serverPublicKey);
   const peerClient = createAuthClient(input.baseUrl, input.serverPublicKey);
   let masterKey = null;
   let deviceSession = null;
   let inboxPayload = null;
+  let peerMasterKey = null;
+  let peerSession = null;
+  let peerManager = null;
+  let peerStateStore = null;
+  let transferPeerOwnership = false;
 
   try {
     const accountLogin = await accountClient.flow.login({
@@ -740,6 +898,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       login: input.peerLogin,
       password: input.peerPassword,
     });
+    peerMasterKey = peerLogin.masterKey;
 
     const requestResponse = await accountClient.network.fetcher("/api/v1/contacts/request", {
       method: "POST",
@@ -780,6 +939,30 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const messageBytes = encoder.encode(messageText);
     const authenticatedData = encoder.encode("SKY local history archive E2E");
     const conversationId = accepted.conversationId;
+
+    const peerDeviceStore = {
+      async get() { return null; },
+      async put() {},
+      async remove() {},
+    };
+    const peerDeviceRegistration = createDeviceRegistrationManager({
+      fetcher: peerClient.network.fetcher,
+      store: peerDeviceStore,
+    });
+    peerSession = await peerDeviceRegistration.ensureRegistered(
+      peerLogin.account.id,
+      peerMasterKey,
+    );
+    peerStateStore = createMemoryMlsStateStore();
+    peerManager = createMlsGroupManager({
+      session: peerSession,
+      masterKey: peerMasterKey,
+      vault: createMlsStateVault(peerStateStore),
+      locks: createTestLockManager(),
+      fetcher: peerClient.network.fetcher,
+      transport: createMlsTransportApi(peerClient.network.fetcher, peerSession),
+    });
+
     const deliveryId = randomUUID();
     const groupRecordId = "group:" + conversationId;
     const recordId = "inbox:" + groupRecordId + ":" + deliveryId;
@@ -816,18 +999,74 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       throw new Error("The auth E2E account's encrypted history archive was not published");
     }
 
+    transferPeerOwnership = true;
     return {
       conversationId,
       messageText,
       snapshotId: uploaded.snapshotId,
       revision: uploaded.revision,
+      accountPublicId: accountLogin.account.id,
+      async inviteFreshDevice(targetPublicId) {
+        if (!peerManager || !peerSession) throw new Error("Peer MLS device is already disposed");
+        const packages = await peerManager.listKeyPackages(conversationId, 20);
+        const targetPackage = packages.find((item) =>
+          item.ownerPublicId === targetPublicId && item.deviceId !== peerSession.deviceId
+        );
+        if (!targetPackage) {
+          throw new Error("Peer could not find the fresh PWA device's published KeyPackage");
+        }
+        await prepareMlsConversationInvitation(
+          peerManager,
+          conversationId,
+          targetPublicId,
+          targetPackage.packageId,
+        );
+        const queued = await flushMlsConversationOutbox(peerManager, conversationId);
+        if (queued !== 2) {
+          throw new Error("Peer did not durably deliver both Commit and targeted Welcome to the fresh PWA device");
+        }
+        return {
+          packageId: targetPackage.packageId,
+          deviceId: targetPackage.deviceId,
+          queued,
+        };
+      },
+      async peerReceivedMessage(expectedText) {
+        if (!peerManager) throw new Error("Peer MLS device is already disposed");
+        const synced = await syncMlsConversation(peerManager, conversationId);
+        try {
+          return synced.joined && synced.messages.some((item) =>
+            item.direction === "inbound" && decoder.decode(item.message) === expectedText
+          );
+        } finally {
+          for (const item of synced.messages) {
+            item.message.fill(0);
+            item.authenticatedData.fill(0);
+          }
+        }
+      },
+      async disposePeer() {
+        peerManager = null;
+        peerSession?.dispose();
+        peerSession = null;
+        peerMasterKey = null;
+        peerStateStore?.clear();
+        peerStateStore = null;
+        await peerClient.api.logout().catch(() => {});
+      },
     };
   } finally {
     inboxPayload?.fill(0);
     deviceSession?.dispose();
     masterKey = null;
     await accountClient.api.logout().catch(() => {});
-    await peerClient.api.logout().catch(() => {});
+    if (!transferPeerOwnership) {
+      peerSession?.dispose();
+      peerSession = null;
+      peerMasterKey = null;
+      peerStateStore?.clear();
+      await peerClient.api.logout().catch(() => {});
+    }
   }
 }
 
@@ -1118,7 +1357,7 @@ async function main() {
     ownerRegistration.masterKey = null;
     loggedIn.masterKey = null;
     console.log(
-      "Local Worker + D1 OPAQUE E2E passed: owner bootstrap, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login; Chromium PWA browser flow passed.",
+      "Local Worker + D1 OPAQUE E2E passed: owner bootstrap, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login; Chromium PWA restore, targeted Welcome, composer unlock and live-send flow passed.",
     );
   } finally {
     await stopWorker(worker);
