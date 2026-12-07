@@ -301,7 +301,7 @@ export function mountRecoveryEnrollmentPrompt(
     event.preventDefault();
     if (!active || busy) return;
 
-    const phrase = input.value.normalize("NFKD").trim().split(/\\s+/u).join(" ");
+    let phrase = input.value.normalize("NFKD").trim().split(/\s+/u).join(" ");
     if (phrase.split(" ").length !== 12) {
       error.textContent = "Нужно ввести все прежние 12 слов по порядку.";
       return;
@@ -323,6 +323,8 @@ export function mountRecoveryEnrollmentPrompt(
       input.value = "";
       busy = false;
       submit.disabled = false;
+    } finally {
+      phrase = "";
     }
   });
 
