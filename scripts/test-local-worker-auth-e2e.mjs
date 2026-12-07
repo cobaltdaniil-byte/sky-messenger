@@ -991,7 +991,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
 
     const secondaryPackageId = randomUUID();
     await peerSecondaryManager.publishKeyPackage(secondaryPackageId);
-    const packagesBeforeRevoke = await peerManager.listKeyPackages(conversationId, 20);
+    const accountObserverTransport = createMlsTransportApi(accountClient.network.fetcher, deviceSession);
+    const packagesBeforeRevoke = await accountObserverTransport.listKeyPackages(conversationId, 20);
     assert.ok(
       packagesBeforeRevoke.some((item) =>
         item.packageId === secondaryPackageId && item.deviceId === peerSecondarySession.deviceId
@@ -1031,7 +1032,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const revokedDevice = deviceListAfter.devices.find((item) => item.id === peerSecondarySession.deviceId);
     assert.equal(typeof revokedDevice?.revokedAt, "number",
       "Revoked device state must be visible in the account's device inventory");
-    const packagesAfterRevoke = await peerManager.listKeyPackages(conversationId, 20);
+    const packagesAfterRevoke = await accountObserverTransport.listKeyPackages(conversationId, 20);
     assert.equal(
       packagesAfterRevoke.some((item) => item.packageId === secondaryPackageId),
       false,
