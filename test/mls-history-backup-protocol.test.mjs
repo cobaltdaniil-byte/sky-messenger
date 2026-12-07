@@ -92,3 +92,13 @@ test("history backup manifest signature verifies only for the exact account, dev
   signature.fill(0);
   secretKey.fill(0);
 });
+
+
+test("MLS backup base64url encoder replaces both standard base64 punctuation characters canonically", () => {
+  const bytes = new Uint8Array([0xfb, 0xff, 0xff]);
+  const encoded = encodeMlsHistoryBackupBase64Url(bytes);
+  assert.equal(encoded, "-___");
+  assert.deepEqual(decodeMlsHistoryBackupBase64Url(encoded, 3), bytes);
+  assert.equal(decodeMlsHistoryBackupBase64Url("+///", 3), null);
+  bytes.fill(0);
+});
