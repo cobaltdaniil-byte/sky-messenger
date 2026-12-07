@@ -90,9 +90,8 @@ function createTestLockManager() {
   };
 }
 
-function createTransport(deliveries, failFirst = false) {
+function createTransport(deliveries, failFirst = false, claims = []) {
   let shouldFail = failFirst;
-  const claims = [];
   return {
     async claimDeviceRevocation(conversation, targetDeviceId) {
       claims.push({ conversationId: conversation, targetDeviceId });
@@ -136,10 +135,11 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
   const activeVault = createMlsStateVault(createMemoryStore());
   const revokedVault = createMlsStateVault(createMemoryStore());
   const deliveries = [];
+  const claims = [];
   const ownerManager = createMlsGroupManager({ session: ownerSession, masterKey: masterOwner.masterKey,
     vault: ownerVault, locks: createTestLockManager(), fetcher, transport: createTransport([]) });
   const activeManager = createMlsGroupManager({ session: activeSession, masterKey: masterAccount.masterKey,
-    vault: activeVault, locks: createTestLockManager(), fetcher, transport: createTransport(deliveries, true) });
+    vault: activeVault, locks: createTestLockManager(), fetcher, transport: createTransport(deliveries, true, claims) });
   const revokedManager = createMlsGroupManager({ session: revokedSession, masterKey: masterAccount.masterKey,
     vault: revokedVault, locks: createTestLockManager(), fetcher, transport: createTransport([]) });
 

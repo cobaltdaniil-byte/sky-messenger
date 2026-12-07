@@ -621,3 +621,8 @@
 - Before transmitting a saved device-removal outbox item, the manager rechecks its durable claim and attaches the revoked target UUID to the signed Commit delivery. If the server reports that this same device's Commit was already accepted after a lost response, it clears only that exact encrypted outbox item without resending; foreign coordinator ownership fails closed and leaves any retry record intact.
 - When another active device owns or has committed the removal, this device attempts to sync its inbox and reports an awaiting-coordinator state instead of claiming local success. The inventory refresh now scans revoked devices against the current device's own local vault; other active devices perform their own scan when they next refresh the inventory.
 - Updated UI counts and the MLS revoke test harness to assert the target binding is preserved for both initial send and exact retry. This is still eventual discovery on inventory refresh, not a push notification system; real local D1 E2E and CI remain required.
+
+### MLS group-manager test harness correction — 2026-12-08
+
+- CI run #656 executed the browser transport proof tests and Worker coordinator test successfully; 201 of 202 tests passed. One new group-manager assertion failed because the claim counter was scoped inside the fake transport factory rather than the test body.
+- Exposed the fake transport's claim counter through a test-owned array. Production code is unchanged in this correction.
