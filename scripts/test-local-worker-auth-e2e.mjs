@@ -287,6 +287,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block" });
   let recoveryContext = null;
+  let passwordContext = null;
   const page = await context.newPage();
   const requestBodies = [];
   const pageErrors = [];
@@ -484,6 +485,97 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Logout must remove the browser session cookie",
     );
 
+    // A fresh browser with the password must restore the account and remote history
+    // without inheriting the first context's device key, session or IndexedDB.
+    passwordContext = await browser.newContext({ serviceWorkers: "block" });
+    const passwordPage = await passwordContext.newPage();
+    passwordPage.on("pageerror", (error) => pageErrors.push(error.message));
+    passwordPage.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      try {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/v1/")) {
+          const body = request.postData();
+          if (body) requestBodies.push(body);
+        }
+      } catch {
+        // Ignore non-URL browser requests.
+      }
+    });
+    passwordPage.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        if (!url.pathname.startsWith("/api/v1/")) return;
+        let code = "";
+        if (!response.ok()) {
+          const payload = await response.json().catch(() => null);
+          if (payload && typeof payload.error === "string") code = payload.error;
+        }
+        apiResponses.push({ path: url.pathname, status: response.status(), code });
+      } catch {
+        // Collect route/status metadata only.
+      }
+    });
+    await passwordPage.goto(baseUrl, { waitUntil: "networkidle" });
+    assert.equal((await passwordContext.cookies(baseUrl)).some(
+      (cookie) => cookie.name === "__Host-sky_session",
+    ), false);
+    await passwordPage.locator("#login-identifier").fill(login);
+    await passwordPage.locator("#login-password").fill(password);
+    await passwordPage.locator("#login-submit").click();
+    await passwordPage.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    assert.ok(
+      (await passwordPage.locator("#account-copy").textContent())?.includes(accountId),
+      "A clean browser password login must unlock the same SKY account",
+    );
+    await passwordPage.waitForFunction(
+      () => document.querySelector("#server-status")?.textContent
+        ?.toLowerCase().includes("криптографическое устройство подтверждено") === true,
+      null,
+      { timeout: 30000 },
+    );
+    await passwordPage.waitForFunction(
+      () => document.querySelector("#history-backup-status")?.textContent
+        ?.includes("Сообщений в переписках: 1") === true,
+      null,
+      { timeout: 30000 },
+    );
+    assert.ok(apiResponses.some((response) =>
+      response.path === "/api/v1/mls/history-backups/active" && response.status === 200
+    ), "Clean password login must automatically download the authenticated remote archive");
+    const passwordConversation = passwordPage.locator("#conversation-list button")
+      .filter({ hasText: "SKY Local User" });
+    await passwordConversation.waitFor({ state: "visible", timeout: 15000 });
+    await passwordConversation.click();
+    const passwordRestoredArticle = passwordPage.locator("#message-history article")
+      .filter({ hasText: seededHistory.messageText });
+    await passwordRestoredArticle.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(
+      await passwordRestoredArticle.locator(".item-meta")
+        .filter({ hasText: "Архив · только чтение" }).count(),
+      1,
+      "Clean password login must render the signed archive in the matching real conversation",
+    );
+    assert.equal(
+      await passwordPage.locator("#mls-message-form").isVisible(),
+      false,
+      "Password-based history restore must not unlock live MLS messaging before a fresh Welcome",
+    );
+    assert.equal(
+      requestBodies.join("\\n").includes(seededHistory.messageText),
+      false,
+      "Archived message plaintext must not be sent in clean-browser password login requests",
+    );
+    await passwordPage.locator("#logout-button").click();
+    await passwordPage.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
+    assert.equal(
+      (await passwordContext.cookies(baseUrl)).some((cookie) => cookie.name === "__Host-sky_session"),
+      false,
+      "Clean password-login session must be removable through logout",
+    );
+    await passwordContext.close();
+    passwordContext = null;
+
     // A completely separate BrowserContext has no cookies, localStorage or IndexedDB
     // from the first device. The twelve-word recovery phrase must be sufficient to
     // restore the same account master key and create a fresh device identity.
@@ -616,6 +708,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     );
   } finally {
     recoveryPhrase = "";
+    await passwordContext?.close();
     await recoveryContext?.close();
     await context.close();
     await browser.close();
