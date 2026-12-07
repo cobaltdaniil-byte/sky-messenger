@@ -226,3 +226,16 @@
 - Added android-poc/README.md with physical device procedure. The app persists only an opaque handle and public key in test-only SharedPreferences; production stores the handle in its already encrypted device record.
 - Local tooling limitation: the current container has Java 21 but no gradle, ANDROID_HOME or Android SDK, so there is no local build result. The new targeted Actions run must confirm compilation. A real device must separately confirm KeyMint level and alias persistence/retrieval. No hardware proof is claimed.
 - Next: inspect the single Android POC build workflow result. If it compiles, run the manual physical-device procedure and record model/Android version/KeyInfo outcome before connecting the bridge to Capacitor. Do not create or publish the product APK; web/PWA validation remains a release prerequisite.
+
+
+### Branch-advance guard and Android POC CI diagnosis — 2026-12-07
+
+- Action: prepared a multi-file checkpoint on parent `1d7db1e4eedeb42d4f44611001892bec25680f55`, but the compare-and-swap guard found that `feature/account-registration` had advanced to `f2d78c452e8fc8957f27d3162d20f0eb35631529`. The operation aborted before creating blobs/trees/commits or moving the ref. No external work was overwritten.
+- Inspected the new commit `f2d78c452e8fc8957f27d3162d20f0eb35631529`: it adds an isolated `android-poc/` Kotlin AndroidKeyStore harness and a separate path-filtered Android POC workflow. It is a test harness only, not the SKY product app, not Capacitor, and not the final APK. Its existing commit already recorded this source checkpoint in WORK_LOG.
+- Verified the two Actions runs attached to `f2d78c4`:
+  - Web CI run `47800687427`, job `146565687831`: **SUCCESS**; 191/191 Node tests, 0 failures/cancellations/skips/todos; Worker+D1 MLS/OPAQUE E2E, clean second-browser encrypted restore (3 records), PWA clean-context recovery/device identity and Wrangler dry-run passed.
+  - Android Keystore POC run `47800687521`, job `146565688278`: **FAILURE** during Gradle configuration, before Kotlin compilation.
+- Exact Android failure from job log: AGP 9.5 reports that built-in Kotlin support has been available since AGP 9.0 and rejects the extra `org.jetbrains.kotlin.android` plugin. Gradle explicitly requests removing that plugin from `android-poc/app/build.gradle.kts`.
+- Evidence-based correction: remove the now-redundant Kotlin plugin declaration from both `android-poc/app/build.gradle.kts` and `android-poc/build.gradle.kts`; retain AGP 9.5 and the existing Kotlin source. No Kotlin source, product PWA, `ci.yml`, MLS crypto or production resource is changed by this fix.
+- Do not repeat the same failed Android build on unchanged files. A new Android run is justified only after this exact Gradle plugin change.
+- Remaining external gate: after a green compile, a real Android 13–17 device must still verify alias persistence after process restart/reboot and inspect actual KeyMint security level. CI compilation alone is not hardware proof.
