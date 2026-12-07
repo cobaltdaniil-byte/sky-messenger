@@ -201,6 +201,17 @@ function parseCursor(value: string | null): { createdAt: number; deliveryId: str
   return { createdAt, deliveryId: match[2] };
 }
 
+function deviceRequestBinding(request: Request, url: URL): string {
+  if (request.method !== "POST" || !url.pathname.endsWith("/mls/deliveries")) return "";
+  return [
+    request.headers.get("X-SKY-MLS-Type") ?? "",
+    request.headers.get("Idempotency-Key") ?? "",
+    request.headers.get("X-SKY-Recipient-ID") ?? "",
+    request.headers.get("X-SKY-KeyPackage-ID") ?? "",
+    request.headers.get("X-SKY-Exclude-Recipient-ID") ?? "",
+  ].join("\n");
+}
+
 async function verifyDeviceRequest(
   request: Request,
   url: URL,
@@ -237,7 +248,7 @@ async function verifyDeviceRequest(
   }
   const proofPayload = deviceRequestProofPayload(
     account.publicId, deviceId, request.method, url.pathname + url.search,
-    timestampText, nonce, bodyDigest,
+    timestampText, nonce, bodyDigest, deviceRequestBinding(request, url),
   );
   let valid = false;
   try {

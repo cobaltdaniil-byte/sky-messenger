@@ -504,8 +504,8 @@ async function main() {
         return baseFetch(input, init);
       };
     };
-    const transportA = createMlsTransportApi(makeHttpFetch(accountA));
-    const transportB = createMlsTransportApi(makeHttpFetch(accountB));
+    const transportA = createMlsTransportApi(makeHttpFetch(accountA), accountA.session);
+    const transportB = createMlsTransportApi(makeHttpFetch(accountB), accountB.session);
     const vault = createMlsStateVault(createMemoryStore());
     const locks = createTestLockManager();
     const opaqueExportKeyA = randomBytes(64).toString("base64url");
@@ -945,7 +945,10 @@ async function main() {
       );
       const freshVault = createMlsStateVault(createMemoryStore());
       const freshLocks = createTestLockManager();
-      const freshTransport = createMlsTransportApi(authenticatedFetch(baseUrl, accountA.token));
+      const freshTransport = createMlsTransportApi(
+        authenticatedFetch(baseUrl, accountA.token),
+        freshDeviceSession,
+      );
       const freshManager = makeManager(
         accountA,
         masterA.masterKey,

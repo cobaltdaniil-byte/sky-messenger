@@ -238,7 +238,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
         createdAt: 100,
         duplicate: false,
       }), { status: 201, headers: { "Content-Type": "application/json" } });
-    });
+    }, session);
 
     await assert.rejects(
       () => api.sendDelivery(conversationId, "welcome", welcomeBytes, "welcome-client-message-0001"),
@@ -276,7 +276,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       return new Response(JSON.stringify({
         ok: true, deliveryId, digest: await digest(commitBytes), createdAt: 101, duplicate: false,
       }), { status: 201, headers: { "Content-Type": "application/json" } });
-    });
+    }, session);
     const commitSent = await commitApi.sendDelivery(
       conversationId, "commit", commitBytes, "commit-exclusion-client-0001",
       undefined, packageId, "987654321",
@@ -311,7 +311,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
         expiresAt: 200,
       }],
       nextCursor: null,
-    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }), { status: 200, headers: { "Content-Type": "application/json" } }), session);
     const welcomePoll = await welcomePollApi.pollDeliveries(conversationId);
     assert.equal(welcomePoll.deliveries[0].keyPackageId, packageId);
     assert.equal(welcomePoll.deliveries[0].type, "welcome");
@@ -328,7 +328,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
         expiresAt: 200,
       }],
       nextCursor: null,
-    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }), { status: 200, headers: { "Content-Type": "application/json" } }), session);
     await assert.rejects(() => missingKeyPackageApi.pollDeliveries(conversationId), /delivery item is malformed/u);
     assert.equal(calls.length, 1);
   } finally {
@@ -400,7 +400,7 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
         });
       }
       throw new Error("Unexpected fake transport request");
-    });
+    }, session);
 
     const sent = await api.sendDelivery(
       conversationId,

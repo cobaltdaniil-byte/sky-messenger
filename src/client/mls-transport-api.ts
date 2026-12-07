@@ -211,6 +211,7 @@ export function createMlsTransportApi(
     method: string,
     path: string,
     bodyDigest: string,
+    requestBinding = "",
   ): Promise<Record<string, string>> {
     if (!deviceSession) {
       throw new Error("An active registered device session is required for MLS delivery transport");
@@ -225,6 +226,7 @@ export function createMlsTransportApi(
       timestamp,
       nonce,
       bodyDigest,
+      requestBinding,
     );
     try {
       const signature = await deviceSession.cipherSuite.signature.sign(
@@ -372,7 +374,16 @@ export function createMlsTransportApi(
       }
       const deliveryPath = conversationPath(conversationId, "deliveries");
       const bodyDigest = await digestBytes(bytes);
-      const deviceHeaders = await signedDeviceHeaders("POST", deliveryPath, bodyDigest);
+      const requestBinding = [
+        type,
+        clientMessageId,
+        recipientPublicId ?? "",
+        keyPackageId ?? "",
+        excludedRecipientPublicId ?? "",
+      ].join("\n");
+      const deviceHeaders = await signedDeviceHeaders(
+        "POST", deliveryPath, bodyDigest, requestBinding,
+      );
       const response = await fetcher(
         deliveryPath,
         {

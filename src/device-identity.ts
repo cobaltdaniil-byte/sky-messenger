@@ -28,6 +28,7 @@ export function deviceRequestProofPayload(
   timestamp: string,
   nonce: string,
   bodyDigest: string,
+  requestBinding = "",
 ): Uint8Array {
   return encoder.encode([
     "SKY-DEVICE-REQUEST-v1",
@@ -38,6 +39,7 @@ export function deviceRequestProofPayload(
     timestamp,
     nonce,
     bodyDigest,
+    requestBinding,
   ].join("\n"));
 }
 
