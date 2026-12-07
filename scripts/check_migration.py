@@ -1802,6 +1802,11 @@ device_bound_sessions_sql = (
     Path(__file__).resolve().parents[1] / "migrations" / "0012_device_bound_sessions.sql"
 ).read_text(encoding="utf-8")
 connection.executescript(device_bound_sessions_sql)
+
+device_revocation_coordination_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0013_mls_device_revocation_coordination.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_revocation_coordination_sql)
 session_columns = {
     row[1] for row in connection.execute("PRAGMA table_info(sessions)").fetchall()
 }
@@ -2039,3 +2044,232 @@ else:
 
 
 print("SKY per-device MLS delivery, Commit routing and replay-protection schema checks passed.")
+
+# Durable same-account revocation coordination: only one device may prepare a
+# Remove Commit for a given conversation/target pair. No wall-clock TTL exists.
+coordinator_columns = {
+    row[1] for row in connection.execute(
+        "PRAGMA table_info(mls_device_revocation_coordinators)"
+    ).fetchall()
+}
+assert {
+    "conversation_uuid", "account_uuid", "revoked_device_uuid",
+    "coordinator_device_uuid", "claim_generation", "delivery_uuid", "committed_at",
+}.issubset(coordinator_columns)
+assert not {
+    "plaintext", "client_state", "private_key", "ratchet_tree", "expires_at",
+}.intersection(coordinator_columns), "Coordinator metadata must never contain MLS secrets or a TTL"
+
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("device-user-three", "regular-account", "P" * 43, "Q" * 43, backup_now + 11, backup_now + 11),
+)
+connection.execute(
+    """
+    INSERT INTO mls_device_revocation_coordinators (
+        conversation_uuid, account_uuid, revoked_device_uuid,
+        coordinator_device_uuid, claim_generation, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "conversation-mls-test", "regular-account", "device-user-two",
+        "device-user-one", 1, backup_now + 12,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT coordinator_device_uuid, claim_generation, delivery_uuid
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == ("device-user-one", 1, None), "The first valid device must own the pending claim"
+
+# A competing active device cannot replace a live coordinator.
+try:
+    connection.execute(
+        """
+        UPDATE mls_device_revocation_coordinators
+        SET coordinator_device_uuid = ?, claim_generation = claim_generation + 1
+        WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+        """,
+        ("device-user-three", "conversation-mls-test", "device-user-two"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An active coordinator cannot be displaced by a competing device")
+
+# Normal duplicate claim insertion is idempotent and preserves the first owner.
+connection.execute(
+    """
+    INSERT OR IGNORE INTO mls_device_revocation_coordinators (
+        conversation_uuid, account_uuid, revoked_device_uuid,
+        coordinator_device_uuid, claim_generation, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "conversation-mls-test", "regular-account", "device-user-two",
+        "device-user-three", 1, backup_now + 13,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT coordinator_device_uuid FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == ("device-user-one",), "Concurrent claims must preserve exactly one initial owner"
+
+# A coordinator can be handed off only after its own device is revoked. The
+# database trigger releases the pending claim but never a committed one.
+connection.execute(
+    "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ?",
+    (backup_now + 14, "device-user-one"),
+)
+assert connection.execute(
+    """
+    SELECT coordinator_device_uuid, claim_generation, delivery_uuid
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == (None, 2, None), "Revoking a coordinator must release only its uncommitted claim"
+connection.execute(
+    """
+    UPDATE mls_device_revocation_coordinators
+    SET coordinator_device_uuid = ?, claim_generation = claim_generation + 1
+    WHERE conversation_uuid = ? AND account_uuid = ? AND revoked_device_uuid = ?
+      AND coordinator_device_uuid IS NULL AND delivery_uuid IS NULL
+    """,
+    ("device-user-three", "conversation-mls-test", "regular-account", "device-user-two"),
+)
+assert connection.execute(
+    """
+    SELECT coordinator_device_uuid, claim_generation FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == ("device-user-three", 3), "A new active device may claim after the previous coordinator is revoked"
+
+# A committed marker is linked to an opaque MLS Commit and survives transport
+# retention cleanup; it must never be claimable by another coordinator.
+committed_delivery_id = "revocation-coordinator-commit"
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        committed_delivery_id, "conversation-mls-test", "regular-account", None, None,
+        "revocation-coordinator-commit-01", "commit",
+        sqlite3.Binary(b"opaque-remove-commit"), "R" * 43,
+        backup_now + 15, backup_now + 15 + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+connection.execute(
+    """
+    UPDATE mls_device_revocation_coordinators
+    SET delivery_uuid = ?, committed_at = ?
+    WHERE conversation_uuid = ? AND account_uuid = ?
+      AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+      AND delivery_uuid IS NULL
+    """,
+    (
+        committed_delivery_id, backup_now + 16,
+        "conversation-mls-test", "regular-account", "device-user-two", "device-user-three",
+    ),
+)
+assert connection.execute(
+    """
+    SELECT delivery_uuid, committed_at FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == (committed_delivery_id, backup_now + 16)
+
+try:
+    connection.execute(
+        """
+        UPDATE mls_device_revocation_coordinators
+        SET delivery_uuid = NULL, committed_at = NULL
+        WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+        """,
+        ("conversation-mls-test", "device-user-two"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An accepted Remove Commit marker must be immutable")
+
+try:
+    connection.execute(
+        """
+        UPDATE mls_device_revocation_coordinators
+        SET coordinator_device_uuid = ?, claim_generation = claim_generation + 1
+        WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+        """,
+        ("device-user-one", "conversation-mls-test", "device-user-two"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A committed revocation cannot be reassigned to another coordinator")
+
+connection.execute(
+    "DELETE FROM mls_deliveries WHERE delivery_uuid = ?",
+    (committed_delivery_id,),
+)
+assert connection.execute(
+    """
+    SELECT delivery_uuid FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid = ?
+    """,
+    ("conversation-mls-test", "device-user-two"),
+).fetchone() == (committed_delivery_id,), "Committed exclusion history must outlive opaque delivery retention"
+
+# Claims cannot be created for an active target or for a different account.
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_device_revocation_coordinators (
+            conversation_uuid, account_uuid, revoked_device_uuid,
+            coordinator_device_uuid, claim_generation, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "conversation-mls-test", "regular-account", "device-user-one",
+            "device-user-three", 1, backup_now + 17,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An active device cannot be the revoked target of a coordination claim")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_device_revocation_coordinators (
+            conversation_uuid, account_uuid, revoked_device_uuid,
+            coordinator_device_uuid, claim_generation, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "conversation-mls-test", "owner-account", "device-user-two",
+            "device-owner-one", 1, backup_now + 18,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A coordinator claim cannot cross account ownership boundaries")
+
+print("SKY durable MLS device revocation coordination schema checks passed.")

@@ -582,3 +582,10 @@
 - Target UUID включается в Ed25519-подпись delivery; Worker должен атомарно связать opaque Commit delivery и durable committed marker. Существующий per-device receipt fan-out затем доставит тот же Commit активным sibling devices.
 - Следующий кодовый шаг: D1 migration + подписанный claim endpoint + атомарная фиксация принятого Commit; далее клиентская интеграция и local Worker/D1/Chromium проверки. До этого текущий cleanup остаётся ограниченным vault инициирующего устройства.
 - На этой контрольной точке изменены только новый документ и WORK_LOG; Worker, schema, client, main, production и инфраструктура не менялись.
+
+### MLS cross-device revocation coordinator schema — 2026-12-08
+
+- Добавлена D1 migration `0013_mls_device_revocation_coordination.sql`: уникальная запись на conversation + revoked target, единственный coordinator, строго возрастающее поколение claim и бессрочная отметка принятого Commit. У записи намеренно нет time-based TTL и нет FK от delivery id: server retention ciphertext не должен стирать уже достигнутую MLS-epoch rotation.
+- SQL guards проверяют revoked target, активного coordinator того же аккаунта и membership переписки; запрещают живую передачу coordinator, повторную смену поколения и изменение уже принятого delivery marker. Отзыв coordinator освобождает только незавершённые claim rows.
+- `scripts/check_migration.py` теперь проверяет конкурирующий claim, запрет takeover при активном owner, передачу после revoke, одноразовую фиксацию Commit, сохранение marker после удаления delivery и запрет cross-account/active-target claim.
+- Это только D1 schema + её SQLite проверки; Worker endpoint и клиентская подпись будут следующими отдельными шагами.
