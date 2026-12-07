@@ -504,3 +504,7 @@
 - Tightened the device-management Chromium E2E to identify the password-login device by its captured UUID and wait until that exact row coexists with a different current device. The test account already retains its original registration device, so the complete inventory may contain more than two rows.
 - The revoke assertions remain targeted to the still-open password-login session and do not depend on unrelated historical active devices or a fixed inventory count.
 
+### Device management E2E: capture the bound current device UUID — 2026-12-08
+
+- The cross-browser revoke test now captures the device UUID from the explicit `data-current-device="true"` row instead of relying on the first inventory sort position. This ensures it revokes exactly the session whose cookie remains open in the password browser.
+

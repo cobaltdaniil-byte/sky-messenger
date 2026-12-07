@@ -552,10 +552,11 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 30000 },
     );
-    await passwordPage.locator("#device-management-list .device-item").first()
-      .waitFor({ state: "visible", timeout: 15000 });
-    const firstDeviceId = await passwordPage.locator("#device-management-list .device-item")
-      .first().getAttribute("data-device-id");
+    const passwordCurrentDevice = passwordPage.locator(
+      "#device-management-list .device-item[data-current-device='true']",
+    );
+    await passwordCurrentDevice.waitFor({ state: "visible", timeout: 15000 });
+    const firstDeviceId = await passwordCurrentDevice.getAttribute("data-device-id");
     assert.ok(firstDeviceId, "Password login must register and list its current device");
     assert.equal(
       await passwordPage.locator("#device-management-list .device-item[data-current-device='true']").count(),
