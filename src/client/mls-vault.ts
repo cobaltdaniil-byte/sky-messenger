@@ -67,6 +67,8 @@ export interface MlsStateVault {
     recordId: string,
   ): Promise<DecryptedMlsState<ClientState> | null>;
   /** Reads and decrypts all queue items of one direction for an account. */
+  /** Lists opaque IDs of encrypted group-state records without decrypting them. */
+  listClientStateRecordIds(accountPublicId: string): Promise<string[]>;
   listQueueRecords(
     masterKey: CryptoKey,
     accountPublicId: string,
@@ -265,6 +267,11 @@ export function createMlsStateVault(
         { accountPublicId, recordId },
         record.envelope,
       );
+    },
+
+    async listClientStateRecordIds(accountPublicId) {
+      const records = await store.listByAccount(accountPublicId);
+      return records.filter((record) => record.kind === "client-state").map((record) => record.recordId);
     },
 
     async listQueueRecords(masterKey, accountPublicId, kind) {

@@ -529,3 +529,13 @@
 - Проверка self-revoke остаётся отдельной: browser E2E продолжает проверять скрытую кнопку и явный серверный 409 `current_device_cannot_be_revoked` для собственного bound device.
 - Изменены только `scripts/test-local-worker-auth-e2e.mjs` и этот журнал. Никаких production route, D1 schema, cryptographic behavior, PWA UI, main, production Worker/D1, secrets, DNS или deployment изменений.
 - Повторить полный CI на новом точном HEAD; device-management checkpoint не считать подтверждённым до успешного Chromium auth E2E.
+
+
+### MLS same-account device removal primitive — 2026-12-08
+
+- Добавлен клиентский lifecycle для удаления отозванного устройства из уже сохранённых conversation-групп на текущем доверенном устройстве. Идентичность leaf проверяется через строгий SKY Credential parser: одновременно совпадают account public ID, device UUID и fingerprint Ed25519 signing key. Удаление чужого аккаунта или собственного активного leaf блокируется.
+- Для каждого найденного leaf создаётся стандартный MLS `Remove` proposal; `ts-mls` формирует Commit с update path, что переводит группу на новый epoch. Welcome не создаётся. Commit и ciphertext bytes сохраняются атомарно вместе с новым ClientState в зашифрованном durable outbox до попытки транспорта; сетевой сбой оставляет тот же Commit для retry.
+- Добавлено перечисление только opaque ID локальных encrypted ClientState и обратное распознавание conversation-derived group IDs; state не расшифровывается ради фильтрации чужих/не conversation групп.
+- Добавлен сценарий с тремя независимыми device identities: два устройства одного аккаунта и второй участник. Тест проводит Add/Welcome, удаление второго устройства, доставку Remove Commit остальным участникам, epoch alignment, состояние `removedFromGroup`, успешное получение нового сообщения другим участником и отказ исключённого устройства обрабатывать сообщение новой эпохи. Повторный cleanup не создаёт лишний Commit.
+- Изменены `src/client/mls-group-manager.ts`, `src/client/mls-vault.ts`, добавлен `test/mls-device-revocation.test.mjs` и обновлён журнал. UI-отзыв устройства пока не вызывает новый cleanup; операция сейчас ограничена conversation-группами, ClientState которых есть у инициирующего устройства. Распределённое обнаружение/координация cleanup в группах, которых инициирующее устройство не знает, остаётся отдельной задачей и не объявляется закрытой.
+- До проверки зелёного CI это source checkpoint, не подтверждённая готовая функция. Следующий шаг: typecheck и новый MLS E2E; затем связать механизм с подтверждённым UI-отзывом и отдельно спроектировать координацию остальных активных участников.

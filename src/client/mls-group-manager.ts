@@ -1,6 +1,9 @@
 import {
   createApplicationMessage,
   createCommit,
+  defaultCredentialTypes,
+  defaultProposalTypes,
+  nodeTypes,
   createGroup as createMlsGroup,
   joinGroup as joinMlsGroup,
   processKeyPackage,
@@ -27,12 +30,15 @@ import { createMlsTransportApi, type AvailableMlsKeyPackage, type ClaimedMlsKeyP
 import type { DecryptedMlsState } from "./mls-private-state.js";
 import { acquireMlsGroupLock, type MlsGroupLockLease } from "./mls-group-lock.js";
 import { decodeMlsInboxRecord, encodeMlsInboxRecord } from "./mls-inbox-record.js";
+import { parseMlsDeviceIdentity } from "../mls/device-identity.js";
 
 const MAX_GROUP_ID_BYTES = 256;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
 const DELIVERY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/u;
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const DEVICE_ID_PATTERN = CONVERSATION_ID_PATTERN;
+const CONVERSATION_GROUP_ID_PREFIX = "SKY-MESSENGER|MLS-CONVERSATION|v1|";
 
 export interface PreparedMlsKeyPackage {
   recordId: string;
@@ -77,9 +83,30 @@ export interface MlsAddMemberDelivery {
   invitationOperation?: { recordId: string; payload: Uint8Array };
 }
 
+export interface MlsDeviceRemovalResult {
+  removedLeafIndices: number[];
+  epoch: bigint;
+}
+
+export interface MlsDeviceRevocationGroupResult {
+  conversationId: string;
+  removedLeafIndices: number[];
+  epoch: string;
+  deliveryStatus: "submitted" | "queued";
+  deliveredPackets: number;
+}
+
+export interface MlsDeviceRevocationResult {
+  targetDeviceId: string;
+  scannedConversationGroups: number;
+  groups: MlsDeviceRevocationGroupResult[];
+}
+
 export interface MlsGroupSession {
   readonly recordId: string;
   readonly epoch: bigint;
+  /** Creates a standard MLS Remove/Commit for every leaf bound to this account device. */
+  removeDevice(deviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
   addMember(keyPackage: KeyPackage, delivery: MlsAddMemberDelivery): Promise<{
     commit: MlsFramedMessage;
     welcome: MlsWelcomeMessage | undefined;
@@ -131,6 +158,8 @@ export interface MlsGroupManager {
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
   joinGroup(input: JoinMlsGroupInput): Promise<MlsGroupSession>;
   loadGroup(recordId: string): Promise<MlsGroupSession | null>;
+  /** Removes a revoked device from every locally stored conversation group and durably queues each Commit. */
+  removeDeviceFromConversations(deviceId: string): Promise<MlsDeviceRevocationResult>;
   /** Accepts a targeted Welcome, atomically stores the joined state and inbox marker, then ACKs. */
   acceptWelcomeDelivery(conversationId: string, deliveryId: string): Promise<string>;
 }
@@ -222,11 +251,32 @@ function clearConsumed(consumed: Uint8Array[]): void {
   for (const bytes of consumed) zeroOutUint8Array(bytes);
 }
 
+/**
+ * Returns the SKY conversation ID for a conversation-derived MLS group record.
+ * Other application-defined MLS groups are deliberately ignored by account-device cleanup.
+ */
+export function mlsConversationIdFromGroupRecordId(recordId: string): string | null {
+  if (!isRecordId(recordId) || !recordId.startsWith("group:")) return null;
+  let groupId: Uint8Array | null = null;
+  try {
+    groupId = decodeBase64Url(recordId.slice("group:".length));
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(groupId);
+    if (!decoded.startsWith(CONVERSATION_GROUP_ID_PREFIX)) return null;
+    const conversationId = decoded.slice(CONVERSATION_GROUP_ID_PREFIX.length);
+    return CONVERSATION_ID_PATTERN.test(conversationId) ? conversationId : null;
+  } catch {
+    return null;
+  } finally {
+    groupId?.fill(0);
+  }
+}
+
 function createGroupSession(
   recordId: string,
   initialLease: DecryptedMlsState<ClientState>,
   context: MlsContext,
   accountPublicId: string,
+  activeDeviceId: string,
   masterKey: CryptoKey,
   vault: MlsStateVault,
   transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery">,
@@ -560,6 +610,128 @@ function createGroupSession(
           welcomeQueuePayload?.fill(0);
           // consumedOnReject includes rollback material. Do not wipe shared
           // successful ClientState arrays before that state is persisted.
+          clearConsumed(result.consumed);
+        }
+      });
+    },
+
+    removeDevice(deviceId, conversationId) {
+      return runExclusive(async () => {
+        if (!DEVICE_ID_PATTERN.test(deviceId) || !CONVERSATION_ID_PATTERN.test(conversationId)) {
+          throw new Error("Invalid MLS device-removal context");
+        }
+        const normalizedDeviceId = deviceId.toLowerCase();
+        if (normalizedDeviceId === activeDeviceId.toLowerCase()) {
+          throw new Error("The current MLS device cannot remove its own leaf");
+        }
+        if (mlsConversationGroupRecordId(conversationId) !== recordId) {
+          throw new Error("MLS device-removal conversation does not match the stored group");
+        }
+
+        const state = stateLease.value;
+        const ownNodeIndex = state.privatePath.leafIndex * 2;
+        const ownNode = state.ratchetTree[ownNodeIndex];
+        if (ownNode?.nodeType !== nodeTypes.leaf) {
+          throw new Error("The current MLS device has no active leaf in this group");
+        }
+        const ownCredential = ownNode.leaf.credential;
+        if (ownCredential.credentialType !== defaultCredentialTypes.basic ||
+            !("identity" in ownCredential) || !(ownCredential.identity instanceof Uint8Array)) {
+          throw new Error("The current MLS device leaf has no supported device identity");
+        }
+        const ownIdentity = await parseMlsDeviceIdentity(
+          ownCredential.identity,
+          ownNode.leaf.signaturePublicKey,
+        );
+        if (!ownIdentity || ownIdentity.accountPublicId !== accountPublicId ||
+            ownIdentity.deviceId.toLowerCase() !== activeDeviceId.toLowerCase()) {
+          throw new Error("Stored MLS group state is not bound to the active registered device");
+        }
+
+        const removedLeafIndices: number[] = [];
+        for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 1) {
+          const node = state.ratchetTree[nodeIndex];
+          if (node?.nodeType !== nodeTypes.leaf) continue;
+          if (nodeIndex % 2 !== 0) throw new Error("MLS ratchet tree contains a leaf at an invalid node index");
+          const credential = node.leaf.credential;
+          if (credential.credentialType !== defaultCredentialTypes.basic ||
+              !("identity" in credential) || !(credential.identity instanceof Uint8Array)) continue;
+
+          const identity = await parseMlsDeviceIdentity(
+            credential.identity,
+            node.leaf.signaturePublicKey,
+          );
+          if (!identity) {
+            // Do not silently skip a malformed credential that claims to be the requested
+            // account/device. A mismatched fingerprint must stop the removal attempt.
+            let claimsTarget = false;
+            try {
+              const claimed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(credential.identity));
+              if (claimed && typeof claimed === "object" && !Array.isArray(claimed)) {
+                const candidate = claimed as Record<string, unknown>;
+                claimsTarget = candidate.accountPublicId === accountPublicId &&
+                  typeof candidate.deviceId === "string" &&
+                  candidate.deviceId.toLowerCase() === normalizedDeviceId;
+              }
+            } catch {
+              // An unrelated malformed/non-SKY credential is not an authenticated match.
+            }
+            if (claimsTarget) {
+              throw new Error("Target MLS device credential has an invalid signing-key fingerprint");
+            }
+            continue;
+          }
+          if (identity.accountPublicId === accountPublicId &&
+              identity.deviceId.toLowerCase() === normalizedDeviceId) {
+            removedLeafIndices.push(nodeIndex / 2);
+          }
+        }
+
+        if (removedLeafIndices.length === 0) {
+          return { removedLeafIndices: [], epoch: state.groupContext.epoch };
+        }
+
+        const extraProposals = removedLeafIndices.map((leafIndex) => ({
+          proposalType: defaultProposalTypes.remove,
+          remove: { removed: leafIndex },
+        }));
+        const result = await createCommit({ context, state, extraProposals });
+        const commitMessage = structuredClone(result.commit);
+        let commitWireBytes: Uint8Array | null = null;
+        let queuePayload: Uint8Array | null = null;
+        try {
+          if (result.welcome !== undefined) {
+            throw new Error("MLS Remove/Commit must not create a Welcome");
+          }
+          commitWireBytes = encodeMlsWireMessage(commitMessage);
+          if (commitWireBytes.byteLength === 0 || commitWireBytes.byteLength > 256 * 1024) {
+            throw new Error("MLS Remove Commit exceeds the transport size limit");
+          }
+          const queueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
+          const clientMessageId = crypto.randomUUID();
+          const createdAt = Date.now();
+          queuePayload = new TextEncoder().encode(JSON.stringify({
+            version: 1,
+            direction: "outbound",
+            status: "prepared",
+            groupRecordId: recordId,
+            queueRecordId,
+            clientMessageId,
+            packetType: "commit",
+            createdAt,
+            conversationId,
+            wireBytes: toBase64Url(commitWireBytes),
+          }));
+          await persistAndReplaceWithQueueRecords(result.newState, [
+            { recordId: queueRecordId, kind: "transport-outbox", payload: queuePayload },
+          ]);
+          return {
+            removedLeafIndices,
+            epoch: stateLease.value.groupContext.epoch,
+          };
+        } finally {
+          commitWireBytes?.fill(0);
+          queuePayload?.fill(0);
           clearConsumed(result.consumed);
         }
       });
@@ -1044,7 +1216,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
           if (!lease) throw new Error("Created MLS group state could not be restored");
           const groupSession = createGroupSession(
-            recordId, lease, context, accountPublicId, masterKey, vault, transport, groupLock,
+            recordId, lease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
           );
           transferredLock = true;
           return groupSession;
@@ -1092,7 +1264,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           await vault.remove(accountPublicId, input.privateKeyPackageRecordId);
           privateLease.dispose();
           const groupSession = createGroupSession(
-            input.groupRecordId, groupLease, context, accountPublicId, masterKey, vault, transport, groupLock,
+            input.groupRecordId, groupLease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
           );
           transferredLock = true;
           return groupSession;
@@ -1114,7 +1286,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
         if (!lease) return null;
         const groupSession = createGroupSession(
-          recordId, lease, context, accountPublicId, masterKey, vault, transport, groupLock,
+          recordId, lease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
         );
         transferredLock = true;
         return groupSession;
@@ -1145,6 +1317,62 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         // The UI receives metadata only. Clear every opaque frame returned by the poll.
         for (const delivery of batch.deliveries) delivery.bytes.fill(0);
       }
+    },
+
+    async removeDeviceFromConversations(deviceId) {
+      if (!DEVICE_ID_PATTERN.test(deviceId)) throw new Error("Invalid MLS device ID");
+      if (deviceId.toLowerCase() === session.deviceId.toLowerCase()) {
+        throw new Error("The current device cannot be removed from its own MLS groups");
+      }
+      const recordIds = await vault.listClientStateRecordIds(accountPublicId);
+      const conversationGroups = recordIds
+        .map((recordId) => ({ recordId, conversationId: mlsConversationIdFromGroupRecordId(recordId) }))
+        .filter((item) => item.conversationId !== null);
+      const groups: MlsDeviceRevocationGroupResult[] = [];
+
+      for (const item of conversationGroups) {
+        const conversationId = item.conversationId!;
+        const groupLock = await acquireMlsGroupLock(lockManager, accountPublicId, item.recordId);
+        let transferredLock = false;
+        try {
+          const lease = await vault.loadClientState(masterKey, accountPublicId, item.recordId);
+          if (!lease) continue;
+          const group = createGroupSession(
+            item.recordId, lease, context, accountPublicId, session.deviceId,
+            masterKey, vault, transport, groupLock,
+          );
+          transferredLock = true;
+          try {
+            const removal = await group.removeDevice(deviceId, conversationId);
+            if (removal.removedLeafIndices.length === 0) continue;
+            let deliveredPackets = 0;
+            let deliveryStatus: "submitted" | "queued" = "queued";
+            try {
+              deliveredPackets = await group.flushOutbox(conversationId);
+              if (deliveredPackets > 0) deliveryStatus = "submitted";
+            } catch {
+              // The exact Commit bytes remain encrypted in the durable outbox for retry.
+            }
+            groups.push({
+              conversationId,
+              removedLeafIndices: removal.removedLeafIndices,
+              epoch: removal.epoch.toString(),
+              deliveryStatus,
+              deliveredPackets,
+            });
+          } finally {
+            await group.close();
+          }
+        } finally {
+          if (!transferredLock) await groupLock.release();
+        }
+      }
+
+      return {
+        targetDeviceId: deviceId.toLowerCase(),
+        scannedConversationGroups: conversationGroups.length,
+        groups,
+      };
     },
 
     async acceptWelcomeDelivery(conversationId, deliveryId) {
