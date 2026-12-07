@@ -999,13 +999,13 @@ async function main() {
         throw new Error("The new device invitation did not durably deliver both Commit and targeted Welcome");
       }
 
-      // Existing members receive the Commit; the old device must not consume
-      // the Welcome addressed to the new device's one-time KeyPackage.
+      // Existing members receive the Commit. Per-device receipts ensure the old
+      // device does not even receive the Welcome addressed to its new sibling.
       oldDeviceAfterCommit = await syncMlsConversation(restartedA, conversationId);
       if (!oldDeviceAfterCommit.joined ||
-          oldDeviceAfterCommit.skippedWelcomes.length !== 1 ||
+          oldDeviceAfterCommit.skippedWelcomes.length !== 0 ||
           oldDeviceAfterCommit.acceptedWelcomes.length !== 0) {
-        throw new Error("The existing device failed to process the Commit while leaving the new device Welcome unacknowledged");
+        throw new Error("The existing device failed to process the Commit or received the Welcome targeted to its new sibling");
       }
 
       freshAfterWelcome = await syncMlsConversation(freshManager, conversationId);
