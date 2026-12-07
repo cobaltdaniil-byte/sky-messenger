@@ -1613,6 +1613,7 @@ connection.execute(
         active_snapshot_id,
         "device-owner-two",
         1,
+        None,
         1,
         1,
         6,
