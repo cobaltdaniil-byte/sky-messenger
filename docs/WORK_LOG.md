@@ -167,3 +167,14 @@
 - В контракте MLS history backup подтверждено: новый browser после phrase recovery получает account master key, но не старое MLS device state; безопасный rejoin требует новой device identity и штатного KeyPackage/Commit/Welcome flow. Это совпадает с README next-step, но не отменяет более свежий Stage 2 Android key gate.
 - Это не дублирование прежнего просмотра: исследование выявило более свежую нумерацию Stage 1/23–2/23 и конкретный незакрытый POC вместо неопределённого общего «восстановления истории».
 - Никакие source files, workflow, PR state или deployment не менялись. Следующий шаг: проверить полную хвостовую историю BOOTSTRAP_STATUS, decision record и POC contract, чтобы установить точный текущий подпункт и не повторять уже сделанные native handle codec/signature adapter работы.
+
+
+### Восстановление дорожной карты — исследование №3 — 2026-12-07
+
+- Прочитан хвост `docs/BOOTSTRAP_STATUS.md` (строки 1343–1388), то есть все последние записи Android native-key POC до конца файла.
+- Подтверждено завершённое: SKYKH v1 codec/tests (`efec957...`), signature-only provider (`25e0a03...`), test API correction (`8108032...`), native device-registration integration (`f8cc0f...`), machine-readable error test correction (`7d2efd...`), TypeScript definite-assignment fix (`c98f8a...`). Эти шаги повторять нельзя без нового CI failure или изменения кода.
+- Подтверждён последний описанный, но не имеющий в записи SHA шаг: cleanup fix — в `finally` стирается narrowed/definitely-assigned `activeSignatureKeyPair`, чтобы устранить оставшийся TS2454, выявленный первым native integration CI run. Нужно найти exact commit и CI result; пока не считать этот fix подтверждённым.
+- Уточнён scope POC по `docs/ANDROID_MLS_KEY_HANDLE_POC.md`: только долгоживущий Ed25519 device identity key через native handle. MLS HPKE/X25519 остаётся прежним software provider с account-master-key encrypted vault. Ранее предложенную интеграцию X25519/HPKE handle считать superseded, не повторять.
+- `docs/CLIENT_ARCHITECTURE_DECISION.md` фиксирует Capacitor как preferred, но conditional path; native Ed25519 Keystore proof, process/reboot persistence, device interoperability и fail-closed lifecycle — обязательные release gates. APK packaging — финальный distribution stage после web validation.
+- Найдена новая цель проверки: не писать новый POC с нуля, а найти commit cleanup fix и его CI; после этого выполнить следующий незакрытый native-key proof gate из документов. Не повторять `npm run check` на неизменённом SHA.
+- Source code и production не менялись в рамках исследования; изменялся только `docs/WORK_LOG.md` предыдущими журналируемыми checkpoint-ами.
