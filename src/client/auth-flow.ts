@@ -23,6 +23,7 @@ import {
 import {
   createAccountKeyMaterial,
   decryptPrivateProfile,
+  masterKeysMatch,
   restoreMasterKeyFromPassword,
   restoreMasterKeyFromRecovery,
   type AccountKeyMaterial,
@@ -70,6 +71,7 @@ export interface LoginInput {
 export interface AuthenticatedClient {
   account: PublicAccount;
   masterKey: CryptoKey;
+  recoveryKeyEnvelope: string;
   recoveryConfigured: boolean;
 }
 
@@ -160,6 +162,7 @@ interface EnvelopePort {
     masterKey: CryptoKey,
     envelope: EncryptedEnvelope,
   ): Promise<Record<string, unknown>>;
+  masterKeysMatch(referenceMasterKey: CryptoKey, candidateMasterKey: CryptoKey): Promise<boolean>;
 }
 
 interface RecoveryPort {
@@ -187,6 +190,7 @@ const defaultDependencies: AuthFlowDependencies = {
   envelopes: {
     createAccountKeyMaterial,
     decryptPrivateProfile,
+    masterKeysMatch,
     restoreMasterKeyFromPassword,
     restoreMasterKeyFromRecovery,
   },
@@ -390,11 +394,16 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
       return {
         account: serverFinish.account,
         masterKey,
+        recoveryKeyEnvelope: serverFinish.recoveryKeyEnvelope,
         recoveryConfigured: serverFinish.recoveryConfigured,
       };
     },
 
-    async enrollRecoveryPhrase(recoveryPhrase: string): Promise<{ ok: true; alreadyEnrolled: boolean }> {
+    async enrollRecoveryPhrase(
+      recoveryPhrase: string,
+      currentMasterKey: CryptoKey,
+      recoveryKeyEnvelope: string,
+    ): Promise<{ ok: true; alreadyEnrolled: boolean }> {
       if (!dependencies.recovery.validatePhrase(recoveryPhrase)) {
         throw new AuthFlowError(
           "invalid_recovery_phrase",
@@ -402,12 +411,33 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         );
       }
 
+      // Legacy accounts already have an encrypted recovery envelope. Enrollment
+      // must use the original phrase that opens that envelope; a newly generated
+      // phrase would create a verifier that cannot recover this account's key.
+      let phraseMasterKey: CryptoKey | null = null;
+      try {
+        phraseMasterKey = await dependencies.envelopes.restoreMasterKeyFromRecovery(
+          recoveryPhrase,
+          parseStoredEnvelope(recoveryKeyEnvelope),
+        );
+        if (!(await dependencies.envelopes.masterKeysMatch(currentMasterKey, phraseMasterKey))) {
+          throw new Error("Recovery key does not match the active account master key");
+        }
+      } catch {
+        throw new AuthFlowError(
+          "recovery_phrase_mismatch",
+          "Эта фраза не подходит к текущему аккаунту. Введи прежние 12 слов, сохранённые при создании аккаунта.",
+        );
+      } finally {
+        phraseMasterKey = null;
+      }
+
+      const recoveryPublicKey = await dependencies.recovery.derivePublicKey(recoveryPhrase);
       const challenge = await dependencies.api.startRecoveryEnrollment();
       const challengeExpiresAt = Date.now() + Math.max(0, challenge.expiresInSeconds) * 1000;
       let signature: string | null = null;
 
       try {
-        const recoveryPublicKey = await dependencies.recovery.derivePublicKey(recoveryPhrase);
         if (Date.now() >= challengeExpiresAt) {
           throw new AuthFlowError(
             "recovery_enrollment_expired",
@@ -478,6 +508,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         return {
           account: serverResult.account,
           masterKey,
+          recoveryKeyEnvelope: serverResult.recoveryKeyEnvelope,
           recoveryConfigured: true,
           privateProfile,
         };
