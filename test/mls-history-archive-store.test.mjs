@@ -24,6 +24,7 @@ function fakeIndexedDb({ failPut = false } = {}) {
         transaction.finishRequest();
       } catch (error) {
         request.error = error;
+        transaction.error = error;
         request.onerror?.({ target: request });
         transaction.finishRequest(error);
         transaction.onerror?.({ target: transaction });
