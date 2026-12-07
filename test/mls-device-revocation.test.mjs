@@ -92,10 +92,15 @@ function createTestLockManager() {
 
 function createTransport(deliveries, failFirst = false) {
   let shouldFail = failFirst;
+  const claims = [];
   return {
-    async sendDelivery(conversation, type, bytes, clientMessageId, recipientPublicId, keyPackageId, excludedRecipientPublicId) {
+    async claimDeviceRevocation(conversation, targetDeviceId) {
+      claims.push({ conversationId: conversation, targetDeviceId });
+      return { status: "claimed", claimGeneration: 1 };
+    },
+    async sendDelivery(conversation, type, bytes, clientMessageId, recipientPublicId, keyPackageId, excludedRecipientPublicId, deviceRevocationTargetId) {
       deliveries.push({ conversationId: conversation, type, bytes: bytes.slice(), clientMessageId,
-        recipientPublicId, keyPackageId, excludedRecipientPublicId });
+        recipientPublicId, keyPackageId, excludedRecipientPublicId, deviceRevocationTargetId });
       if (shouldFail) {
         shouldFail = false;
         throw new Error("simulated lost MLS Remove delivery response");
@@ -190,11 +195,16 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
     assert.equal(removal.groups[0].deliveryStatus, "queued");
     assert.equal(removal.groups[0].deliveredPackets, 0);
     assert.equal(deliveries.length, 1);
+    assert.equal(claims.length, 2, "one claim before local Commit creation and one claim before delivery");
+    assert.deepEqual(claims.map((claim) => claim.targetDeviceId), [
+      revokedSession.deviceId, revokedSession.deviceId,
+    ]);
     assert.equal(deliveries[0].type, "commit");
     assert.equal(deliveries[0].recipientPublicId, undefined);
     assert.equal(deliveries[0].keyPackageId, undefined);
     assert.equal(deliveries[0].excludedRecipientPublicId, undefined,
       "A Remove Commit is broadcast to remaining active devices, not sent as an invitation");
+    assert.equal(deliveries[0].deviceRevocationTargetId, revokedSession.deviceId);
     const firstClientMessageId = deliveries[0].clientMessageId;
     removalWireBytes = deliveries[0].bytes.slice();
 
@@ -208,6 +218,8 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
     assert.equal(deliveries[1].clientMessageId, firstClientMessageId);
     assert.deepEqual(deliveries[1].bytes, removalWireBytes,
       "A retry must reuse exact Commit bytes and its original idempotency key");
+    assert.equal(deliveries[1].deviceRevocationTargetId, revokedSession.deviceId,
+      "The retry must keep its signed revoked-device target binding");
     const removalCommit = decodeMlsWireMessage(deliveries[1].bytes);
     activeGroup = await activeManager.loadGroup(mlsConversationGroupRecordId(conversationId));
     assert.ok(activeGroup);

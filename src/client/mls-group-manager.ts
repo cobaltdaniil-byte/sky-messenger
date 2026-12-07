@@ -86,13 +86,14 @@ export interface MlsAddMemberDelivery {
 export interface MlsDeviceRemovalResult {
   removedLeafIndices: number[];
   epoch: bigint;
+  coordinatorStatus?: "owned_elsewhere" | "committed";
 }
 
 export interface MlsDeviceRevocationGroupResult {
   conversationId: string;
   removedLeafIndices: number[];
   epoch: string;
-  deliveryStatus: "submitted" | "queued";
+  deliveryStatus: "submitted" | "queued" | "awaiting_coordinator";
   deliveredPackets: number;
 }
 
@@ -164,12 +165,16 @@ export interface MlsGroupManager {
   acceptWelcomeDelivery(conversationId: string, deliveryId: string): Promise<string>;
 }
 
+type MlsGroupTransport =
+  Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
+  Partial<Pick<MlsTransportApi, "claimDeviceRevocation">>;
+
 export interface MlsGroupManagerOptions {
   session: ActiveDeviceSession;
   masterKey: CryptoKey;
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
-  transport?: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
+  transport?: MlsGroupTransport &
     Partial<Pick<MlsTransportApi, "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage">>;
   /** Optional Web Locks implementation for deterministic tests; browsers use navigator.locks. */
   locks?: LockManager;
@@ -279,7 +284,7 @@ function createGroupSession(
   activeDeviceId: string,
   masterKey: CryptoKey,
   vault: MlsStateVault,
-  transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery">,
+  transport: MlsGroupTransport,
   groupLock: MlsGroupLockLease,
 ): MlsGroupSession {
   let stateLease = initialLease;
@@ -690,6 +695,17 @@ function createGroupSession(
         if (removedLeafIndices.length === 0) {
           return { removedLeafIndices: [], epoch: state.groupContext.epoch };
         }
+        if (!transport.claimDeviceRevocation) {
+          throw new Error("MLS device revocation coordinator is unavailable in this transport");
+        }
+        const coordinator = await transport.claimDeviceRevocation(conversationId, normalizedDeviceId);
+        if (coordinator.status !== "claimed") {
+          return {
+            removedLeafIndices: [],
+            epoch: state.groupContext.epoch,
+            coordinatorStatus: coordinator.status,
+          };
+        }
 
         const extraProposals = removedLeafIndices.map((leafIndex) => ({
           proposalType: defaultProposalTypes.remove,
@@ -1042,9 +1058,28 @@ function createGroupSession(
         let sent = 0;
         try {
           for (const item of pending) {
+            if (item.deviceRemovalTargetId !== undefined) {
+              if (!transport.claimDeviceRevocation) {
+                throw new Error("MLS device revocation coordinator is unavailable in this transport");
+              }
+              const coordinator = await transport.claimDeviceRevocation(
+                conversationId, item.deviceRemovalTargetId,
+              );
+              if (coordinator.status === "committed" && coordinator.coordinatorIsCurrent === true) {
+                // The original request reached D1 but its response was lost. This
+                // exact outbox record is already accepted and must not be re-created.
+                await vault.remove(accountPublicId, item.queueRecordId);
+                sent += 1;
+                continue;
+              }
+              if (coordinator.status !== "claimed") {
+                throw new Error("Another active device currently coordinates this MLS removal");
+              }
+            }
             await transport.sendDelivery(
               conversationId, item.packetType, item.wireBytes, item.clientMessageId,
               item.recipientPublicId, item.keyPackageId, item.excludedRecipientPublicId,
+              item.deviceRemovalTargetId,
             );
             await vault.remove(accountPublicId, item.queueRecordId);
             sent += 1;
@@ -1081,7 +1116,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
   const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch, session);
-  const transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> = options.transport ?? defaultTransport;
+  const transport: MlsGroupTransport = options.transport ?? defaultTransport;
   const publishKeyPackageTransport = options.transport?.publishKeyPackage ?? defaultTransport.publishKeyPackage;
   const listKeyPackagesTransport = options.transport?.listKeyPackages ?? defaultTransport.listKeyPackages;
   const claimKeyPackageTransport = options.transport?.claimKeyPackage ?? defaultTransport.claimKeyPackage;
@@ -1369,14 +1404,30 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           transferredLock = true;
           try {
             const removal = await group.removeDevice(deviceId, conversationId);
+            if (removal.coordinatorStatus !== undefined) {
+              // Another device has the durable claim or has already accepted the
+              // canonical Commit. Try to process that Commit from this device's inbox.
+              try { await group.syncInbox(conversationId); } catch { /* Retry on the next inventory refresh. */ }
+              groups.push({
+                conversationId,
+                removedLeafIndices: [],
+                epoch: group.epoch.toString(),
+                deliveryStatus: "awaiting_coordinator",
+                deliveredPackets: 0,
+              });
+              continue;
+            }
             let deliveredPackets = 0;
             let deliveryFailed = false;
+            let coordinatorPending = false;
             try {
               // Always retry only the exact Remove Commit for this device. When the
               // leaf is already absent, this reuses the saved clientMessageId and bytes.
               deliveredPackets = await group.flushOutbox(conversationId, deviceId.toLowerCase());
-            } catch {
+            } catch (error) {
               deliveryFailed = true;
+              coordinatorPending = error instanceof Error &&
+                error.message.includes("currently coordinates this MLS removal");
               // The exact Commit bytes remain encrypted in the durable outbox for retry.
             }
             if (removal.removedLeafIndices.length === 0 && !deliveryFailed && deliveredPackets === 0) continue;
@@ -1384,7 +1435,9 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
               conversationId,
               removedLeafIndices: removal.removedLeafIndices,
               epoch: removal.epoch.toString(),
-              deliveryStatus: deliveredPackets > 0 ? "submitted" : "queued",
+              deliveryStatus: coordinatorPending
+                ? "awaiting_coordinator"
+                : deliveredPackets > 0 ? "submitted" : "queued",
               deliveredPackets,
             });
           } finally {

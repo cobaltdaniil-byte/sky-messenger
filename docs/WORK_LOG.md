@@ -614,3 +614,10 @@
 - The optional revocation-target header on `sendDelivery` is accepted only for an unrouted broadcast Commit; its UUID is included in the signed request binding so neither target nor packet type can be altered in transit.
 - Worker committed claim responses now state whether the current active device owns the already accepted Commit. This lets a client distinguish its own lost-response retry from another coordinator's canonical Commit without exposing coordinator IDs.
 - Added browser transport coverage for claim proof verification and the signed Remove Commit target header. Group-manager integration and local Worker+D1 end-to-end coverage remain in progress.
+
+### MLS group-manager integration with account-wide coordinator — 2026-12-08
+
+- MLS group manager now claims the server-side coordinator after verifying the revoked target's authenticated leaf in a local group and before generating Remove Commit. Devices that lose the claim do not change their ratchet tree or create competing Commit bytes.
+- Before transmitting a saved device-removal outbox item, the manager rechecks its durable claim and attaches the revoked target UUID to the signed Commit delivery. If the server reports that this same device's Commit was already accepted after a lost response, it clears only that exact encrypted outbox item without resending; foreign coordinator ownership fails closed and leaves any retry record intact.
+- When another active device owns or has committed the removal, this device attempts to sync its inbox and reports an awaiting-coordinator state instead of claiming local success. The inventory refresh now scans revoked devices against the current device's own local vault; other active devices perform their own scan when they next refresh the inventory.
+- Updated UI counts and the MLS revoke test harness to assert the target binding is preserved for both initial send and exact retry. This is still eventual discovery on inventory refresh, not a push notification system; real local D1 E2E and CI remain required.

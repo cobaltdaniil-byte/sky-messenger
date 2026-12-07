@@ -461,6 +461,9 @@ async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string>
     const result = await manager.removeDeviceFromConversations(deviceId);
     const submitted = result.groups.filter((group) => group.deliveryStatus === "submitted").length;
     const queued = result.groups.filter((group) => group.deliveryStatus === "queued").length;
+    const awaitingCoordinator = result.groups.filter((group) =>
+      group.deliveryStatus === "awaiting_coordinator"
+    ).length;
     const removedLeaves = result.groups.reduce((total, group) => total + group.removedLeafIndices.length, 0);
     if (result.groups.length === 0) {
       return "Проверка MLS завершена: просмотрено локальных групп: " + result.scannedConversationGroups +
@@ -470,7 +473,8 @@ async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string>
       "; исключено leaf: " + removedLeaves +
       "; транспорт принял Commit: " + submitted +
       "; осталось в зашифрованной очереди: " + queued +
-      ". Группы, сохранённые только на других устройствах аккаунта, здесь не проверялись.";
+      "; ожидают Commit другого устройства: " + awaitingCoordinator +
+      ". Каждое активное устройство проверяет только собственное локальное хранилище; другие устройства выполнят проверку при следующем обновлении списка.";
   } catch (error) {
     return "Проверка MLS не завершена: " + publicError(error) +
       ". Серверный отзыв уже выполнен; повтори проверку кнопкой ниже.";
@@ -496,10 +500,21 @@ async function refreshDeviceManagement(): Promise<void> {
   try {
     const devices = await deviceManagementApi.listDevices();
     renderManagedDevices(devices);
+    const revokedDevices = devices.filter((device) =>
+      device.revokedAt !== null && !device.isCurrentDevice
+    );
+    const automaticChecks: string[] = [];
+    for (const device of revokedDevices) {
+      automaticChecks.push(await attemptManagedDeviceMlsCleanup(device.id));
+    }
     if (deviceManagementStatus) {
-      deviceManagementStatus.textContent = devices.length === 1
+      const inventorySummary = devices.length === 1
         ? "Найдено одно устройство. Текущую сессию нельзя отозвать из неё самой."
         : `Найдено устройств: ${devices.length}. Текущее устройство отмечено отдельно.`;
+      const revocationSummary = automaticChecks.length > 0
+        ? " Проверка MLS для отозванных устройств: " + automaticChecks.join(" ")
+        : "";
+      deviceManagementStatus.textContent = inventorySummary + revocationSummary;
     }
   } catch (error) {
     if (deviceManagementStatus) {
