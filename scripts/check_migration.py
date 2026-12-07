@@ -1882,6 +1882,28 @@ assert connection.execute(
     "Only the sibling active device should receive the Commit; the invited device must be excluded"
 )
 
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-device-invalid-exclusion",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "commit-device-exclusion-0002",
+        "commit",
+        sqlite3.Binary(b"device-specific-commit-invalid"),
+        "q" * 43,
+        backup_now + 6,
+        backup_expiry + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+
 try:
     connection.execute(
         """
@@ -1890,11 +1912,11 @@ try:
         ) VALUES (?, ?, ?, ?, ?)
         """,
         (
-            "commit-device-exclusion",
+            "commit-device-invalid-exclusion",
             "regular-account",
             "device-user-two",
             "00000000-0000-4000-8000-000000000001",
-            backup_now + 6,
+            backup_now + 7,
         ),
     )
 except sqlite3.IntegrityError:
