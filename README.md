@@ -4,20 +4,25 @@
 
 ## Текущий статус — 7 декабря 2026 г.
 
-Проект находится в активной разработке конечного продукта. Текущая рабочая ветка — `feature/account-registration`; PR #1 открыт как Draft против `main`. Production Worker и production D1 не изменяются этой веткой.
+Проект находится в активной разработке конечного продукта. Рабочая ветка — `feature/account-registration`; PR #1 открыт как Draft против `main`. Production Worker и production D1 этой веткой не изменяются.
 
-В рабочей ветке уже реализованы и покрыты автоматическими тестами:
-- OPAQUE registration/login server flow и клиентские helpers с обязательным pinning публичного ключа;
-- локальные key envelopes и recovery phrase helpers;
-- защищённые web-сессии, device identity и регистрация устройств;
-- контакты и direct conversations;
-- MLS group state manager, защищённый локальный vault, публикация/claim KeyPackage, Commit/Welcome и восстановление незавершённых приглашений;
-- доставка зашифрованных MLS-сообщений, история, retry из durable outbox и пагинация доставок;
-- PWA composer и отображение сообщений, зависящие от реального присоединения устройства к MLS группе.
+В feature-ветке реализованы и покрыты автоматическими тестами:
+- OPAQUE registration/login и клиентская проверка закреплённого server public key;
+- локальные password/recovery/private-profile envelopes и BIP-39 recovery phrase;
+- защищённые cookie-сессии, регистрация и проверка device identity;
+- контакты, direct conversations и Worker API для непрозрачной MLS доставки;
+- MLS group manager, локальный зашифрованный vault, KeyPackage publish/claim, Commit/Welcome, durable outbox/inbox и invitation recovery;
+- PWA auth/recovery flow, composer и отображение сообщений для устройства, реально присоединённого к MLS-группе;
+- local Worker + настоящая локальная D1 проверка OPAQUE registration/login и двухпользовательского MLS transport;
+- Chromium PWA E2E для регистрации, recovery phrase, legacy recovery enrollment, clean-context recovery, device identity restore и logout.
 
-Последняя подтверждённая полная проверка перед этим документационным обновлением — GitHub Actions run #332: **136/136 Node tests**, TypeScript, миграционные проверки и Wrangler Worker dry-run завершились успешно. Dry-run не является production deployment или доказательством работы на реальной Cloudflare D1.
+Последняя подтверждённая полная проверка — GitHub Actions **CI #462** (`47753954285`): **160/160 Node tests**, TypeScript, D1/SQLite migration checks, Wrangler Worker dry-run, local Worker+D1 MLS E2E, local Worker+D1 OPAQUE E2E и Chromium PWA E2E завершились успешно. Dry-run не является production deployment. В CI остаются неблокирующие предупреждения о JS chunk больше 500 KiB и устаревших Node 20 GitHub Actions.
 
-**SKY пока не является готовым продуктом и не готов к production-релизу.** Не выполнены live end-to-end испытания двух независимых браузеров через реальный Worker + D1; локальная Worker/D1 конфигурация и локальные OPAQUE secrets ещё не запускались и не проверялись; нет подтверждения production bindings/secrets/backups/monitoring; реальные Android/iPhone устройства и независимый security review остаются release gates. Истории, звонки, боты и административные функции также не должны считаться реализованными только на основании архитектурной схемы.
+Добавлен проектный контракт и первый локальный codec для зашифрованного MLS history archive. Сейчас это **не готовая функция резервного копирования**: экспорт ещё не подключён к vault, Worker/D1 backup API и clean-browser backup restore не реализованы. Новый device не получает старые MLS ratchets автоматически; требуется отдельный безопасный group rejoin.
+
+**SKY пока не является готовым продуктом и не готов к production-релизу.** Не завершены полный browser-to-browser пользовательский сценарий, реальный backup/restore истории, управление новым устройством и group rejoin, Android/iPhone target validation, независимый security review, production bindings/secrets, backups/monitoring и все остальные возможности согласованной спецификации (включая Stories, звонки, ботов и администрирование).
+
+Cloudflare Workers Builds preview для синхронизирующего commit `c257ddefd030be62d2fced3bccaddbc855cd922a` сообщил Failed / Not deployed. Это отдельная проверка Cloudflare, не GitHub Actions; deployment не состоялся. Причина должна быть разобрана до merge/release.
 
 Никакая текущая сборка или тестовый сценарий не выдаётся за работающий публичный мессенджер.
 
@@ -27,7 +32,7 @@
 - Vite 8.4.1 — сборка PWA-клиента в `dist`.
 - Workers Static Assets — выдача собранного Vite-клиента.
 - TypeScript — серверный код.
-- D1 — будущая база аккаунтов; binding пока не создан.
+- D1 — используется в изолированных local Worker+D1 интеграционных тестах; production database/binding ещё не настроены.
 - `@serenity-kit/opaque` 1.1.0 — протокол парольной аутентификации OPAQUE.
 - `@scure/bip39` 2.4.0 — локальная генерация и проверка 12-словной recovery phrase.
 - Wrangler — локальная разработка, dry-run сборка и деплой.
@@ -86,6 +91,7 @@ Auth API возвращает `503`, пока не настроены D1 и об
 - `docs/AUTH_SETUP.md` — настройка OPAQUE и D1.
 - `docs/BOOTSTRAP_STATUS.md` — состояние развёртывания и этапов.
 - `docs/SECURITY_BASELINE.md` — минимальные требования безопасности.
+- `docs/MLS_HISTORY_BACKUP_CONTRACT.md` — проектный контракт зашифрованного восстановления истории.
 
 ## Принципы
 
