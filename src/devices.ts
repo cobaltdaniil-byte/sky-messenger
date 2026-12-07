@@ -35,6 +35,86 @@ export async function handleDeviceRequest(
   if (!account) return json({ error: "not_authenticated" }, 401);
 
   const endpoint = url.pathname.slice(PREFIX.length);
+  if (endpoint === "") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const listed = await env.DB.prepare(`
+      SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at
+      FROM account_devices
+      WHERE account_uuid = ?
+      ORDER BY created_at DESC, device_uuid ASC
+    `).bind(account.accountUuid).all<{
+      device_uuid: string;
+      signing_key_fingerprint: string;
+      created_at: number;
+      last_seen_at: number;
+      revoked_at: number | null;
+    }>();
+    return json({
+      devices: (listed.results ?? []).map((device) => ({
+        id: device.device_uuid,
+        fingerprint: device.signing_key_fingerprint,
+        createdAt: device.created_at,
+        lastSeenAt: device.last_seen_at,
+        revokedAt: device.revoked_at,
+      })),
+    });
+  }
+
+  const revokeMatch = endpoint.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\\/revoke$/i);
+  if (revokeMatch) {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const deviceId = revokeMatch[1]!;
+    const target = await env.DB.prepare(`
+      SELECT created_at, revoked_at
+      FROM account_devices
+      WHERE device_uuid = ? AND account_uuid = ?
+    `).bind(deviceId, account.accountUuid).first<{
+      created_at: number;
+      revoked_at: number | null;
+    }>();
+    if (!target) return json({ error: "device_not_found" }, 404);
+    if (target.revoked_at !== null) {
+      return json({ ok: true, revoked: false, alreadyRevoked: true, deviceId, revokedAt: target.revoked_at });
+    }
+
+    const revokedAt = Math.max(Date.now(), target.created_at);
+    // Keep at least one active device. The count predicate lives in the same
+    // UPDATE statement so concurrent revoke requests cannot remove the last one.
+    const updated = await env.DB.prepare(`
+      UPDATE account_devices
+      SET revoked_at = ?
+      WHERE device_uuid = ?
+        AND account_uuid = ?
+        AND revoked_at IS NULL
+        AND (
+          SELECT COUNT(*)
+          FROM account_devices
+          WHERE account_uuid = ? AND revoked_at IS NULL
+        ) > 1
+    `).bind(revokedAt, deviceId, account.accountUuid, account.accountUuid).run();
+
+    if (updated.meta.changes === 1) {
+      return json({ ok: true, revoked: true, alreadyRevoked: false, deviceId, revokedAt });
+    }
+
+    const current = await env.DB.prepare(`
+      SELECT revoked_at
+      FROM account_devices
+      WHERE device_uuid = ? AND account_uuid = ?
+    `).bind(deviceId, account.accountUuid).first<{ revoked_at: number | null }>();
+    if (!current) return json({ error: "device_not_found" }, 404);
+    if (current.revoked_at !== null) {
+      return json({ ok: true, revoked: false, alreadyRevoked: true, deviceId, revokedAt: current.revoked_at });
+    }
+    const active = await env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_devices
+      WHERE account_uuid = ? AND revoked_at IS NULL
+    `).bind(account.accountUuid).first<{ total: number }>();
+    if ((active?.total ?? 0) <= 1) return json({ error: "last_active_device" }, 409);
+    return json({ error: "device_revoke_conflict" }, 409);
+  }
+
   if (endpoint === "challenge") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const now = Date.now();

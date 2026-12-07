@@ -812,7 +812,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, a second account delivered the targeted Welcome, the PWA unlocked its composer only after joining, and its live message was decrypted by the peer.",
+      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, device revocation removed the secondary KeyPackage and blocked its signed MLS polling, the account retained one active device, and a second account delivered the targeted Welcome for the PWA live-send flow.",
     );
   } finally {
     if (seededHistory && typeof seededHistory.disposePeer === "function") {
@@ -886,6 +886,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   let peerSession = null;
   let peerManager = null;
   let peerStateStore = null;
+  let peerSecondarySession = null;
+  let peerSecondaryManager = null;
+  let peerSecondaryStateStore = null;
   let transferPeerOwnership = false;
 
   try {
@@ -962,6 +965,106 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       fetcher: peerClient.network.fetcher,
       transport: createMlsTransportApi(peerClient.network.fetcher, peerSession),
     });
+
+    const secondaryDeviceStore = {
+      async get() { return null; },
+      async put() {},
+      async remove() {},
+    };
+    const secondaryRegistration = createDeviceRegistrationManager({
+      fetcher: peerClient.network.fetcher,
+      store: secondaryDeviceStore,
+    });
+    peerSecondarySession = await secondaryRegistration.ensureRegistered(
+      peerLogin.account.id,
+      peerMasterKey,
+    );
+    peerSecondaryStateStore = createMemoryMlsStateStore();
+    peerSecondaryManager = createMlsGroupManager({
+      session: peerSecondarySession,
+      masterKey: peerMasterKey,
+      vault: createMlsStateVault(peerSecondaryStateStore),
+      locks: createTestLockManager(),
+      fetcher: peerClient.network.fetcher,
+      transport: createMlsTransportApi(peerClient.network.fetcher, peerSecondarySession),
+    });
+
+    const secondaryPackageId = randomUUID();
+    await peerSecondaryManager.publishKeyPackage(secondaryPackageId);
+    const packagesBeforeRevoke = await peerManager.listKeyPackages(conversationId, 20);
+    assert.ok(
+      packagesBeforeRevoke.some((item) =>
+        item.packageId === secondaryPackageId && item.deviceId === peerSecondarySession.deviceId
+      ),
+      "A second registered device's KeyPackage must be visible before revoke",
+    );
+
+    const deviceListResponse = await peerClient.network.fetcher("/api/v1/devices", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    assert.equal(deviceListResponse.status, 200);
+    const deviceList = await deviceListResponse.json();
+    assert.ok(Array.isArray(deviceList.devices));
+    const activeDevicesBeforeRevoke = deviceList.devices.filter((item) => item.revokedAt === null);
+    assert.equal(activeDevicesBeforeRevoke.length, 2,
+      "The account must list both active registered devices");
+    assert.ok(deviceList.devices.every((item) =>
+      !("signingPublicKey" in item) && !("privateKey" in item) && !("signatureKey" in item)
+    ), "Device inventory must never expose key material");
+
+    const revokeResponse = await peerClient.network.fetcher(
+      "/api/v1/devices/" + encodeURIComponent(peerSecondarySession.deviceId) + "/revoke",
+      { method: "POST" },
+    );
+    assert.equal(revokeResponse.status, 200);
+    const revokeResult = await revokeResponse.json();
+    assert.equal(revokeResult.ok, true);
+    assert.equal(revokeResult.revoked, true);
+    assert.equal(revokeResult.deviceId, peerSecondarySession.deviceId);
+
+    const deviceListAfterResponse = await peerClient.network.fetcher("/api/v1/devices", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    const deviceListAfter = await deviceListAfterResponse.json();
+    const revokedDevice = deviceListAfter.devices.find((item) => item.id === peerSecondarySession.deviceId);
+    assert.equal(typeof revokedDevice?.revokedAt, "number",
+      "Revoked device state must be visible in the account's device inventory");
+    const packagesAfterRevoke = await peerManager.listKeyPackages(conversationId, 20);
+    assert.equal(
+      packagesAfterRevoke.some((item) => item.packageId === secondaryPackageId),
+      false,
+      "Revoking a device must delete its published KeyPackages",
+    );
+
+    const revokedTransport = createMlsTransportApi(peerClient.network.fetcher, peerSecondarySession);
+    await assert.rejects(
+      () => revokedTransport.pollDeliveries(conversationId),
+      /device_not_active/u,
+      "A revoked device must not poll MLS deliveries",
+    );
+    await assert.rejects(
+      () => peerSecondaryManager.publishKeyPackage(randomUUID()),
+      /device_not_active/u,
+      "A revoked device must not publish new MLS KeyPackages",
+    );
+
+    const repeatedRevoke = await peerClient.network.fetcher(
+      "/api/v1/devices/" + encodeURIComponent(peerSecondarySession.deviceId) + "/revoke",
+      { method: "POST" },
+    );
+    assert.equal(repeatedRevoke.status, 200);
+    assert.equal((await repeatedRevoke.json()).alreadyRevoked, true,
+      "Device revoke must be idempotent");
+
+    const lastDeviceRevoke = await peerClient.network.fetcher(
+      "/api/v1/devices/" + encodeURIComponent(peerSession.deviceId) + "/revoke",
+      { method: "POST" },
+    );
+    assert.equal(lastDeviceRevoke.status, 409);
+    assert.equal((await lastDeviceRevoke.json()).error, "last_active_device",
+      "The account must retain at least one active device");
 
     const deliveryId = randomUUID();
     const groupRecordId = "group:" + conversationId;
@@ -1049,9 +1152,14 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         peerManager = null;
         peerSession?.dispose();
         peerSession = null;
+        peerSecondaryManager = null;
+        peerSecondarySession?.dispose();
+        peerSecondarySession = null;
         peerMasterKey = null;
         peerStateStore?.clear();
         peerStateStore = null;
+        peerSecondaryStateStore?.clear();
+        peerSecondaryStateStore = null;
         await peerClient.api.logout().catch(() => {});
       },
     };
@@ -1063,8 +1171,13 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     if (!transferPeerOwnership) {
       peerSession?.dispose();
       peerSession = null;
+      peerSecondaryManager = null;
+      peerSecondarySession?.dispose();
+      peerSecondarySession = null;
       peerMasterKey = null;
       peerStateStore?.clear();
+      peerSecondaryStateStore?.clear();
+      peerSecondaryStateStore = null;
       await peerClient.api.logout().catch(() => {});
     }
   }

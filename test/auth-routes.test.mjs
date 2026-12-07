@@ -111,3 +111,23 @@ test("device registration API remains closed when D1 is not configured", async (
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "database_not_configured");
 });
+
+test("device management rejects cross-origin list and revoke requests before database access", async () => {
+  const list = await worker.fetch(
+    makeRequest("/api/v1/devices", "GET", { Origin: "https://attacker.example" }),
+    {},
+  );
+  assert.equal(list.status, 403);
+  assert.equal((await list.json()).error, "origin_not_allowed");
+
+  const revoke = await worker.fetch(
+    makeRequest(
+      "/api/v1/devices/123e4567-e89b-42d3-a456-426614174000/revoke",
+      "POST",
+      { Origin: "https://attacker.example" },
+    ),
+    {},
+  );
+  assert.equal(revoke.status, 403);
+  assert.equal((await revoke.json()).error, "origin_not_allowed");
+});
