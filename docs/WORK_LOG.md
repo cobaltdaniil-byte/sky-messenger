@@ -381,3 +381,13 @@
 - Изменения затрагивают только локальный E2E harness и тестовую D1/Worker среду. Production Worker/D1, secrets, DNS, deployment, `main` и статус PR не менялись; PR #1 остаётся open / Draft.
 - Следующий шаг: один раз проверить результат CI `47848256584`; при ошибке разобрать только упавший шаг и исправить тестовый сценарий, при успехе — расширить проверку на чистый password login и затем отдельно проверить semantics нового MLS Welcome/rejoin без импорта старого group state.
 
+### Clean-browser password login + recovery restore assertions — 2026-12-07
+
+- Расширен `scripts/test-local-worker-auth-e2e.mjs` двумя небольшими test-only коммитами:
+  - `91bfb7ee31de8a36ca959d6e68cdcceb6c6ea8e3` добавляет отдельный чистый Chromium BrowserContext для обычного password login. Он проверяет отсутствие прежней session cookie/IndexedDB, подтверждение новой device identity, автоматическое скачивание текущей подписанной истории, отображение сообщения в реальном диалоге `SKY Local User` с меткой «Архив · только чтение», блокировку MLS composer до нового Welcome и logout.
+  - `319093711de88993ac21d18afc6a1b1e1f7769b9` добавляет явное ожидание готовности кнопки входа до заполнения/отправки формы, чтобы избежать гонки во время начальной проверки доступности авторизации.
+- Ранее созданный сценарий в `05cc56e3e1e805036d6d1fbcc5a2c3eca9bd29cb` остаётся основой: локальный Worker создаёт реальную пару контактов, архив загружается через production backup API, а отдельный clean context восстанавливает аккаунт 12-словной recovery phrase и проверяет read-only сообщения внутри соответствующего диалога.
+- Проверки не считаются зелёными до запуска CI на окончательном HEAD. CI run `47848256584` для `05cc56e` был отменён во время установки Chromium; run `47848346830` для checkpoint `4928091` был отменён при продвижении PR HEAD на новый кодовый коммит (workflow использует `cancel-in-progress: true`). Оба запуска не дошли до тестовых шагов. Для кода `3190937` отдельный CI run пока не был возвращён GitHub при чтении workflow runs.
+- После этого checkpoint не вносить новые коммиты, пока CI не проверит окончательный PR HEAD; если запуск не появится, отдельно разобраться с запуском PR workflow. Android Keystore POC workflow не считается проверкой SKY product flow.
+- PR #1 остаётся open / Draft, не слит; `main`, production Worker/D1, secrets, DNS и deployment не менялись.
+
