@@ -14,7 +14,12 @@ const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
 const PACKET_TYPES = new Set(["proposal", "commit", "welcome", "application"]);
 const encoder = new TextEncoder();
 
-type Account = { accountUuid: string; publicId: string; displayName: string };
+type Account = {
+  accountUuid: string;
+  publicId: string;
+  displayName: string;
+  deviceId: string | null;
+};
 type OpaqueRow = Record<string, unknown>;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {

@@ -471,3 +471,10 @@
 - Local Worker/D1 MLS E2E получает отдельную заранее созданную unbound session row для fresh device вместо повторного использования cookie первого устройства; после регистрации она bind-ится к fresh device. Это сохраняет изоляцию двух реальных клиентских сессий.
 - Migration check подтверждает FK/trigger и то, что revoke удаляет только session rows целевого device, sibling-device session остаётся, а revoked device нельзя снова привязать к новой сессии.
 - Проверить полный CI на новом точном HEAD. Production Worker/D1, secrets, DNS, deployment, main и Android POC не меняются.
+
+### CI #639: restore the session-bound device type in MLS transport — 2026-12-08
+
+- CI #639 on merge SHA `1a6647c` stopped at `npm run typecheck` before unit tests or E2E: `src/mls/transport.ts` referenced `account.deviceId`, while its local `Account` alias still described the pre-session-binding shape.
+- Corrected the MLS transport account shape to include the nullable `deviceId` returned by `resolveAuthenticatedAccount`. This preserves the security check: bound sessions can only submit signed requests for their own active device; legacy/unbound sessions remain explicitly represented by `null`.
+- No runtime route, SQL, migration, cryptographic behavior, PWA UI, main branch, production Worker/D1, secrets, DNS, deployment, or Android POC changes. Re-run the complete CI on this exact branch head before treating session-bound device invalidation as verified.
+
