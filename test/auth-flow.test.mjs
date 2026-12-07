@@ -218,7 +218,12 @@ test("login is gated by server feature status and unwraps the password envelope 
       finishLogin: async (input) => {
         order.push("server-finish");
         assert.equal(input.finishLoginRequest, "finish-login-request");
-        return { account, passwordKeyEnvelope: serializedEnvelope };
+        return {
+          account,
+          passwordKeyEnvelope: serializedEnvelope,
+          recoveryKeyEnvelope: serializedEnvelope,
+          recoveryConfigured: false,
+        };
       },
     },
     opaque: {
@@ -249,6 +254,7 @@ test("login is gated by server feature status and unwraps the password envelope 
   const result = await flow.login({ login: "sky-owner", password: "password" });
   assert.equal(result.account.id, "1");
   assert.equal(result.masterKey, accountKeyMaterial.masterKey);
+  assert.equal(result.recoveryConfigured, false);
   assert.deepEqual(order, ["client-start", "server-start", "client-finish", "server-finish", "unwrap"]);
 });
 
@@ -498,3 +504,77 @@ test("invalid recovery phrase is rejected locally before any API request", async
   assert.equal(requestCount, 0);
 });
 
+test("recovery enrollment signs a one-time challenge locally and sends no recovery phrase", async () => {
+  const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const enrollmentId = "D".repeat(43);
+  const challengeNonce = "E".repeat(43);
+  const recoveryPublicKey = "F".repeat(43);
+  const signature = "G".repeat(86);
+  const apiCalls = [];
+
+  const flow = createAuthFlow({
+    api: {
+      startRecoveryEnrollment: async () => {
+        apiCalls.push({ method: "startRecoveryEnrollment" });
+        return { enrollmentId, challengeNonce, expiresInSeconds: 300 };
+      },
+      finishRecoveryEnrollment: async (input) => {
+        apiCalls.push({ method: "finishRecoveryEnrollment", input });
+        return { ok: true, alreadyEnrolled: false };
+      },
+    },
+    recovery: {
+      validatePhrase: (phrase) => phrase === recoveryPhrase,
+      derivePublicKey: async (phrase) => {
+        assert.equal(phrase, recoveryPhrase);
+        return recoveryPublicKey;
+      },
+      signChallenge: async (phrase, id, nonce) => {
+        assert.equal(phrase, recoveryPhrase);
+        assert.equal(id, enrollmentId);
+        assert.equal(nonce, challengeNonce);
+        return signature;
+      },
+    },
+  });
+
+  const result = await flow.enrollRecoveryPhrase(recoveryPhrase);
+
+  assert.deepEqual(result, { ok: true, alreadyEnrolled: false });
+  assert.deepEqual(apiCalls, [
+    { method: "startRecoveryEnrollment" },
+    {
+      method: "finishRecoveryEnrollment",
+      input: { enrollmentId, recoveryPublicKey, signature },
+    },
+  ]);
+  assert.equal(JSON.stringify(apiCalls).includes(recoveryPhrase), false);
+  assert.equal(JSON.stringify(apiCalls).includes("recoveryPhrase"), false);
+});
+
+test("recovery enrollment rejects an invalid phrase before requesting a challenge", async () => {
+  let requestCount = 0;
+  const flow = createAuthFlow({
+    api: {
+      startRecoveryEnrollment: async () => {
+        requestCount += 1;
+        throw new Error("An invalid phrase must not request an enrollment challenge");
+      },
+    },
+    recovery: {
+      validatePhrase: () => false,
+      derivePublicKey: async () => {
+        throw new Error("An invalid phrase must not derive a public key");
+      },
+      signChallenge: async () => {
+        throw new Error("An invalid phrase must not sign a challenge");
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => flow.enrollRecoveryPhrase("invalid recovery phrase"),
+    (error) => error instanceof AuthFlowError && error.code === "invalid_recovery_phrase",
+  );
+  assert.equal(requestCount, 0);
+});
