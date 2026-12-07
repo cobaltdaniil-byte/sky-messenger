@@ -8,8 +8,9 @@ const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
 const MAX_PROFILE_BYTES = 64 * 1024;
 const MAX_MLS_STATE_BYTES = 4 * 1024 * 1024;
+const MAX_MLS_HISTORY_BACKUP_BYTES = 8 * 1024 * 1024;
 const MAX_MLS_QUEUE_BYTES = 256 * 1024;
-const MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS = 5_600_000;
+const MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS = 11_200_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -22,9 +23,10 @@ type EnvelopePurpose =
   | "mls-public-key-package"
   | "mls-client-state"
   | "mls-transport-queue"
-  | "mls-invitation-operation";
+  | "mls-invitation-operation"
+  | "mls-history-backup";
 
-export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation";
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation" | "mls-history-backup";
 
 export interface MlsEnvelopeBinding {
   accountPublicId: string;
@@ -579,9 +581,9 @@ export async function encryptMlsStateBytes(
   if (
     !(serialized instanceof Uint8Array) ||
     serialized.byteLength === 0 ||
-    serialized.byteLength > MAX_MLS_STATE_BYTES
+    serialized.byteLength > (purpose === "mls-history-backup" ? MAX_MLS_HISTORY_BACKUP_BYTES : MAX_MLS_STATE_BYTES)
   ) {
-    throw new Error("MLS private state exceeds the allowed size");
+    throw new Error("MLS encrypted state exceeds the allowed size");
   }
 
   return encryptWithMasterKey(masterKey, serialized, purpose, binding);
@@ -599,9 +601,10 @@ export async function decryptMlsStateBytes(
 ): Promise<Uint8Array> {
   validateMlsBinding(binding);
   const plaintext = await decryptWithMasterKey(masterKey, envelope, purpose, binding);
-  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_STATE_BYTES) {
+  if (plaintext.byteLength === 0 ||
+      plaintext.byteLength > (purpose === "mls-history-backup" ? MAX_MLS_HISTORY_BACKUP_BYTES : MAX_MLS_STATE_BYTES)) {
     plaintext.fill(0);
-    throw new Error("Decrypted MLS private state exceeds the allowed size");
+    throw new Error("Decrypted MLS state exceeds the allowed size");
   }
   return plaintext;
 }
@@ -667,6 +670,36 @@ export async function decryptMlsInvitationOperationBytes(
   if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_INVITATION_OPERATION_BYTES) {
     plaintext.fill(0);
     throw new Error("Decrypted MLS invitation operation exceeds the allowed size");
+  }
+  return plaintext;
+}
+
+
+/** Encrypts a bounded history-only snapshot with a dedicated purpose and account/snapshot binding. */
+export async function encryptMlsHistoryBackupBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  serialized: Uint8Array,
+): Promise<EncryptedEnvelope> {
+  validateMlsBinding(binding);
+  if (!(serialized instanceof Uint8Array) || serialized.byteLength === 0 ||
+      serialized.byteLength > MAX_MLS_HISTORY_BACKUP_BYTES) {
+    throw new Error("MLS history backup exceeds the allowed size");
+  }
+  return encryptWithMasterKey(masterKey, serialized, "mls-history-backup", binding);
+}
+
+/** Decrypts a history-only snapshot; callers must clear the returned buffer. */
+export async function decryptMlsHistoryBackupBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<Uint8Array> {
+  validateMlsBinding(binding);
+  const plaintext = await decryptWithMasterKey(masterKey, envelope, "mls-history-backup", binding);
+  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_HISTORY_BACKUP_BYTES) {
+    plaintext.fill(0);
+    throw new Error("Decrypted MLS history backup exceeds the allowed size");
   }
   return plaintext;
 }
