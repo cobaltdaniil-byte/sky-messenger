@@ -21,16 +21,16 @@ The generated debug APK is under:
 
 `android-poc/app/build/outputs/apk/debug/app-debug.apk`
 
-The PR workflow builds this debug POC only when `android-poc/**` or its workflow changes. It does not upload, publish or release the APK. Product APK signing and distribution remain the final product stage after web validation and closed web beta.
+The PR workflow builds this debug POC only when `android-poc/**` or its workflow changes. A successful run uploads the APK as the 14-day Actions artifact `sky-android-keystore-poc-debug-apk`; download it from the run's **Artifacts** section. This is only a test build, not a product APK. Product APK signing and distribution remain the final product stage after web validation and closed web beta.
 
 ## Physical-device procedure
 
-1. Install the debug POC on a physical Android 13+ device.
+1. Download the `sky-android-keystore-poc-debug-apk` artifact from a successful Android Keystore POC workflow run, extract the ZIP, and install `app-debug.apk` on a physical Android 13+ device.
 2. Tap **Generate test identity** once. The harness creates an Ed25519 key through the explicit `AndroidKeyStore` provider, then reloads the private key by alias and signs the exact domain-separated payload used by SKY device registration.
 3. Confirm the result reports a valid signature and the actual KeyMint security level.
 4. Force-stop the app, reopen it, and tap **Restore saved identity and sign**. The app reloads the same alias, compares the restored public key with the saved public key, signs a new challenge, and verifies that the handle is rejected under another account scope.
 5. Reboot the device and repeat the restore test.
-6. Record device model, Android version, `securityLevel`, `hardwareBacked`, signature success and alias-retrieval success.
+6. Record device model, Android version/build, security patch level, `securityLevel`, `hardwareBacked`, signature success and alias-retrieval success.
 7. Tap **Delete saved test identity** and confirm the same handle can no longer be used.
 
 The harness stores only a random opaque handle ID and public key in test-only SharedPreferences to simulate process restart. The product will store that ID inside the existing account-master-key AES-GCM device record. No private-key bytes or raw KeyStore alias are written to preferences or returned to the UI.
