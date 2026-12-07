@@ -36,6 +36,7 @@ export function decodeMlsHistoryArchiveMessages(
           header.messageKind !== "applicationMessage" ||
           !header.conversationId ||
           !UUID_PATTERN.test(header.conversationId) ||
+          typeof header.createdAt !== "number" ||
           !Number.isSafeInteger(header.createdAt) ||
           header.createdAt < 0 ||
           header.queueRecordId !== record.recordId ||
