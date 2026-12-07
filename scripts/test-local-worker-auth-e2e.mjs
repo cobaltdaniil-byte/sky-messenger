@@ -712,8 +712,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       const item = [...document.querySelectorAll("#device-management-list .device-item")]
         .find((element) => element.getAttribute("data-device-id") === id);
       return item?.textContent?.includes("Отозвано") === true &&
-        item.querySelector(".device-revoke-button") === null;
+        item.querySelector(".device-revoke-button") === null &&
+        item.querySelector(".device-mls-retry-button") !== null;
     }, firstDeviceId, { timeout: 20000 });
+    assert.equal(await oldDeviceItem.locator(".device-mls-retry-button").count(), 1,
+      "A revoked device must expose a safe retry action for local MLS exclusion");
+    await oldDeviceItem.locator(".device-mls-retry-button").click();
+    await recoveryPage.waitForFunction(
+      () => document.querySelector("#device-management-status")?.textContent
+        ?.includes("Проверка MLS завершена") === true,
+      null,
+      { timeout: 15000 },
+    );
     const revokedOldSessionStatus = await passwordPage.evaluate(async () =>
       (await fetch("/api/v1/auth/me", { cache: "no-store", credentials: "same-origin" })).status
     );

@@ -428,6 +428,15 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
         await revokeManagedDevice(device.id);
       });
       item.append(revokeButton);
+    } else if (device.revokedAt !== null && !device.isCurrentDevice && mlsGroupManager) {
+      const retryButton = document.createElement("button");
+      retryButton.type = "button";
+      retryButton.className = "small-action device-mls-retry-button";
+      retryButton.dataset.deviceId = device.id;
+      retryButton.textContent = "Повторить MLS-проверку";
+      retryButton.disabled = deviceManagementBusy;
+      retryButton.addEventListener("click", () => void retryManagedDeviceMlsCleanup(device.id));
+      item.append(retryButton);
     }
 
     deviceManagementList.append(item);
@@ -442,6 +451,44 @@ function setDeviceManagementBusy(value: boolean): void {
   }
 }
 
+
+async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string> {
+  const manager = mlsGroupManager;
+  if (!manager) {
+    return "Проверка MLS недоступна в этой сессии. Серверный отзыв устройства уже выполнен.";
+  }
+  try {
+    const result = await manager.removeDeviceFromConversations(deviceId);
+    const submitted = result.groups.filter((group) => group.deliveryStatus === "submitted").length;
+    const queued = result.groups.filter((group) => group.deliveryStatus === "queued").length;
+    const removedLeaves = result.groups.reduce((total, group) => total + group.removedLeafIndices.length, 0);
+    if (result.groups.length === 0) {
+      return "Проверка MLS завершена: просмотрено локальных групп: " + result.scannedConversationGroups +
+        ". Leaf этого устройства в них не найден. Группы, сохранённые только на других устройствах аккаунта, здесь не проверялись.";
+    }
+    return "Проверка MLS завершена: локальных групп с Remove Commit: " + result.groups.length +
+      "; исключено leaf: " + removedLeaves +
+      "; транспорт принял Commit: " + submitted +
+      "; осталось в зашифрованной очереди: " + queued +
+      ". Группы, сохранённые только на других устройствах аккаунта, здесь не проверялись.";
+  } catch (error) {
+    return "Проверка MLS не завершена: " + publicError(error) +
+      ". Серверный отзыв уже выполнен; повтори проверку кнопкой ниже.";
+  }
+}
+
+async function retryManagedDeviceMlsCleanup(deviceId: string): Promise<void> {
+  if (deviceManagementBusy || !mlsGroupManager) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Повторяем MLS-проверку локальных групп…";
+  try {
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = await attemptManagedDeviceMlsCleanup(deviceId);
+    }
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
 async function refreshDeviceManagement(): Promise<void> {
   if (!deviceManagementList || deviceManagementBusy || !activeDeviceSession) return;
   setDeviceManagementBusy(true);
@@ -473,17 +520,30 @@ async function revokeManagedDevice(deviceId: string): Promise<void> {
   setDeviceManagementBusy(true);
   if (deviceManagementStatus) deviceManagementStatus.textContent = "Отзываем устройство и завершаем его сессию…";
   try {
-    const result = await deviceManagementApi.revokeDevice(deviceId);
-    const devices = await deviceManagementApi.listDevices();
-    renderManagedDevices(devices);
-    if (deviceManagementStatus) {
-      deviceManagementStatus.textContent = result.alreadyRevoked
-        ? "Устройство уже было отозвано."
-        : "Устройство отозвано. Его авторизационная сессия завершена.";
+    let result: Awaited<ReturnType<typeof deviceManagementApi.revokeDevice>>;
+    try {
+      result = await deviceManagementApi.revokeDevice(deviceId);
+    } catch (error) {
+      if (deviceManagementStatus) {
+        deviceManagementStatus.textContent = "Не удалось отозвать устройство: " + publicError(error);
+      }
+      return;
     }
-  } catch (error) {
+
+    let inventoryWarning = "";
+    try {
+      const devices = await deviceManagementApi.listDevices();
+      renderManagedDevices(devices);
+    } catch (error) {
+      inventoryWarning = " Список устройств не удалось обновить: " + publicError(error) + ".";
+    }
+
+    const cleanupSummary = await attemptManagedDeviceMlsCleanup(deviceId);
     if (deviceManagementStatus) {
-      deviceManagementStatus.textContent = "Не удалось отозвать устройство: " + publicError(error);
+      const revokedSummary = result.alreadyRevoked
+        ? "Устройство уже отозвано на сервере; его авторизационная сессия завершена."
+        : "Устройство отозвано на сервере; его авторизационная сессия завершена.";
+      deviceManagementStatus.textContent = revokedSummary + " " + cleanupSummary + inventoryWarning;
     }
   } finally {
     setDeviceManagementBusy(false);
