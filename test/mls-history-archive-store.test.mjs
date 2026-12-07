@@ -87,7 +87,8 @@ function fakeIndexedDb({ failPut = false } = {}) {
         },
         abort() {
           this.aborted = true;
-          this.onabort?.({ target: this });
+          this.error ??= new DOMException("Transaction aborted", "AbortError");
+          queueMicrotask(() => this.onabort?.({ target: this }));
         },
         objectStore() {
           return Object.create(stores.get(name), {
