@@ -650,7 +650,7 @@ assert expired_recovery == (0, 0), "An expired recovery challenge must not creat
 insert_account(
     "legacy-recovery-account",
     "948271635",
-    "legacy-member-login-hmac",
+    "legacy-recovery-login-hmac",
 )
 
 connection.execute(
