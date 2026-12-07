@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encodeMlsHistoryBackupManifest } from "../.test-build/src/mls/history-backup-protocol.js";
+import { getPublicKeyAsync, signAsync } from "@noble/ed25519";
+import {
+  decodeMlsHistoryBackupBase64Url,
+  encodeMlsHistoryBackupBase64Url,
+  encodeMlsHistoryBackupManifest,
+  verifyMlsHistoryBackupManifestSignature,
+} from "../.test-build/src/mls/history-backup-protocol.js";
 
 const manifest = {
   accountPublicId: "123456789",
@@ -57,4 +63,32 @@ test("MLS history backup manifest rejects invalid revisions, chunking and crypto
   for (const candidate of invalid) {
     assert.throws(() => encodeMlsHistoryBackupManifest(candidate), /Invalid MLS history backup manifest/u);
   }
+});
+
+
+test("history backup manifest signature verifies only for the exact account, device and snapshot fields", async () => {
+  const secretKey = new Uint8Array(32).fill(0x71);
+  const publicKey = await getPublicKeyAsync(secretKey);
+  const message = encodeMlsHistoryBackupManifest(manifest);
+  const signature = await signAsync(message, secretKey);
+  const publicKeyText = encodeMlsHistoryBackupBase64Url(publicKey);
+  const signatureText = encodeMlsHistoryBackupBase64Url(signature);
+
+  assert.equal(await verifyMlsHistoryBackupManifestSignature(
+    manifest, publicKeyText, signatureText,
+  ), true);
+  assert.equal(await verifyMlsHistoryBackupManifestSignature(
+    { ...manifest, revision: 2, expectedRevision: 1 }, publicKeyText, signatureText,
+  ), false);
+  assert.equal(await verifyMlsHistoryBackupManifestSignature(
+    manifest, encodeMlsHistoryBackupBase64Url(new Uint8Array(32).fill(0x72)), signatureText,
+  ), false);
+  assert.equal(await verifyMlsHistoryBackupManifestSignature(
+    manifest, "invalid", signatureText,
+  ), false);
+  assert.deepEqual(decodeMlsHistoryBackupBase64Url(publicKeyText, 32), publicKey);
+  assert.equal(decodeMlsHistoryBackupBase64Url(publicKeyText, 31), null);
+  message.fill(0);
+  signature.fill(0);
+  secretKey.fill(0);
 });
