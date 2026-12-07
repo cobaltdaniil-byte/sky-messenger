@@ -187,3 +187,11 @@
 - В `docs/BOOTSTRAP_STATUS.md` далее описан отдельный finally cleanup fix, но отдельный commit SHA в строке не указан. По commit-message search `cleanup`, `native`, `device signing key` exact correction не найден; это не доказательство отсутствия коммита, поэтому следующий шаг — сравнить текущую branch ref с `c98f8a6` и получить все последующие commits/files.
 - PR #1 повторно увиден открытым Draft; `main`/production не менялись. Из search result API не предоставлены PR `head_sha`, поэтому не выдавать его за подтверждённый HEAD.
 - Запрет повторения: не повторять исходный `c98f8a6` PR CI run без нового SHA; он уже CANCELLED и новый диагностический результат тем же запуском не получить.
+
+
+### Исследование №5: branch diff после отменённого CI — 2026-12-07
+
+- Выполнен compare `c98f8a612392c51fa6e83c39f60acf63c4e576ab...feature/account-registration`; GitHub подтвердил branch ahead by 12 commits, behind 0.
+- Суммарный diff после c98 затрагивает только три пути: `docs/BOOTSTRAP_STATUS.md` (+6), `docs/WORK_LOG.md` (новый журнал и его записи), `src/client/device-registration.ts` (+1/-1). Это указывает, что после отменённого CI в исходнике есть один точечный cleanup diff; не требуется заново проверять весь POC или переписывать provider.
+- Текущая branch ref сопоставлена с известным c98 base; exact changed line ещё не проверена. Следующий шаг — сравнить только финальный блок `src/client/device-registration.ts` на base c98 и на текущей ветке, затем найти/проверить CI уже на актуальном code SHA или ближайшем соответствующем commit. Не запускать полный check, пока не установлено состояние CI на точном code commit.
+- Изменений source code в этом исследовательском шаге не выполнялось; был только read-only compare. `main` и production не затрагивались.
