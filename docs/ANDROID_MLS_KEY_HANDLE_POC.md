@@ -76,3 +76,12 @@ The codec and bridge interface are deliberately not imported by the active devic
 The fake bridge tests keep a non-exportable WebCrypto Ed25519 `CryptoKey` behind a test-only map and enforce account/device scope on every signature. Tests exercise signing of a real `ts-mls` KeyPackage, copying the handle into `ClientState.signaturePrivateKey`, encrypting/restoring the state via the existing vault, and signing again after restore.
 
 This is deliberately **signature-only**: the default HPKE implementation still handles X25519 private keys as bytes. The fake bridge reports software backing and is not evidence of Android Keystore hardware support. No active web/production path imports this provider.
+
+
+## Signature-only POC: current implementation checkpoint
+
+`src/client/mls-native-signature-provider.ts` wraps the pinned `ts-mls` default provider for the one current SKY Ed25519 ciphersuite and replaces only the signature primitive. Key generation returns the opaque handle bytes as `SignatureKeyPair.signKey`; signing decodes the handle and calls the bridge; verification remains the standard Ed25519 verifier. Unsupported ciphersuites and non-handle private-key input fail closed.
+
+The fake bridge tests keep a non-exportable WebCrypto Ed25519 `CryptoKey` behind a test-only map and enforce account/device scope on every signature. Tests exercise signing of a real `ts-mls` KeyPackage, copying the handle into `ClientState.signaturePrivateKey`, encrypting/restoring the state via the existing vault, and signing again after restore.
+
+This is deliberately **signature-only**: the default HPKE implementation still handles X25519 private keys as bytes. The fake bridge reports software backing and is not evidence of Android Keystore hardware support. No active web/production path imports this provider.

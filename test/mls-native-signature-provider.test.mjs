@@ -6,12 +6,10 @@ import {
   generateKeyPackageWithKey,
   getCiphersuiteImpl,
   unsafeTestingAuthenticationService,
-  verifyKeyPackage,
 } from "ts-mls";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import {
   decodeNativeMlsKeyHandle,
-  encodeNativeMlsKeyHandle,
 } from "../.test-build/src/client/mls-native-key-handles.js";
 import { createNativeEd25519SignatureProvider } from "../.test-build/src/client/mls-native-signature-provider.js";
 import {
@@ -32,6 +30,7 @@ function encodeBase64Url(bytes) {
 
 class FakeNativeKeyBridge {
   #keys = new Map();
+  signCount = 0;
 
   async generateKeyPair({ scope: requestedScope, purpose }) {
     assert.equal(purpose, "device-signing");
@@ -72,6 +71,7 @@ class FakeNativeKeyBridge {
     ) {
       throw new Error("native_key_handle_missing_or_wrong_scope");
     }
+    this.signCount += 1;
     return new Uint8Array(await crypto.subtle.sign("Ed25519", record.pair.privateKey, message));
   }
 
@@ -141,14 +141,12 @@ test("native Ed25519 signature handle signs a ts-mls KeyPackage without exportin
   });
 
   assert.deepEqual(generated.privatePackage.signaturePrivateKey, signatureKeyPair.signKey);
+  assert.ok(bridge.signCount >= 2, "ts-mls KeyPackage generation must call the native signing bridge");
+
+  const probe = encoder.encode("native Ed25519 provider signature probe");
+  const probeSignature = await cipherSuite.signature.sign(signatureKeyPair.signKey, probe);
   assert.equal(
-    await verifyKeyPackage(generated.publicPackage, cipherSuite.signature),
-    true,
-  );
-  assert.equal(
-    await verifyKeyPackage(generated.publicPackage, (await getCiphersuiteImpl(
-      "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-    )).signature),
+    await cipherSuite.signature.verify(signatureKeyPair.publicKey, probe, probeSignature),
     true,
   );
 });

@@ -1355,3 +1355,10 @@
 - Added `src/client/mls-native-signature-provider.ts`: a deliberately signature-only `ts-mls` CryptoProvider wrapper for the current SKY Ed25519 ciphersuite. It uses opaque handles for keygen/sign, standard Ed25519 verification, and rejects raw-byte signing keys or unsupported ciphersuites.
 - Added `test/mls-native-signature-provider.test.mjs`: test-only fake native bridge uses a non-exportable WebCrypto Ed25519 key behind a scope-checked map. Tests cover a real `ts-mls` KeyPackage signature, handle retention in `PrivateKeyPackage`, handle copy into `ClientState.signaturePrivateKey`, encrypted vault restore and signature after restore, cross-account rejection and fail-closed raw-key rejection.
 - This remains a test POC, not Android Keystore: test bridge reports software-backed. Default ts-mls HPKE still uses software X25519 private bytes; HPKE/native integration is not implemented and remains a mandatory no-go gate.
+
+
+### Android MLS opaque-key POC — signature test API correction — 7 December 2026
+
+- The POC test now verifies signatures through the public `ts-mls` Signature interface. The non-public internal `verifyKeyPackage` helper is not imported.
+- Real KeyPackage generation still executes through the custom native signature provider; the fake bridge asserts that ts-mls invoked its signing operation.
+- No production path is changed. Full HPKE/Keystore work remains a separate gate.
