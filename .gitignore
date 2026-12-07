@@ -12,3 +12,7 @@ coverage/
 .DS_Store
 *.log
 .worker-build/
+.gradle/
+**/.gradle/
+**/build/
+local.properties

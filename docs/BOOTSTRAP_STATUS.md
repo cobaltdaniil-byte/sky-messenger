@@ -1392,3 +1392,11 @@
 - Сравнение `src/client/device-registration.ts` на `c98f8a6` и branch HEAD `2db89f2` подтвердило единственную исходниковую разницу: в последнем `finally` cleanup optional variable заменена на `activeSignatureKeyPair`, уже суженную TypeScript.
 - Commit: `e3c23f4104fafd2cbffa4b94569f0ffd79cd8f4b`; GitHub Actions PR #581 / run `47797432977` на exact code SHA завершился **SUCCESS**.
 - Не запускать повторный полный CI без новых изменений. Следующий native proof gate — отдельный Kotlin AndroidKeyStore harness; он ещё не добавлен и не проверен на физическом устройстве.
+
+
+### Standalone AndroidKeyStore POC source added — 7 декабря 2026 г.
+
+- Added isolated android-poc/ Gradle project and Kotlin AndroidKeyStore harness. This is not the SKY product Android app and contains no Capacitor dependency or network access.
+- Native code generates Ed25519 with AndroidKeyStore, validates alias retrieval, signs/verifies the exact device registration payload, enforces account/device scope, exposes actual KeyInfo security level, and deletes the test key. No software fallback.
+- Added separate path-filtered workflow .github/workflows/android-keystore-poc.yml; it assembles a debug POC only, with no artifact publication. Existing web CI remains unchanged.
+- Gradle build result pending; local container has no Gradle/Android SDK. Physical KeyMint/security-level testing has not yet been performed. Therefore native Android key proof is still not complete.

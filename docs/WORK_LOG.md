@@ -215,3 +215,14 @@
 - Для текущего branch checkpoint `2db89f2...` GitHub Actions PR CI run `47799149011` найден в состоянии **in_progress**, единственный job `146560460676` (`Typecheck, tests and Worker dry-run bundle`) тоже in_progress. Combined status пока пуст; тесты не объявлять пройденными до завершения run.
 - Запрет повторения: не повторять POC codec/provider/device-registration integration и не менять scope HPKE/X25519. Не добавлять Capacitor dependency/Android project/APK до прохождения web and native-key gates, как требует architecture decision.
 - Следующий рабочий шаг после текущего CI: дождаться/проверить результат единственного уже запущенного run `47799149011` (не запускать повторный `npm run check`); затем зафиксировать green/red и начать только следующий незакрытый доказуемый gate. Для 24-этапной нумерации: в статусе явно записан technical Stage 1/23 complete, Stage 2/23 in progress; APK остаётся отдельным финальным этапом после web validation по architecture decision. Исходный полный список 24 названий пока не найден.
+
+
+### Android Kotlin AndroidKeyStore POC — first source checkpoint — 2026-12-07
+
+- Added a standalone Android test harness under android-poc/, intentionally separate from product android/ and Capacitor. No production Worker call, network permission, secrets, database or deployment changes.
+- Added SkyDeviceSigningKeyStore.kt: Ed25519 key generation via the Android CTS-compatible AndroidKeyStore EC generator + ECGenParameterSpec("ed25519") + DIGEST_NONE; alias reload; sign/verify; account/device scoping; KeyInfo security-level reporting; delete. It has no software-key fallback.
+- Added MainActivity.kt: manual buttons for generate, force-stop/reopen restore, exact SKY device-registration payload signature verification, wrong-account rejection and delete.
+- Added a separate path-filtered .github/workflows/android-keystore-poc.yml build job. It uses Android SDK 36, JDK 17, Gradle 9.6.0 and assembles only the POC debug app. It does not upload or publish it. Existing web ci.yml is unchanged.
+- Added android-poc/README.md with physical device procedure. The app persists only an opaque handle and public key in test-only SharedPreferences; production stores the handle in its already encrypted device record.
+- Local tooling limitation: the current container has Java 21 but no gradle, ANDROID_HOME or Android SDK, so there is no local build result. The new targeted Actions run must confirm compilation. A real device must separately confirm KeyMint level and alias persistence/retrieval. No hardware proof is claimed.
+- Next: inspect the single Android POC build workflow result. If it compiles, run the manual physical-device procedure and record model/Android version/KeyInfo outcome before connecting the bridge to Capacitor. Do not create or publish the product APK; web/PWA validation remains a release prerequisite.
