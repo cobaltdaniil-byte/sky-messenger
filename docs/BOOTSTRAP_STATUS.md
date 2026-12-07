@@ -1362,3 +1362,6 @@
 - The POC test now verifies signatures through the public `ts-mls` Signature interface. The non-public internal `verifyKeyPackage` helper is not imported.
 - Real KeyPackage generation still executes through the custom native signature provider; the fake bridge asserts that ts-mls invoked its signing operation.
 - No production path is changed. Full HPKE/Keystore work remains a separate gate.
+
+
+- POC implementation commit: `efec9578c15917c1454d17e2f2f4ebb54aa1fa8a` (SKYKH v1 codec + handle tests), followed by `25e0a03ff4db5fa9dca9134e0468f2eade25ee4f` (signature-only provider) and `8108032b469256a6520dd47c286de3bd2372c662` (public-API test correction). These changes remain isolated from runtime auth/MLS.
