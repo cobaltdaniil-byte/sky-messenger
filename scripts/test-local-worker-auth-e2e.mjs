@@ -944,6 +944,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   let peerStateStore = null;
   let peerSecondaryClient = null;
   let peerSecondaryMasterKey = null;
+  let peerLegacyClient = null;
+  let peerLegacyMasterKey = null;
   let peerSecondarySession = null;
   let peerSecondaryManager = null;
   let peerSecondaryStateStore = null;
@@ -1132,13 +1134,28 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal((await repeatedRevoke.json()).alreadyRevoked, true,
       "Device revoke must be idempotent");
 
-    const lastDeviceRevoke = await peerClient.network.fetcher(
+    // Use a legacy, unbound session to exercise the independent last-active-device
+    // guard. A session bound to the target device is correctly rejected earlier by
+    // current_device_cannot_be_revoked, which is covered by the browser UI E2E.
+    peerLegacyClient = createAuthClient(input.baseUrl, input.serverPublicKey);
+    const peerLegacyLogin = await peerLegacyClient.flow.login({
+      login: input.peerLogin,
+      password: input.peerPassword,
+    });
+    if (peerLegacyLogin.account.id !== peerLogin.account.id) {
+      throw new Error("The unbound legacy session must authenticate the same peer account");
+    }
+    peerLegacyMasterKey = peerLegacyLogin.masterKey;
+    const lastDeviceRevoke = await peerLegacyClient.network.fetcher(
       "/api/v1/devices/" + encodeURIComponent(peerSession.deviceId) + "/revoke",
       { method: "POST" },
     );
     assert.equal(lastDeviceRevoke.status, 409);
     assert.equal((await lastDeviceRevoke.json()).error, "last_active_device",
       "The account must retain at least one active device");
+    await peerLegacyClient.api.logout();
+    peerLegacyMasterKey = null;
+    peerLegacyClient = null;
 
     const deliveryId = randomUUID();
     const groupRecordId = "group:" + conversationId;
@@ -1241,6 +1258,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       },
     };
   } finally {
+    peerLegacyMasterKey = null;
+    await peerLegacyClient?.api.logout().catch(() => {});
     inboxPayload?.fill(0);
     deviceSession?.dispose();
     masterKey = null;

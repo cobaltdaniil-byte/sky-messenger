@@ -519,3 +519,13 @@
 - API unit tests cover inventory metadata validation, same-origin no-store requests, malformed identifiers and error propagation. The timestamp caption reflects the server's actual key-confirmation timestamp semantics.
 - This is a source checkpoint only; the full CI for these UI changes still needs to run on the current HEAD before the feature is called verified.
 
+
+
+### CI #642: distinguish current-device and last-active-device guards — 2026-12-08
+
+- CI #642 на исходном HEAD `3f105d2` прошёл typecheck, все 200/200 unit tests, migration checks, Worker dry-run и полный local Worker/D1 MLS E2E. Chromium auth E2E остановился только на assertion последнего активного устройства: тест использовал сессию, уже привязанную именно к устройству, которое пытался отозвать.
+- Production route корректно вернул `current_device_cannot_be_revoked` раньше проверки количества устройств. Это ожидаемый защитный guard, а не ошибка реализации.
+- Исправлен только сценарий E2E: для независимой проверки атомарного `last_active_device` guard он теперь создаёт отдельную OPAQUE login session без привязки к устройству (совместимость с legacy/unbound session), затем пытается отозвать единственное оставшееся активное устройство и проверяет 409. Временная сессия закрывается и в успешном, и в аварийном пути.
+- Проверка self-revoke остаётся отдельной: browser E2E продолжает проверять скрытую кнопку и явный серверный 409 `current_device_cannot_be_revoked` для собственного bound device.
+- Изменены только `scripts/test-local-worker-auth-e2e.mjs` и этот журнал. Никаких production route, D1 schema, cryptographic behavior, PWA UI, main, production Worker/D1, secrets, DNS или deployment изменений.
+- Повторить полный CI на новом точном HEAD; device-management checkpoint не считать подтверждённым до успешного Chromium auth E2E.
