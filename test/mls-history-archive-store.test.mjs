@@ -180,7 +180,7 @@ test("archive compare-and-swap rejects stale or competing revisions without repl
   assert.equal(await store.compareAndSwap(winning, 1), true);
   assert.equal(await store.compareAndSwap(stale, 1), false);
   assert.deepEqual(await store.getActive(accountPublicId), winning);
-  await assert.rejects(() => store.compareAndSwap(nextSnapshot(3), 1), /advance exactly once/u);
+  await assert.rejects(() => store.compareAndSwap(nextSnapshot(1), 1), /advance beyond the cached revision/u);
 });
 
 test("archive removal requires the exact active revision and cannot delete a newer snapshot", async () => {
@@ -273,4 +273,23 @@ test("vault backup is encrypted at rest in the dedicated IndexedDB database and 
   restored.forEach(item => item.payload.fill(0));
   payload.fill(0);
   message.fill(0);
+});
+
+
+test("local archive cache can import a later remote revision when earlier snapshots were created on another device", async () => {
+  const store = createIndexedDbMlsHistoryArchiveStore(fakeIndexedDb().factory);
+  const remoteRevisionSeven = {
+    ...firstSnapshot,
+    snapshotId: "923e4567-e89b-42d3-a456-426614174902",
+    revision: 7,
+    createdAt: firstSnapshot.createdAt + 7,
+  };
+  assert.equal(await store.compareAndSwap(remoteRevisionSeven, null), true);
+  assert.deepEqual(await store.getActive(accountPublicId), remoteRevisionSeven);
+  assert.equal(await store.compareAndSwap(nextSnapshot(7), 7), false);
+  assert.equal(await store.compareAndSwap({
+    ...remoteRevisionSeven,
+    snapshotId: "a23e4567-e89b-42d3-a456-426614174903",
+    revision: 8,
+  }, 7), true);
 });
