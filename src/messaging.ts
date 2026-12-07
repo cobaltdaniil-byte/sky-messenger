@@ -71,11 +71,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (path === "contacts/accept") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
-    if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
+    if (!body || typeof body.publicId !== "string") return json({ error: "invalid_request" }, 400);
     const requester = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
       .bind(body.publicId).first<{ account_uuid: string }>();
     if (!requester) return json({ error: "account_not_found" }, 404);
-    if (requester.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
     const now = Date.now();
     const directKey = [account.accountUuid, requester.account_uuid].sort().join(":");
     const conversationId = uuid();
@@ -112,6 +111,9 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     const rows = await env.DB.prepare(`
       SELECT c.conversation_uuid, c.kind, c.created_at,
         other.public_id AS other_public_id, other.display_name AS other_display_name,
+        (SELECT envelope_json FROM encrypted_messages m
+          WHERE m.conversation_uuid = c.conversation_uuid
+          ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
         (SELECT created_at FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_message_at
@@ -158,11 +160,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         SELECT message_uuid, client_message_id, envelope_json, created_at,
           CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self,
           (SELECT COUNT(*) FROM message_receipts r
-            WHERE r.message_uuid = encrypted_messages.message_uuid
-              AND r.delivered_at IS NOT NULL) AS delivered_count,
+            WHERE r.message_uuid = encrypted_messages.message_uuid AND r.delivered_at IS NOT NULL
+          ) AS delivered_count,
           (SELECT COUNT(*) FROM message_receipts r
-            WHERE r.message_uuid = encrypted_messages.message_uuid
-              AND r.read_at IS NOT NULL) AS read_count
+            WHERE r.message_uuid = encrypted_messages.message_uuid AND r.read_at IS NOT NULL
+          ) AS read_count
         FROM encrypted_messages
         WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT ?
