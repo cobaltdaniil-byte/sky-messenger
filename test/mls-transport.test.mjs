@@ -683,19 +683,24 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
     assert.equal(tampered.status, 401);
     assert.equal(await tampered.json().then(value => value.error), "invalid_device_request_signature");
 
-    const repeated = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    const repeatedRequest = await send();
+    const repeated = await handleMlsTransportRequest(
+      repeatedRequest, new URL(repeatedRequest.url), { DB: db },
+    );
     assert.equal(repeated.status, 200);
     assert.equal((await repeated.json()).duplicate, true);
     assert.equal(db.deliveries.size, 1);
 
-    assert.equal((await handleMlsTransportRequest(
-      send(Uint8Array.from([99, 98, 97])),
-      new URL("https://sky.test" + path), { DB: db },
-    )).status, 409);
-    assert.equal((await handleMlsTransportRequest(
-      send(payload, "proposal"),
-      new URL("https://sky.test" + path), { DB: db },
-    )).status, 409);
+    const conflictRequest = await send(Uint8Array.from([99, 98, 97]));
+    const conflict = await handleMlsTransportRequest(
+      conflictRequest, new URL(conflictRequest.url), { DB: db },
+    );
+    assert.equal(conflict.status, 409);
+    const wrongTypeRequest = await send(payload, "proposal");
+    const wrongType = await handleMlsTransportRequest(
+      wrongTypeRequest, new URL(wrongTypeRequest.url), { DB: db },
+    );
+    assert.equal(wrongType.status, 409);
 
     activateTestDevice(db, recipientAccount, recipient);
     const pollRequest = await makeSignedDeviceRequest(path + "?limit=10", recipient.session);
@@ -838,7 +843,10 @@ test("MLS invitation Commit excludes only the target device while still reaching
   };
 
   try {
-    const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    const firstRequest = await send();
+    const first = await handleMlsTransportRequest(
+      firstRequest, new URL(firstRequest.url), { DB: db },
+    );
     assert.equal(first.status, 201);
     const body = await first.json();
     const delivery = db.deliveries.get(body.deliveryId);
@@ -858,7 +866,10 @@ test("MLS invitation Commit excludes only the target device while still reaching
     assert.equal(db.receipts.has(body.deliveryId + ":" + existing.device.deviceId), true);
 
     db.packages.delete(excludedPackageId);
-    const retry = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    const retryRequest = await send();
+    const retry = await handleMlsTransportRequest(
+      retryRequest, new URL(retryRequest.url), { DB: db },
+    );
     assert.equal(retry.status, 200);
     assert.equal((await retry.json()).duplicate, true);
 
