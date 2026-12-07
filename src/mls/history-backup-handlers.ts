@@ -287,6 +287,9 @@ async function startBackup(
       manifest.totalBytes, manifest.ciphertextSha256, manifest.salt, manifest.nonce,
       signature, now, now + STAGING_TTL_MS, manifest.deviceId, account.accountUuid,
     ).run();
+    if (inserted.meta.changes !== 1) {
+      return json({ error: "device_not_active" }, 403);
+    }
   } catch {
     return json({ error: "backup_upload_already_in_progress" }, 409);
   }
