@@ -954,14 +954,20 @@ async function main() {
         freshLocks,
         freshDeviceSession,
       );
+      const hasFreshDeviceGroup = async () => {
+        const group = await loadMlsConversationGroup(freshManager, conversationId);
+        if (!group) return false;
+        await group.close();
+        return true;
+      };
 
-      if (await loadMlsConversationGroup(freshManager, conversationId) !== null) {
+      if (await hasFreshDeviceGroup()) {
         throw new Error("A fresh device unexpectedly inherited old MLS group state");
       }
       freshBeforeWelcome = await syncMlsConversation(freshManager, conversationId);
       if (freshBeforeWelcome.joined ||
           freshBeforeWelcome.acceptedWelcomes.length !== 0 ||
-          await loadMlsConversationGroup(freshManager, conversationId) !== null) {
+          await hasFreshDeviceGroup()) {
         throw new Error("Restoring archived history incorrectly joined or created an MLS group before Welcome");
       }
 
@@ -1003,7 +1009,7 @@ async function main() {
       if (!freshAfterWelcome.joined ||
           freshAfterWelcome.acceptedWelcomes.length !== 1 ||
           freshAfterWelcome.skippedWelcomes.length !== 0 ||
-          await loadMlsConversationGroup(freshManager, conversationId) === null) {
+          !await hasFreshDeviceGroup()) {
         throw new Error("The fresh device did not join the MLS group by accepting its targeted Welcome");
       }
 
