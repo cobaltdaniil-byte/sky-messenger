@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateSignatureKeyPair, getCiphersuiteImpl } from "ts-mls";
-import { signAsync } from "@noble/ed25519";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
@@ -562,9 +561,9 @@ async function main() {
       nonce: randomBytes(12).toString("base64url"),
     };
     const backupManifestBytes = encodeMlsHistoryBackupManifest(backupManifest);
-    const backupSignature = Buffer.from(await signAsync(
-      backupManifestBytes,
+    const backupSignature = Buffer.from(await accountA.session.cipherSuite.signature.sign(
       accountA.session.signatureKeyPair.signKey,
+      backupManifestBytes,
     )).toString("base64url");
     backupManifestBytes.fill(0);
 
@@ -653,9 +652,9 @@ async function main() {
       nonce: randomBytes(12).toString("base64url"),
     };
     const nextManifestBytes = encodeMlsHistoryBackupManifest(nextManifest);
-    const nextSignature = Buffer.from(await signAsync(
-      nextManifestBytes,
+    const nextSignature = Buffer.from(await accountA.session.cipherSuite.signature.sign(
       accountA.session.signatureKeyPair.signKey,
+      nextManifestBytes,
     )).toString("base64url");
     nextManifestBytes.fill(0);
     const nextStart = await backupFetch(backupUrl + "/start", {
@@ -700,8 +699,9 @@ async function main() {
       expectedRevision: 1,
     };
     const staleBytes = encodeMlsHistoryBackupManifest(staleManifest);
-    const staleSignature = Buffer.from(await signAsync(
-      staleBytes, accountA.session.signatureKeyPair.signKey,
+    const staleSignature = Buffer.from(await accountA.session.cipherSuite.signature.sign(
+      accountA.session.signatureKeyPair.signKey,
+      staleBytes,
     )).toString("base64url");
     staleBytes.fill(0);
     const staleStart = await backupFetch(backupUrl + "/start", {
