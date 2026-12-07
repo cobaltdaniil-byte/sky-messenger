@@ -200,7 +200,8 @@ async function startHistoryBackupBrowserServer(workerUrl) {
     appType: "mpa",
     logLevel: "error",
     server: {
-      host: "127.0.0.1",
+      // localhost is a trustworthy local origin, allowing the real Secure __Host- session cookie in Chromium.
+      host: "localhost",
       port,
       strictPort: true,
       proxy: {
@@ -212,7 +213,7 @@ async function startHistoryBackupBrowserServer(workerUrl) {
   await server.listen();
   return {
     server,
-    url: "http://127.0.0.1:" + port,
+    url: "http://localhost:" + port,
   };
 }
 
