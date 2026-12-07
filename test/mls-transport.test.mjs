@@ -27,11 +27,14 @@ const deviceId = "123e4567-e89b-42d3-a456-426614174001";
 const packageId = "123e4567-e89b-42d3-a456-426614174002";
 
 function baseHeaders(extra = {}) {
-  return new Headers({
+  const headers = new Headers({
     Origin: "https://sky.test",
     Cookie: `__Host-sky_session=${"s".repeat(43)}`,
-    ...extra,
   });
+  for (const [name, value] of Object.entries(extra)) {
+    headers.set(name, String(value));
+  }
+  return headers;
 }
 
 function makeRequest(path, options = {}) {

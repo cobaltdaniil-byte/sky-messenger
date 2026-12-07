@@ -636,7 +636,6 @@ async function sendDelivery(
       existing.key_package_uuid !== welcomeKeyPackageUuid ||
       existing.excluded_public_id !== excludeRecipientPublicId ||
       existing.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
-      existing.excluded_device_uuid !== (excludeRecipientPublicId === null ? null : excludedDeviceUuid) ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -749,7 +748,6 @@ async function sendDelivery(
       raced.key_package_uuid !== welcomeKeyPackageUuid ||
       raced.excluded_public_id !== excludeRecipientPublicId ||
       raced.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
-      raced.excluded_device_uuid !== (excludeRecipientPublicId === null ? null : excludedDeviceUuid) ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
