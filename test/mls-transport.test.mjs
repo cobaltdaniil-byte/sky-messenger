@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+import { deviceRequestProofPayload } from "../.test-build/src/device-identity.js";
 import { defaultCredentialTypes, getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
 import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
@@ -43,6 +44,94 @@ function makeRequest(path, options = {}) {
   });
 }
 
+async function makeRegisteredTestDevice(accountData, id) {
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+  const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+  const fingerprint = Buffer.from(digest).toString("base64url");
+  const session = {
+    accountPublicId: accountData.publicId,
+    deviceId: id,
+    fingerprint,
+    cipherSuite,
+    signatureKeyPair,
+    dispose() { signatureKeyPair.signKey.fill(0); },
+  };
+  return {
+    session,
+    device: {
+      deviceId: id,
+      accountUuid: accountData.accountUuid,
+      publicKey: Buffer.from(signatureKeyPair.publicKey).toString("base64url"),
+      fingerprint,
+      active: true,
+    },
+  };
+}
+
+function activateTestDevice(db, accountData, record) {
+  db.currentAccount = accountData;
+  db.device = record.device;
+  db.devices.set(record.device.deviceId, record.device);
+}
+
+async function makeSignedDeviceRequest(path, session, options = {}) {
+  const method = options.method ?? "GET";
+  const body = options.body;
+  const bodyBytes = body === undefined
+    ? new Uint8Array(0)
+    : body instanceof Uint8Array
+      ? body
+      : body instanceof ArrayBuffer
+        ? new Uint8Array(body)
+        : new TextEncoder().encode(String(body));
+  const bodyDigest = Buffer.from(
+    await crypto.subtle.digest("SHA-256", bodyBytes),
+  ).toString("base64url");
+  const timestamp = String(Date.now());
+  const nonce = crypto.randomUUID();
+  const url = new URL(path, "https://sky.test");
+  const requestHeaders = options.headers ?? {};
+  const requestBinding = method === "POST" && url.pathname.endsWith("/mls/deliveries")
+    ? [
+        requestHeaders["X-SKY-MLS-Type"] ?? "",
+        requestHeaders["Idempotency-Key"] ?? "",
+        requestHeaders["X-SKY-Recipient-ID"] ?? "",
+        requestHeaders["X-SKY-KeyPackage-ID"] ?? "",
+        requestHeaders["X-SKY-Exclude-Recipient-ID"] ?? "",
+      ].join("\n")
+    : "";
+  const proofPayload = deviceRequestProofPayload(
+    session.accountPublicId,
+    session.deviceId,
+    method,
+    url.pathname + url.search,
+    timestamp,
+    nonce,
+    bodyDigest,
+    requestBinding,
+  );
+  let signature;
+  try {
+    signature = await session.cipherSuite.signature.sign(
+      session.signatureKeyPair.signKey,
+      proofPayload,
+    );
+  } finally {
+    proofPayload.fill(0);
+  }
+  return makeRequest(path, {
+    ...options,
+    headers: {
+      ...requestHeaders,
+      "X-SKY-Device-ID": session.deviceId,
+      "X-SKY-Device-Timestamp": timestamp,
+      "X-SKY-Device-Nonce": nonce,
+      "X-SKY-Device-Signature": Buffer.from(signature).toString("base64url"),
+    },
+  });
+}
+
 class MemoryTransportDb {
   constructor() {
     this.authenticated = true;
@@ -52,6 +141,8 @@ class MemoryTransportDb {
       conversationId + ":recipient-uuid",
     ]);
     this.device = null;
+    this.devices = new Map();
+    this.nonces = new Map();
     this.packages = new Map();
     this.deliveries = new Map();
     this.exclusions = new Map();
@@ -80,7 +171,7 @@ class MemoryTransportDb {
             display_name: db.currentAccount.displayName,
           } : null;
         }
-        if (sql.includes("SELECT kp.account_uuid FROM mls_key_packages kp")) {
+        if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
           const hasExpiryCheck = sql.includes("kp.expires_at > ?");
           const [conversation, recipientPublicId, wantedPackageId, sender, timeOrExcluded, maybeExcluded] = values;
           const now = hasExpiryCheck ? timeOrExcluded : null;
@@ -95,16 +186,17 @@ class MemoryTransportDb {
             pkg.claimedAt !== null &&
             pkg.activeDevice &&
             db.members.has(conversation + ":" + recipientUuid)
-            ? { account_uuid: recipientUuid }
+            ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId }
             : null;
         }
         if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
         }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {
-          return db.device && db.device.deviceId === values[0] &&
-            db.device.accountUuid === values[1] && db.device.active
-            ? { signing_public_key: db.device.publicKey }
+          const device = db.devices.get(values[0]) ??
+            (db.device?.deviceId === values[0] ? db.device : null);
+          return device && device.accountUuid === values[1] && device.active
+            ? { signing_public_key: device.publicKey }
             : null;
         }
         if (sql.includes("SELECT account_uuid, device_uuid, payload_sha256, attestation_signature") &&
@@ -146,6 +238,7 @@ class MemoryTransportDb {
             key_package_uuid: found.keyPackageUuid ?? null,
             excluded_account_uuid: exclusion?.excludedAccountUuid ?? null,
             excluded_key_package_uuid: exclusion?.keyPackageUuid ?? null,
+            excluded_device_uuid: exclusion?.excludedDeviceUuid ?? null,
             excluded_public_id: excludedPublicId,
           } : null;
         }
@@ -167,12 +260,12 @@ class MemoryTransportDb {
             signing_public_key: item.signingPublicKey,
           };
         }
-        if (sql.includes("SELECT delivered_at FROM mls_delivery_receipts")) {
-          const [deliveryId, accountUuid, conversation] = values;
-          const receipt = db.receipts.get(deliveryId + ":" + accountUuid);
+        if (sql.includes("SELECT delivered_at FROM mls_device_delivery_receipts")) {
+          const [deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
           const delivery = db.deliveries.get(deliveryId);
-          if (!receipt || !delivery || delivery.conversationId !== conversation ||
-              delivery.expiresAt <= values[3]) return null;
+          if (!receipt || receipt.accountUuid !== accountUuid || !delivery ||
+              delivery.conversationId !== conversation || delivery.expiresAt <= expiresAt) return null;
           return receipt.deliveredAt === null ? null : { delivered_at: receipt.deliveredAt };
         }
         return null;
@@ -200,16 +293,16 @@ class MemoryTransportDb {
               })),
           };
         }
-        if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.delivered_at IS NULL")) {
-          const [conversation, accountUuid, now, afterAt, sameAt, afterId, limit] = values;
+        if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.device_uuid = ?")) {
+          const [conversation, accountUuid, deviceId, now, afterAt, sameAt, afterId, limit] = values;
           return {
             results: [...db.deliveries.values()]
               .filter((item) => {
-                const receipt = db.receipts.get(item.deliveryId + ":" + accountUuid);
+                const receipt = db.receipts.get(item.deliveryId + ":" + deviceId);
                 const after = item.createdAt > afterAt ||
                   (item.createdAt === sameAt && item.deliveryId > afterId);
                 return item.conversationId === conversation &&
-                  receipt && receipt.deliveredAt === null &&
+                  receipt && receipt.accountUuid === accountUuid && receipt.deliveredAt === null &&
                   item.expiresAt > now && after;
               })
               .sort((a, b) => a.createdAt - b.createdAt || a.deliveryId.localeCompare(b.deliveryId))
@@ -236,6 +329,20 @@ class MemoryTransportDb {
           const hits = db.rates.get(key) ?? 0;
           if (hits >= limit) return { success: true, meta: { changes: 0 } };
           db.rates.set(key, hits + 1);
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_device_request_nonces WHERE")) {
+          const [deviceId, before] = values;
+          for (const [key, createdAt] of db.nonces) {
+            if (key.startsWith(deviceId + ":") && createdAt < before) db.nonces.delete(key);
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_device_request_nonces")) {
+          const [deviceId, nonce, createdAt] = values;
+          const key = deviceId + ":" + nonce;
+          if (db.nonces.has(key)) return { success: true, meta: { changes: 0 } };
+          db.nonces.set(key, createdAt);
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("DELETE FROM mls_rate_limits")) {
@@ -320,48 +427,55 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_delivery_exclusions")) {
-          const [deliveryId, excludedAccountUuid, keyPackageUuid, createdAt] = values;
+          const [deliveryId, excludedAccountUuid, excludedDeviceUuid, keyPackageUuid, createdAt] = values;
           const delivery = db.deliveries.get(deliveryId);
           const pkg = db.packages.get(keyPackageUuid);
+          const targetDevice = db.devices.get(excludedDeviceUuid);
           if (!delivery || delivery.packetType !== "commit" ||
               delivery.recipientUuid !== null || delivery.keyPackageUuid !== null ||
-              !pkg || pkg.accountUuid !== excludedAccountUuid ||
+              !pkg || pkg.accountUuid !== excludedAccountUuid || pkg.deviceId !== excludedDeviceUuid ||
               pkg.claimedBy !== delivery.senderUuid || pkg.claimedAt === null ||
               pkg.expiresAt <= createdAt || !pkg.activeDevice ||
+              !targetDevice || !targetDevice.active || targetDevice.accountUuid !== excludedAccountUuid ||
               !db.members.has(delivery.conversationId + ":" + excludedAccountUuid)) {
             throw new Error("invalid MLS delivery exclusion");
           }
           db.exclusions.set(deliveryId, {
             excludedAccountUuid,
+            excludedDeviceUuid,
             keyPackageUuid,
             createdAt,
           });
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("INSERT INTO mls_delivery_receipts")) {
+        if (sql.startsWith("INSERT INTO mls_device_delivery_receipts")) {
           const [
-            deliveryId, conversation, senderUuid, recipientUuid, recipientUuidAgain,
-            excludedRecipientUuid, excludedRecipientUuidAgain,
+            deliveryId, conversation, senderDeviceId, recipientDeviceId, recipientDeviceIdAgain,
+            excludedDeviceId, excludedDeviceIdAgain,
           ] = values;
-          for (const key of db.members) {
-            const [memberConversation, memberAccount] = key.split(":");
-            if (memberConversation === conversation &&
-                memberAccount !== senderUuid &&
-                (recipientUuid === null || memberAccount === recipientUuid) &&
-                recipientUuid === recipientUuidAgain &&
-                (excludedRecipientUuid === null || memberAccount !== excludedRecipientUuid) &&
-                excludedRecipientUuid === excludedRecipientUuidAgain) {
-              db.receipts.set(deliveryId + ":" + memberAccount, { deliveredAt: null });
+          for (const device of db.devices.values()) {
+            if (device.active &&
+                db.members.has(conversation + ":" + device.accountUuid) &&
+                device.deviceId !== senderDeviceId &&
+                (recipientDeviceId === null || device.deviceId === recipientDeviceId) &&
+                recipientDeviceId === recipientDeviceIdAgain &&
+                (excludedDeviceId === null || device.deviceId !== excludedDeviceId) &&
+                excludedDeviceId === excludedDeviceIdAgain) {
+              db.receipts.set(deliveryId + ":" + device.deviceId, {
+                accountUuid: device.accountUuid,
+                deviceId: device.deviceId,
+                deliveredAt: null,
+              });
             }
           }
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("UPDATE mls_delivery_receipts SET delivered_at")) {
-          const [now, deliveryId, accountUuid, conversation, expiresAt] = values;
+        if (sql.startsWith("UPDATE mls_device_delivery_receipts SET delivered_at")) {
+          const [now, deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
           const delivery = db.deliveries.get(deliveryId);
-          const receipt = db.receipts.get(deliveryId + ":" + accountUuid);
-          if (delivery && receipt && delivery.conversationId === conversation &&
-              delivery.expiresAt > expiresAt) {
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          if (delivery && receipt && receipt.accountUuid === accountUuid &&
+              delivery.conversationId === conversation && delivery.expiresAt > expiresAt) {
             receipt.deliveredAt ??= now;
             return { success: true, meta: { changes: 1 } };
           }
@@ -527,113 +641,93 @@ const CONVERSATION_PREFIX = "/api/v1/conversations/";
 
 test("MLS delivery send is idempotent and polling returns the exact opaque bytes until acknowledged", async () => {
   const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174005");
+  activateTestDevice(db, account, sender);
+  activateTestDevice(db, recipientAccount, recipient);
   const payload = Uint8Array.from([7, 9, 11, 13]);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
-  const send = () => makeRequest(path, {
+  const send = (body = payload, packetType = "application") => makeSignedDeviceRequest(path, sender.session, {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "application",
+      "X-SKY-MLS-Type": packetType,
       "Idempotency-Key": "client-message-id-0001",
     },
-    body: payload,
+    body,
   });
 
-  const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
-  assert.equal(first.status, 201);
-  const firstBody = await first.json();
-  assert.equal(firstBody.duplicate, false);
-  assert.equal(db.deliveries.size, 1);
-  assert.equal(
-    db.receipts.has(firstBody.deliveryId + ":" + account.accountUuid),
-    false,
-    "sender must not receive their own outgoing delivery",
-  );
+  try {
+    const replayRequest = await send();
+    const replayCopy = replayRequest.clone();
+    const first = await handleMlsTransportRequest(replayRequest, new URL(replayRequest.url), { DB: db });
+    assert.equal(first.status, 201);
+    const replayed = await handleMlsTransportRequest(replayCopy, new URL(replayCopy.url), { DB: db });
+    assert.equal(replayed.status, 409);
+    assert.equal(await replayed.json().then(value => value.error), "device_request_replayed");
+    const firstBody = await first.json();
+    assert.equal(firstBody.duplicate, false);
+    assert.equal(db.deliveries.size, 1);
+    assert.equal(db.receipts.has(firstBody.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(firstBody.deliveryId + ":" + recipient.device.deviceId), true);
 
-  const repeated = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
-  assert.equal(repeated.status, 200);
-  assert.equal((await repeated.json()).duplicate, true);
-  assert.equal(db.deliveries.size, 1);
+    const tamperSource = await send();
+    const tamperedHeaders = Object.fromEntries(tamperSource.headers.entries());
+    tamperedHeaders["X-SKY-MLS-Type"] = "commit";
+    const tamperedRequest = makeRequest(path, { method: "POST", headers: tamperedHeaders, body: payload });
+    const tampered = await handleMlsTransportRequest(tamperedRequest, new URL(tamperedRequest.url), { DB: db });
+    assert.equal(tampered.status, 401);
+    assert.equal(await tampered.json().then(value => value.error), "invalid_device_request_signature");
 
-  const conflictRequest = makeRequest(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "application",
-      "Idempotency-Key": "client-message-id-0001",
-    },
-    body: Uint8Array.from([99, 98, 97]),
-  });
-  const conflict = await handleMlsTransportRequest(
-    conflictRequest,
-    new URL(conflictRequest.url),
-    { DB: db },
-  );
-  assert.equal(conflict.status, 409);
+    const repeated = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    assert.equal(repeated.status, 200);
+    assert.equal((await repeated.json()).duplicate, true);
+    assert.equal(db.deliveries.size, 1);
 
-  const wrongType = makeRequest(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "proposal",
-      "Idempotency-Key": "client-message-id-0001",
-    },
-    body: payload,
-  });
-  const wrongTypeResponse = await handleMlsTransportRequest(
-    wrongType,
-    new URL(wrongType.url),
-    { DB: db },
-  );
-  assert.equal(wrongTypeResponse.status, 409);
+    assert.equal((await handleMlsTransportRequest(
+      send(Uint8Array.from([99, 98, 97])),
+      new URL("https://sky.test" + path), { DB: db },
+    )).status, 409);
+    assert.equal((await handleMlsTransportRequest(
+      send(payload, "proposal"),
+      new URL("https://sky.test" + path), { DB: db },
+    )).status, 409);
 
-  // Poll as the recipient: the sender must not receive their own delivery receipt.
-  db.currentAccount = {
-    accountUuid: "recipient-uuid",
-    publicId: "987654321",
-    displayName: "Recipient",
-  };
-  const pollRequest = makeRequest(path + "?limit=10");
-  const polled = await handleMlsTransportRequest(
-    pollRequest,
-    new URL(pollRequest.url),
-    { DB: db },
-  );
-  assert.equal(polled.status, 200);
-  const pollBody = await polled.json();
-  assert.equal(pollBody.deliveries.length, 1);
-  assert.equal(pollBody.deliveries[0].keyPackageId, null,
-    "non-Welcome deliveries have no KeyPackage routing metadata");
-  assert.deepEqual(
-    Buffer.from(pollBody.deliveries[0].payload, "base64url"),
-    Buffer.from(payload),
-  );
+    activateTestDevice(db, recipientAccount, recipient);
+    const pollRequest = await makeSignedDeviceRequest(path + "?limit=10", recipient.session);
+    const polled = await handleMlsTransportRequest(pollRequest, new URL(pollRequest.url), { DB: db });
+    assert.equal(polled.status, 200);
+    const pollBody = await polled.json();
+    assert.equal(pollBody.deliveries.length, 1);
+    assert.equal(pollBody.deliveries[0].keyPackageId, null);
+    assert.deepEqual(Buffer.from(pollBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
 
-  const deliveryId = pollBody.deliveries[0].deliveryId;
-  const ackPath = `${path}/${deliveryId}/ack`;
-  const ackRequest = makeRequest(ackPath, { method: "POST", body: "{}" });
-  const ack = await handleMlsTransportRequest(
-    ackRequest,
-    new URL(ackRequest.url),
-    { DB: db },
-  );
-  assert.equal(ack.status, 200);
-
-  const afterAck = await handleMlsTransportRequest(
-    makeRequest(path),
-    new URL("https://sky.test" + path),
-    { DB: db },
-  );
-  assert.equal((await afterAck.json()).deliveries.length, 0);
+    const deliveryId = pollBody.deliveries[0].deliveryId;
+    const ackRequest = await makeSignedDeviceRequest(`${path}/${deliveryId}/ack`, recipient.session, { method: "POST" });
+    const ack = await handleMlsTransportRequest(ackRequest, new URL(ackRequest.url), { DB: db });
+    assert.equal(ack.status, 200);
+    const afterAck = await makeSignedDeviceRequest(path, recipient.session);
+    const afterAckResponse = await handleMlsTransportRequest(afterAck, new URL(afterAck.url), { DB: db });
+    assert.equal((await afterAckResponse.json()).deliveries.length, 0);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
 });
 
 test("MLS Welcome deliveries require and fan out only to the intended conversation member", async () => {
   const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174006");
+  activateTestDevice(db, account, sender);
+  activateTestDevice(db, recipientAccount, recipient);
   const now = Date.now();
   db.packages.set(packageId, {
     packageId,
-    accountUuid: "recipient-uuid",
-    deviceId: "recipient-device",
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
     payload: Uint8Array.from([9, 8, 7]),
     digest: "a".repeat(43),
     createdAt: now - 1000,
@@ -641,69 +735,78 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
     claimedBy: account.accountUuid,
     claimedAt: now - 500,
     activeDevice: true,
-    ownerPublicId: "987654321",
+    ownerPublicId: recipientAccount.publicId,
   });
   const payload = Uint8Array.from([1, 3, 5, 7]);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
-  const missingRecipient = makeRequest(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "welcome",
-      "Idempotency-Key": "welcome-message-id-0001",
-    },
-    body: payload,
-  });
-  const missing = await handleMlsTransportRequest(missingRecipient, new URL(missingRecipient.url), { DB: db });
-  assert.equal(missing.status, 400);
+  try {
+    const missingRecipient = makeRequest(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "welcome",
+        "Idempotency-Key": "welcome-message-id-0001",
+      },
+      body: payload,
+    });
+    const missing = await handleMlsTransportRequest(missingRecipient, new URL(missingRecipient.url), { DB: db });
+    assert.equal(missing.status, 400);
 
-  const request = makeRequest(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "welcome",
-      "X-SKY-Recipient-ID": "987654321",
-      "X-SKY-KeyPackage-ID": packageId,
-      "Idempotency-Key": "welcome-message-id-0002",
-    },
-    body: payload,
-  });
-  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
-  assert.equal(response.status, 201);
-  const body = await response.json();
-  assert.equal(db.receipts.has(body.deliveryId + ":" + account.accountUuid), false);
-  assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), true);
-  assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, "recipient-uuid");
-  assert.equal(db.deliveries.get(body.deliveryId).keyPackageUuid, packageId);
+    const request = await makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "welcome",
+        "X-SKY-Recipient-ID": recipientAccount.publicId,
+        "X-SKY-KeyPackage-ID": packageId,
+        "Idempotency-Key": "welcome-message-id-0002",
+      },
+      body: payload,
+    });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + recipient.device.deviceId), true);
+    assert.equal(db.receipts.size, 1);
+    assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, recipientAccount.accountUuid);
+    assert.equal(db.deliveries.get(body.deliveryId).keyPackageUuid, packageId);
 
-  db.currentAccount = {
-    accountUuid: "recipient-uuid",
-    publicId: "987654321",
-    displayName: "Recipient",
-  };
-  const polled = await handleMlsTransportRequest(
-    makeRequest(path),
-    new URL("https://sky.test" + path),
-    { DB: db },
-  );
-  assert.equal(polled.status, 200);
-  const pollBody = await polled.json();
-  assert.equal(pollBody.deliveries.length, 1);
-  assert.equal(pollBody.deliveries[0].keyPackageId, packageId,
-    "only the targeted Welcome poll carries its claimed KeyPackage ID");
+    activateTestDevice(db, recipientAccount, recipient);
+    const pollRequest = await makeSignedDeviceRequest(path, recipient.session);
+    const polled = await handleMlsTransportRequest(pollRequest, new URL(pollRequest.url), { DB: db });
+    assert.equal(polled.status, 200);
+    const pollBody = await polled.json();
+    assert.equal(pollBody.deliveries.length, 1);
+    assert.equal(pollBody.deliveries[0].keyPackageId, packageId);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
 });
 
 
-test("MLS invitation Commit excludes only the joining account while still reaching existing members", async () => {
+test("MLS invitation Commit excludes only the target device while still reaching other devices and existing members", async () => {
   const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Invitee" };
   const existingMember = "existing-member-uuid";
-  const excludedPackageId = "223e4567-e89b-42d3-a456-426614174103";
+  const existingAccount = { accountUuid: existingMember, publicId: "777777777", displayName: "Existing member" };
   db.members.add(conversationId + ":" + existingMember);
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const target = await makeRegisteredTestDevice(recipientAccount, "recipient-device");
+  const sibling = await makeRegisteredTestDevice(recipientAccount, "recipient-sibling-device");
+  const existing = await makeRegisteredTestDevice(existingAccount, "existing-member-device");
+  for (const [accountData, record] of [
+    [account, sender], [recipientAccount, target], [recipientAccount, sibling], [existingAccount, existing],
+  ]) activateTestDevice(db, accountData, record);
+  db.publicIds.set(existingAccount.publicId, existingAccount.accountUuid);
+
+  const excludedPackageId = "223e4567-e89b-42d3-a456-426614174103";
   const now = Date.now();
   db.packages.set(excludedPackageId, {
     packageId: excludedPackageId,
-    accountUuid: "recipient-uuid",
-    deviceId: "recipient-device",
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: target.device.deviceId,
     payload: Uint8Array.from([4, 5, 6]),
     digest: "k".repeat(43),
     createdAt: now - 1000,
@@ -711,101 +814,99 @@ test("MLS invitation Commit excludes only the joining account while still reachi
     claimedBy: account.accountUuid,
     claimedAt: now - 500,
     activeDevice: true,
-    ownerPublicId: "987654321",
+    ownerPublicId: recipientAccount.publicId,
   });
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const payload = Uint8Array.from([8, 6, 4, 2]);
-  const clientMessageId = "commit-before-welcome-0001";
-  const send = () => makeRequest(path, {
+  const send = () => makeSignedDeviceRequest(path, sender.session, {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
       "X-SKY-MLS-Type": "commit",
-      "X-SKY-Exclude-Recipient-ID": "987654321",
+      "X-SKY-Exclude-Recipient-ID": recipientAccount.publicId,
       "X-SKY-KeyPackage-ID": excludedPackageId,
-      "Idempotency-Key": clientMessageId,
+      "Idempotency-Key": "commit-before-welcome-0001",
     },
     body: payload,
   });
 
-  const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
-  assert.equal(first.status, 201);
-  const body = await first.json();
-  const delivery = db.deliveries.get(body.deliveryId);
-  assert.equal(delivery.packetType, "commit");
-  assert.equal(delivery.recipientUuid, null,
-    "the Commit remains a conversation broadcast, not a Welcome-style addressed delivery");
-  assert.equal(delivery.keyPackageUuid, null);
-  assert.deepEqual(db.exclusions.get(body.deliveryId), {
-    excludedAccountUuid: "recipient-uuid",
-    keyPackageUuid: excludedPackageId,
-    createdAt: delivery.createdAt,
-  });
-  assert.equal(db.receipts.has(body.deliveryId + ":" + account.accountUuid), false,
-    "the sender must not receive their own Commit");
-  assert.equal(db.receipts.has(body.deliveryId + ":recipient-uuid"), false,
-    "the joining member must not receive the previous-epoch Commit");
-  assert.equal(db.receipts.has(body.deliveryId + ":" + existingMember), true,
-    "all pre-existing conversation members must still receive the Commit");
+  try {
+    const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    assert.equal(first.status, 201);
+    const body = await first.json();
+    const delivery = db.deliveries.get(body.deliveryId);
+    assert.equal(delivery.packetType, "commit");
+    assert.equal(delivery.recipientUuid, null);
+    assert.equal(delivery.keyPackageUuid, null);
+    assert.deepEqual(db.exclusions.get(body.deliveryId), {
+      excludedAccountUuid: recipientAccount.accountUuid,
+      excludedDeviceUuid: target.device.deviceId,
+      keyPackageUuid: excludedPackageId,
+      createdAt: delivery.createdAt,
+    });
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + target.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sibling.device.deviceId), true,
+      "another active device of the same account receives the Commit");
+    assert.equal(db.receipts.has(body.deliveryId + ":" + existing.device.deviceId), true);
 
-  // The target's one-time KeyPackage may be pruned after invitation. A
-  // retry of the same accepted Commit must still recover its idempotent result.
-  db.packages.delete(excludedPackageId);
-  const retry = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
-  assert.equal(retry.status, 200);
-  assert.equal((await retry.json()).duplicate, true);
-  assert.equal(db.deliveries.size, 1);
-  assert.equal(db.exclusions.size, 1);
+    db.packages.delete(excludedPackageId);
+    const retry = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).duplicate, true);
 
-  db.currentAccount = {
-    accountUuid: "recipient-uuid",
-    publicId: "987654321",
-    displayName: "Invitee",
-  };
-  const recipientPoll = await handleMlsTransportRequest(
-    makeRequest(path),
-    new URL("https://sky.test" + path),
-    { DB: db },
-  );
-  assert.equal((await recipientPoll.json()).deliveries.length, 0,
-    "the invitee must not poll the Commit that its Welcome already contains");
+    activateTestDevice(db, recipientAccount, target);
+    const targetPoll = await makeSignedDeviceRequest(path, target.session);
+    const targetBody = await (await handleMlsTransportRequest(targetPoll, new URL(targetPoll.url), { DB: db })).json();
+    assert.equal(targetBody.deliveries.length, 0);
 
-  db.currentAccount = {
-    accountUuid: existingMember,
-    publicId: "777777777",
-    displayName: "Existing member",
-  };
-  const existingPoll = await handleMlsTransportRequest(
-    makeRequest(path),
-    new URL("https://sky.test" + path),
-    { DB: db },
-  );
-  const existingBody = await existingPoll.json();
-  assert.equal(existingBody.deliveries.length, 1);
-  assert.equal(existingBody.deliveries[0].type, "commit");
-  assert.deepEqual(Buffer.from(existingBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
+    activateTestDevice(db, recipientAccount, sibling);
+    const siblingPoll = await makeSignedDeviceRequest(path, sibling.session);
+    const siblingBody = await (await handleMlsTransportRequest(siblingPoll, new URL(siblingPoll.url), { DB: db })).json();
+    assert.equal(siblingBody.deliveries.length, 1);
+    assert.equal(siblingBody.deliveries[0].type, "commit");
+
+    activateTestDevice(db, existingAccount, existing);
+    const existingPoll = await makeSignedDeviceRequest(path, existing.session);
+    const existingBody = await (await handleMlsTransportRequest(existingPoll, new URL(existingPoll.url), { DB: db })).json();
+    assert.equal(existingBody.deliveries.length, 1);
+    assert.equal(existingBody.deliveries[0].type, "commit");
+    assert.deepEqual(Buffer.from(existingBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
+  } finally {
+    sender.session.dispose();
+    target.session.dispose();
+    sibling.session.dispose();
+    existing.session.dispose();
+  }
 });
+
 
 test("MLS Commit exclusion requires a KeyPackage already claimed from the excluded member", async () => {
   const db = new MemoryTransportDb();
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  activateTestDevice(db, account, sender);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
-  const request = makeRequest(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "commit",
-      "X-SKY-Exclude-Recipient-ID": "987654321",
-      "X-SKY-KeyPackage-ID": packageId,
-      "Idempotency-Key": "commit-invalid-exclusion-0001",
-    },
-    body: Uint8Array.from([1, 2, 3]),
-  });
-  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
-  assert.equal(response.status, 404);
-  assert.equal(await response.json().then((value) => value.error),
-    "commit_exclusion_key_package_not_claimed");
-  assert.equal(db.deliveries.size, 0);
+  try {
+    const request = await makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "commit",
+        "X-SKY-Exclude-Recipient-ID": "987654321",
+        "X-SKY-KeyPackage-ID": packageId,
+        "Idempotency-Key": "commit-invalid-exclusion-0001",
+      },
+      body: Uint8Array.from([1, 2, 3]),
+    });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 404);
+    assert.equal(await response.json().then((value) => value.error), "commit_exclusion_key_package_not_claimed");
+    assert.equal(db.deliveries.size, 0);
+  } finally {
+    sender.session.dispose();
+  }
 });
+
 
 test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
   const db = new MemoryTransportDb();
