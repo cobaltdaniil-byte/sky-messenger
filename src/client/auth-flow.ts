@@ -2,6 +2,7 @@ import type { EncryptedEnvelope } from "../auth/validation.js";
 import {
   authApi,
   type AuthApiStatus,
+  type LoginFinishResult,
   type LoginStartResult,
   type PublicAccount,
   type RecoveryFinishResult,
@@ -27,7 +28,7 @@ import {
   type AccountKeyMaterial,
 } from "./key-envelopes.js";
 import { validateRecoveryPhrase } from "./recovery.js";
-import { signRecoveryChallenge } from "./recovery-auth.js";
+import { deriveRecoveryAuthPublicKey, signRecoveryChallenge } from "./recovery-auth.js";
 
 export class AuthFlowError extends Error {
   readonly code: string;
@@ -69,6 +70,7 @@ export interface LoginInput {
 export interface AuthenticatedClient {
   account: PublicAccount;
   masterKey: CryptoKey;
+  recoveryConfigured: boolean;
 }
 
 export interface RecoveredClient extends AuthenticatedClient {
@@ -104,7 +106,7 @@ interface AuthApiPort {
   finishLogin(input: {
     loginId: string;
     finishLoginRequest: string;
-  }): Promise<{ account: PublicAccount; passwordKeyEnvelope: string }>;
+  }): Promise<LoginFinishResult>;
   startRecovery(input: { login: string }): Promise<RecoveryStartResult>;
   finishRecovery(input: {
     challengeId: string;
@@ -162,6 +164,7 @@ interface EnvelopePort {
 
 interface RecoveryPort {
   validatePhrase(phrase: string): boolean;
+  derivePublicKey(phrase: string): Promise<string>;
   signChallenge(phrase: string, challengeId: string, challengeNonce: string): Promise<string>;
 }
 
@@ -189,6 +192,7 @@ const defaultDependencies: AuthFlowDependencies = {
   },
   recovery: {
     validatePhrase: validateRecoveryPhrase,
+    derivePublicKey: deriveRecoveryAuthPublicKey,
     signChallenge: signRecoveryChallenge,
   },
 };
@@ -386,7 +390,52 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
       return {
         account: serverFinish.account,
         masterKey,
+        recoveryConfigured: serverFinish.recoveryConfigured,
       };
+    },
+
+    async enrollRecoveryPhrase(recoveryPhrase: string): Promise<{ ok: true; alreadyEnrolled: boolean }> {
+      if (!dependencies.recovery.validatePhrase(recoveryPhrase)) {
+        throw new AuthFlowError(
+          "invalid_recovery_phrase",
+          "Проверь все 12 слов и их порядок.",
+        );
+      }
+
+      const challenge = await dependencies.api.startRecoveryEnrollment();
+      const challengeExpiresAt = Date.now() + Math.max(0, challenge.expiresInSeconds) * 1000;
+      let signature: string | null = null;
+
+      try {
+        const recoveryPublicKey = await dependencies.recovery.derivePublicKey(recoveryPhrase);
+        if (Date.now() >= challengeExpiresAt) {
+          throw new AuthFlowError(
+            "recovery_enrollment_expired",
+            "Время настройки кода восстановления истекло. Начни заново.",
+          );
+        }
+
+        signature = await dependencies.recovery.signChallenge(
+          recoveryPhrase,
+          challenge.enrollmentId,
+          challenge.challengeNonce,
+        );
+
+        if (Date.now() >= challengeExpiresAt) {
+          throw new AuthFlowError(
+            "recovery_enrollment_expired",
+            "Время настройки кода восстановления истекло. Начни заново.",
+          );
+        }
+
+        return await dependencies.api.finishRecoveryEnrollment({
+          enrollmentId: challenge.enrollmentId,
+          recoveryPublicKey,
+          signature,
+        });
+      } finally {
+        signature = null;
+      }
     },
 
     async recover(input: RecoveryInput): Promise<RecoveredClient> {
@@ -429,6 +478,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         return {
           account: serverResult.account,
           masterKey,
+          recoveryConfigured: true,
           privateProfile,
         };
       } finally {
