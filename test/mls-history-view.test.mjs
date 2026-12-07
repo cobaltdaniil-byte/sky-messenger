@@ -109,3 +109,21 @@ test("malformed and unsupported archive records are omitted without retaining pa
   assert.ok(malformed.payload.every(byte => byte === 0));
   assert.ok(unsupported.payload.every(byte => byte === 0));
 });
+
+
+test("conflicting duplicate archive delivery IDs fail closed and wipe all input records", () => {
+  const first = archiveRecord({
+    deliveryId: "823e4567-e89b-42d3-a456-426614174008",
+    text: "original",
+  });
+  const conflicting = archiveRecord({
+    deliveryId: "823e4567-e89b-42d3-a456-426614174008",
+    text: "substituted",
+  });
+  assert.throws(
+    () => decodeMlsHistoryArchiveMessages([first, conflicting]),
+    /Conflicting archived MLS messages/u,
+  );
+  assert.ok(first.payload.every(byte => byte === 0));
+  assert.ok(conflicting.payload.every(byte => byte === 0));
+});
