@@ -517,6 +517,14 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       }
     });
     await passwordPage.goto(baseUrl, { waitUntil: "networkidle" });
+    await passwordPage.waitForFunction(
+      () => {
+        const button = document.querySelector("#login-submit");
+        return button !== null && !button.disabled;
+      },
+      null,
+      { timeout: 15000 },
+    );
     assert.equal((await passwordContext.cookies(baseUrl)).some(
       (cookie) => cookie.name === "__Host-sky_session",
     ), false);
