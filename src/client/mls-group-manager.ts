@@ -883,7 +883,7 @@ function createGroupSession(
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
-  const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch);
+  const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch, session);
   const transport: Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> = options.transport ?? defaultTransport;
   const publishKeyPackageTransport = options.transport?.publishKeyPackage ?? defaultTransport.publishKeyPackage;
   const listKeyPackagesTransport = options.transport?.listKeyPackages ?? defaultTransport.listKeyPackages;

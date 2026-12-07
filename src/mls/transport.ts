@@ -1,6 +1,6 @@
 import type { Env, D1Database } from "../env.js";
 import { constantTimeEqual, toBase64Url } from "../auth/encoding.js";
-import { decodeBase64Url } from "../device-identity.js";
+import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "../auth/handlers.js";
 
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
@@ -199,6 +199,73 @@ function parseCursor(value: string | null): { createdAt: number; deliveryId: str
   const createdAt = Number(match[1]);
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) return null;
   return { createdAt, deliveryId: match[2] };
+}
+
+async function verifyDeviceRequest(
+  request: Request,
+  url: URL,
+  account: Account,
+  db: D1Database,
+  bodyDigest: string,
+): Promise<{ deviceId: string } | { response: Response }> {
+  const deviceId = request.headers.get("X-SKY-Device-ID");
+  const timestampText = request.headers.get("X-SKY-Device-Timestamp");
+  const nonce = request.headers.get("X-SKY-Device-Nonce");
+  const signatureText = request.headers.get("X-SKY-Device-Signature");
+  if (!deviceId || !isUuid(deviceId) ||
+      !timestampText || !/^[0-9]{13}$/u.test(timestampText) ||
+      !nonce || !isUuid(nonce) ||
+      !signatureText || !/^[A-Za-z0-9_-]{86}$/u.test(signatureText)) {
+    return { response: json({ error: "invalid_device_request_proof" }, 400) };
+  }
+  const timestamp = Number(timestampText);
+  const now = Date.now();
+  if (!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > 5 * 60 * 1000) {
+    return { response: json({ error: "device_request_proof_expired" }, 401) };
+  }
+  const device = await db.prepare(`
+    SELECT signing_public_key
+    FROM account_devices
+    WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+  `).bind(deviceId, account.accountUuid).first<{ signing_public_key: string }>();
+  if (!device) return { response: json({ error: "device_not_active" }, 403) };
+  const publicKeyBytes = decodeBase64Url(device.signing_public_key);
+  const signatureBytes = decodeBase64Url(signatureText);
+  if (!publicKeyBytes || publicKeyBytes.byteLength !== 32 ||
+      !signatureBytes || signatureBytes.byteLength !== 64) {
+    return { response: json({ error: "invalid_device_request_proof" }, 401) };
+  }
+  const proofPayload = deviceRequestProofPayload(
+    account.publicId, deviceId, request.method, url.pathname + url.search,
+    timestampText, nonce, bodyDigest,
+  );
+  let valid = false;
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      "raw", toArrayBuffer(publicKeyBytes), { name: "Ed25519" }, false, ["verify"],
+    );
+    valid = await crypto.subtle.verify(
+      { name: "Ed25519" }, publicKey, toArrayBuffer(signatureBytes), toArrayBuffer(proofPayload),
+    );
+  } catch {
+    valid = false;
+  } finally {
+    proofPayload.fill(0);
+    publicKeyBytes.fill(0);
+    signatureBytes.fill(0);
+  }
+  if (!valid) return { response: json({ error: "invalid_device_request_signature" }, 401) };
+  await db.prepare(
+    "DELETE FROM mls_device_request_nonces WHERE device_uuid = ? AND created_at < ?",
+  ).bind(deviceId, now - 10 * 60 * 1000).run();
+  const inserted = await db.prepare(`
+    INSERT OR IGNORE INTO mls_device_request_nonces (device_uuid, nonce, created_at)
+    VALUES (?, ?, ?)
+  `).bind(deviceId, nonce, now).run();
+  if (inserted.meta.changes !== 1) {
+    return { response: json({ error: "device_request_replayed" }, 409) };
+  }
+  return { deviceId };
 }
 
 async function requireAccount(request: Request, env: Env): Promise<
@@ -452,6 +519,7 @@ async function claimKeyPackage(
 
 async function sendDelivery(
   request: Request,
+  url: URL,
   conversationId: string,
   account: Account,
   db: D1Database,
@@ -473,8 +541,10 @@ async function sendDelivery(
   }
 
   let recipientUuid: string | null = null;
+  let recipientDeviceUuid: string | null = null;
   let welcomeKeyPackageUuid: string | null = null;
   let excludedRecipientUuid: string | null = null;
+  let excludedDeviceUuid: string | null = null;
   let excludedKeyPackageUuid: string | null = null;
   if (packetType === "welcome") {
     if (!isPublicAccountId(recipientPublicId)) {
@@ -484,7 +554,7 @@ async function sendDelivery(
       return json({ error: "welcome_key_package_required" }, 400);
     }
     const recipient = await db.prepare(`
-      SELECT kp.account_uuid
+      SELECT kp.account_uuid, kp.device_uuid
       FROM mls_key_packages kp
       INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
       INNER JOIN conversation_members m
@@ -505,6 +575,7 @@ async function sendDelivery(
     ).first<{ account_uuid: string }>();
     if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
     recipientUuid = recipient.account_uuid;
+    recipientDeviceUuid = recipient.device_uuid;
     welcomeKeyPackageUuid = keyPackageId;
     if (excludeRecipientPublicId !== null) {
       return json({ error: "commit_exclusion_not_allowed_for_welcome" }, 400);
@@ -532,12 +603,15 @@ async function sendDelivery(
     return json({ error: "rate_limited" }, 429);
   }
   const digest = await digestBytes(body.bytes);
+  const senderDevice = await verifyDeviceRequest(request, url, account, db, digest);
+  if ("response" in senderDevice) return senderDevice.response;
+  const senderDeviceUuid = senderDevice.deviceId;
 
   const existing = await db.prepare(`
     SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
       d.packet_type, d.recipient_uuid, d.key_package_uuid,
       exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
-      excluded_account.public_id AS excluded_public_id
+      exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id
     FROM mls_deliveries d
     LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
     LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
@@ -551,6 +625,7 @@ async function sendDelivery(
       existing.key_package_uuid !== welcomeKeyPackageUuid ||
       existing.excluded_public_id !== excludeRecipientPublicId ||
       existing.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
+      existing.excluded_device_uuid !== (excludeRecipientPublicId === null ? null : excludedDeviceUuid) ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -566,7 +641,7 @@ async function sendDelivery(
 
   if (packetType === "commit" && excludeRecipientPublicId !== null && keyPackageId !== null) {
     const excluded = await db.prepare(`
-      SELECT kp.account_uuid
+      SELECT kp.account_uuid, kp.device_uuid
       FROM mls_key_packages kp
       INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
       INNER JOIN conversation_members member
@@ -589,6 +664,7 @@ async function sendDelivery(
     ).first<{ account_uuid: string }>();
     if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
     excludedRecipientUuid = excluded.account_uuid;
+    excludedDeviceUuid = excluded.device_uuid;
     excludedKeyPackageUuid = keyPackageId;
   }
 
@@ -618,26 +694,28 @@ async function sendDelivery(
     if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
       statements.push(db.prepare(`
         INSERT INTO mls_delivery_exclusions (
-          delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
-        ) VALUES (?, ?, ?, ?)
-      `).bind(deliveryId, excludedRecipientUuid, excludedKeyPackageUuid, now));
+          delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+        ) VALUES (?, ?, ?, ?, ?)
+      `).bind(deliveryId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid, now));
     }
     statements.push(db.prepare(`
-      INSERT INTO mls_delivery_receipts (delivery_uuid, account_uuid)
-      SELECT ?, account_uuid
-      FROM conversation_members
-      WHERE conversation_uuid = ?
-        AND account_uuid <> ?
-        AND (? IS NULL OR account_uuid = ?)
-        AND (? IS NULL OR account_uuid <> ?)
+      INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+      SELECT ?, member.account_uuid, device.device_uuid
+      FROM conversation_members member
+      INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
+      WHERE member.conversation_uuid = ?
+        AND device.revoked_at IS NULL
+        AND device.device_uuid <> ?
+        AND (? IS NULL OR device.device_uuid = ?)
+        AND (? IS NULL OR device.device_uuid <> ?)
     `).bind(
       deliveryId,
       conversationId,
-      account.accountUuid,
-      recipientUuid,
-      recipientUuid,
-      excludedRecipientUuid,
-      excludedRecipientUuid,
+      senderDeviceUuid,
+      recipientDeviceUuid,
+      recipientDeviceUuid,
+      excludedDeviceUuid,
+      excludedDeviceUuid,
     ));
     await db.batch(statements);
   } catch {
@@ -660,6 +738,7 @@ async function sendDelivery(
       raced.key_package_uuid !== welcomeKeyPackageUuid ||
       raced.excluded_public_id !== excludeRecipientPublicId ||
       raced.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
+      raced.excluded_device_uuid !== (excludeRecipientPublicId === null ? null : excludedDeviceUuid) ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -695,6 +774,10 @@ async function pollDeliveries(
     return json({ error: "invalid_cursor_or_limit" }, 400);
   }
 
+  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+  const requestingDevice = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requestingDevice) return requestingDevice.response;
+
   const now = Date.now();
   await db.prepare("DELETE FROM mls_deliveries WHERE conversation_uuid = ? AND expires_at <= ?")
     .bind(conversationId, now).run();
@@ -707,11 +790,12 @@ async function pollDeliveries(
       d.payload_sha256, d.created_at, d.expires_at, d.key_package_uuid,
       sender.public_id AS sender_public_id
     FROM mls_deliveries d
-    INNER JOIN mls_delivery_receipts receipt
+    INNER JOIN mls_device_delivery_receipts receipt
       ON receipt.delivery_uuid = d.delivery_uuid
     INNER JOIN accounts sender ON sender.account_uuid = d.sender_uuid
     WHERE d.conversation_uuid = ?
       AND receipt.account_uuid = ?
+      AND receipt.device_uuid = ?
       AND receipt.delivered_at IS NULL
       AND d.expires_at > ?
       AND (
@@ -723,6 +807,7 @@ async function pollDeliveries(
   `).bind(
     conversationId,
     account.accountUuid,
+    requestingDevice.deviceId,
     now,
     cursor.createdAt,
     cursor.createdAt,
@@ -758,6 +843,7 @@ async function pollDeliveries(
 
 async function acknowledgeDelivery(
   request: Request,
+  url: URL,
   conversationId: string,
   deliveryId: string,
   account: Account,
@@ -768,35 +854,44 @@ async function acknowledgeDelivery(
     return json({ error: "conversation_not_found" }, 404);
   }
 
+  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+  const requestingDevice = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requestingDevice) return requestingDevice.response;
+
   const now = Date.now();
   if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
 
   await db.prepare(`
-    UPDATE mls_delivery_receipts
+    UPDATE mls_device_delivery_receipts
     SET delivered_at = COALESCE(delivered_at, ?)
     WHERE delivery_uuid = ?
       AND account_uuid = ?
+      AND device_uuid = ?
       AND EXISTS (
         SELECT 1 FROM mls_deliveries d
-        WHERE d.delivery_uuid = mls_delivery_receipts.delivery_uuid
+        WHERE d.delivery_uuid = mls_device_delivery_receipts.delivery_uuid
           AND d.conversation_uuid = ?
           AND d.expires_at > ?
       )
-  `).bind(now, deliveryId, account.accountUuid, conversationId, now).run();
+  `).bind(
+    now, deliveryId, account.accountUuid, requestingDevice.deviceId, conversationId, now,
+  ).run();
 
   const receipt = await db.prepare(`
     SELECT delivered_at
-    FROM mls_delivery_receipts
-    WHERE delivery_uuid = ? AND account_uuid = ?
+    FROM mls_device_delivery_receipts
+    WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?
       AND EXISTS (
         SELECT 1 FROM mls_deliveries d
-        WHERE d.delivery_uuid = mls_delivery_receipts.delivery_uuid
+        WHERE d.delivery_uuid = mls_device_delivery_receipts.delivery_uuid
           AND d.conversation_uuid = ?
           AND d.expires_at > ?
       )
-  `).bind(deliveryId, account.accountUuid, conversationId, now).first<{ delivered_at: number }>();
+  `).bind(
+    deliveryId, account.accountUuid, requestingDevice.deviceId, conversationId, now,
+  ).first<{ delivered_at: number }>();
   if (!receipt) return json({ error: "delivery_not_found" }, 404);
   return json({ ok: true, deliveredAt: receipt.delivered_at });
 }
@@ -829,11 +924,11 @@ export async function handleMlsTransportRequest(
   }
   if (deliveries && isUuid(deliveries[1])) {
     return request.method === "POST"
-      ? sendDelivery(request, deliveries[1], account, db)
+      ? sendDelivery(request, url, deliveries[1], account, db)
       : pollDeliveries(request, deliveries[1], account, db, url);
   }
   if (acknowledgement && isUuid(acknowledgement[1]) && isUuid(acknowledgement[2])) {
-    return acknowledgeDelivery(request, acknowledgement[1], acknowledgement[2], account, db);
+    return acknowledgeDelivery(request, url, acknowledgement[1], acknowledgement[2], account, db);
   }
   return json({ error: "not_found" }, 404);
 }

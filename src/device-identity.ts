@@ -20,6 +20,27 @@ export function decodeBase64Url(value: string): Uint8Array | null {
   }
 }
 
+export function deviceRequestProofPayload(
+  accountPublicId: string,
+  deviceId: string,
+  method: string,
+  path: string,
+  timestamp: string,
+  nonce: string,
+  bodyDigest: string,
+): Uint8Array {
+  return encoder.encode([
+    "SKY-DEVICE-REQUEST-v1",
+    accountPublicId,
+    deviceId,
+    method.toUpperCase(),
+    path,
+    timestamp,
+    nonce,
+    bodyDigest,
+  ].join("\n"));
+}
+
 export function deviceRegistrationPayload(
   accountPublicId: string,
   deviceId: string,

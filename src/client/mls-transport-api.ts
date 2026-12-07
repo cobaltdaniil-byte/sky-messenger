@@ -5,7 +5,7 @@ import {
   type MlsMessage,
 } from "ts-mls";
 import { toBase64Url } from "../auth/encoding.js";
-import { decodeBase64Url } from "../device-identity.js";
+import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import type { ActiveDeviceSession } from "./device-registration.js";
 import { decodeMlsWireMessage, encodeMlsWireMessage } from "./mls-wire.js";
 
@@ -203,7 +203,44 @@ function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
   };
 }
 
-export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTransportApi {
+export function createMlsTransportApi(
+  fetcher: typeof fetch = fetch,
+  deviceSession?: ActiveDeviceSession,
+): MlsTransportApi {
+  async function signedDeviceHeaders(
+    method: string,
+    path: string,
+    bodyDigest: string,
+  ): Promise<Record<string, string>> {
+    if (!deviceSession) {
+      throw new Error("An active registered device session is required for MLS delivery transport");
+    }
+    const timestamp = String(Date.now());
+    const nonce = crypto.randomUUID();
+    const payload = deviceRequestProofPayload(
+      deviceSession.accountPublicId,
+      deviceSession.deviceId,
+      method,
+      path,
+      timestamp,
+      nonce,
+      bodyDigest,
+    );
+    try {
+      const signature = await deviceSession.cipherSuite.signature.sign(
+        deviceSession.signatureKeyPair.signKey,
+        payload,
+      );
+      return {
+        "X-SKY-Device-ID": deviceSession.deviceId,
+        "X-SKY-Device-Timestamp": timestamp,
+        "X-SKY-Device-Nonce": nonce,
+        "X-SKY-Device-Signature": toBase64Url(signature),
+      };
+    } finally {
+      payload.fill(0);
+    }
+  }
   return {
     async publishKeyPackage(packageId, session, publicPackage) {
       if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
@@ -333,8 +370,11 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
       if (!packetWireFormatMatches(type, decoded)) {
         throw new Error("MLS delivery type does not match the serialized wire format");
       }
+      const deliveryPath = conversationPath(conversationId, "deliveries");
+      const bodyDigest = await digestBytes(bytes);
+      const deviceHeaders = await signedDeviceHeaders("POST", deliveryPath, bodyDigest);
       const response = await fetcher(
-        conversationPath(conversationId, "deliveries"),
+        deliveryPath,
         {
           method: "POST",
           cache: "no-store",
@@ -342,6 +382,7 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
           headers: {
             Accept: "application/json",
             "Content-Type": "application/octet-stream",
+            ...deviceHeaders,
             "X-SKY-MLS-Type": type,
             "Idempotency-Key": clientMessageId,
             ...(recipientPublicId === undefined ? {} : { "X-SKY-Recipient-ID": recipientPublicId }),
@@ -370,9 +411,17 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("Invalid MLS delivery page size");
       const query = new URLSearchParams({ limit: String(limit) });
       if (after !== undefined) query.set("after", after);
+      const deliveryPath = conversationPath(conversationId, `deliveries?${query.toString()}`);
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("GET", deliveryPath, emptyBodyDigest);
       const response = await fetcher(
-        conversationPath(conversationId, `deliveries?${query.toString()}`),
-        { method: "GET", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
+        deliveryPath,
+        {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { Accept: "application/json", ...deviceHeaders },
+        },
       );
       const payload = await readJson(response);
       if (!Array.isArray(payload.deliveries) ||
@@ -422,13 +471,19 @@ export function createMlsTransportApi(fetcher: typeof fetch = fetch): MlsTranspo
 
     async acknowledgeDelivery(conversationId, deliveryId) {
       if (!UUID_PATTERN.test(deliveryId)) throw new Error("Invalid MLS delivery ID");
+      const deliveryPath = conversationPath(
+        conversationId,
+        `deliveries/${encodeURIComponent(deliveryId)}/ack`,
+      );
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", deliveryPath, emptyBodyDigest);
       const response = await fetcher(
-        conversationPath(conversationId, `deliveries/${encodeURIComponent(deliveryId)}/ack`),
+        deliveryPath,
         {
           method: "POST",
           cache: "no-store",
           credentials: "same-origin",
-          headers: { Accept: "application/json" },
+          headers: { Accept: "application/json", ...deviceHeaders },
         },
       );
       await readJson(response);
