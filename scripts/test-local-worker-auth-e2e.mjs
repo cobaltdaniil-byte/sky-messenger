@@ -390,6 +390,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.reload({ waitUntil: "networkidle" });
     assert.equal(await page.locator("#account-panel").isVisible(), false);
     assert.equal(await page.locator("#panel-login").isVisible(), true);
+    assert.equal(await page.locator("#history-backup-save").isVisible(), false,
+      "Backup controls must remain hidden before an authenticated account is unlocked");
 
     await page.locator("#login-identifier").fill(login);
     await page.locator("#login-password").fill("incorrect-browser-password");
@@ -444,6 +446,21 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
         ?.toLowerCase().includes("прежний код восстановления подтверждён") === true,
       null,
       { timeout: 30000 },
+    );
+    assert.equal(await page.locator("#history-backup-save").isVisible(), true,
+      "Authenticated account must show the manual backup action");
+    assert.equal(await page.locator("#history-backup-download").isVisible(), true,
+      "Authenticated account must show the archive download action");
+    assert.equal(await page.locator("#history-backup-save").isEnabled(), true,
+      "Backup upload is enabled only after this device is confirmed");
+    assert.equal(await page.locator("#history-backup-download").isEnabled(), true,
+      "Backup download is enabled only after this device is confirmed");
+    await page.locator("#history-backup-download").click();
+    await page.waitForFunction(
+      () => document.querySelector("#history-backup-status")?.textContent
+        ?.includes("На сервере пока нет резервной копии") === true,
+      null,
+      { timeout: 15000 },
     );
     assert.ok(
       apiResponses.some((response) =>

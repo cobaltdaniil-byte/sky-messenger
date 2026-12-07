@@ -334,8 +334,8 @@ input::placeholder { color: #a4b5c1; }
 }
 .history-backup-preview-summary { margin: 0; color: var(--muted); font-size: .8rem; }
 .history-backup-message { display: grid; gap: 4px; max-width: 90%; padding: 9px 11px; border-radius: 12px; background: #f4f8fc; }
-.history-backup-message:has(.history-backup-message-author) { justify-self: start; }
-.history-backup-message:has(.history-backup-message-author:first-child) { }
+.history-backup-message.inbound { justify-self: start; }
+.history-backup-message.outbound { justify-self: end; background: #f0f8fe; }
 .history-backup-message-author { color: var(--muted); font-size: .72rem; }
 .history-backup-message-text { margin: 0; color: var(--ink); font-size: .86rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-backup-message-time { color: var(--muted); font-size: .68rem; }

@@ -465,7 +465,7 @@ function renderHistoryBackupPreview(records: MlsHistoryArchiveRecord[]): number 
     );
     for (const message of messages.slice(-50)) {
       const item = document.createElement("article");
-      item.className = "history-backup-message";
+      item.className = "history-backup-message " + message.direction;
       appendText(
         item,
         "strong",
@@ -1242,6 +1242,11 @@ window.addEventListener("pagehide", () => {
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
+  if (historyBackupPreview) {
+    historyBackupPreview.replaceChildren();
+    historyBackupPreview.hidden = true;
+  }
+  if (historyBackupStatus) historyBackupStatus.textContent = "";
 });
 
 void refreshAuthAvailability();
