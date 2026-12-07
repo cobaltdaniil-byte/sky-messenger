@@ -589,3 +589,10 @@
 - SQL guards проверяют revoked target, активного coordinator того же аккаунта и membership переписки; запрещают живую передачу coordinator, повторную смену поколения и изменение уже принятого delivery marker. Отзыв coordinator освобождает только незавершённые claim rows.
 - `scripts/check_migration.py` теперь проверяет конкурирующий claim, запрет takeover при активном owner, передачу после revoke, одноразовую фиксацию Commit, сохранение marker после удаления delivery и запрет cross-account/active-target claim.
 - Это только D1 schema + её SQLite проверки; Worker endpoint и клиентская подпись будут следующими отдельными шагами.
+
+### MLS Worker-side durable coordinator API — 2026-12-08
+
+- Добавлен подписанный per-device endpoint `POST /api/v1/conversations/:conversationId/mls/device-revocations/:targetDeviceId/claim`. Он разрешает claim только активному устройству аутентифицированного аккаунта, если целевое устройство уже отозвано и аккаунт остаётся участником переписки. Ответ различает `claimed`, `owned_elsewhere` и `committed`.
+- В signed request binding для delivery включён UUID отозванного устройства. Worker не принимает этот header для Application/Welcome/Commit с посторонней маршрутизацией; для целевого Remove Commit требуется действующий coordinator для точной пары conversation/target и активный signer, принадлежащий тому же аккаунту.
+- Opaque Commit insert, durable coordinator marker и receipts fan-out выполняются внутри одной D1 batch. Для отказанного claim receipts не создаются. Idempotency lookup сверяет цель, устройство-координатора и digest, поэтому иной Commit не может подменить уже принятый пакет.
+- Изменён только `src/mls/transport.ts` и журнал. Клиент пока не вызывает новый endpoint; интеграция и Worker transport tests остаются следующими шагами. CI для этого Worker increment ещё не запускался.

@@ -214,6 +214,7 @@ function deviceRequestBinding(request: Request, url: URL): string {
     request.headers.get("X-SKY-Recipient-ID") ?? "",
     request.headers.get("X-SKY-KeyPackage-ID") ?? "",
     request.headers.get("X-SKY-Exclude-Recipient-ID") ?? "",
+    request.headers.get("X-SKY-MLS-Revocation-Target-ID") ?? "",
   ].join("\n");
 }
 
@@ -536,6 +537,124 @@ async function claimKeyPackage(
   });
 }
 
+async function claimDeviceRevocation(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  targetDeviceId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+  const requester = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requester) return requester.response;
+
+  const target = await db.prepare(`
+    SELECT device_uuid
+    FROM account_devices
+    WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NOT NULL
+  `).bind(targetDeviceId, account.accountUuid).first<{ device_uuid: string }>();
+  if (!target) return json({ error: "revoked_device_not_found" }, 404);
+
+  const now = Date.now();
+  try {
+    await db.batch([
+      db.prepare(`
+        INSERT OR IGNORE INTO mls_device_revocation_coordinators (
+          conversation_uuid, account_uuid, revoked_device_uuid,
+          coordinator_device_uuid, claim_generation, created_at
+        )
+        SELECT ?, ?, ?, ?, 1, ?
+        WHERE EXISTS (
+          SELECT 1 FROM account_devices requester
+          WHERE requester.device_uuid = ?
+            AND requester.account_uuid = ?
+            AND requester.revoked_at IS NULL
+        )
+          AND EXISTS (
+            SELECT 1 FROM account_devices revoked
+            WHERE revoked.device_uuid = ?
+              AND revoked.account_uuid = ?
+              AND revoked.revoked_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM conversation_members member
+            WHERE member.conversation_uuid = ?
+              AND member.account_uuid = ?
+          )
+      `).bind(
+        conversationId, account.accountUuid, targetDeviceId, requester.deviceId, now,
+        requester.deviceId, account.accountUuid,
+        targetDeviceId, account.accountUuid,
+        conversationId, account.accountUuid,
+      ),
+      db.prepare(`
+        UPDATE mls_device_revocation_coordinators
+        SET coordinator_device_uuid = ?, claim_generation = claim_generation + 1
+        WHERE conversation_uuid = ?
+          AND account_uuid = ?
+          AND revoked_device_uuid = ?
+          AND coordinator_device_uuid IS NULL
+          AND delivery_uuid IS NULL
+          AND EXISTS (
+            SELECT 1 FROM account_devices requester
+            WHERE requester.device_uuid = ?
+              AND requester.account_uuid = ?
+              AND requester.revoked_at IS NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM account_devices revoked
+            WHERE revoked.device_uuid = ?
+              AND revoked.account_uuid = ?
+              AND revoked.revoked_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM conversation_members member
+            WHERE member.conversation_uuid = ?
+              AND member.account_uuid = ?
+          )
+      `).bind(
+        requester.deviceId, conversationId, account.accountUuid, targetDeviceId,
+        requester.deviceId, account.accountUuid,
+        targetDeviceId, account.accountUuid,
+        conversationId, account.accountUuid,
+      ),
+    ]);
+  } catch {
+    return json({ error: "device_revocation_coordination_unavailable" }, 503);
+  }
+
+  const state = await db.prepare(`
+    SELECT coordinator_device_uuid, delivery_uuid, claim_generation
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND account_uuid = ? AND revoked_device_uuid = ?
+  `).bind(conversationId, account.accountUuid, targetDeviceId).first<{
+    coordinator_device_uuid: string | null;
+    delivery_uuid: string | null;
+    claim_generation: number;
+  }>();
+  if (!state) return json({ error: "device_revocation_claim_rejected" }, 409);
+  if (state.delivery_uuid !== null) {
+    return json({
+      status: "committed",
+      deliveryId: state.delivery_uuid,
+      claimGeneration: state.claim_generation,
+    });
+  }
+  if (state.coordinator_device_uuid === requester.deviceId) {
+    return json({ status: "claimed", claimGeneration: state.claim_generation });
+  }
+  if (state.coordinator_device_uuid !== null) {
+    return json({ status: "owned_elsewhere", claimGeneration: state.claim_generation });
+  }
+  return json({ error: "device_revocation_claim_raced" }, 409);
+}
+
 async function sendDelivery(
   request: Request,
   url: URL,
@@ -554,9 +673,18 @@ async function sendDelivery(
   const recipientPublicId = request.headers.get("X-SKY-Recipient-ID");
   const keyPackageId = request.headers.get("X-SKY-KeyPackage-ID");
   const excludeRecipientPublicId = request.headers.get("X-SKY-Exclude-Recipient-ID");
+  const revocationTargetDeviceId = request.headers.get("X-SKY-MLS-Revocation-Target-ID");
   if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
       !packetType || !PACKET_TYPES.has(packetType)) {
     return json({ error: "invalid_delivery_headers" }, 400);
+  }
+  if (revocationTargetDeviceId !== null &&
+      (!isUuid(revocationTargetDeviceId) ||
+       packetType !== "commit" ||
+       recipientPublicId !== null ||
+       keyPackageId !== null ||
+       excludeRecipientPublicId !== null)) {
+    return json({ error: "invalid_device_revocation_commit_headers" }, 400);
   }
 
   let recipientUuid: string | null = null;
@@ -630,10 +758,13 @@ async function sendDelivery(
     SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
       d.packet_type, d.recipient_uuid, d.key_package_uuid,
       exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
-      exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id
+      exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id,
+      coordination.revoked_device_uuid AS revocation_target_device_uuid,
+      coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid
     FROM mls_deliveries d
     LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
     LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
+    LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
     WHERE d.sender_uuid = ? AND d.client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
   if (existing) {
@@ -644,6 +775,9 @@ async function sendDelivery(
       existing.key_package_uuid !== welcomeKeyPackageUuid ||
       existing.excluded_public_id !== excludeRecipientPublicId ||
       existing.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
+      (existing.revocation_target_device_uuid ?? null) !== revocationTargetDeviceId ||
+      (revocationTargetDeviceId !== null &&
+        existing.revocation_coordinator_device_uuid !== senderDeviceUuid) ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -689,26 +823,66 @@ async function sendDelivery(
   const deliveryId = crypto.randomUUID();
   const expiresAt = now + DELIVERY_TTL_MS;
   try {
-    const statements = [
-      db.prepare(`
-        INSERT INTO mls_deliveries (
-          delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
-          packet_type, payload, payload_sha256, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const deliveryInsert = revocationTargetDeviceId === null
+      ? db.prepare(`
+          INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          deliveryId, conversationId, account.accountUuid, recipientUuid, welcomeKeyPackageUuid,
+          clientMessageId, packetType, body.bytes, digest, now, expiresAt,
+        )
+      : db.prepare(`
+          INSERT INTO mls_deliveries (
+            delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid, client_message_id,
+            packet_type, payload, payload_sha256, created_at, expires_at
+          )
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1
+            FROM mls_device_revocation_coordinators coordination
+            INNER JOIN account_devices coordinator
+              ON coordinator.device_uuid = coordination.coordinator_device_uuid
+            INNER JOIN account_devices revoked
+              ON revoked.device_uuid = coordination.revoked_device_uuid
+            WHERE coordination.conversation_uuid = ?
+              AND coordination.account_uuid = ?
+              AND coordination.revoked_device_uuid = ?
+              AND coordination.coordinator_device_uuid = ?
+              AND coordination.delivery_uuid IS NULL
+              AND coordinator.account_uuid = coordination.account_uuid
+              AND coordinator.revoked_at IS NULL
+              AND revoked.account_uuid = coordination.account_uuid
+              AND revoked.revoked_at IS NOT NULL
+          )
+        `).bind(
+          deliveryId, conversationId, account.accountUuid, recipientUuid, welcomeKeyPackageUuid,
+          clientMessageId, packetType, body.bytes, digest, now, expiresAt,
+          conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid,
+        );
+    const statements = [deliveryInsert];
+    if (revocationTargetDeviceId !== null) {
+      statements.push(db.prepare(`
+        UPDATE mls_device_revocation_coordinators
+        SET delivery_uuid = ?, committed_at = ?
+        WHERE conversation_uuid = ?
+          AND account_uuid = ?
+          AND revoked_device_uuid = ?
+          AND coordinator_device_uuid = ?
+          AND delivery_uuid IS NULL
+          AND EXISTS (
+            SELECT 1 FROM mls_deliveries delivery
+            WHERE delivery.delivery_uuid = ?
+              AND delivery.conversation_uuid = ?
+              AND delivery.sender_uuid = ?
+              AND delivery.packet_type = 'commit'
+          )
       `).bind(
-        deliveryId,
-        conversationId,
-        account.accountUuid,
-        recipientUuid,
-        welcomeKeyPackageUuid,
-        clientMessageId,
-        packetType,
-        body.bytes,
-        digest,
-        now,
-        expiresAt,
-      ),
-    ];
+        deliveryId, now, conversationId, account.accountUuid,
+        revocationTargetDeviceId, senderDeviceUuid, deliveryId, conversationId, account.accountUuid,
+      ));
+    }
     if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
       statements.push(db.prepare(`
         INSERT INTO mls_delivery_exclusions (
@@ -716,36 +890,70 @@ async function sendDelivery(
         ) VALUES (?, ?, ?, ?, ?)
       `).bind(deliveryId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid, now));
     }
-    statements.push(db.prepare(`
-      INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
-      SELECT ?, member.account_uuid, device.device_uuid
-      FROM conversation_members member
-      INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
-      WHERE member.conversation_uuid = ?
-        AND device.revoked_at IS NULL
-        AND device.device_uuid <> ?
-        AND (? IS NULL OR device.device_uuid = ?)
-        AND (? IS NULL OR device.device_uuid <> ?)
-    `).bind(
-      deliveryId,
-      conversationId,
-      senderDeviceUuid,
-      recipientDeviceUuid,
-      recipientDeviceUuid,
-      excludedDeviceUuid,
-      excludedDeviceUuid,
-    ));
+    statements.push(revocationTargetDeviceId === null
+      ? db.prepare(`
+          INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+          SELECT ?, member.account_uuid, device.device_uuid
+          FROM conversation_members member
+          INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
+          WHERE member.conversation_uuid = ?
+            AND device.revoked_at IS NULL
+            AND device.device_uuid <> ?
+            AND (? IS NULL OR device.device_uuid = ?)
+            AND (? IS NULL OR device.device_uuid <> ?)
+        `).bind(
+          deliveryId, conversationId, senderDeviceUuid,
+          recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
+        )
+      : db.prepare(`
+          INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+          SELECT ?, member.account_uuid, device.device_uuid
+          FROM conversation_members member
+          INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
+          WHERE member.conversation_uuid = ?
+            AND device.revoked_at IS NULL
+            AND device.device_uuid <> ?
+            AND (? IS NULL OR device.device_uuid = ?)
+            AND (? IS NULL OR device.device_uuid <> ?)
+            AND EXISTS (
+              SELECT 1 FROM mls_device_revocation_coordinators coordination
+              WHERE coordination.conversation_uuid = ?
+                AND coordination.account_uuid = ?
+                AND coordination.revoked_device_uuid = ?
+                AND coordination.coordinator_device_uuid = ?
+                AND coordination.delivery_uuid = ?
+            )
+        `).bind(
+          deliveryId, conversationId, senderDeviceUuid,
+          recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
+          conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+        ));
     await db.batch(statements);
+    if (revocationTargetDeviceId !== null) {
+      const committed = await db.prepare(`
+        SELECT delivery_uuid
+        FROM mls_device_revocation_coordinators
+        WHERE conversation_uuid = ? AND account_uuid = ?
+          AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+          AND delivery_uuid = ?
+      `).bind(
+        conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+      ).first<{ delivery_uuid: string }>();
+      if (!committed) return json({ error: "device_revocation_coordinator_required" }, 409);
+    }
   } catch {
     // A concurrent retry may have won the unique idempotency key.
     const raced = await db.prepare(`
       SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
         d.packet_type, d.recipient_uuid, d.key_package_uuid,
         exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
-        excluded_account.public_id AS excluded_public_id
+        excluded_account.public_id AS excluded_public_id,
+        coordination.revoked_device_uuid AS revocation_target_device_uuid,
+        coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid
       FROM mls_deliveries d
       LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
       LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
+      LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
       WHERE d.sender_uuid = ? AND d.client_message_id = ?
     `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
     if (!raced) return json({ error: "delivery_store_unavailable" }, 503);
@@ -756,6 +964,9 @@ async function sendDelivery(
       raced.key_package_uuid !== welcomeKeyPackageUuid ||
       raced.excluded_public_id !== excludeRecipientPublicId ||
       raced.excluded_key_package_uuid !== (excludeRecipientPublicId === null ? null : keyPackageId) ||
+      (raced.revocation_target_device_uuid ?? null) !== revocationTargetDeviceId ||
+      (revocationTargetDeviceId !== null &&
+        raced.revocation_coordinator_device_uuid !== senderDeviceUuid) ||
       !constantTimeEqual(String(raced.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
@@ -923,9 +1134,11 @@ export async function handleMlsTransportRequest(
   const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
   const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
+  const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
   const acknowledgement = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries\/([0-9a-f-]{36})\/ack$/i);
 
-  if (!isPublish && !listPackages && !claimPackage && !deliveries && !acknowledgement) return null;
+  if (!isPublish && !listPackages && !claimPackage && !deliveries &&
+      !revocationClaim && !acknowledgement) return null;
 
   const authenticated = await requireAccount(request, env);
   if ("response" in authenticated) return authenticated.response;
@@ -938,6 +1151,9 @@ export async function handleMlsTransportRequest(
   }
   if (claimPackage && isUuid(claimPackage[1]) && isUuid(claimPackage[2])) {
     return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db);
+  }
+  if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
+    return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);
   }
   if (deliveries && isUuid(deliveries[1])) {
     return request.method === "POST"
