@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createIndexedDbMlsHistoryArchiveStore } from "../.test-build/src/client/mls-history-archive-store.js";
+
+function fakeIndexedDb({ failPut = false } = {}) {
+  const records = new Map();
+  let initialized = false;
+  const stores = new Map();
+  const keyOf = key => String(key);
+
+  function makeRequest(operation, transaction) {
+    transaction.addRequest();
+    const request = { result: undefined, error: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      try {
+        request.result = operation();
+        request.onsuccess?.({ target: request });
+        transaction.finishRequest();
+      } catch (error) {
+        request.error = error;
+        request.onerror?.({ target: request });
+        transaction.finishRequest(error);
+        transaction.onerror?.({ target: transaction });
+      }
+    });
+    return request;
+  }
+
+  const database = {
+    objectStoreNames: { contains(name) { return stores.has(name); } },
+    createObjectStore(name) {
+      const store = {
+        createIndex() {},
+        get(key) {
+          const transaction = this.transaction;
+          return makeRequest(() => {
+            const value = records.get(keyOf(key));
+            return value === undefined ? undefined : structuredClone(value);
+          }, transaction);
+        },
+        put(value) {
+          const transaction = this.transaction;
+          return makeRequest(() => {
+            if (failPut) throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+            records.set(keyOf(value.accountPublicId), structuredClone(value));
+            return value.accountPublicId;
+          }, transaction);
+        },
+        delete(key) {
+          const transaction = this.transaction;
+          return makeRequest(() => {
+            records.delete(keyOf(key));
+            return undefined;
+          }, transaction);
+        },
+        transaction: null,
+      };
+      stores.set(name, store);
+      return store;
+    },
+    transaction(name, mode) {
+      const transaction = {
+        mode,
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        pending: 0,
+        aborted: false,
+        addRequest() { this.pending += 1; },
+        finishRequest(error) {
+          this.pending -= 1;
+          if (error) {
+            this.aborted = true;
+            this.onabort?.({ target: this });
+            return;
+          }
+          if (this.pending === 0) queueMicrotask(() => {
+            if (!this.aborted) this.oncomplete?.({ target: this });
+          });
+        },
+        abort() {
+          this.aborted = true;
+          this.onabort?.({ target: this });
+        },
+        objectStore() {
+          return Object.create(stores.get(name), {
+            transaction: { value: transaction, enumerable: true },
+          });
+        },
+      };
+      return transaction;
+    },
+    close() {},
+  };
+
+  return {
+    records,
+    factory: {
+      open() {
+        const request = {
+          result: null,
+          error: null,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          request.result = database;
+          if (!initialized) {
+            initialized = true;
+            request.onupgradeneeded?.({ target: request });
+          }
+          request.onsuccess?.({ target: request });
+        });
+        return request;
+      },
+    },
+  };
+}
+
+const accountPublicId = "123456789";
+const firstSnapshot = {
+  accountPublicId,
+  snapshotId: "123e4567-e89b-42d3-a456-426614174002",
+  revision: 1,
+  createdAt: 1_800_000_000_000,
+  envelope: {
+    version: 1,
+    salt: "A".repeat(22),
+    nonce: "B".repeat(16),
+    ciphertext: "C".repeat(128),
+  },
+};
+
+function nextSnapshot(revision) {
+  return {
+    ...firstSnapshot,
+    snapshotId: revision === 2
+      ? "223e4567-e89b-42d3-a456-426614174003"
+      : "323e4567-e89b-42d3-a456-426614174004",
+    revision,
+    createdAt: firstSnapshot.createdAt + revision,
+    envelope: { ...firstSnapshot.envelope, ciphertext: "D".repeat(128) },
+  };
+}
+
+test("dedicated archive store atomically creates, advances and reads the active encrypted snapshot", async () => {
+  const fake = fakeIndexedDb();
+  const store = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+
+  assert.equal(await store.getActive(accountPublicId), null);
+  assert.equal(await store.compareAndSwap(firstSnapshot, null), true);
+  assert.deepEqual(await store.getActive(accountPublicId), firstSnapshot);
+
+  const second = nextSnapshot(2);
+  assert.equal(await store.compareAndSwap(second, 1), true);
+  assert.deepEqual(await store.getActive(accountPublicId), second);
+  assert.equal(fake.records.size, 1, "the dedicated store keeps one active snapshot per account");
+  assert.equal(JSON.stringify([...fake.records.values()]).includes("PLAINTEXT"), false);
+});
+
+test("archive compare-and-swap rejects stale or competing revisions without replacing the active snapshot", async () => {
+  const store = createIndexedDbMlsHistoryArchiveStore(fakeIndexedDb().factory);
+  assert.equal(await store.compareAndSwap(firstSnapshot, null), true);
+
+  const winning = nextSnapshot(2);
+  const stale = {
+    ...nextSnapshot(2),
+    snapshotId: "423e4567-e89b-42d3-a456-426614174005",
+  };
+  assert.equal(await store.compareAndSwap(winning, 1), true);
+  assert.equal(await store.compareAndSwap(stale, 1), false);
+  assert.deepEqual(await store.getActive(accountPublicId), winning);
+  await assert.rejects(() => store.compareAndSwap(nextSnapshot(3), 1), /advance exactly once/u);
+});
+
+test("archive removal requires the exact active revision and cannot delete a newer snapshot", async () => {
+  const store = createIndexedDbMlsHistoryArchiveStore(fakeIndexedDb().factory);
+  assert.equal(await store.compareAndSwap(firstSnapshot, null), true);
+  assert.equal(await store.removeActive(accountPublicId, 2), false);
+  assert.notEqual(await store.getActive(accountPublicId), null);
+  assert.equal(await store.removeActive(accountPublicId, 1), true);
+  assert.equal(await store.getActive(accountPublicId), null);
+  assert.equal(await store.removeActive(accountPublicId, 1), false);
+});
+
+test("archive store rejects malformed account IDs, snapshot IDs, envelopes and revisions", async () => {
+  const store = createIndexedDbMlsHistoryArchiveStore(fakeIndexedDb().factory);
+  await assert.rejects(() => store.getActive("not-an-account"), /account ID/u);
+  await assert.rejects(() => store.compareAndSwap({ ...firstSnapshot, snapshotId: "bad" }, null), /Malformed/u);
+  await assert.rejects(() => store.compareAndSwap({
+    ...firstSnapshot,
+    envelope: { ...firstSnapshot.envelope, ciphertext: "not base64!" },
+  }, null), /Malformed/u);
+  await assert.rejects(() => store.compareAndSwap(firstSnapshot, 0), /expected MLS history archive revision/u);
+  await assert.rejects(() => store.compareAndSwap({ ...firstSnapshot, revision: 3 }, null), /advance exactly once/u);
+});
+
+test("archive store propagates IndexedDB quota failures and leaves no active snapshot", async () => {
+  const fake = fakeIndexedDb({ failPut: true });
+  const store = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+  await assert.rejects(() => store.compareAndSwap(firstSnapshot, null), /quota exceeded/iu);
+  assert.equal(fake.records.size, 0);
+});
+
+test("archive store fails closed on corrupted IndexedDB snapshot metadata", async () => {
+  const fake = fakeIndexedDb();
+  fake.records.set(accountPublicId, {
+    ...firstSnapshot,
+    revision: 0,
+  });
+  const store = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+  await assert.rejects(() => store.getActive(accountPublicId), /Malformed MLS history archive/u);
+});
