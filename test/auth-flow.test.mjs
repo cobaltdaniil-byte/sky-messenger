@@ -537,6 +537,7 @@ test("recovery enrollment signs a one-time challenge locally and sends no recove
         return recoveryPublicKey;
       },
       signChallenge: async (phrase, id, nonce) => {
+        operationOrder.push("sign-challenge");
         assert.equal(phrase, recoveryPhrase);
         assert.equal(id, enrollmentId);
         assert.equal(nonce, challengeNonce);
