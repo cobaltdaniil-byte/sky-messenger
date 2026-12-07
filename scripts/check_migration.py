@@ -1790,3 +1790,162 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("An active backup revision must retain its exact signed expectedRevision")
 
+
+
+# Apply per-device MLS delivery, request-proof nonce and targeted Commit exclusion migration.
+device_delivery_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0011_mls_device_delivery_receipts.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_delivery_sql)
+
+device_receipt_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_device_delivery_receipts)").fetchall()
+}
+exclusion_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_delivery_exclusions)").fetchall()
+}
+assert {"delivery_uuid", "account_uuid", "device_uuid", "delivered_at", "read_at"}.issubset(device_receipt_columns)
+assert "excluded_device_uuid" in exclusion_columns
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND device_uuid = ?",
+    ("delivery-mls-test", "device-user-one"),
+).fetchone() == (1,), "Existing account-level receipts must be carried over to active registered devices"
+
+# A newly invited device skips the previous-epoch Commit, while a sibling device
+# of the same account receives it and can advance its existing MLS group.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("device-user-two", "regular-account", "N" * 43, "O" * 43, backup_now + 4, backup_now + 4),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-device-exclusion",
+        "conversation-mls-test",
+        "owner-account",
+        None,
+        None,
+        "commit-device-exclusion-0001",
+        "commit",
+        sqlite3.Binary(b"device-specific-commit"),
+        "p" * 43,
+        backup_now + 5,
+        backup_expiry + 30 * 24 * 60 * 60 * 1000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_exclusions (
+        delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?, ?)
+    """,
+    (
+        "commit-device-exclusion",
+        "regular-account",
+        "device-user-one",
+        "00000000-0000-4000-8000-000000000001",
+        backup_now + 5,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+    SELECT ?, member.account_uuid, device.device_uuid
+    FROM conversation_members member
+    INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
+    WHERE member.conversation_uuid = ?
+      AND device.revoked_at IS NULL
+      AND device.device_uuid <> ?
+      AND device.device_uuid <> ?
+    """,
+    (
+        "commit-device-exclusion",
+        "conversation-mls-test",
+        "device-owner-two",
+        "device-user-one",
+    ),
+)
+assert connection.execute(
+    "SELECT device_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ?",
+    ("commit-device-exclusion",),
+).fetchall() == [("device-user-two",)], (
+    "Only the sibling active device should receive the Commit; the invited device must be excluded"
+)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_delivery_exclusions (
+            delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (
+            "commit-device-exclusion",
+            "regular-account",
+            "device-user-two",
+            "00000000-0000-4000-8000-000000000001",
+            backup_now + 6,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A delivery cannot have a second, mismatched device exclusion")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+        VALUES (?, ?, ?)
+        """,
+        ("commit-device-exclusion", "owner-account", "device-user-two"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A device receipt must reference the account which owns that active device")
+
+connection.execute(
+    """
+    INSERT INTO mls_device_request_nonces (device_uuid, nonce, created_at)
+    VALUES (?, ?, ?)
+    """,
+    ("device-user-two", "123e4567-e89b-42d3-a456-426614174908", backup_now + 7),
+)
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_device_request_nonces (device_uuid, nonce, created_at)
+        VALUES (?, ?, ?)
+        """,
+        ("device-user-two", "123e4567-e89b-42d3-a456-426614174908", backup_now + 8),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A device request nonce must be single-use")
+
+connection.execute(
+    "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ?",
+    (backup_now + 9, "device-user-two"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_device_delivery_receipts WHERE device_uuid = ?",
+    ("device-user-two",),
+).fetchone() == (0,), "Revoking a device must clear its pending delivery receipts"
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_device_request_nonces WHERE device_uuid = ?",
+    ("device-user-two",),
+).fetchone() == (0,), "Revoking a device must clear its one-time request nonces"
+
+print("SKY per-device MLS delivery, Commit routing and replay-protection schema checks passed.")
