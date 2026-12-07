@@ -793,9 +793,9 @@ test("MLS invitation Commit excludes only the target device while still reaching
   const existingAccount = { accountUuid: existingMember, publicId: "777777777", displayName: "Existing member" };
   db.members.add(conversationId + ":" + existingMember);
   const sender = await makeRegisteredTestDevice(account, deviceId);
-  const target = await makeRegisteredTestDevice(recipientAccount, "recipient-device");
-  const sibling = await makeRegisteredTestDevice(recipientAccount, "recipient-sibling-device");
-  const existing = await makeRegisteredTestDevice(existingAccount, "existing-member-device");
+  const target = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174007");
+  const sibling = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174008");
+  const existing = await makeRegisteredTestDevice(existingAccount, "123e4567-e89b-42d3-a456-426614174009");
   for (const [accountData, record] of [
     [account, sender], [recipientAccount, target], [recipientAccount, sibling], [existingAccount, existing],
   ]) activateTestDevice(db, accountData, record);
