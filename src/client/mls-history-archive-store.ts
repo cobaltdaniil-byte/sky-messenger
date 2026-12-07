@@ -140,8 +140,8 @@ export function createIndexedDbMlsHistoryArchiveStore(
       if (expectedRevision !== null && !isSafeInteger(expectedRevision, 1)) {
         throw new Error("Invalid expected MLS history archive revision");
       }
-      if (snapshot.revision !== (expectedRevision ?? 0) + 1) {
-        throw new Error("MLS history archive revision must advance exactly once");
+      if (snapshot.revision <= (expectedRevision ?? 0)) {
+        throw new Error("MLS history archive revision must advance beyond the cached revision");
       }
 
       const database = await openDatabase();
