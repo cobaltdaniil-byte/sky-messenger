@@ -354,3 +354,20 @@
 - Следующий шаг: проверить CI latest code SHA, затем закрыть конкретные найденные ошибки и расширить browser E2E на UI projection; не возвращаться к Android Keystore debug APK как к продукту. Android POC не использовать как release criterion для веб-версии.
 
 - Автоматические run IDs при checkpoint: CI #47836425883 (pending/pending); Android Keystore POC #47836425907 (pending/pending).
+
+
+### Clean-browser archive restore now verifies the conversation UI projection — 2026-12-07
+
+- Предыдущий clean-browser E2E доказывал получение и сохранение encrypted snapshot в IndexedDB, но только считал application records. Он не доказывал, что записи действительно попадают в тот же DOM-renderer, который использует PWA для сообщений.
+- Выделен общий `renderMlsConversationMessages(container, messages)` в `src/client/mls-history-view.ts`; основной PWA `src/client/main.ts` теперь использует этот renderer. Это устраняет расхождение между production UI и тестовым представлением архивных сообщений.
+- Clean Chromium fixture расширен: после входа с восстановленным account master key и скачивания remote archive он декодирует сообщения, группирует их по conversation UUID, создаёт отдельную DOM-секцию для каждой переписки и вызывает тот же renderer, что и PWA. Затем fixture проверяет число rendered conversations/messages и наличие read-only архивной метки для каждого сообщения. DOM остаётся текстовым через `textContent`, не через HTML injection.
+- Изменены только:
+  - `src/client/mls-history-view.ts` — общий безопасный DOM renderer (commit `0051ed5f5a462f1bc58caa0c898c042f924f145e`);
+  - `src/client/main.ts` — использование общего renderer (commit `5529fbaf099b3c4f4f7ca948768d1fc5f6da53ac`);
+  - `scripts/fixtures/mls-history-backup-browser.html` — контейнер восстановленных переписок (commit `b2db34ad24d53fdfbccb99f02c8214dae38d5479`);
+  - `scripts/fixtures/mls-history-backup-browser.ts` — реальный DOM render архивных сообщений в clean Chromium context и подсчёт проверок (commit `cede000124819b10db73c9f1a02381e5b3209ad0`);
+  - `scripts/test-local-worker-mls-e2e.mjs` — fail-fast assertions, что сообщения реально отрисованы и каждое помечено read-only (commit `044280fb4e22a84898c23702b3dab2f6db99e4ba`).
+- Readback из GitHub подтверждён для всех пяти файлов. PR #1 остаётся open / Draft, не слит; `main` и production не изменялись.
+- CI для точного последнего code SHA `044280fb4e22a84898c23702b3dab2f6db99e4ba` запущен как run #47845032151 (на момент записи in_progress); Android Keystore POC workflow #47845032141 queued и не является проверкой продуктового UI. Не считать новый UI E2E прошедшим до completed/success CI.
+- Ранее CI на точном code SHA `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` завершился success: typecheck, tests, local Worker/D1, Chromium installation и Worker dry-run bundle. Это не подменяет запуск для новых изменений.
+- Следующий шаг: дождаться одного результата CI для SHA `044280f`; если зелёный — перейти к проверке clean browser account login/restore integration и fresh MLS Welcome/rejoin semantics; если красный — разобрать конкретный упавший job/log, исправить только связанную причину. Не выдавать этот fixture за полный production login test; он доказывает clean browser + настоящий Worker archive download + тот же PWA DOM renderer.
