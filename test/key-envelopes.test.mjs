@@ -9,6 +9,9 @@ import {
   encryptDeviceSigningKey,
   encryptMlsInvitationOperationBytes,
   decryptMlsInvitationOperationBytes,
+  encryptMlsHistoryBackupBytes,
+  decryptMlsHistoryBackupBytes,
+  decryptMlsStateBytes,
   encryptPrivateProfile,
   masterKeysMatch,
   restoreMasterKeyFromPassword,
@@ -257,3 +260,41 @@ test("master key equality is checked without exporting either CryptoKey", async 
   assert.equal(await masterKeysMatch(first.masterKey, other.masterKey), false);
 });
 
+
+
+test("MLS history backup uses a dedicated account/snapshot-bound encryption purpose", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const binding = { accountPublicId: "123456789", recordId: "backup:123e4567-e89b-42d3-a456-426614174002:1" };
+  const plaintext = new TextEncoder().encode("SKY encrypted history archive fixture");
+  const envelope = await encryptMlsHistoryBackupBytes(result.masterKey, binding, plaintext);
+  const restored = await decryptMlsHistoryBackupBytes(result.masterKey, binding, envelope);
+
+  assert.deepEqual(restored, plaintext);
+  await assert.rejects(() => decryptMlsHistoryBackupBytes(
+    result.masterKey,
+    { ...binding, accountPublicId: "987654321" },
+    envelope,
+  ));
+  await assert.rejects(() => decryptMlsHistoryBackupBytes(
+    result.masterKey,
+    { ...binding, recordId: "backup:123e4567-e89b-42d3-a456-426614174003:1" },
+    envelope,
+  ));
+  await assert.rejects(() => decryptMlsStateBytes(
+    result.masterKey,
+    "mls-client-state",
+    binding,
+    envelope,
+  ));
+  plaintext.fill(0);
+  restored.fill(0);
+});
+
+test("MLS history backup encryption enforces its eight MiB bound", async () => {
+  const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
+  const binding = { accountPublicId: "123456789", recordId: "backup:123e4567-e89b-42d3-a456-426614174002:1" };
+  await assert.rejects(
+    () => encryptMlsHistoryBackupBytes(result.masterKey, binding, new Uint8Array(8 * 1024 * 1024 + 1)),
+    /allowed size/u,
+  );
+});
