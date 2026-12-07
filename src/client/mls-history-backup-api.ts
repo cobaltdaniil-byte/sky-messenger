@@ -124,7 +124,6 @@ function expectedChunkLength(manifest: MlsHistoryBackupManifest, index: number):
 
 async function readChunk(
   fetcher: typeof fetch,
-  accountPublicId: string,
   snapshotId: string,
   index: number,
   expectedLength: number,
@@ -332,13 +331,19 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
 
         let cachedLocally = false;
         if (input.archiveStore) {
-          cachedLocally = await cacheSnapshot(input.archiveStore, {
-            accountPublicId: input.session.accountPublicId,
-            snapshotId,
-            revision,
-            createdAt: finalized.createdAt,
-            envelope,
-          });
+          try {
+            cachedLocally = await cacheSnapshot(input.archiveStore, {
+              accountPublicId: input.session.accountPublicId,
+              snapshotId,
+              revision,
+              createdAt: finalized.createdAt,
+              envelope,
+            });
+          } catch {
+            // The remote snapshot is already committed. A stale local cache must
+            // not turn a successful upload into an apparent remote failure.
+            cachedLocally = false;
+          }
         }
         return { snapshotId, revision, createdAt: finalized.createdAt, cachedLocally };
       } finally {
@@ -363,7 +368,6 @@ export function createMlsHistoryBackupApi(fetcher: typeof fetch = fetch): MlsHis
         for (let index = 0; index < manifest.chunkCount; index += 1) {
           chunks.push(await readChunk(
             fetcher,
-            input.accountPublicId,
             manifest.snapshotId,
             index,
             expectedChunkLength(manifest, index),
