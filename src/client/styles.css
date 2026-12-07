@@ -304,3 +304,43 @@ input::placeholder { color: #a4b5c1; }
 .message-placeholder p { margin: 3px 0 0; color: var(--ink); font-size: .88rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-placeholder.is-mine { margin-left: 8%; background: #f0f8fe; }
 @media (max-width: 440px) { .mls-message-actions { display: grid; grid-template-columns: 1fr; } .mls-message-actions button { width: 100%; } }
+
+
+.history-backup-panel {
+  display: grid;
+  gap: 11px;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #f9fcff;
+}
+.history-backup-heading h3 { margin: 0 0 5px; }
+.history-backup-heading p,
+.history-backup-panel .privacy-note { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.history-backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-backup-actions .small-action { margin: 0; }
+.history-backup-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.history-backup-panel .form-message { margin: 0; min-height: 1.4em; }
+.history-backup-preview {
+  display: grid;
+  gap: 9px;
+  max-height: 440px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.history-backup-preview-summary { margin: 0; color: var(--muted); font-size: .8rem; }
+.history-backup-message { display: grid; gap: 4px; max-width: 90%; padding: 9px 11px; border-radius: 12px; background: #f4f8fc; }
+.history-backup-message:has(.history-backup-message-author) { justify-self: start; }
+.history-backup-message:has(.history-backup-message-author:first-child) { }
+.history-backup-message-author { color: var(--muted); font-size: .72rem; }
+.history-backup-message-text { margin: 0; color: var(--ink); font-size: .86rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-backup-message-time { color: var(--muted); font-size: .68rem; }
+@media (max-width: 440px) {
+  .history-backup-actions { display: grid; grid-template-columns: 1fr; }
+  .history-backup-actions button { width: 100%; }
+  .history-backup-message { max-width: 100%; }
+}

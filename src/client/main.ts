@@ -8,6 +8,11 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
 import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
+import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
+import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
+import { mlsStateVault } from "./mls-vault.js";
+import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
+import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -112,6 +117,20 @@ app.innerHTML = `
             <p class="empty-state" id="invitation-recovery-help">Проверяем сохранённые операции…</p>
             <div class="messenger-list" id="invitation-recovery-list"></div>
           </section>
+
+          <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+            <div class="history-backup-heading">
+              <h3 id="history-backup-title">Резервная копия истории</h3>
+              <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+            </div>
+            <div class="history-backup-actions">
+              <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+              <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и проверить архив</button>
+            </div>
+            <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать или проверить резервную копию.</p>
+            <section class="history-backup-preview" id="history-backup-preview" hidden aria-label="Предпросмотр восстановленной истории"></section>
+            <p class="privacy-note">При скачивании сообщения показываются только в этом предпросмотре. Они не добавляются автоматически в переписки и не восстанавливают MLS ratchets; для продолжения чата новому устройству требуется отдельное подключение к группе.</p>
+          </section>
           <div class="messenger-columns">
             <section>
               <h3>Контакты</h3>
@@ -189,6 +208,11 @@ const accountPanel = document.querySelector<HTMLElement>("#account-panel");
 const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#history-backup-save");
+const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
+const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
+const historyBackupPreview = document.querySelector<HTMLElement>("#history-backup-preview");
+const historyBackupArchiveStore = createIndexedDbMlsHistoryArchiveStore();
 
 let canLogin = false;
 let canRegister = false;
@@ -198,6 +222,7 @@ let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
+let historyBackupBusy = false;
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   activeDeviceSession?.dispose();
@@ -205,6 +230,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsGroupManager = null;
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
+  updateHistoryBackupControls();
 }
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
@@ -383,6 +409,159 @@ function appendText(parent: HTMLElement, tag: string, text: string, className = 
   parent.append(element);
   return element;
 }
+
+function updateHistoryBackupControls(): void {
+  const ready = Boolean(accountMasterKey && activeDeviceSession) && !historyBackupBusy;
+  if (historyBackupSaveButton) historyBackupSaveButton.disabled = !ready;
+  if (historyBackupDownloadButton) historyBackupDownloadButton.disabled = !ready;
+  if (historyBackupBusy || !historyBackupStatus) return;
+  if (!accountMasterKey) {
+    historyBackupStatus.textContent = "Войди в аккаунт, чтобы управлять резервной копией.";
+  } else if (!activeDeviceSession) {
+    historyBackupStatus.textContent = "Для резервной копии нужно подтверждённое криптографическое устройство.";
+  }
+}
+
+function renderHistoryBackupPreview(records: MlsHistoryArchiveRecord[]): number {
+  const messages: Array<{ createdAt: number; direction: "inbound" | "outbound"; text: string }> = [];
+  const decoder = new TextDecoder();
+
+  for (const record of records) {
+    let decoded: ReturnType<typeof decodeMlsInboxRecord> | null = null;
+    try {
+      decoded = decodeMlsInboxRecord(record.payload);
+      if (!decoded.legacy &&
+          decoded.header.version === 2 &&
+          decoded.header.messageKind === "applicationMessage" &&
+          decoded.header.conversationId &&
+          decoded.header.createdAt !== undefined &&
+          decoded.applicationMessage) {
+        messages.push({
+          createdAt: decoded.header.createdAt,
+          direction: decoded.header.direction,
+          text: decoder.decode(decoded.applicationMessage),
+        });
+      }
+    } catch {
+      // A malformed or unsupported record is omitted from the preview.
+    } finally {
+      decoded?.applicationMessage?.fill(0);
+      decoded?.authenticatedData.fill(0);
+      record.payload.fill(0);
+    }
+  }
+
+  messages.sort((left, right) => left.createdAt - right.createdAt);
+  if (historyBackupPreview) {
+    historyBackupPreview.replaceChildren();
+    historyBackupPreview.hidden = false;
+    appendText(
+      historyBackupPreview,
+      "p",
+      messages.length > 50
+        ? `В архиве ${messages.length} сообщений. Ниже показаны последние 50.`
+        : `В архиве сообщений: ${messages.length}.`,
+      "history-backup-preview-summary",
+    );
+    for (const message of messages.slice(-50)) {
+      const item = document.createElement("article");
+      item.className = "history-backup-message";
+      appendText(
+        item,
+        "strong",
+        message.direction === "outbound" ? "Вы" : "Собеседник",
+        "history-backup-message-author",
+      );
+      appendText(item, "p", message.text, "history-backup-message-text");
+      appendText(
+        item,
+        "time",
+        new Date(message.createdAt).toLocaleString(),
+        "history-backup-message-time",
+      );
+      historyBackupPreview.append(item);
+    }
+  }
+  return messages.length;
+}
+
+historyBackupSaveButton?.addEventListener("click", async () => {
+  const session = activeDeviceSession;
+  const masterKey = accountMasterKey;
+  if (!session || !masterKey || historyBackupBusy) return;
+
+  historyBackupBusy = true;
+  if (historyBackupPreview) {
+    historyBackupPreview.replaceChildren();
+    historyBackupPreview.hidden = true;
+  }
+  if (historyBackupStatus) historyBackupStatus.textContent = "Шифруем завершённую историю и загружаем зашифрованную копию…";
+  updateHistoryBackupControls();
+
+  try {
+    const result = await mlsHistoryBackupApi.upload({
+      session,
+      vault: mlsStateVault,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+    });
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = result.cachedLocally
+        ? `Резервная копия сохранена. Ревизия ${result.revision}; локальный зашифрованный кэш обновлён.`
+        : `Ревизия ${result.revision} сохранена на сервере. Локальный кэш не обновлён, но серверная копия доступна.`;
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = "Не удалось создать резервную копию: " + publicError(error);
+    }
+  } finally {
+    historyBackupBusy = false;
+    updateHistoryBackupControls();
+  }
+});
+
+historyBackupDownloadButton?.addEventListener("click", async () => {
+  const session = activeDeviceSession;
+  const masterKey = accountMasterKey;
+  if (!session || !masterKey || historyBackupBusy) return;
+
+  historyBackupBusy = true;
+  if (historyBackupPreview) {
+    historyBackupPreview.replaceChildren();
+    historyBackupPreview.hidden = true;
+  }
+  if (historyBackupStatus) historyBackupStatus.textContent = "Скачиваем архив, проверяем подпись, контрольные суммы и расшифровку…";
+  updateHistoryBackupControls();
+
+  let restoredRecords: MlsHistoryArchiveRecord[] = [];
+  try {
+    const result = await mlsHistoryBackupApi.download({
+      accountPublicId: session.accountPublicId,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+    });
+    if (!result) {
+      if (historyBackupStatus) historyBackupStatus.textContent = "На сервере пока нет резервной копии этого аккаунта.";
+      return;
+    }
+    restoredRecords = result.records;
+    const messageCount = renderHistoryBackupPreview(restoredRecords);
+    restoredRecords = [];
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = result.cachedLocally
+        ? `Архив проверен: ревизия ${result.revision}, сообщений ${messageCount}. Зашифрованный архив сохранён в локальном кэше.`
+        : `Архив проверен: ревизия ${result.revision}, сообщений ${messageCount}. Локальный кэш не обновлён.`;
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = "Не удалось скачать или проверить архив: " + publicError(error);
+    }
+  } finally {
+    for (const record of restoredRecords) record.payload.fill(0);
+    historyBackupBusy = false;
+    updateHistoryBackupControls();
+  }
+});
 
 async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
@@ -1007,7 +1186,7 @@ function pendingCleanup(): void {
 }
 
 logoutButton?.addEventListener("click", async () => {
-  if (busy) return;
+  if (busy || historyBackupBusy) return;
   busy = true;
   if (logoutButton) logoutButton.disabled = true;
   let serverRevoked = false;
@@ -1033,6 +1212,12 @@ logoutButton?.addEventListener("click", async () => {
     if (conversationList) conversationList.replaceChildren();
     if (invitationRecoveryList) invitationRecoveryList.replaceChildren();
     if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+    if (historyBackupPreview) {
+      historyBackupPreview.replaceChildren();
+      historyBackupPreview.hidden = true;
+    }
+    if (historyBackupStatus) historyBackupStatus.textContent = "";
+    updateHistoryBackupControls();
     busy = false;
     showTab("login");
     setStatus(
