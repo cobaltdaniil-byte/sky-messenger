@@ -294,7 +294,7 @@ test("MLS history backup encryption enforces its eight MiB bound", async () => {
   const result = await createAccountKeyMaterial(exportKey, validPhrase, privateProfile);
   const binding = { accountPublicId: "123456789", recordId: "backup:123e4567-e89b-42d3-a456-426614174002:1" };
   await assert.rejects(
-    () => encryptMlsHistoryBackupBytes(result.masterKey, binding, new Uint8Array(8 * 1024 * 1024 + 1)),
+    () => encryptMlsHistoryBackupBytes(result.masterKey, binding, new Uint8Array(8 * 1024 * 1024 - 15)),
     /allowed size/u,
   );
 });
