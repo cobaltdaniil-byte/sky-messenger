@@ -648,15 +648,18 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
   activateTestDevice(db, recipientAccount, recipient);
   const payload = Uint8Array.from([7, 9, 11, 13]);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
-  const send = (body = payload, packetType = "application") => makeSignedDeviceRequest(path, sender.session, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": packetType,
-      "Idempotency-Key": "client-message-id-0001",
-    },
-    body,
-  });
+  const send = (body = payload, packetType = "application") => {
+    activateTestDevice(db, account, sender);
+    return makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": packetType,
+        "Idempotency-Key": "client-message-id-0001",
+      },
+      body,
+    });
+  };
 
   try {
     const replayRequest = await send();
@@ -752,6 +755,7 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
     const missing = await handleMlsTransportRequest(missingRecipient, new URL(missingRecipient.url), { DB: db });
     assert.equal(missing.status, 400);
 
+    activateTestDevice(db, account, sender);
     const request = await makeSignedDeviceRequest(path, sender.session, {
       method: "POST",
       headers: {
@@ -818,17 +822,20 @@ test("MLS invitation Commit excludes only the target device while still reaching
   });
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const payload = Uint8Array.from([8, 6, 4, 2]);
-  const send = () => makeSignedDeviceRequest(path, sender.session, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-SKY-MLS-Type": "commit",
-      "X-SKY-Exclude-Recipient-ID": recipientAccount.publicId,
-      "X-SKY-KeyPackage-ID": excludedPackageId,
-      "Idempotency-Key": "commit-before-welcome-0001",
-    },
-    body: payload,
-  });
+  const send = () => {
+    activateTestDevice(db, account, sender);
+    return makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "commit",
+        "X-SKY-Exclude-Recipient-ID": recipientAccount.publicId,
+        "X-SKY-KeyPackage-ID": excludedPackageId,
+        "Idempotency-Key": "commit-before-welcome-0001",
+      },
+      body: payload,
+    });
+  };
 
   try {
     const first = await handleMlsTransportRequest(send(), new URL("https://sky.test" + path), { DB: db });
@@ -1282,10 +1289,10 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
     assert.ok(commit);
     assert.ok(welcome);
     assert.equal(db.exclusions.get(commit.deliveryId).excludedAccountUuid, recipientAccount.accountUuid);
-    assert.equal(db.receipts.has(commit.deliveryId + ":" + recipientAccount.accountUuid), false,
-      "the joining member must not receive the previous-epoch Commit");
-    assert.equal(db.receipts.has(welcome.deliveryId + ":" + recipientAccount.accountUuid), true,
-      "the selected device account must receive its targeted Welcome");
+    assert.equal(db.receipts.has(commit.deliveryId + ":" + deviceB.deviceId), false,
+      "the targeted device must not receive the previous-epoch Commit");
+    assert.equal(db.receipts.has(welcome.deliveryId + ":" + deviceB.deviceId), true,
+      "the selected device must receive its targeted Welcome");
 
     const joined = await syncMlsConversation(managerB, conversationId);
     assert.equal(joined.joined, true);
