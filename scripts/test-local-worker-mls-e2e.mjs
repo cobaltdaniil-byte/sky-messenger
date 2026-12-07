@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateSignatureKeyPair, getCiphersuiteImpl } from "ts-mls";
+import { chromium } from "playwright";
+import { createServer as createViteServer } from "vite";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
@@ -177,6 +179,41 @@ async function findFreePort() {
     server.close((error) => error ? reject(error) : resolveClose());
   });
   return port;
+}
+
+async function startHistoryBackupBrowserServer(workerUrl) {
+  const port = await findFreePort();
+  const proxy = {
+    target: workerUrl,
+    changeOrigin: true,
+    configure(proxyServer) {
+      proxyServer.on("proxyReq", (proxyRequest) => {
+        // The Worker validates Origin against its own request URL; the browser
+        // is isolated on a separate Vite origin for this clean-context test.
+        proxyRequest.setHeader("Origin", workerUrl);
+      });
+    },
+  };
+  const server = await createViteServer({
+    configFile: false,
+    root,
+    appType: "mpa",
+    logLevel: "error",
+    server: {
+      host: "127.0.0.1",
+      port,
+      strictPort: true,
+      proxy: {
+        "/api": proxy,
+        "/health": proxy,
+      },
+    },
+  });
+  await server.listen();
+  return {
+    server,
+    url: "http://127.0.0.1:" + port,
+  };
 }
 
 async function getWranglerCli() {
@@ -354,6 +391,8 @@ async function main() {
   const port = await findFreePort();
   const baseUrl = "http://127.0.0.1:" + port;
   let worker = null;
+  let backupBrowserServer = null;
+  let backupBrowser = null;
   let accountA;
   let accountB;
   let firstMessage;
@@ -462,7 +501,8 @@ async function main() {
     const transportB = createMlsTransportApi(makeHttpFetch(accountB));
     const vault = createMlsStateVault(createMemoryStore());
     const locks = createTestLockManager();
-    const masterA = await createAccountKeyMaterial(randomBytes(64).toString("base64url"), recoveryPhrase, {});
+    const opaqueExportKeyA = randomBytes(64).toString("base64url");
+    const masterA = await createAccountKeyMaterial(opaqueExportKeyA, recoveryPhrase, {});
     const masterB = await createAccountKeyMaterial(randomBytes(64).toString("base64url"), recoveryPhrase, {});
     const makeManager = (account, masterKey, transport) => createMlsGroupManager({
       session: account.session,
@@ -790,6 +830,64 @@ async function main() {
     const restoredHistoryRecords = clientDownload.records.length;
     clientDownload.records.forEach(record => record.payload.fill(0));
 
+    // Verify the same encrypted archive can be recovered in a separate clean
+    // Chromium BrowserContext with no prior IndexedDB or local-storage state.
+    backupBrowserServer = await startHistoryBackupBrowserServer(baseUrl);
+    backupBrowser = await chromium.launch({ headless: true });
+    const cleanBackupContext = await backupBrowser.newContext({ serviceWorkers: "block" });
+    await cleanBackupContext.addCookies([{
+      name: "__Host-sky_session",
+      value: accountA.token,
+      url: backupBrowserServer.url,
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "Strict",
+    }]);
+    const cleanBackupPage = await cleanBackupContext.newPage();
+    const cleanBackupPageErrors = [];
+    cleanBackupPage.on("pageerror", error => cleanBackupPageErrors.push(error.message));
+    await cleanBackupPage.goto(
+      backupBrowserServer.url + "/scripts/fixtures/mls-history-backup-browser.html",
+      { waitUntil: "networkidle" },
+    );
+    await cleanBackupPage.waitForFunction(
+      () => typeof window.restoreHistoryBackupInFreshBrowser === "function",
+      null,
+      { timeout: 20000 },
+    );
+    const cleanContextResult = await cleanBackupPage.evaluate(async (input) => {
+      return window.restoreHistoryBackupInFreshBrowser(input);
+    }, {
+      accountPublicId: accountA.publicId,
+      opaqueExportKey: opaqueExportKeyA,
+      passwordKeyEnvelope: masterA.passwordKeyEnvelope,
+    });
+    if (cleanBackupPageErrors.length > 0) {
+      throw new Error("Clean backup browser page errors: " + JSON.stringify(cleanBackupPageErrors));
+    }
+    if (cleanContextResult.hadArchiveBefore !== false ||
+        cleanContextResult.localStorageEntriesBefore !== 0 ||
+        cleanContextResult.revision !== clientUpload.revision ||
+        cleanContextResult.snapshotId !== clientUpload.snapshotId ||
+        cleanContextResult.recordCount !== restoredHistoryRecords ||
+        cleanContextResult.cachedLocally !== true ||
+        cleanContextResult.localSnapshotId !== clientUpload.snapshotId ||
+        cleanContextResult.localRevision !== clientUpload.revision) {
+      throw new Error("Clean second-browser encrypted history restore did not match the remote snapshot: " +
+        JSON.stringify(cleanContextResult));
+    }
+    await cleanBackupContext.close();
+    await backupBrowser.close();
+    backupBrowser = null;
+    await backupBrowserServer.server.close();
+    backupBrowserServer = null;
+
+    process.stdout.write(
+      "Clean second-browser MLS history restore E2E passed: no prior IndexedDB, same recovered account master key, verified remote manifest/chunks/AAD and new encrypted IndexedDB snapshot (" +
+      cleanContextResult.recordCount + " records).\\n",
+    );
+
     process.stdout.write(
       "Client MLS history backup API E2E passed: vault encryption, signed multipart upload, manifest/chunk download, digest verification and authenticated history restore (" +
       restoredHistoryRecords + " records).\\n",
@@ -809,6 +907,8 @@ async function main() {
     for (const item of attempts) item.bytes?.fill(0);
     accountA?.session.dispose();
     accountB?.session.dispose();
+    if (backupBrowser) await backupBrowser.close().catch(() => undefined);
+    if (backupBrowserServer) await backupBrowserServer.server.close().catch(() => undefined);
     await stopWorker(worker);
     await rm(tempRoot, { recursive: true, force: true });
   }
