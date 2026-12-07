@@ -26,6 +26,13 @@ export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
   publicPackage: KeyPackage;
 }
 
+export interface MlsDeviceRevocationClaim {
+  status: "claimed" | "owned_elsewhere" | "committed";
+  claimGeneration: number;
+  deliveryId?: string;
+  coordinatorIsCurrent?: boolean;
+}
+
 export interface PolledMlsDelivery {
   deliveryId: string;
   clientMessageId: string;
@@ -47,6 +54,10 @@ export interface MlsTransportApi {
   ): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
+  claimDeviceRevocation(
+    conversationId: string,
+    targetDeviceId: string,
+  ): Promise<MlsDeviceRevocationClaim>;
   sendDelivery(
     conversationId: string,
     type: MlsPacketType,
@@ -55,6 +66,7 @@ export interface MlsTransportApi {
     recipientPublicId?: string,
     keyPackageId?: string,
     excludedRecipientPublicId?: string,
+    deviceRevocationTargetId?: string,
   ): Promise<{ deliveryId: string; digest: string; createdAt: number; duplicate: boolean }>;
   pollDeliveries(
     conversationId: string,
@@ -339,9 +351,51 @@ export function createMlsTransportApi(
       return { ...raw, publicPackage: framed.keyPackage };
     },
 
+    async claimDeviceRevocation(conversationId, targetDeviceId) {
+      if (!UUID_PATTERN.test(targetDeviceId)) throw new Error("Invalid MLS revocation target device ID");
+      const claimPath = conversationPath(
+        conversationId,
+        `device-revocations/${encodeURIComponent(targetDeviceId)}/claim`,
+      );
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", claimPath, emptyBodyDigest);
+      const response = await fetcher(claimPath, {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if ((payload.status !== "claimed" && payload.status !== "owned_elsewhere" &&
+           payload.status !== "committed") ||
+          typeof payload.claimGeneration !== "number" ||
+          !Number.isSafeInteger(payload.claimGeneration) || payload.claimGeneration < 1) {
+        throw new Error("MLS device revocation claim response is malformed");
+      }
+      if (payload.status === "committed") {
+        if (typeof payload.deliveryId !== "string" || !UUID_PATTERN.test(payload.deliveryId) ||
+            typeof payload.coordinatorIsCurrent !== "boolean") {
+          throw new Error("MLS committed device revocation response is malformed");
+        }
+        return {
+          status: "committed" as const,
+          claimGeneration: payload.claimGeneration,
+          deliveryId: payload.deliveryId,
+          coordinatorIsCurrent: payload.coordinatorIsCurrent,
+        };
+      }
+      if (payload.deliveryId !== undefined || payload.coordinatorIsCurrent !== undefined) {
+        throw new Error("MLS pending device revocation response contains unexpected commit metadata");
+      }
+      return {
+        status: payload.status,
+        claimGeneration: payload.claimGeneration,
+      };
+    },
+
     async sendDelivery(
       conversationId, type, bytes, clientMessageId,
-      recipientPublicId, keyPackageId, excludedRecipientPublicId,
+      recipientPublicId, keyPackageId, excludedRecipientPublicId, deviceRevocationTargetId,
     ) {
       if (!PACKET_TYPES.has(type)) throw new Error("Invalid MLS delivery type");
       if (!CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId)) throw new Error("Invalid MLS idempotency key");
@@ -364,6 +418,12 @@ export function createMlsTransportApi(
                  excludedRecipientPublicId !== undefined) {
         throw new Error("MLS recipient routing and exclusions are supported only for Welcome or Commit deliveries");
       }
+      if (deviceRevocationTargetId !== undefined &&
+          (type !== "commit" || !UUID_PATTERN.test(deviceRevocationTargetId) ||
+           recipientPublicId !== undefined || keyPackageId !== undefined ||
+           excludedRecipientPublicId !== undefined)) {
+        throw new Error("MLS device revocation routing requires a broadcast Commit and a valid target device ID");
+      }
       if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 ||
           bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
         throw new Error("Invalid or oversized MLS delivery payload");
@@ -380,6 +440,7 @@ export function createMlsTransportApi(
         recipientPublicId ?? "",
         keyPackageId ?? "",
         excludedRecipientPublicId ?? "",
+        deviceRevocationTargetId ?? "",
       ].join("\n");
       const deviceHeaders = await signedDeviceHeaders(
         "POST", deliveryPath, bodyDigest, requestBinding,
@@ -400,6 +461,9 @@ export function createMlsTransportApi(
             ...(keyPackageId === undefined ? {} : { "X-SKY-KeyPackage-ID": keyPackageId }),
             ...(excludedRecipientPublicId === undefined ? {} : {
               "X-SKY-Exclude-Recipient-ID": excludedRecipientPublicId,
+            }),
+            ...(deviceRevocationTargetId === undefined ? {} : {
+              "X-SKY-MLS-Revocation-Target-ID": deviceRevocationTargetId,
             }),
           },
           body: toArrayBuffer(bytes),

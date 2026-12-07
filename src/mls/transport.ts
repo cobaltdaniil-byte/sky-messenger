@@ -644,6 +644,7 @@ async function claimDeviceRevocation(
       status: "committed",
       deliveryId: state.delivery_uuid,
       claimGeneration: state.claim_generation,
+      coordinatorIsCurrent: state.coordinator_device_uuid === requester.deviceId,
     });
   }
   if (state.coordinator_device_uuid === requester.deviceId) {

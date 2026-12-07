@@ -607,3 +607,10 @@
 - Расширен Worker transport harness моделью durable coordinator rows и проверкой signed request binding для целевого отозванного устройства.
 - Добавлен тест с двумя отдельно зарегистрированными устройствами одного аккаунта и одной отозванной целью: первый claim становится владельцем, второй получает owned_elsewhere, чужой Commit получает 409 без delivery/receipts, владелец принимает ровно один Commit, sibling получает receipt, отозванная цель — нет, повтор использует тот же delivery, второй Commit блокируется, а повторный claim получает committed.
 - Fake DB остаётся только unit harness; следующий контроль — локальный Worker + D1 E2E, где SQL исполняется настоящим SQLite/D1.
+
+### MLS browser transport support for durable device revocation — 2026-12-08
+
+- Browser transport now calls the signed claim endpoint with a device-bound Ed25519 POST proof over the exact conversation/target path, and validates claim status/generation plus committed delivery metadata.
+- The optional revocation-target header on `sendDelivery` is accepted only for an unrouted broadcast Commit; its UUID is included in the signed request binding so neither target nor packet type can be altered in transit.
+- Worker committed claim responses now state whether the current active device owns the already accepted Commit. This lets a client distinguish its own lost-response retry from another coordinator's canonical Commit without exposing coordinator IDs.
+- Added browser transport coverage for claim proof verification and the signed Remove Commit target header. Group-manager integration and local Worker+D1 end-to-end coverage remain in progress.

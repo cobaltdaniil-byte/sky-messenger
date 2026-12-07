@@ -13,6 +13,7 @@ import {
 } from "ts-mls";
 import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import { deviceRequestProofPayload } from "../.test-build/src/device-identity.js";
 import { encodeMlsWireMessage } from "../.test-build/src/client/mls-wire.js";
 
 const encoder = new TextEncoder();
@@ -283,6 +284,76 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
     );
     assert.equal(commitSent.deliveryId, deliveryId);
     assert.equal(commitCalls.length, 1);
+
+    const revokedDeviceId = "623e4567-e89b-42d3-a456-426614174006";
+    const claimPath = `/api/v1/conversations/${conversationId}/mls/device-revocations/${revokedDeviceId}/claim`;
+    const emptyDigest = await digest(new Uint8Array(0));
+    const verifyDeviceProof = async (url, init, requestBinding) => {
+      const headers = new Headers(init.headers);
+      const timestamp = headers.get("X-SKY-Device-Timestamp");
+      const nonce = headers.get("X-SKY-Device-Nonce");
+      const bodyBytes = init.body === undefined ? new Uint8Array(0) : new Uint8Array(init.body);
+      const proof = deviceRequestProofPayload(
+        session.accountPublicId, session.deviceId, init.method, url, timestamp, nonce,
+        await digest(bodyBytes), requestBinding,
+      );
+      const publicKey = await crypto.subtle.importKey(
+        "raw", session.signatureKeyPair.publicKey, { name: "Ed25519" }, false, ["verify"],
+      );
+      const valid = await crypto.subtle.verify(
+        { name: "Ed25519" }, publicKey,
+        Buffer.from(headers.get("X-SKY-Device-Signature"), "base64url"), proof,
+      );
+      proof.fill(0);
+      assert.equal(valid, true, "device signature must cover the MLS revocation metadata");
+      assert.equal(headers.get("X-SKY-Device-ID"), session.deviceId);
+    };
+    const coordinationCalls = [];
+    const coordinationApi = createMlsTransportApi(async (url, init) => {
+      coordinationCalls.push({ url, init });
+      if (url === claimPath) {
+        assert.equal(init.method, "POST");
+        assert.equal(init.credentials, "same-origin");
+        assert.equal(init.body, undefined);
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get("Content-Type"), null);
+        await verifyDeviceProof(url, init, "");
+        return new Response(JSON.stringify({
+          status: "claimed", claimGeneration: 1,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      assert.equal(url, `/api/v1/conversations/${conversationId}/mls/deliveries`);
+      assert.equal(init.method, "POST");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-SKY-MLS-Type"), "commit");
+      assert.equal(headers.get("X-SKY-MLS-Revocation-Target-ID"), revokedDeviceId);
+      assert.equal(headers.get("X-SKY-Recipient-ID"), null);
+      assert.equal(headers.get("X-SKY-KeyPackage-ID"), null);
+      assert.equal(headers.get("X-SKY-Exclude-Recipient-ID"), null);
+      const binding = [
+        "commit", "device-revocation-commit-client-0001", "", "", "", revokedDeviceId,
+      ].join("\n");
+      await verifyDeviceProof(url, init, binding);
+      assert.deepEqual(new Uint8Array(init.body), commitBytes);
+      return new Response(JSON.stringify({
+        ok: true, deliveryId, digest: await digest(commitBytes), createdAt: 102, duplicate: false,
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    }, session);
+    const claimResult = await coordinationApi.claimDeviceRevocation(conversationId, revokedDeviceId);
+    assert.deepEqual(claimResult, { status: "claimed", claimGeneration: 1 });
+    const coordinatedSend = await coordinationApi.sendDelivery(
+      conversationId, "commit", commitBytes, "device-revocation-commit-client-0001",
+      undefined, undefined, undefined, revokedDeviceId,
+    );
+    assert.equal(coordinatedSend.deliveryId, deliveryId);
+    assert.equal(coordinationCalls.length, 2);
+    await assert.rejects(
+      () => coordinationApi.sendDelivery(
+        conversationId, "application", commitBytes, "device-revocation-invalid-client-0001",
+        undefined, undefined, undefined, revokedDeviceId,
+      ),
+      /requires a broadcast Commit/u,
+    );
     await assert.rejects(
       () => commitApi.sendDelivery(
         conversationId, "commit", commitBytes, "commit-exclusion-client-0002",
