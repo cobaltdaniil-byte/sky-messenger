@@ -16,9 +16,9 @@
 - local Worker + настоящая локальная D1 проверка OPAQUE registration/login и двухпользовательского MLS transport;
 - Chromium PWA E2E для регистрации, recovery phrase, legacy recovery enrollment, clean-context recovery, device identity restore и logout.
 
-Последняя подтверждённая полная проверка — GitHub Actions **CI #462** (`47753954285`): **160/160 Node tests**, TypeScript, D1/SQLite migration checks, Wrangler Worker dry-run, local Worker+D1 MLS E2E, local Worker+D1 OPAQUE E2E и Chromium PWA E2E завершились успешно. Dry-run не является production deployment. В CI остаются неблокирующие предупреждения о JS chunk больше 500 KiB и устаревших Node 20 GitHub Actions.
+Последняя подтверждённая полная проверка — GitHub Actions **CI #470** (`47754563927`): **161/161 Node tests**, TypeScript, D1/SQLite migration checks, Wrangler Worker dry-run, local Worker+D1 MLS E2E, local Worker+D1 OPAQUE E2E и Chromium PWA E2E завершились успешно. Dry-run не является production deployment. В CI остаются неблокирующие предупреждения о JS chunk больше 500 KiB и устаревших Node 20 GitHub Actions.
 
-Добавлен проектный контракт и первый локальный codec для зашифрованного MLS history archive. Сейчас это **не готовая функция резервного копирования**: экспорт ещё не подключён к vault, Worker/D1 backup API и clean-browser backup restore не реализованы. Новый device не получает старые MLS ratchets автоматически; требуется отдельный безопасный group rejoin.
+Добавлен проектный контракт, bounded binary codec и локальный export helper из MLS vault для зашифрованного history archive. Сейчас это **не готовая функция резервного копирования**: отдельный IndexedDB archive store, Worker/D1 backup API и clean-browser backup restore не реализованы. Новый device не получает старые MLS ratchets автоматически; требуется отдельный безопасный group rejoin.
 
 **SKY пока не является готовым продуктом и не готов к production-релизу.** Не завершены полный browser-to-browser пользовательский сценарий, реальный backup/restore истории, управление новым устройством и group rejoin, Android/iPhone target validation, независимый security review, production bindings/secrets, backups/monitoring и все остальные возможности согласованной спецификации (включая Stories, звонки, ботов и администрирование).
 
