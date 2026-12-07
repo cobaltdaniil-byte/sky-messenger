@@ -10,8 +10,13 @@ import {
 
 function fakeIndexedDb({ failPut = false } = {}) {
   const records = new Map();
+  const pendingRecords = new Map();
   let initialized = false;
   const stores = new Map();
+  const recordsByStore = new Map([
+    ["active-snapshots", records],
+    ["pending-uploads", pendingRecords],
+  ]);
   const keyOf = key => String(key);
 
   function makeRequest(operation, transaction) {
@@ -36,12 +41,14 @@ function fakeIndexedDb({ failPut = false } = {}) {
   const database = {
     objectStoreNames: { contains(name) { return stores.has(name); } },
     createObjectStore(name) {
+      const data = recordsByStore.get(name) ?? new Map();
+      recordsByStore.set(name, data);
       const store = {
         createIndex() {},
         get(key) {
           const transaction = this.transaction;
           return makeRequest(() => {
-            const value = records.get(keyOf(key));
+            const value = data.get(keyOf(key));
             return value === undefined ? undefined : structuredClone(value);
           }, transaction);
         },
@@ -49,14 +56,14 @@ function fakeIndexedDb({ failPut = false } = {}) {
           const transaction = this.transaction;
           return makeRequest(() => {
             if (failPut) throw new DOMException("Storage quota exceeded", "QuotaExceededError");
-            records.set(keyOf(value.accountPublicId), structuredClone(value));
+            data.set(keyOf(value.accountPublicId), structuredClone(value));
             return value.accountPublicId;
           }, transaction);
         },
         delete(key) {
           const transaction = this.transaction;
           return makeRequest(() => {
-            records.delete(keyOf(key));
+            data.delete(keyOf(key));
             return undefined;
           }, transaction);
         },
@@ -103,6 +110,7 @@ function fakeIndexedDb({ failPut = false } = {}) {
 
   return {
     records,
+    pendingRecords,
     factory: {
       open() {
         const request = {
@@ -300,4 +308,89 @@ test("local archive cache can import a later remote revision when earlier snapsh
     snapshotId: "a23e4567-e89b-42d3-a456-426614174903",
     revision: 8,
   }, 7), true);
+});
+
+
+test("pending history upload persists only a signed encrypted envelope and can be reopened after a new store instance", async () => {
+  const fake = fakeIndexedDb();
+  const firstStore = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+  const reopenedStore = createIndexedDbMlsHistoryArchiveStore(fake.factory);
+  const manifest = {
+    accountPublicId,
+    deviceId: "123e4567-e89b-42d3-a456-426614174001",
+    snapshotId: "223e4567-e89b-42d3-a456-426614174002",
+    revision: 1,
+    expectedRevision: null,
+    schemaVersion: 1,
+    chunkCount: 1,
+    totalBytes: 16,
+    ciphertextSha256: "D".repeat(43),
+    salt: "A".repeat(22),
+    nonce: "B".repeat(16),
+  };
+  const upload = {
+    accountPublicId,
+    createdAt: 1_800_000_000_000,
+    manifest,
+    signature: "C".repeat(86),
+    envelope: {
+      version: 1,
+      salt: manifest.salt,
+      nonce: manifest.nonce,
+      ciphertext: "E".repeat(22),
+    },
+  };
+
+  assert.equal(await firstStore.getPendingUpload(accountPublicId), null);
+  assert.equal(await firstStore.putPendingUpload(upload), true);
+  assert.equal(fake.pendingRecords.size, 1);
+  assert.deepEqual(await reopenedStore.getPendingUpload(accountPublicId), upload);
+  assert.equal(JSON.stringify([...fake.pendingRecords.values()]).includes("PLAINTEXT"), false);
+
+  const competing = {
+    ...upload,
+    manifest: { ...manifest, snapshotId: "323e4567-e89b-42d3-a456-426614174003" },
+  };
+  assert.equal(await reopenedStore.putPendingUpload(competing), false);
+  assert.deepEqual(await firstStore.getPendingUpload(accountPublicId), upload);
+  assert.equal(await reopenedStore.removePendingUpload(accountPublicId, competing.manifest.snapshotId), false);
+  assert.equal(await reopenedStore.removePendingUpload(accountPublicId, manifest.snapshotId), true);
+  assert.equal(await firstStore.getPendingUpload(accountPublicId), null);
+});
+
+test("pending history upload store rejects tampered manifest and envelope context", async () => {
+  const store = createIndexedDbMlsHistoryArchiveStore(fakeIndexedDb().factory);
+  const manifest = {
+    accountPublicId,
+    deviceId: "123e4567-e89b-42d3-a456-426614174001",
+    snapshotId: "223e4567-e89b-42d3-a456-426614174002",
+    revision: 1,
+    expectedRevision: null,
+    schemaVersion: 1,
+    chunkCount: 1,
+    totalBytes: 16,
+    ciphertextSha256: "D".repeat(43),
+    salt: "A".repeat(22),
+    nonce: "B".repeat(16),
+  };
+  const upload = {
+    accountPublicId,
+    createdAt: 1_800_000_000_000,
+    manifest,
+    signature: "C".repeat(86),
+    envelope: {
+      version: 1,
+      salt: manifest.salt,
+      nonce: manifest.nonce,
+      ciphertext: "E".repeat(22),
+    },
+  };
+  await assert.rejects(() => store.putPendingUpload({
+    ...upload,
+    envelope: { ...upload.envelope, salt: "F".repeat(22) },
+  }), /Malformed MLS history pending upload/u);
+  await assert.rejects(() => store.putPendingUpload({
+    ...upload,
+    signature: "bad",
+  }), /Malformed MLS history pending upload metadata/u);
 });

@@ -1,8 +1,14 @@
 import type { EncryptedEnvelope } from "../auth/validation.js";
+import {
+  decodeMlsHistoryBackupBase64Url,
+  encodeMlsHistoryBackupManifest,
+  type MlsHistoryBackupManifest,
+} from "../mls/history-backup-protocol.js";
 
 const DATABASE_NAME = "sky-messenger-mls-history-archive";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const STORE_NAME = "active-snapshots";
+const PENDING_STORE_NAME = "pending-uploads";
 const MAX_CIPHERTEXT_CHARS = 11_200_000;
 const ACCOUNT_ID_PATTERN = /^(?:1|[0-9]{9})$/u;
 const SNAPSHOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -15,7 +21,21 @@ export interface MlsHistoryArchiveSnapshot {
   envelope: EncryptedEnvelope;
 }
 
-export interface MlsHistoryArchiveStore {
+export interface MlsHistoryPendingUpload {
+  accountPublicId: string;
+  createdAt: number;
+  manifest: MlsHistoryBackupManifest;
+  signature: string;
+  envelope: EncryptedEnvelope;
+}
+
+export interface MlsHistoryPendingUploadStore {
+  getPendingUpload(accountPublicId: string): Promise<MlsHistoryPendingUpload | null>;
+  putPendingUpload(upload: MlsHistoryPendingUpload): Promise<boolean>;
+  removePendingUpload(accountPublicId: string, snapshotId: string): Promise<boolean>;
+}
+
+export interface MlsHistoryArchiveStore extends MlsHistoryPendingUploadStore {
   getActive(accountPublicId: string): Promise<MlsHistoryArchiveSnapshot | null>;
   /** Atomically replaces the active snapshot only when the expected revision matches. */
   compareAndSwap(
@@ -60,6 +80,39 @@ function validateSnapshot(value: unknown): asserts value is MlsHistoryArchiveSna
     throw new Error("Malformed MLS history archive snapshot metadata or ciphertext envelope");
   }
 }
+function validatePendingUpload(value: unknown): asserts value is MlsHistoryPendingUpload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid MLS history pending upload");
+  }
+  const upload = value as Record<string, unknown>;
+  if (Object.keys(upload).sort().join(",") !== "accountPublicId,createdAt,envelope,manifest,signature" ||
+      typeof upload.accountPublicId !== "string" || !ACCOUNT_ID_PATTERN.test(upload.accountPublicId) ||
+      !isSafeInteger(upload.createdAt, 0) ||
+      typeof upload.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/u.test(upload.signature) ||
+      !isEnvelope(upload.envelope) ||
+      !upload.manifest || typeof upload.manifest !== "object" || Array.isArray(upload.manifest)) {
+    throw new Error("Malformed MLS history pending upload metadata");
+  }
+  const manifest = upload.manifest as MlsHistoryBackupManifest;
+  let canonical: Uint8Array | null = null;
+  let ciphertext: Uint8Array | null = null;
+  try {
+    canonical = encodeMlsHistoryBackupManifest(manifest);
+    if (manifest.accountPublicId !== upload.accountPublicId ||
+        upload.envelope.salt !== manifest.salt ||
+        upload.envelope.nonce !== manifest.nonce) {
+      throw new Error("MLS history pending upload context does not match its encrypted envelope");
+    }
+    ciphertext = decodeMlsHistoryBackupBase64Url(upload.envelope.ciphertext, manifest.totalBytes);
+    if (!ciphertext) throw new Error("MLS history pending upload ciphertext length is invalid");
+  } catch {
+    throw new Error("Malformed MLS history pending upload manifest or ciphertext");
+  } finally {
+    canonical?.fill(0);
+    ciphertext?.fill(0);
+  }
+}
+
 
 /**
  * Stores only opaque encrypted snapshots in a dedicated IndexedDB database.
@@ -79,6 +132,9 @@ export function createIndexedDbMlsHistoryArchiveStore(
         const database = request.result;
         if (!database.objectStoreNames.contains(STORE_NAME)) {
           database.createObjectStore(STORE_NAME, { keyPath: "accountPublicId" });
+        }
+        if (!database.objectStoreNames.contains(PENDING_STORE_NAME)) {
+          database.createObjectStore(PENDING_STORE_NAME, { keyPath: "accountPublicId" });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -184,6 +240,148 @@ export function createIndexedDbMlsHistoryArchiveStore(
             put.onerror = () => {
               try { transaction.abort(); } catch { /* transaction may already be inactive */ }
               finish(put.error);
+            };
+          } catch (error) {
+            try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+            finish(error);
+          }
+        };
+        request.onerror = () => finish(request.error);
+      });
+    },
+
+    async getPendingUpload(accountPublicId) {
+      validateAccountId(accountPublicId);
+      const database = await openDatabase();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        let result: MlsHistoryPendingUpload | null = null;
+        const transaction = database.transaction(PENDING_STORE_NAME, "readonly");
+        const finish = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          database.close();
+          if (error) reject(error instanceof Error ? error : new Error("MLS pending upload read failed"));
+          else resolve(result);
+        };
+        transaction.onabort = () => finish(transaction.error);
+        transaction.onerror = () => finish(transaction.error);
+        transaction.oncomplete = () => finish();
+        const request = transaction.objectStore(PENDING_STORE_NAME).get(accountPublicId);
+        request.onsuccess = () => {
+          const value = request.result;
+          if (value === undefined) return;
+          try {
+            validatePendingUpload(value);
+            if (value.accountPublicId !== accountPublicId) {
+              throw new Error("MLS pending upload account key does not match its record");
+            }
+            result = {
+              accountPublicId: value.accountPublicId,
+              createdAt: value.createdAt,
+              manifest: { ...value.manifest },
+              signature: value.signature,
+              envelope: {
+                version: value.envelope.version,
+                salt: value.envelope.salt,
+                nonce: value.envelope.nonce,
+                ciphertext: value.envelope.ciphertext,
+              },
+            };
+          } catch (error) {
+            try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+            finish(error);
+          }
+        };
+        request.onerror = () => finish(request.error);
+      });
+    },
+
+    async putPendingUpload(upload) {
+      validatePendingUpload(upload);
+      const database = await openDatabase();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        let applied = false;
+        const transaction = database.transaction(PENDING_STORE_NAME, "readwrite");
+        const finish = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          database.close();
+          if (error) reject(error instanceof Error ? error : new Error("MLS pending upload write failed"));
+          else resolve(applied);
+        };
+        transaction.onabort = () => finish(transaction.error);
+        transaction.onerror = () => finish(transaction.error);
+        transaction.oncomplete = () => finish();
+        const pendingStore = transaction.objectStore(PENDING_STORE_NAME);
+        const request = pendingStore.get(upload.accountPublicId);
+        request.onsuccess = () => {
+          try {
+            const current = request.result as unknown;
+            if (current !== undefined) {
+              validatePendingUpload(current);
+              if (current.manifest.snapshotId !== upload.manifest.snapshotId) return;
+              if (JSON.stringify(current) !== JSON.stringify(upload)) {
+                throw new Error("MLS pending upload snapshot ID is already bound to different encrypted data");
+              }
+              applied = true;
+              return;
+            }
+            const put = pendingStore.put({
+              accountPublicId: upload.accountPublicId,
+              createdAt: upload.createdAt,
+              manifest: { ...upload.manifest },
+              signature: upload.signature,
+              envelope: { ...upload.envelope },
+            });
+            put.onsuccess = () => { applied = true; };
+            put.onerror = () => {
+              try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+              finish(put.error);
+            };
+          } catch (error) {
+            try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+            finish(error);
+          }
+        };
+        request.onerror = () => finish(request.error);
+      });
+    },
+
+    async removePendingUpload(accountPublicId, snapshotId) {
+      validateAccountId(accountPublicId);
+      if (typeof snapshotId !== "string" || !SNAPSHOT_ID_PATTERN.test(snapshotId)) {
+        throw new Error("Invalid MLS history pending snapshot ID");
+      }
+      const database = await openDatabase();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        let removed = false;
+        const transaction = database.transaction(PENDING_STORE_NAME, "readwrite");
+        const finish = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          database.close();
+          if (error) reject(error instanceof Error ? error : new Error("MLS pending upload removal failed"));
+          else resolve(removed);
+        };
+        transaction.onabort = () => finish(transaction.error);
+        transaction.onerror = () => finish(transaction.error);
+        transaction.oncomplete = () => finish();
+        const pendingStore = transaction.objectStore(PENDING_STORE_NAME);
+        const request = pendingStore.get(accountPublicId);
+        request.onsuccess = () => {
+          try {
+            const current = request.result as unknown;
+            if (current === undefined) return;
+            validatePendingUpload(current);
+            if (current.manifest.snapshotId !== snapshotId) return;
+            const deletion = pendingStore.delete(accountPublicId);
+            deletion.onsuccess = () => { removed = true; };
+            deletion.onerror = () => {
+              try { transaction.abort(); } catch { /* transaction may already be inactive */ }
+              finish(deletion.error);
             };
           } catch (error) {
             try { transaction.abort(); } catch { /* transaction may already be inactive */ }
