@@ -1,4 +1,5 @@
 import type { EncryptedEnvelope } from "../auth/validation.js";
+import type { MlsStateVault } from "./mls-vault.js";
 import {
   decryptMlsHistoryBackupBytes,
   encryptMlsHistoryBackupBytes,
@@ -202,5 +203,28 @@ export async function restoreEncryptedMlsHistoryBackup(
     return decodeMlsHistoryArchive(plaintext);
   } finally {
     plaintext.fill(0);
+  }
+}
+
+
+/**
+ * Builds an encrypted snapshot from the vault's decrypted inbox queue and
+ * wipes every queue payload after the archive has been encoded and encrypted.
+ * Only validated completed application-message history survives the codec.
+ */
+export async function createEncryptedMlsHistoryBackupFromVault(
+  vault: Pick<MlsStateVault, "listQueueRecords">,
+  masterKey: CryptoKey,
+  context: MlsHistoryBackupContext,
+): Promise<EncryptedEnvelope> {
+  const queueRecords = await vault.listQueueRecords(
+    masterKey,
+    context.accountPublicId,
+    "transport-inbox",
+  );
+  try {
+    return await createEncryptedMlsHistoryBackup(masterKey, context, queueRecords);
+  } finally {
+    for (const record of queueRecords) record.payload.fill(0);
   }
 }
