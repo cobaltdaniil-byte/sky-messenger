@@ -405,6 +405,10 @@ async function finalizeBackup(
   let total = 0;
   for (let index = 0; index < chunkRows.results.length; index += 1) {
     const row = chunkRows.results[index];
+    if (!row) {
+      parts.forEach(part => part.fill(0));
+      return json({ error: "backup_chunk_integrity_failed" }, 400);
+    }
     const bytes = asBytes(row.payload);
     if (!bytes || row.chunk_index !== index ||
         bytes.byteLength !== Math.min(CHUNK_BYTES, staging.manifest.totalBytes - index * CHUNK_BYTES) ||
@@ -574,10 +578,15 @@ export async function handleMlsHistoryBackupRequest(
 
   if (isStart) return startBackup(request, account, env.DB);
   if (isActive) return getActiveBackup(request, account, env.DB);
-  if (chunk && isUuid(chunk[1])) {
+  if (chunk) {
+    const snapshotId = chunk[1];
+    const chunkIndex = chunk[2];
+    if (!isUuid(snapshotId) || typeof chunkIndex !== "string") {
+      return json({ error: "invalid_backup_chunk_path" }, 400);
+    }
     return request.method === "PUT"
-      ? putBackupChunk(request, account, env.DB, chunk[1], chunk[2])
-      : getBackupChunk(request, account, env.DB, chunk[1], chunk[2]);
+      ? putBackupChunk(request, account, env.DB, snapshotId, chunkIndex)
+      : getBackupChunk(request, account, env.DB, snapshotId, chunkIndex);
   }
   if (finalize && isUuid(finalize[1])) return finalizeBackup(request, account, env.DB, finalize[1]);
   return json({ error: "not_found" }, 404);
