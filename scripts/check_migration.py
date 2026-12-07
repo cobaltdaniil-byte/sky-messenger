@@ -1444,3 +1444,278 @@ connection.execute(
 )
 
 print("SKY opaque MLS transport schema checks passed.")
+
+# Apply the opaque MLS history backup migration. Only encrypted ciphertext chunks
+# and signed manifest metadata are stored; message content and private MLS state
+# have no columns in this schema.
+history_backup_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0009_mls_history_backups.sql"
+).read_text(encoding="utf-8")
+connection.executescript(history_backup_sql)
+
+active_backup_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_history_backup_active)").fetchall()
+}
+staging_backup_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_history_backup_staging)").fetchall()
+}
+chunk_backup_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_history_backup_chunks)").fetchall()
+}
+assert "plaintext" not in active_backup_columns
+assert "message_text" not in active_backup_columns
+assert "client_state" not in active_backup_columns
+assert "private_key" not in active_backup_columns
+assert "payload" in chunk_backup_columns
+assert "payload" not in active_backup_columns
+assert "manifest_signature" in staging_backup_columns
+assert "signing_public_key" in active_backup_columns
+
+backup_snapshot_id = "123e4567-e89b-42d3-a456-426614174900"
+backup_now = challenge_now + 200
+backup_expiry = backup_now + 300_000
+backup_manifest = (
+    backup_snapshot_id,
+    "owner-account",
+    "device-owner-two",
+    1,
+    None,
+    1,
+    1,
+    6,
+    "A" * 43,
+    "B" * 22,
+    "C" * 16,
+    "D" * 86,
+    "Y" * 43,
+    backup_now,
+    backup_expiry,
+)
+connection.execute(
+    """
+    INSERT INTO mls_history_backup_staging (
+        snapshot_uuid, account_uuid, device_uuid, revision, expected_revision,
+        schema_version, chunk_count, total_bytes, total_sha256,
+        envelope_salt, envelope_nonce, manifest_signature, signing_public_key,
+        created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    backup_manifest,
+)
+connection.execute(
+    """
+    INSERT INTO mls_history_backup_chunks (snapshot_uuid, chunk_index, payload, payload_sha256)
+    VALUES (?, ?, ?, ?)
+    """,
+    (backup_snapshot_id, 0, sqlite3.Binary(b"cipher"), "E" * 43),
+)
+stored_backup_chunk = connection.execute(
+    "SELECT typeof(payload), payload FROM mls_history_backup_chunks WHERE snapshot_uuid = ? AND chunk_index = 0",
+    (backup_snapshot_id,),
+).fetchone()
+assert stored_backup_chunk == ("blob", b"cipher"), "History backup chunks must remain opaque binary BLOBs"
+
+# A staging upload is unique per account and its device must be active.
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_history_backup_staging (
+            snapshot_uuid, account_uuid, device_uuid, revision, expected_revision,
+            schema_version, chunk_count, total_bytes, total_sha256,
+            envelope_salt, envelope_nonce, manifest_signature, signing_public_key,
+            created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "223e4567-e89b-42d3-a456-426614174901",
+            "owner-account",
+            "device-owner-two",
+            1,
+            None,
+            1,
+            1,
+            6,
+            "F" * 43,
+            "G" * 22,
+            "H" * 16,
+            "I" * 86,
+            "Y" * 43,
+            backup_now,
+            backup_expiry,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Only one staging backup per account may exist")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_history_backup_staging (
+            snapshot_uuid, account_uuid, device_uuid, revision, expected_revision,
+            schema_version, chunk_count, total_bytes, total_sha256,
+            envelope_salt, envelope_nonce, manifest_signature, signing_public_key,
+            created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "323e4567-e89b-42d3-a456-426614174902",
+            "owner-account",
+            "device-owner-one",
+            1,
+            None,
+            1,
+            1,
+            6,
+            "J" * 43,
+            "K" * 22,
+            "L" * 16,
+            "M" * 86,
+            "B" * 43,
+            backup_now,
+            backup_expiry,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A revoked device cannot open an MLS history backup staging upload")
+
+# Staging cleanup removes abandoned chunks. Active snapshot chunks survive
+# revocation of the device which originally signed the backup.
+connection.execute(
+    "DELETE FROM mls_history_backup_staging WHERE snapshot_uuid = ?",
+    (backup_snapshot_id,),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_history_backup_chunks WHERE snapshot_uuid = ?",
+    (backup_snapshot_id,),
+).fetchone() == (0,), "Deleting a staging upload must remove its orphan chunks"
+
+active_snapshot_id = "423e4567-e89b-42d3-a456-426614174903"
+connection.execute(
+    """
+    INSERT INTO mls_history_backup_active (
+        account_uuid, snapshot_uuid, device_uuid, revision, schema_version,
+        chunk_count, total_bytes, total_sha256, envelope_salt, envelope_nonce,
+        manifest_signature, signing_public_key, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "owner-account",
+        active_snapshot_id,
+        "device-owner-two",
+        1,
+        1,
+        1,
+        6,
+        "N" * 43,
+        "O" * 22,
+        "P" * 16,
+        "Q" * 86,
+        "Y" * 43,
+        backup_now,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_history_backup_chunks (snapshot_uuid, chunk_index, payload, payload_sha256)
+    VALUES (?, ?, ?, ?)
+    """,
+    (active_snapshot_id, 0, sqlite3.Binary(b"cipher"), "R" * 43),
+)
+connection.execute(
+    "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ?",
+    (backup_now + 1, "device-owner-two"),
+)
+assert connection.execute(
+    "SELECT revision, signing_public_key FROM mls_history_backup_active WHERE account_uuid = ?",
+    ("owner-account",),
+).fetchone() == (1, "Y" * 43), "Revoking the original device must not revoke the signed encrypted archive"
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_history_backup_chunks WHERE snapshot_uuid = ?",
+    (active_snapshot_id,),
+).fetchone() == (1,), "Active archive chunks must survive original-device revocation"
+
+# Invalid sizes, chunk indexes, and rate-limit actions are rejected by constraints.
+for invalid_values in [
+    (
+        "523e4567-e89b-42d3-a456-426614174904",
+        "regular-account",
+        "device-user-one",
+        1,
+        None,
+        1,
+        33,
+        6,
+        "S" * 43,
+        "T" * 22,
+        "U" * 16,
+        "V" * 86,
+        "L" * 43,
+        backup_now,
+        backup_expiry,
+    ),
+    (
+        "623e4567-e89b-42d3-a456-426614174905",
+        "regular-account",
+        "device-user-one",
+        2,
+        None,
+        1,
+        1,
+        6,
+        "W" * 43,
+        "X" * 22,
+        "Y" * 16,
+        "Z" * 86,
+        "L" * 43,
+        backup_now,
+        backup_expiry,
+    ),
+]:
+    try:
+        connection.execute(
+            """
+            INSERT INTO mls_history_backup_staging (
+                snapshot_uuid, account_uuid, device_uuid, revision, expected_revision,
+                schema_version, chunk_count, total_bytes, total_sha256,
+                envelope_salt, envelope_nonce, manifest_signature, signing_public_key,
+                created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            invalid_values,
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("Invalid history backup chunk counts or revision transitions must be rejected")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_history_backup_chunks (snapshot_uuid, chunk_index, payload, payload_sha256)
+        VALUES (?, ?, ?, ?)
+        """,
+        (active_snapshot_id, 32, sqlite3.Binary(b"x"), "a" * 43),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("History backup chunk index must stay inside the 32-chunk limit")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_history_backup_rate_limits (account_uuid, action, window_start, hits)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("owner-account", "unrecognized-action", backup_now, 1),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("History backup rate limit action must be allowlisted")
+
+print("SKY encrypted MLS history backup schema checks passed.")
