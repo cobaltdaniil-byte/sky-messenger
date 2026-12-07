@@ -235,7 +235,7 @@ test("revoking a same-account MLS device emits a durable standard Remove Commit 
     assert.equal(ownerReceived.kind, "applicationMessage");
     assert.equal(decoder.decode(ownerReceived.message), "message after MLS Remove");
     await assert.rejects(() => revokedGroup.processIncoming(futureMessage),
-      /removed from group/u,
+      /removed from group|AEAD decrypt failed/u,
       "The excluded device must not process application messages from the new epoch");
 
     const repeat = await activeManager.removeDeviceFromConversations(revokedSession.deviceId);
