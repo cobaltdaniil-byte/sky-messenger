@@ -98,6 +98,9 @@ export function decodeMlsHistoryArchiveMessages(
   } catch (error) {
     for (const messages of grouped.values()) wipeMlsConversationDisplayMessages(messages);
     throw error;
+  } finally {
+    // Also wipe records after the one that triggered an early validation failure.
+    for (const record of records) record.payload.fill(0);
   }
 }
 
