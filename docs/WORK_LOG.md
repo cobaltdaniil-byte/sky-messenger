@@ -644,3 +644,7 @@
 - Root cause of CI #658: both simulated sibling device rows were seeded before the initial MLS conversation. The not-yet-joined second sibling therefore received a per-device Commit receipt from the earlier invitation that added the first sibling, then attempted to process that obsolete epoch after its later Welcome.
 - Updated the E2E fixture to create each sibling's D1 device/session row only immediately before its own KeyPackage publication and targeted Welcome. This matches the real registration/join order and preserves strict MLS epoch checks.
 - Diagnostic phase markers remain so any further issue is localized to the exact device/action.
+
+### Local D1 E2E sibling seed reference correction — 2026-12-08
+
+- Исправлена передача объекта sibling device в тестовый account context: отложенный D1 seed читает его signing public key/fingerprint/session hash через этот явный test-only reference. Production-код не затронут.

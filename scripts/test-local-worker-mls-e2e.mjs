@@ -642,6 +642,7 @@ async function main() {
       signingPublicKey: device.signingPublicKey,
       fingerprint: device.fingerprint,
       session: device.session,
+      siblingDevice: device,
     });
     const makeSiblingManager = (device) => {
       const siblingAccount = makeSiblingAccount(device);
