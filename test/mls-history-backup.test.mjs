@@ -5,6 +5,8 @@ import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelope
 import {
   createEncryptedMlsHistoryBackup,
   createEncryptedMlsHistoryBackupFromVault,
+  saveMlsHistoryBackupFromVault,
+  restoreMlsHistoryBackupFromStore,
   restoreEncryptedMlsHistoryBackup,
 } from "../.test-build/src/client/mls-history-backup.js";
 import { generateRecoveryPhrase } from "../.test-build/src/client/recovery.js";
@@ -220,4 +222,113 @@ test("vault export reads only inbox records, filters transient markers and wipes
   const restored = await restoreEncryptedMlsHistoryBackup(material.masterKey, context, envelope);
   assert.deepEqual(restored.map(item => item.recordId), [history.recordId]);
   restored.forEach(item => item.payload.fill(0));
+});
+
+
+test("vault history backup persists one encrypted snapshot and restores it through the archive store", async () => {
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x52).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { displayName: "backup integration" },
+  );
+  const recordId = "inbox:" + groupRecordId + ":persisted-history";
+  const record = historyRecord(recordId);
+  let active = null;
+  let lastExpectedRevision = undefined;
+  const vault = {
+    async listQueueRecords(_masterKey, accountId, kind) {
+      assert.equal(accountId, "123456789");
+      assert.equal(kind, "transport-inbox");
+      return [{ recordId, payload: record.payload.slice() }];
+    },
+  };
+  const archiveStore = {
+    async getActive(accountId) {
+      assert.equal(accountId, "123456789");
+      return active ? structuredClone(active) : null;
+    },
+    async compareAndSwap(snapshot, expectedRevision) {
+      lastExpectedRevision = expectedRevision;
+      if ((active?.revision ?? null) !== expectedRevision) return false;
+      active = structuredClone(snapshot);
+      return true;
+    },
+  };
+
+  const saved = await saveMlsHistoryBackupFromVault(
+    vault, archiveStore, material.masterKey, "123456789",
+  );
+  assert.equal(saved.revision, 1);
+  assert.equal(lastExpectedRevision, null);
+  assert.ok(active);
+  assert.equal(JSON.stringify(active).includes(Buffer.from(record.payload).toString("base64url")), false);
+  assert.equal(active.envelope.version, 1);
+
+  const restored = await restoreMlsHistoryBackupFromStore(
+    archiveStore, material.masterKey, "123456789",
+  );
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].recordId, recordId);
+  assert.deepEqual(restored[0].payload, record.payload);
+
+  const nextSaved = await saveMlsHistoryBackupFromVault(
+    vault, archiveStore, material.masterKey, "123456789",
+  );
+  assert.equal(nextSaved.revision, 2);
+  assert.equal(lastExpectedRevision, 1);
+  assert.equal((await restoreMlsHistoryBackupFromStore(
+    archiveStore, material.masterKey, "123456789",
+  )).length, 1);
+
+  restored.forEach(item => item.payload.fill(0));
+  record.payload.fill(0);
+});
+
+test("vault history backup refuses to overwrite a snapshot after a concurrent revision wins", async () => {
+  const material = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x53).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { displayName: "backup conflict" },
+  );
+  const recordId = "inbox:" + groupRecordId + ":conflict";
+  const record = historyRecord(recordId);
+  let active = {
+    accountPublicId: "123456789",
+    snapshotId: "123e4567-e89b-42d3-a456-426614174002",
+    revision: 1,
+    createdAt: 1_800_000_000_000,
+    envelope: {
+      version: 1,
+      salt: "A".repeat(22),
+      nonce: "B".repeat(16),
+      ciphertext: "C".repeat(128),
+    },
+  };
+  const vault = {
+    async listQueueRecords() {
+      return [{ recordId, payload: record.payload.slice() }];
+    },
+  };
+  const archiveStore = {
+    async getActive() { return structuredClone(active); },
+    async compareAndSwap() {
+      active = { ...active, revision: 2 };
+      return false;
+    },
+  };
+
+  await assert.rejects(() => saveMlsHistoryBackupFromVault(
+    vault, archiveStore, material.masterKey, "123456789",
+  ), /changed during backup/u);
+  assert.equal(active.revision, 2);
+  record.payload.fill(0);
+});
+
+test("history restore returns null when no local encrypted archive exists", async () => {
+  const result = await restoreMlsHistoryBackupFromStore(
+    { async getActive() { return null; } },
+    {} ,
+    "123456789",
+  );
+  assert.equal(result, null);
 });
