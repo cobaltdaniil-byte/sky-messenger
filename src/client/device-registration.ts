@@ -314,7 +314,7 @@ export function createDeviceRegistrationManager(
         };
       } finally {
         if (shouldClearKeyOnExit) {
-          signatureKeyPair.signKey.fill(0);
+          activeSignatureKeyPair.signKey.fill(0);
         }
       }
     },

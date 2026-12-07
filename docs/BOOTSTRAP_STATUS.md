@@ -1382,3 +1382,6 @@
 
 
 - CI follow-up: `f8cc0f3` exposed TypeScript definite-assignment errors after provider selection was moved behind stored-key format detection. Fixed by making the optional assignment explicit, wiping a restored key on provider-selection failure, and requiring a resolved signing pair before challenge/register. Commit: `c98f8a612392c51fa6e83c39f60acf63c4e576ab`.
+
+
+- Follow-up cleanup fix: the registration `finally` block now wipes the narrowed, definitely assigned `activeSignatureKeyPair` instead of the optional pre-narrowing variable. This addresses the remaining TS2454 definite-assignment diagnostic found by the first native integration CI run.
