@@ -21,7 +21,7 @@
 - Репозиторий: `cobaltdaniil-byte/sky-messenger` (private).
 - Рабочая ветка: `feature/account-registration`.
 - PR: [#1](https://github.com/cobaltdaniil-byte/sky-messenger/pull/1), Draft, base `main`; не слит.
-- Последний подтверждённый HEAD на 2026-12-07: `3d5fc85b40a04d87bc6ef9bf7dd94f558cb651c2` — документационный checkpoint после сохранения исправленной дорожной карты и журнала.
+- Последний подтверждённый HEAD на 2026-12-07: `10054bdba53ec6b2d0fe7235890012bba4b423ed` — исправление изолированного Android Keystore POC Gradle DSL; изменён только `android-poc/app/build.gradle.kts`.
 - Изменение этого checkpoint: только `docs/BOOTSTRAP_STATUS.md`.
 - Ветка PR не должна сливаться в `main`; production Worker/D1, secrets/bindings, DNS и платные ресурсы не менять без отдельного согласования.
 - Подтверждённые тесты на кодовом HEAD `639d0679ff92fb64c4a0734c77fd54c8af113bc0`: GitHub Actions push #563 и PR #564 — SUCCESS; 179/179 Node tests, TypeScript, D1/SQLite migration checks, Wrangler dry-run, local Worker+D1 OPAQUE/MLS E2E и Chromium PWA E2E. Clean second-browser backup E2E восстановил 3 encrypted history records в новом BrowserContext.
@@ -34,7 +34,7 @@
 2. Заключительная последовательность окончательно подтверждена: **18** — подготовка веб-версии; **19** — полная проверка веб-версии; **20** — проверка безопасности и надёжности веб-версии; **21** — закрытое тестирование веб-версии; **22** — создание Android APK; **23** — тестирование Android и выпуск.
 3. Исходный приложенный Markdown с 21 этапом не является новой заменой плана и не должен снова использоваться для отката нумерации. Его текст отражает состояние до отдельной правки пользователя.
 4. Сверять этапы ROADMAP с реальным кодом/CI и отмечать только доказанные выполненные пункты. Не считать зелёный CI подтверждением полного пользовательского этапа.
-5. Продолжить с незакрытого сценария: полноценный PWA phrase recovery/login на новом устройстве, корректное отображение восстановленного архива и безопасный MLS group rejoin; разделять задачи и проверять каждую отдельно. Android APK/Gradle не трогать до этапа 22.
+5. Продолжить этап 2/23 — архитектуру клиента: практический изолированный Android Keystore + MLS proof-of-concept, который пользователь сейчас повторно поручил выполнить. Не создавать продуктовый Android APK и не менять production. PWA recovery/archive/MLS rejoin остаются незавершёнными задачами следующих этапов; не подменять ими текущую задачу без отдельного согласования.
 
 ## Записи работы
 
@@ -279,3 +279,15 @@
 - Повторно прочитан `docs/WORK_LOG.md` до этой записи: blob SHA `bc264fac5e7fb36509319c21b6dd19f693add4dd`. Подтверждён актуальный PR #1: open, Draft, base `main`, head SHA `3d5fc85b40a04d87bc6ef9bf7dd94f558cb651c2`; не слит.
 - Никакие исходники, workflows, Android POC, `main`, production Worker/D1, secrets/bindings, DNS или deployment не менялись в рамках этого уточнения.
 - Следующий шаг: продолжать проект по сохранённому 23-этапному плану и точке остановки выше. Не тратить время на повторное согласование количества этапов.
+### Возобновление практического Android Keystore + MLS POC по новому указанию владельца — 2026-12-07
+
+- Владелец предоставил актуальную точку продолжения: этап 1/23 (CI) завершён; документ архитектуры клиента сохранён; следующая практическая задача — Android Keystore + MLS proof-of-concept. Требование — техническая реализация и проверка совместимости, а не новый документ/бесконечный мониторинг GitHub.
+- Это новое прямое указание возобновляет ранее приостановленный изолированный POC. Оно не разрешает создавать продуктовый APK, Capacitor product shell, менять production или main. Этапы 18–21 веб-проверки и этапы 22–23 APK/Android release сохраняют свой порядок в ROADMAP.
+- Проверены актуальные docs/ROADMAP.md (23 этапа), docs/CLIENT_ARCHITECTURE_DECISION.md, docs/ANDROID_MLS_KEY_HANDLE_POC.md, android-poc/README.md, Kotlin POC источники, TS bridge/provider и отдельный workflow. Установлено: POC изолирован, ограничен долгоживущим Ed25519 device-signing key; ts-mls HPKE/X25519 provider и MLS ciphersuite остаются без изменений. Fake TS bridge не считается доказательством реального Android Keystore.
+- Изучена официальная миграционная документация Android AGP 9: AGP 9 включает встроенную поддержку Kotlin; android.kotlinOptions {} нужно заменить на kotlin.compilerOptions {} либо убрать настройку JVM target, так как при наличии compileOptions.targetCompatibility она используется по умолчанию. Источник: https://developer.android.com/build/migrate-to-built-in-kotlin
+- Причина предыдущего POC compile failure подтверждена из журнала: android-poc/app/build.gradle.kts:22–23 содержал недоступный kotlinOptions/jvmTarget DSL после перехода на AGP 9.5.
+- Исправлено только android-poc/app/build.gradle.kts: удалён устаревший kotlinOptions блок; Java source/target compatibility 17 сохранены. Никакие Kotlin/TS исходники, web CI, Worker, D1, secrets, DNS или deployment не изменялись.
+- Коммит: 10054bdba53ec6b2d0fe7235890012bba4b423ed (fix(android-poc): use AGP built-in Kotlin target), родитель — 669585058551bebde91b43f109867c3d73da3f24. Повторно прочитан файл из GitHub, blob SHA 113e518c241a9d62200a962dfe920e7c9240e1d4; в нём больше нет kotlinOptions, targetCompatibility = JavaVersion.VERSION_17 сохранён. Commit diff содержит ровно один файл.
+- PR #1 после коммита подтверждён как open / Draft, base main, head 10054bdba53ec6b2d0fe7235890012bba4b423ed; не слит.
+- Для точного commit SHA на момент записи fetch_commit_workflow_runs(event=pull_request) не вернул run. Следовательно, compile результата пока нет; не заявлять, что POC собирается. Физическое устройство не подключено, KeyMint hardware level и restart/reboot поведение не проверены.
+- Следующий конкретный шаг: получить один результат отдельного Android Keystore POC workflow для нового коммита. Если compile green — дальше реальное устройство Android 13+ для alias persistence, Ed25519 sign/verify, account/device scope rejection, delete/fail-closed и actual KeyMint level. После этого — MLS provider/vault round-trip и web↔Android MLS interop с неизменным ciphersuite/HPKE. Не расширять POC на продуктовый APK.
