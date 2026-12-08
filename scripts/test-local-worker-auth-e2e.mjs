@@ -1750,24 +1750,30 @@ async function waitForNextAuthRateLimitWindow() {
   await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
 }
 
-async function runTwoUserPwaMessagingE2E(
+async function runThreeUserPwaMessagingE2E(
   baseUrl,
   accountALogin,
   accountAPassword,
   accountBLogin,
   accountBPassword,
+  accountCLogin,
+  accountCPassword,
 ) {
   const browser = await chromium.launch({ headless: true });
   const contextA = await browser.newContext({ serviceWorkers: "block" });
   const contextB = await browser.newContext({ serviceWorkers: "block" });
+  const contextC = await browser.newContext({ serviceWorkers: "block" });
   const pageA = await contextA.newPage();
   const pageB = await contextB.newPage();
+  const pageC = await contextC.newPage();
   const pageErrors = [];
   const apiFailures = [];
   const requestBodies = [];
+  let firstGroupConversationId = null;
   const forbiddenPlaintext = [
     accountAPassword,
     accountBPassword,
+    accountCPassword,
     "PWA UI message A to B after MLS Welcome",
     "PWA UI reply B to A after MLS Welcome",
     "PWA UI message queued during simulated offline delivery",
@@ -1776,7 +1782,7 @@ async function runTwoUserPwaMessagingE2E(
     "PWA group reply A to B after targeted Welcome",
   ];
 
-  for (const page of [pageA, pageB]) {
+  for (const page of [pageA, pageB, pageC]) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("response", async (response) => {
       try {
@@ -1802,11 +1808,18 @@ async function runTwoUserPwaMessagingE2E(
           url.pathname === "/api/v1/conversations/groups" &&
           response.status() === 503 &&
           errorCode === "simulated_group_response_loss";
+        const expectedPendingGroupInviteGate =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
+          response.request().method() === "POST" &&
+          response.status() === 409 &&
+          errorCode === "group_invite_pending";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
             !expectedUnauthenticatedSession &&
-            !expectedGroupCreationResponseLoss) {
+            !expectedGroupCreationResponseLoss &&
+            !expectedPendingGroupInviteGate) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
@@ -1829,7 +1842,7 @@ async function runTwoUserPwaMessagingE2E(
     });
   }
 
-  async function login(page, loginName, password) {
+  async function login(page, loginName, password, allowExistingArchive = false) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     // The page may restore an existing trusted session. Only submit credentials
     // when the cookie has no matching local remembered key.
@@ -1857,9 +1870,16 @@ async function runTwoUserPwaMessagingE2E(
       { timeout: 30000 },
     );
     await page.waitForFunction(
-      () => document.querySelector("#history-backup-status")?.textContent
-        ?.includes("Резервной копии истории этого аккаунта пока нет.") === true,
-      null,
+      (allowArchive) => {
+        const status = document.querySelector("#history-backup-status")?.textContent ?? "";
+        return status.includes("Резервной копии истории этого аккаунта пока нет.") ||
+          (allowArchive && [
+            "Зашифрованная история синхронизирована.",
+            "Резервная копия проверена, но отображаемых сообщений в ней нет.",
+            "Локальная резервная копия открыта.",
+          ].some((message) => status.includes(message)));
+      },
+      allowExistingArchive,
       { timeout: 15000 },
     );
     const text = (await page.locator("#account-copy").textContent()) ?? "";
@@ -1997,11 +2017,13 @@ async function runTwoUserPwaMessagingE2E(
   try {
     const accountAId = await login(pageA, accountALogin, accountAPassword);
     const accountBId = await login(pageB, accountBLogin, accountBPassword);
-    if (accountAId === accountBId) {
-      throw new Error("The two browser PWA contexts unexpectedly share one SKY account");
+    const accountCId = await login(pageC, accountCLogin, accountCPassword, true);
+    if (new Set([accountAId, accountBId, accountCId]).size !== 3) {
+      throw new Error("The three browser PWA contexts must use independent SKY accounts");
     }
     await verifyMainNavigation(pageA);
     await verifyMainNavigation(pageB);
+    await verifyMainNavigation(pageC);
 
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
@@ -2206,7 +2228,6 @@ async function runTwoUserPwaMessagingE2E(
     await pageB.locator("#group-create-member").selectOption(accountAId);
     let droppedGroupCreationResponse = false;
     let groupCreationRequestCount = 0;
-    let firstGroupConversationId = null;
     const groupCreationRoute = "**/api/v1/conversations/groups";
     await pageB.route(groupCreationRoute, async (route) => {
       const payload = route.request().postDataJSON();
@@ -2302,6 +2323,107 @@ async function runTwoUserPwaMessagingE2E(
     await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
     await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
 
+    // The first invite must be acknowledged before the creator can reserve the
+    // serialized pending slot for a third account.
+    await pageB.locator("#group-member-add-form")
+      .waitFor({ state: "visible", timeout: 25000 });
+    const firstJoinedMember = pageB.locator("#group-members-list .group-member-item")
+      .filter({ hasText: "SKY ID " + accountAId });
+    await firstJoinedMember.waitFor({ state: "visible", timeout: 15000 });
+    assert.match((await firstJoinedMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
+
+    const addThirdMember = pageB.locator("#group-member-add-select");
+    await addThirdMember.selectOption(accountCId);
+    await pageB.locator("#group-member-add-submit").click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-members-status")?.textContent
+        ?.includes("Следующее приглашение пока заблокировано") === true,
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await pageB.locator("#group-member-add-form").isVisible(), false,
+      "The creator must not be offered another invitation while one Welcome is pending");
+
+    const blockedConcurrentInvite = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberPublicId }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, memberPublicId: accountAId });
+    assert.equal(blockedConcurrentInvite.status, 409);
+    assert.equal(blockedConcurrentInvite.payload.error, "group_invite_pending",
+      "The server must reject a second pending group invitation even if the UI is bypassed");
+
+    // The third account already has an accepted contact relationship with the
+    // creator. Refresh its PWA after the membership row is created, then publish
+    // this device's own KeyPackage and accept its exact targeted Welcome.
+    const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
+    if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
+    await pageC.locator('[data-chat-category="groups"]').click();
+    const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
+    await thirdInviteeGroup.click();
+    if (!await pageC.locator("#mls-publish-key-package").isVisible() ||
+        await pageC.locator("#mls-refresh-key-packages").isVisible()) {
+      throw new Error("Third invitee PWA did not enter the device-scoped group recipient role");
+    }
+    await pageC.locator("#mls-publish-key-package").click();
+    await pageC.waitForFunction(
+      () => document.querySelector("#mls-setup-status")?.textContent
+        ?.includes("Ключ этого устройства опубликован.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    await pageB.locator("#mls-refresh-key-packages").click();
+    const thirdGroupInviteButton = pageB.locator("#mls-key-package-list button")
+      .filter({ hasText: "Пригласить устройство" }).first();
+    await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
+    await thirdGroupInviteButton.click();
+    await waitForComposer(pageB);
+    await waitForComposer(pageA);
+    await waitForComposer(pageC);
+
+    await pageB.locator("#group-members-list .group-member-item")
+      .filter({ hasText: "SKY ID " + accountCId })
+      .waitFor({ state: "visible", timeout: 15000 });
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-member-add-form")?.hidden === false &&
+        document.querySelector("#group-members-status")?.textContent
+          ?.includes("Предыдущее приглашение принято.") === true,
+      null,
+      { timeout: 30000 },
+    );
+    const joinedThirdMember = pageB.locator("#group-members-list .group-member-item")
+      .filter({ hasText: "SKY ID " + accountCId });
+    await joinedThirdMember.waitFor({ state: "visible", timeout: 15000 });
+    assert.match((await joinedThirdMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
+
+    // Repeating the same add after the exact Welcome ACK is also idempotent:
+    // it confirms the member is joined rather than opening another pending slot.
+    const completedInviteRetry = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberPublicId }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
+    assert.equal(completedInviteRetry.status, 200);
+    assert.equal(completedInviteRetry.payload.status, "joined");
+    assert.equal(completedInviteRetry.payload.duplicate, true);
+
+    await sendAndReceive(pageB, pageC, "PWA group message B to C after sequential Welcome");
+    await pageA.locator("#message-history article")
+      .filter({ hasText: "PWA group message B to C after sequential Welcome" })
+      .waitFor({ state: "visible", timeout: 25000 });
+    await sendAndReceive(pageC, pageA, "PWA group message C to A after sequential Welcome");
+    await pageB.locator("#message-history article")
+      .filter({ hasText: "PWA group message C to A after sequential Welcome" })
+      .waitFor({ state: "visible", timeout: 25000 });
+
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
       for (const body of requestBodies) {
@@ -2316,7 +2438,7 @@ async function runTwoUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation, targeted group Welcome, bidirectional direct/group messages, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
+      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, server-enforced single pending Welcome, idempotent completed invite retry, bidirectional encrypted group messages among all three accounts, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const details = [
@@ -2329,6 +2451,7 @@ async function runTwoUserPwaMessagingE2E(
     for (const body of requestBodies) body.fill(0);
     await contextA.close().catch(() => {});
     await contextB.close().catch(() => {});
+    await contextC.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }
@@ -2624,12 +2747,14 @@ async function main() {
     // Run after the fresh-device/archive test: that test intentionally asserts
     // the peer account has exactly the two devices it creates. This UI scenario
     // registers a real third browser device for the same peer account.
-    await runTwoUserPwaMessagingE2E(
+    await runThreeUserPwaMessagingE2E(
       baseUrl,
       ownerLogin,
       ownerPassword,
       secondLogin,
       secondPassword,
+      browserLogin,
+      browserPassword,
     );
 
     ownerRegistration.masterKey = null;
