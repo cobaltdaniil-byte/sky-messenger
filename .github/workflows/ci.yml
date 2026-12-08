@@ -4,6 +4,13 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  push:
+    branches:
+      - feature/account-registration
+    paths:
+      - ".github/workflows/ci.yml"
+      - "wrangler.preview-migrations.jsonc"
+      - "migrations/**"
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,7 +41,7 @@ jobs:
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/account-registration'
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/feature/account-registration'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,7 +51,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - name: Install pinned Wrangler
         run: npm ci --ignore-scripts
       - name: Verify the exact remote D1 target
