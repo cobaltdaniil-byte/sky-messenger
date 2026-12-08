@@ -165,12 +165,12 @@ app.innerHTML = `
             <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
           </nav>
 
-          <main class="messenger-main-area">
+          <div class="messenger-main-area">
             <section class="main-view" id="main-view-chats" data-main-view="chats">
               <div class="main-view-heading">
                 <div>
                   <h2>Переписки</h2>
-                  <p>Твои личные и групповые разговоры</p>
+                  <p>Твои личные переписки</p>
                 </div>
               </div>
               <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
@@ -270,7 +270,7 @@ app.innerHTML = `
               <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
               <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
             </section>
-          </main>
+          </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
             <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты">
