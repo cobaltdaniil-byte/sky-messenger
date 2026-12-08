@@ -1136,6 +1136,104 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       peerLogin.account.id,
       peerMasterKey,
     );
+
+    const groupCreationInput = {
+      conversationId: randomUUID(),
+      groupName: "SKY local MLS group E2E",
+      memberPublicId: peerLogin.account.id,
+    };
+    const groupRequest = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(groupCreationInput),
+    };
+    const groupResponse = await accountClient.network.fetcher(
+      "/api/v1/conversations/groups",
+      groupRequest,
+    );
+    if (!groupResponse.ok) {
+      throw new Error("Could not create an authenticated MLS group: " +
+        groupResponse.status + " " + await groupResponse.text());
+    }
+    const createdGroup = await groupResponse.json();
+    assert.equal(createdGroup.conversationId, groupCreationInput.conversationId);
+    assert.equal(createdGroup.groupName, groupCreationInput.groupName);
+    assert.equal(createdGroup.creatorDeviceId, deviceSession.deviceId,
+      "The initial MLS participant must be the exact registered session device");
+    assert.equal(createdGroup.memberCount, 2);
+    assert.equal(createdGroup.joinedAccountCount, 1,
+      "Only the creator device may join before a targeted Welcome is accepted");
+    assert.equal(createdGroup.pendingInviteCount, 1,
+      "The accepted contact must remain a serialized pending MLS invitation");
+
+    const duplicateGroupResponse = await accountClient.network.fetcher(
+      "/api/v1/conversations/groups",
+      groupRequest,
+    );
+    assert.equal(duplicateGroupResponse.status, 200,
+      "Retrying the same group request must be idempotent");
+    const duplicateGroup = await duplicateGroupResponse.json();
+    assert.equal(duplicateGroup.duplicate, true);
+    assert.equal(duplicateGroup.creatorDeviceId, deviceSession.deviceId);
+
+    const groupConflictResponse = await accountClient.network.fetcher(
+      "/api/v1/conversations/groups",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...groupCreationInput, groupName: "Different group name" }),
+      },
+    );
+    assert.equal(groupConflictResponse.status, 409,
+      "A used conversation ID must not be rebound to different group metadata");
+
+    const invalidGroupNameResponse = await accountClient.network.fetcher(
+      "/api/v1/conversations/groups",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...groupCreationInput,
+          conversationId: randomUUID(),
+          groupName: "   ",
+        }),
+      },
+    );
+    assert.equal(invalidGroupNameResponse.status, 400);
+
+    const missingGroupInviteeResponse = await accountClient.network.fetcher(
+      "/api/v1/conversations/groups",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversationId: randomUUID(),
+          groupName: "Missing invitee",
+          memberPublicId: "999999999",
+        }),
+      },
+    );
+    assert.equal(missingGroupInviteeResponse.status, 404);
+
+    const noSessionGroupResponse = await fetch(
+      new URL("/api/v1/conversations/groups", input.baseUrl),
+      {
+        method: "POST",
+        headers: { Origin: input.baseUrl, "Content-Type": "application/json" },
+        body: JSON.stringify(groupCreationInput),
+      },
+    );
+    assert.equal(noSessionGroupResponse.status, 401,
+      "Group creation must require an authenticated cookie session");
+
+    const peerConversationResponse = await peerClient.network.fetcher("/api/v1/conversations");
+    assert.equal(peerConversationResponse.ok, true);
+    const peerConversations = await peerConversationResponse.json();
+    assert.ok(peerConversations.conversations.some((conversation) =>
+      conversation.conversation_uuid === groupCreationInput.conversationId &&
+      conversation.kind === "group"),
+    "Both accepted group members must see the account-level group conversation");
+
     peerStateStore = createMemoryMlsStateStore();
     peerManager = createMlsGroupManager({
       session: peerSession,
