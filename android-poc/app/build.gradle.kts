@@ -7,12 +7,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        // Side-by-side package keeps the previously tested standalone APK and its data intact.
-        applicationId = "com.sky.messenger.keystorepoc.bridge"
+        // Unique package lets the strict Delete proof run beside the earlier bridge POC without touching its saved identity.
+        applicationId = "com.sky.messenger.keystorepoc.deleteproof"
         minSdk = 33
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 1
+        versionName = "0.1.0"
     }
 
     compileOptions {

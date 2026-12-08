@@ -1,6 +1,12 @@
 # SKY Android Keystore POC
 
-This remains an isolated native-key proof of concept, not the SKY Messenger product APK. The Capacitor bridge test uses a separate Android application ID so it can be installed alongside the earlier standalone Keystore test app.
+This remains an isolated native-key proof of concept, not the SKY Messenger product APK.
+
+## Preserve the existing POC identity
+
+The earlier Capacitor bridge APK #54 uses package ID `com.sky.messenger.keystorepoc.bridge`. The later artifact #55 was built on a different ephemeral GitHub runner and has a different debug signing certificate, so Android cannot install #55 as an in-place update over #54. **Do not uninstall POC #54 or try to install artifact #55 over it** if its saved test identity must be preserved.
+
+The strict Delete proof build uses a fresh package ID, `com.sky.messenger.keystorepoc.deleteproof`, and launcher label **SKY Delete Proof**. It installs alongside POC #54, without replacing its package data or AndroidKeyStore UID. Generate a fresh test identity inside SKY Delete Proof before running the Delete test; this proof exercises the same scoped Kotlin AndroidKeyStore implementation and exact error-code contract but uses a new, isolated test identity.
 
 ## Build the Capacitor WebView POC
 
