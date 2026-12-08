@@ -823,3 +823,11 @@
 - Согласно Cloudflare Workers Previews documentation, Preview настройки не наследуют production bindings/secrets; пустой `previews: {}` допустим, когда Worker использует только top-level settings и assets и не требует preview-specific bindings. Добавлен пустой `previews` block в `wrangler.jsonc`; top-level ASSETS/compatibility остаются без изменений. Это позволит Preview отдать интерфейс без подключения к production D1 или секретам.
 - Пользовательские Preview не предназначены для настоящей регистрации: пока отдельная тестовая D1 и preview secrets не настроены, API остаётся закрытым. Не копировать в Preview OWNER_BOOTSTRAP_TOKEN или production auth secrets. Первый production аккаунт владельца создаётся только на production базе после отдельной проверки D1/секретов/pin.
 - Следующий шаг: дождаться GitHub Actions CI и нового Cloudflare Preview build; проверить опубликованный Preview URL, `/api/v1/status` и убедиться, что он не пишет в production. Production Worker и `main` не должны меняться на этом этапе.
+
+
+### Явное включение workers.dev адреса для Cloudflare Preview — 2026-12-08
+
+- Cloudflare Preview build для commit `21703cc8fcbf5bca04e7547386c86f783b703ede` завершился SUCCESS, но публичный Preview host отдельно настраивается от production workers.dev.
+- В `wrangler.jsonc` добавлен `preview_urls: true` согласно Cloudflare Previews Custom Domains documentation. Это включает workers.dev адрес только для Preview; production host и production branch не меняются.
+- Preview продолжает иметь пустой `previews` block и не получает production D1/secrets. Он подходит для просмотра PWA UI, но настоящая регистрация будет закрыта до безопасной настройки отдельной тестовой или production auth среды.
+- Следующий шаг: дождаться очередной Cloudflare Preview build и получить/проверить её preview URL. Нельзя пробовать регистрацию через Preview в качестве production-владельца.
