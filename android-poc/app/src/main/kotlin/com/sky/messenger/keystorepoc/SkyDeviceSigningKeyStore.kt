@@ -212,7 +212,13 @@ class SkyDeviceSigningKeyStore {
         val privateKey = loadPrivateKey(scope, handle)
 
         return try {
-            val keyFactory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
+            // The AndroidKeyStore provider registers KeyFactory.EC and KeyFactory.RSA,
+            // not KeyFactory.EdDSA. Ed25519 keys generated through KeyPairGenerator.EC
+            // are exposed as algorithm "EdDSA", so using privateKey.algorithm here
+            // fails with NoSuchAlgorithmException even though the key itself works.
+            // Use the provider's registered EC KeyFactory to retrieve KeyInfo for
+            // this AndroidKeyStore asymmetric key; no key material is exported.
+            val keyFactory = KeyFactory.getInstance("EC", ANDROID_KEYSTORE)
             val keyInfo = keyFactory.getKeySpec(privateKey, KeyInfo::class.java)
             val securityLevel = when (keyInfo.securityLevel) {
                 KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strongbox"
