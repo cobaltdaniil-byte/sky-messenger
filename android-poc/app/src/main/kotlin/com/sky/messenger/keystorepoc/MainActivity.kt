@@ -198,7 +198,7 @@ class MainActivity : Activity() {
                                     ?.replace(Regex("[\\r\\n]+"), " ")
                                     ?.take(180)
                                 if (message.isNullOrBlank()) cause.javaClass.simpleName
-                                else "\${cause.javaClass.simpleName}: $message"
+                                else "${cause.javaClass.simpleName}: $message"
                             }
                             .joinToString("\nCaused by: ")
                         "Result: FAILED\nCode: $code\nDetails: $causeDetails\n" +
