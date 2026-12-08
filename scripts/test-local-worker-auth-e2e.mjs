@@ -1418,7 +1418,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const queuedCreatorRecords = await accountGroupVault.listQueueRecords(
       masterKey, accountLogin.account.id, "transport-outbox",
     );
-    let validGroupApplication: Uint8Array | null = null;
+    let validGroupApplication = null;
     try {
       for (const record of queuedCreatorRecords) {
         try {
