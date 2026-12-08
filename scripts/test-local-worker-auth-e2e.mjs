@@ -2417,6 +2417,21 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(await pageB.locator("#group-member-add-form").isVisible(), false,
       "The creator must not be offered another invitation while one Welcome is pending");
 
+    // Retrying the exact same target while its Welcome is still pending must
+    // return that existing slot instead of allocating another invitation.
+    const pendingInviteRetry = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberPublicId }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
+    assert.equal(pendingInviteRetry.status, 200);
+    assert.equal(pendingInviteRetry.payload.status, "pending");
+    assert.equal(pendingInviteRetry.payload.duplicate, true,
+      "A retry for the same pending invite must not create another pending slot");
+
     const blockedConcurrentInvite = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
         method: "POST",
