@@ -144,6 +144,15 @@ export const messagingApi = {
       { method: "POST", body: JSON.stringify({ memberPublicId }) },
     );
   },
+  async cancelGroupMemberInvite(
+    conversationId: string,
+    memberPublicId: string,
+  ): Promise<{ ok: true; conversationId: string; memberPublicId: string; status: "cancelled" }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+      { method: "DELETE", body: JSON.stringify({ memberPublicId }) },
+    );
+  },
   async conversations(): Promise<ConversationListResult> {
     return request<ConversationListResult>("/api/v1/conversations");
   },
