@@ -1,9 +1,11 @@
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
 import type { MlsStoredApplicationMessage } from "./mls-group-manager.js";
+import type { MlsMessageReceiptSummary } from "./mls-transport-api.js";
 
 export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessage {
   archived: boolean;
+  receiptSummary?: MlsMessageReceiptSummary;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -182,6 +184,18 @@ export function renderMlsConversationMessages(
     timestamp.className = "item-meta";
     timestamp.textContent = new Date(message.createdAt).toLocaleString();
     item.append(timestamp);
+
+    if (!message.archived && message.direction === "outbound") {
+      const receipt = document.createElement("span");
+      receipt.className = "item-meta";
+      const summary = message.receiptSummary;
+      if (!summary) receipt.textContent = "Отправлено";
+      else if (summary.readCount >= summary.recipientCount) receipt.textContent = "Прочитано";
+      else if (summary.readCount > 0) receipt.textContent = "Прочитано: " + summary.readCount + "/" + summary.recipientCount;
+      else if (summary.deliveredCount > 0) receipt.textContent = "Доставлено: " + summary.deliveredCount + "/" + summary.recipientCount;
+      else receipt.textContent = "Отправлено";
+      item.append(receipt);
+    }
 
     if (message.archived) {
       const label = document.createElement("span");

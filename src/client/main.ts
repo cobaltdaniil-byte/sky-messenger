@@ -8,6 +8,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
+import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
@@ -243,6 +244,8 @@ let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
+let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries"> | null = null;
+let activeMlsReadReceiptFingerprint = "";
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
 let deviceManagementBusy = false;
@@ -251,10 +254,13 @@ let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>()
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   clearRestoredHistoryMessages();
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+  activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
 
@@ -1042,14 +1048,51 @@ async function syncActiveMlsConversation(): Promise<void> {
     if (activeConversationId !== conversation.conversation_uuid) return;
     if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
     updateMlsComposerAvailability(synced.joined);
+
+    const outboundMessageIds = synced.messages
+      .filter((message) => message.direction === "outbound")
+      .slice(-100)
+      .map((message) => message.deliveryId);
+    let receiptSummaries: MlsMessageReceiptSummary[] = [];
+    if (outboundMessageIds.length > 0 && activeMlsReceiptTransport) {
+      try {
+        receiptSummaries = await activeMlsReceiptTransport.getMessageReceiptSummaries(
+          conversation.conversation_uuid,
+          outboundMessageIds,
+        );
+      } catch {
+        // Receipt metadata is supplementary; its outage must not hide message history.
+      }
+    }
+    if (activeConversationId !== conversation.conversation_uuid) return;
+    const receiptSummaryById = new Map<string, MlsMessageReceiptSummary>(
+      receiptSummaries.map((summary) => [summary.clientMessageId, summary]),
+    );
     const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
     const displayMessages = mergeMlsConversationMessages(synced.messages, archivedMessages);
+    for (const message of displayMessages) {
+      if (!message.archived && message.direction === "outbound") {
+        const receiptSummary = receiptSummaryById.get(message.deliveryId);
+        if (receiptSummary) message.receiptSummary = receiptSummary;
+      }
+    }
     if (displayMessages.length > 0 || synced.joined) {
       renderMlsMessages(displayMessages);
     } else if (messageHistory) {
       messageHistory.replaceChildren();
       appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку. Если есть резервная копия, восстанови её из раздела выше.", "empty-state");
     }
+    const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
+      .slice(-100).map((message) => message.deliveryId).join(",");
+    if (inboundReadFingerprint && inboundReadFingerprint !== activeMlsReadReceiptFingerprint && activeMlsReceiptTransport) {
+      try {
+        await activeMlsReceiptTransport.markConversationRead(conversation.conversation_uuid);
+        activeMlsReadReceiptFingerprint = inboundReadFingerprint;
+      } catch {
+        // Retry on a later visible sync while this conversation remains open.
+      }
+    }
+    if (activeConversationId !== conversation.conversation_uuid) return;
     if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
         ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
@@ -1162,6 +1205,7 @@ mlsOutboxRetry?.addEventListener("click", async () => {
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   activeConversationId = conversation.conversation_uuid;
+  activeMlsReadReceiptFingerprint = "";
   activeConversation = conversation;
   activeMlsInboxCursor = undefined;
   const direction = conversation.other_public_id
@@ -1422,6 +1466,8 @@ logoutButton?.addEventListener("click", async () => {
   } catch {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
+    activeMlsReceiptTransport = null;
+    activeMlsReadReceiptFingerprint = "";
     activeDeviceSession?.dispose();
     activeDeviceSession = null;
     mlsGroupManager = null;
@@ -1465,6 +1511,8 @@ window.addEventListener("pagehide", () => {
   activeInvitationRole = null;
   activeMlsInboxCursor = undefined;
   updateMlsComposerAvailability(false);
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
