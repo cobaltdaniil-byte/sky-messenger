@@ -1292,6 +1292,16 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   }
 }
 
+// Auth rate limiting is intentionally shared by source IP across accounts.
+// The browser recovery E2E above performs several legitimate logins; start the
+// next independent browser-login scenario in a fresh 60-second login bucket.
+async function waitForNextAuthRateLimitWindow(): Promise<void> {
+  const windowMs = 60_000;
+  const delayMs = windowMs - (Date.now() % windowMs) + 1_000;
+  console.log("Separating browser auth E2E scenarios by the configured login rate-limit window.");
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
+}
+
 async function runTwoUserPwaMessagingE2E(
   baseUrl,
   accountALogin,
@@ -1855,6 +1865,10 @@ async function main() {
         peerPassword: secondPassword,
       }),
     );
+
+    // The local Worker rate-limits login/start per source IP, not per account.
+    // Let the recovery scenario's login burst expire without changing the limit.
+    await waitForNextAuthRateLimitWindow();
 
     // Run after the fresh-device/archive test: that test intentionally asserts
     // the peer account has exactly the two devices it creates. This UI scenario
