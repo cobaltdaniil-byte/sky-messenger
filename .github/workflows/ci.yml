@@ -4,13 +4,6 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches:
-      - feature/account-registration
-    paths:
-      - ".github/workflows/ci.yml"
-      - "wrangler.preview-migrations.jsonc"
-      - "migrations/**"
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,11 +41,14 @@ jobs:
          github.event.pull_request.head.ref == 'feature/account-registration' &&
          github.event.pull_request.head.repo.full_name == github.repository)
         ||
-        ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+        (github.event_name == 'workflow_dispatch' &&
          github.ref == 'refs/heads/feature/account-registration')
       )
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: preview-d1-migrations
+      cancel-in-progress: false
     steps:
       - name: Checkout feature branch
         uses: actions/checkout@v4
