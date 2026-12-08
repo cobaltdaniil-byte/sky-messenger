@@ -59,6 +59,16 @@ async function member(env: Env, conversation: string, account: string): Promise<
   return Boolean(row);
 }
 
+interface ExistingGroupCreation {
+  created_by: string;
+  group_name: string;
+  created_by_device_uuid: string;
+  has_invited_member: number | null;
+  member_count: number;
+  joined_account_count: number;
+  pending_invite_count: number;
+}
+
 export async function handleMessagingRequest(request: Request, url: URL, env: Env): Promise<Response | null> {
   if (!url.pathname.startsWith(API) || !["contacts", "conversations", "messages"].some(
     (part) => url.pathname.startsWith(API + part),
@@ -179,6 +189,233 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         .bind(conv.conversation_uuid, requester.account_uuid, now),
     ]);
     return json({ ok: true, conversationId: conv.conversation_uuid });
+  }
+
+  if (path === "conversations/groups") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readJsonObject(request, 4096);
+    if (!body || !validUuid(body.conversationId) || !validId(body.memberPublicId) ||
+        typeof body.groupName !== "string") {
+      return json({ error: "invalid_group_request" }, 400);
+    }
+
+    const groupName = body.groupName.trim();
+    const groupNameLength = Array.from(groupName).length;
+    if (groupNameLength < 1 || groupNameLength > 64) {
+      return json({ error: "invalid_group_name" }, 400);
+    }
+    if (body.memberPublicId === account.publicId) {
+      return json({ error: "group_cannot_invite_self" }, 400);
+    }
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required" }, 409);
+    }
+
+    const conversationId = body.conversationId.toLowerCase();
+    const invitee = await env.DB.prepare(
+      "SELECT account_uuid FROM accounts WHERE public_id = ?",
+    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    if (!invitee) return json({ error: "group_invitee_not_found" }, 404);
+    if (invitee.account_uuid === account.accountUuid) {
+      return json({ error: "group_cannot_invite_self" }, 400);
+    }
+
+    const findExistingGroup = () => env.DB!.prepare(`
+      SELECT c.created_by, g.group_name, g.created_by_device_uuid,
+        (SELECT 1 FROM conversation_members invited
+          WHERE invited.conversation_uuid = c.conversation_uuid
+            AND invited.account_uuid = ?) AS has_invited_member,
+        (SELECT COUNT(*) FROM conversation_members members
+          WHERE members.conversation_uuid = c.conversation_uuid) AS member_count,
+        (SELECT COUNT(*) FROM conversation_group_devices devices
+          WHERE devices.conversation_uuid = c.conversation_uuid) AS joined_account_count,
+        (SELECT COUNT(*) FROM conversation_group_pending_invites pending
+          WHERE pending.conversation_uuid = c.conversation_uuid) AS pending_invite_count
+      FROM conversations c
+      INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
+      WHERE c.conversation_uuid = ? AND c.kind = 'group'
+    `).bind(invitee.account_uuid, conversationId).first<ExistingGroupCreation>();
+
+    const matchesExisting = (existing: ExistingGroupCreation | null): existing is ExistingGroupCreation =>
+      Boolean(existing &&
+        existing.created_by === account.accountUuid &&
+        existing.group_name === groupName &&
+        existing.created_by_device_uuid === account.deviceId &&
+        existing.has_invited_member === 1);
+
+    const groupResult = (existing: ExistingGroupCreation, duplicate: boolean) => ({
+      ok: true,
+      conversationId,
+      groupName: existing.group_name,
+      creatorDeviceId: existing.created_by_device_uuid,
+      memberCount: existing.member_count,
+      joinedAccountCount: existing.joined_account_count,
+      pendingInviteCount: existing.pending_invite_count,
+      duplicate,
+    });
+
+    let existing: ExistingGroupCreation | null;
+    try {
+      existing = await findExistingGroup();
+    } catch {
+      // Migrations 0014/0015 must be present before group creation is enabled.
+      return json({ error: "group_schema_not_ready" }, 503);
+    }
+    if (existing) {
+      return matchesExisting(existing)
+        ? json(groupResult(existing, true))
+        : json({ error: "group_conversation_id_conflict" }, 409);
+    }
+
+    const usedConversationId = await env.DB.prepare(
+      "SELECT kind FROM conversations WHERE conversation_uuid = ?",
+    ).bind(conversationId).first<{ kind: string }>();
+    if (usedConversationId) return json({ error: "group_conversation_id_conflict" }, 409);
+
+    const activeDevice = await env.DB.prepare(`
+      SELECT 1 AS ok FROM account_devices
+      WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+    `).bind(account.deviceId, account.accountUuid).first<{ ok: number }>();
+    if (!activeDevice) return json({ error: "registered_device_required" }, 409);
+
+    const acceptedContact = await env.DB.prepare(`
+      SELECT 1 AS ok FROM contact_requests
+      WHERE status = 'accepted'
+        AND (
+          (requester_uuid = ? AND recipient_uuid = ?)
+          OR (requester_uuid = ? AND recipient_uuid = ?)
+        )
+      LIMIT 1
+    `).bind(
+      account.accountUuid, invitee.account_uuid,
+      invitee.account_uuid, account.accountUuid,
+    ).first<{ ok: number }>();
+    if (!acceptedContact) return json({ error: "group_invitee_not_accepted_contact" }, 409);
+
+    const now = Date.now();
+    try {
+      // D1 batch keeps the conversation, account-level invitation, exact creator
+      // device membership and serialized pending invite in one transaction.
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO conversations
+            (conversation_uuid, kind, direct_key, created_by, created_at)
+          SELECT ?, 'group', NULL, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'accepted'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+          AND EXISTS (
+            SELECT 1 FROM account_devices
+            WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+          )
+        `).bind(
+          conversationId, account.accountUuid, now,
+          account.accountUuid, invitee.account_uuid,
+          invitee.account_uuid, account.accountUuid,
+          account.deviceId, account.accountUuid,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversations
+            WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+          )
+        `).bind(
+          conversationId, account.accountUuid, now,
+          conversationId, account.accountUuid,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversations
+            WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+          )
+          AND EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'accepted'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+        `).bind(
+          conversationId, invitee.account_uuid, now,
+          conversationId, account.accountUuid,
+          account.accountUuid, invitee.account_uuid,
+          invitee.account_uuid, account.accountUuid,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_groups
+            (conversation_uuid, group_name, created_by_device_uuid, created_at)
+          SELECT ?, ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversations
+            WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+          )
+        `).bind(
+          conversationId, groupName, account.deviceId, now,
+          conversationId, account.accountUuid,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_group_devices
+            (conversation_uuid, account_uuid, device_uuid, joined_at)
+          SELECT ?, ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversation_groups
+            WHERE conversation_uuid = ? AND created_by_device_uuid = ?
+          )
+        `).bind(
+          conversationId, account.accountUuid, account.deviceId, now,
+          conversationId, account.deviceId,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_group_pending_invites
+            (conversation_uuid, account_uuid, created_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversation_members
+            WHERE conversation_uuid = ? AND account_uuid = ?
+          )
+        `).bind(
+          conversationId, invitee.account_uuid, now,
+          conversationId, invitee.account_uuid,
+        ),
+      ]);
+    } catch {
+      let raced: ExistingGroupCreation | null = null;
+      let idWasUsed = false;
+      try {
+        raced = await findExistingGroup();
+        idWasUsed = Boolean(await env.DB.prepare(
+          "SELECT 1 AS ok FROM conversations WHERE conversation_uuid = ?",
+        ).bind(conversationId).first<{ ok: number }>());
+      } catch {
+        return json({ error: "group_creation_unavailable" }, 503);
+      }
+      if (raced) {
+        return matchesExisting(raced)
+          ? json(groupResult(raced, true))
+          : json({ error: "group_conversation_id_conflict" }, 409);
+      }
+      if (idWasUsed) return json({ error: "group_conversation_id_conflict" }, 409);
+      return json({ error: "group_creation_unavailable" }, 503);
+    }
+
+    const created = await findExistingGroup();
+    if (!created || !matchesExisting(created) ||
+        created.member_count !== 2 ||
+        created.joined_account_count !== 1 ||
+        created.pending_invite_count !== 1) {
+      return json({ error: "group_creation_incomplete" }, 503);
+    }
+    return json(groupResult(created, false), 201);
   }
 
   if (path === "conversations") {
