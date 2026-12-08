@@ -10,6 +10,7 @@ import {
   restoreEncryptedMlsHistoryBackup,
 } from "../.test-build/src/client/mls-history-backup.js";
 import { generateRecoveryPhrase } from "../.test-build/src/client/recovery.js";
+import { createMlsHistoryBackupApi } from "../.test-build/src/client/mls-history-backup-api.js";
 import {
   decodeMlsHistoryArchive,
   encodeMlsHistoryArchive,
@@ -331,4 +332,31 @@ test("history restore returns null when no local encrypted archive exists", asyn
     "123456789",
   );
   assert.equal(result, null);
+});
+
+
+test("remote MLS history backup treats only an explicit backup_not_found response as an empty archive", async () => {
+  const response404 = (body) => new Response(JSON.stringify(body), {
+    status: 404,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+  const input = { accountPublicId: "123456789", masterKey: {} };
+
+  const emptyArchiveApi = createMlsHistoryBackupApi(async () =>
+    response404({ error: "backup_not_found" }));
+  assert.equal(await emptyArchiveApi.download(input), null);
+
+  const missingRouteApi = createMlsHistoryBackupApi(async () =>
+    response404({ error: "not_found" }));
+  await assert.rejects(() => missingRouteApi.download(input), /not_found/u);
+
+  const nonJsonRouteApi = createMlsHistoryBackupApi(async () =>
+    new Response("<!doctype html><title>Not found</title>", {
+      status: 404,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    }));
+  await assert.rejects(
+    () => nonJsonRouteApi.download(input),
+    /mls_history_backup_invalid_server_response/u,
+  );
 });

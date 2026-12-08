@@ -176,7 +176,16 @@ async function getActiveManifest(
     credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
-  if (response.status === 404) return null;
+  if (response.status === 404) {
+    // An empty account archive is a legitimate 404; a missing Worker route is not.
+    try {
+      await readJson(response);
+    } catch (error) {
+      if (error instanceof Error && error.message === "backup_not_found") return null;
+      throw error;
+    }
+    throw new Error("mls_history_backup_active_not_found_response_invalid");
+  }
   const payload = await readJson(response);
   const manifest = decodeManifest(payload.manifest);
   if (manifest.accountPublicId !== accountPublicId) {

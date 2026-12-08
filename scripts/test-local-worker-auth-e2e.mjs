@@ -1321,7 +1321,15 @@ async function runTwoUserPwaMessagingE2E(
     page.on("response", async (response) => {
       try {
         const url = new URL(response.url());
-        if (url.pathname.startsWith("/api/v1/") && response.status() >= 400) {
+        // A new test account has no remote history archive yet. The Worker
+        // represents that valid state with 404 backup_not_found; login() below
+        // verifies that the PWA displays the explicit empty-archive state.
+        const expectedEmptyArchive =
+          url.pathname === "/api/v1/mls/history-backups/active" &&
+          response.status() === 404;
+        if (url.pathname.startsWith("/api/v1/") &&
+            response.status() >= 400 &&
+            !expectedEmptyArchive) {
           const payload = await response.json().catch(() => null);
           apiFailures.push({
             path: url.pathname,
@@ -1364,6 +1372,12 @@ async function runTwoUserPwaMessagingE2E(
         ?.toLowerCase().includes("криптографическое устройство подтверждено") === true,
       null,
       { timeout: 30000 },
+    );
+    await page.waitForFunction(
+      () => document.querySelector("#history-backup-status")?.textContent
+        ?.includes("Резервной копии истории этого аккаунта пока нет.") === true,
+      null,
+      { timeout: 15000 },
     );
     const text = (await page.locator("#account-copy").textContent()) ?? "";
     const publicId = text.match(/SKY ID (1|[0-9]{9})/u)?.[1];
