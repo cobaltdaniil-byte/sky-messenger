@@ -120,10 +120,20 @@ export async function handleMlsRequest(
   const historicalDeliveryId = typeof body.historicalDeliveryId === "string"
     ? body.historicalDeliveryId
     : null;
+  const historicalConversationId = typeof body.historicalConversationId === "string"
+    ? body.historicalConversationId
+    : null;
+  const messageDigest = typeof body.messageDigest === "string"
+    ? body.messageDigest
+    : null;
   if (hasHistoricalDelivery &&
-      (!hasExactKeys(body, ["credentials", "historicalDeliveryId"]) ||
+      (!hasExactKeys(body, ["credentials", "historicalDeliveryId", "historicalConversationId", "messageDigest"]) ||
        historicalDeliveryId === null ||
-       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDeliveryId))) {
+       historicalConversationId === null ||
+       messageDigest === null ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDeliveryId) ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalConversationId) ||
+       !/^[A-Za-z0-9_-]{43}$/u.test(messageDigest))) {
     return json({ error: "invalid_historical_delivery_context" }, 400);
   }
   if (!hasHistoricalDelivery && !hasExactKeys(body, ["credentials"])) {
@@ -166,6 +176,8 @@ export async function handleMlsRequest(
         ON member.conversation_uuid = delivery.conversation_uuid
        AND member.account_uuid = target.account_uuid
       WHERE delivery.delivery_uuid = ?
+        AND delivery.conversation_uuid = ?
+        AND delivery.payload_sha256 = ?
         AND delivery.packet_type = 'commit'
         AND delivery.created_at <= target.revoked_at
         AND target.revoked_at IS NOT NULL
@@ -176,13 +188,16 @@ export async function handleMlsRequest(
       LIMIT 1
     `).bind(
       historicalDeliveryId,
+      historicalConversationId,
+      messageDigest,
       account.accountUuid,
       requester.deviceId,
       Date.now(),
     ).first<{ device_uuid: string }>().then((row) => row?.device_uuid ?? null);
-    if (!allowedHistoricalDeviceId) {
-      return json({ valid: false, error: "credential_rejected" });
-    }
+    // No matching revoked invitee means this is an ordinary delivery; validate
+    // every credential through the active-only path below. A revoked credential
+    // is allowed only if the exact signed message digest matches the pre-revoke
+    // invitation Commit and the current device had a receipt for that delivery.
   }
 
   const service = createMlsDeviceAuthenticationService(env.DB, allowedHistoricalDeviceId);

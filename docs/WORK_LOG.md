@@ -683,3 +683,11 @@
 
 - CI #666 на HEAD `15bb544` запустил новые historical-credential tests успешно, но один существующий Worker route test получил `credential_rejected`: его fake D1 возвращал только `device_uuid`, без `revoked_at: null`, хотя реальный D1 возвращает это поле для активного устройства.
 - Обновлена только тестовая заглушка, чтобы соответствовать расширенному запросу `REGISTERED_DEVICE_QUERY`. Production-поведение и правила credential validation не ослаблялись.
+
+### Bind historical credential exception to exact MLS ciphertext — 2026-12-08
+
+- CI #667 passed all 205 unit/protocol tests and type/build checks, then local Worker+D1 E2E exposed that the credential handler rejected ordinary active-only Commit deliveries whenever a historical delivery context was present but there was no revoked invitee in its exclusion row.
+- Changed no-match behavior to continue through the ordinary active-only credential validator. This keeps every non-historical delivery strict while allowing routine Commit processing.
+- Strengthened the historical exception: request now includes conversation UUID and the exact message SHA-256; both are included in the device-signed request body. Worker requires the delivery UUID, conversation UUID, and D1 `payload_sha256` to match, as well as a pre-revocation invitation exclusion and a receipt for the active requester. It derives the one allowed historical device UUID only from D1.
+- Browser verifies that re-encoded incoming MLS message bytes hash to the transport digest before using this context; the digest originates from the polled D1 payload and transport has already verified payload bytes against it. This prevents using an old invitation delivery ID to validate a different Commit.
+- CI #667 result: 205/205 tests passed, migrations and Worker dry-run passed; real D1 E2E then failed on the ordinary-Commit fallback. The follow-up fixes are saved for a new full run.

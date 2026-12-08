@@ -385,7 +385,7 @@ function createGroupSession(
   async function processIncomingInternal(
     message: MlsFramedMessage,
     deliveryId?: string,
-    deliveryMetadata?: { conversationId: string; createdAt: number },
+    deliveryMetadata?: { conversationId: string; createdAt: number; digest: string },
   ): Promise<MlsIncomingResult | null> {
     let wireBytes: Uint8Array | null = null;
     let markerPayload: Uint8Array | null = null;
@@ -396,13 +396,17 @@ function createGroupSession(
         if (!DELIVERY_ID_PATTERN.test(deliveryId)) throw new Error("Invalid MLS delivery ID");
         if (deliveryMetadata &&
             (!CONVERSATION_ID_PATTERN.test(deliveryMetadata.conversationId) ||
-             !Number.isSafeInteger(deliveryMetadata.createdAt) || deliveryMetadata.createdAt < 0)) {
+             !Number.isSafeInteger(deliveryMetadata.createdAt) || deliveryMetadata.createdAt < 0 ||
+             !/^[A-Za-z0-9_-]{43}$/u.test(deliveryMetadata.digest))) {
           throw new Error("Invalid MLS delivery metadata");
         }
         wireBytes = encodeMlsWireMessage(message);
         const digestInput = new ArrayBuffer(wireBytes.byteLength);
         new Uint8Array(digestInput).set(wireBytes);
         digest = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput)));
+        if (deliveryMetadata && digest !== deliveryMetadata.digest) {
+          throw new Error("MLS incoming delivery bytes do not match the authenticated transport digest");
+        }
         queueRecordId = "inbox:" + recordId + ":" + deliveryId;
         const existing = await vault.loadQueueRecord(masterKey, accountPublicId, queueRecordId);
         if (existing) {
@@ -431,6 +435,7 @@ function createGroupSession(
             authService: createMlsAuthenticationService(fetcher, deviceSession, {
               conversationId: deliveryMetadata.conversationId,
               deliveryId,
+              messageDigest: deliveryMetadata.digest,
             }),
           }
         : context;
@@ -892,6 +897,7 @@ function createGroupSession(
             const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
               conversationId,
               createdAt: delivery.createdAt,
+              digest: delivery.digest,
             });
             if (result !== null) processed += 1;
             // ACK only after the encrypted ClientState + inbox marker commit.

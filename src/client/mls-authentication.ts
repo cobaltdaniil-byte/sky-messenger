@@ -8,6 +8,7 @@ const encoder = new TextEncoder();
 export interface HistoricalMlsDeliveryContext {
   conversationId: string;
   deliveryId: string;
+  messageDigest: string;
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -142,6 +143,8 @@ export function createMlsAuthenticationService(
             credentials,
             ...(historicalDelivery === undefined ? {} : {
               historicalDeliveryId: historicalDelivery.deliveryId,
+              historicalConversationId: historicalDelivery.conversationId,
+              messageDigest: historicalDelivery.messageDigest,
             }),
           });
           const bodyBytes = encoder.encode(requestBody);
@@ -150,7 +153,8 @@ export function createMlsAuthenticationService(
             if (historicalDelivery !== undefined) {
               if (!deviceSession ||
                   !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDelivery.deliveryId) ||
-                  !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDelivery.conversationId)) {
+                  !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDelivery.conversationId) ||
+                  !/^[A-Za-z0-9_-]{43}$/u.test(historicalDelivery.messageDigest)) {
                 return { kind: "error", error: "invalid_historical_delivery_context" };
               }
               deviceHeaders = await signedHistoricalValidationHeaders(deviceSession, bodyBytes);

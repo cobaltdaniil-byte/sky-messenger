@@ -41,6 +41,8 @@ test("historical MLS credential validation signs the exact delivery-bound reques
     const bodyBytes = encoder.encode(body);
     const payload = JSON.parse(body);
     assert.equal(payload.historicalDeliveryId, "223e4567-e89b-42d3-a456-426614174003");
+    assert.equal(payload.historicalConversationId, "323e4567-e89b-42d3-a456-426614174004");
+    assert.equal(payload.messageDigest, "M".repeat(43));
     assert.equal(payload.credentials.length, 1);
     const timestamp = headers.get("X-SKY-Device-Timestamp");
     const nonce = headers.get("X-SKY-Device-Nonce");
@@ -67,6 +69,7 @@ test("historical MLS credential validation signs the exact delivery-bound reques
   }, session, {
     conversationId: "323e4567-e89b-42d3-a456-426614174004",
     deliveryId: "223e4567-e89b-42d3-a456-426614174003",
+    messageDigest: "M".repeat(43),
   });
   const result = await service.validateCredentialBatch([[credential]]);
   assert.deepEqual(result, { kind: "ok" });
