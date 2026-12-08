@@ -212,12 +212,13 @@ class SkyDeviceSigningKeyStore {
         val privateKey = loadPrivateKey(scope, handle)
 
         return try {
-            // The AndroidKeyStore provider registers KeyFactory.EC and KeyFactory.RSA,
-            // not KeyFactory.EdDSA. Ed25519 keys generated through KeyPairGenerator.EC
-            // are exposed as algorithm "EdDSA", so using privateKey.algorithm here
-            // fails with NoSuchAlgorithmException even though the key itself works.
-            // Use the provider's registered EC KeyFactory to retrieve KeyInfo for
-            // this AndroidKeyStore asymmetric key; no key material is exported.
+            // AndroidKeyStore Ed25519 private-key objects report algorithm "EdDSA".
+            // The provider exposes KeyFactory.EC (and on newer releases ED25519), but
+            // does not expose a KeyFactory.EdDSA service. Its KeyFactory SPI is generic:
+            // KeyInfo is returned for any AndroidKeyStorePrivateKey, independent of the
+            // requested factory's algorithm name. Use the long-supported EC service so
+            // this also works on Android 13 devices without an ED25519 KeyFactory service.
+            // This does not export private material or invoke a software provider.
             val keyFactory = KeyFactory.getInstance("EC", ANDROID_KEYSTORE)
             val keyInfo = keyFactory.getKeySpec(privateKey, KeyInfo::class.java)
             val securityLevel = when (keyInfo.securityLevel) {
