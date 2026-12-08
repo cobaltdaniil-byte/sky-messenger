@@ -1816,12 +1816,19 @@ async function runThreeUserPwaMessagingE2E(
           response.request().method() === "POST" &&
           response.status() === 409 &&
           errorCode === "group_invite_pending";
+        const expectedNonCreatorGroupInvite =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
+          response.request().method() === "POST" &&
+          response.status() === 403 &&
+          errorCode === "group_creator_device_required";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
             !expectedUnauthenticatedSession &&
             !expectedGroupCreationResponseLoss &&
-            !expectedPendingGroupInviteGate) {
+            !expectedPendingGroupInviteGate &&
+            !expectedNonCreatorGroupInvite) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
@@ -2368,6 +2375,22 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: groupName });
     await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
     await thirdInviteeGroup.click();
+    assert.equal(await pageC.locator("#group-member-add-form").isVisible(), false,
+      "A pending invitee must not see the creator-only add-member form");
+    const unauthorizedGroupMemberAdd = await pageC.evaluate(
+      async ({ conversationId, memberPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberPublicId }),
+        });
+        return { status: response.status, payload: await response.json() };
+      },
+      { conversationId: firstGroupConversationId, memberPublicId: accountAId },
+    );
+    assert.equal(unauthorizedGroupMemberAdd.status, 403);
+    assert.equal(unauthorizedGroupMemberAdd.payload.error, "group_creator_device_required",
+      "Only the original creator device may add group members");
     if (!await pageC.locator("#mls-publish-key-package").isVisible() ||
         await pageC.locator("#mls-refresh-key-packages").isVisible()) {
       throw new Error("Third invitee PWA did not enter the device-scoped group recipient role");
