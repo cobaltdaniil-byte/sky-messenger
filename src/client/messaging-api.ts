@@ -63,7 +63,7 @@ export interface AddGroupMemberResult {
   ok: true;
   conversationId: string;
   memberPublicId: string;
-  status: "pending";
+  status: "pending" | "joined";
   duplicate: boolean;
 }
 
