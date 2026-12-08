@@ -1455,6 +1455,9 @@ async function runTwoUserPwaMessagingE2E(
   }
 
   async function openConversation(page, peerName) {
+    // The previous contact flow may have left this client in Contacts.
+    await page.locator('[data-main-nav="chats"]').click();
+    await page.locator("#main-view-chats").waitFor({ state: "visible", timeout: 10000 });
     const conversation = page.locator("#conversation-list button")
       .filter({ hasText: peerName }).first();
     await conversation.waitFor({ state: "visible", timeout: 20000 });
