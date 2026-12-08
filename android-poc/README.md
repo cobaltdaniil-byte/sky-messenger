@@ -39,9 +39,20 @@ The page imports the compiled TypeScript `createCapacitorNativeMlsKeyBridge` ada
 
 - Generate creates a native Ed25519 AndroidKeyStore identity, stores only the opaque handle and public key in test-only WebView `localStorage`, signs a domain-separated device-registration challenge through the plugin, and verifies the signature in WebView WebCrypto.
 - Restore reloads that saved handle, performs another native signature and verifies it in WebView, inspects the actual KeyInfo security level, and checks that another account scope is rejected.
-- Delete removes the exact account/device-scoped AndroidKeyStore alias and the test-only localStorage record.
+- Delete removes the exact account/device-scoped AndroidKeyStore alias, then requires both a follow-up native `sign()` and `inspect()` to reject with the exact code `native_key_handle_missing_or_unavailable`. Any successful call or unrelated error fails the check; only after both expected failures does it remove the test-only `localStorage` record.
 
 The test-only WebView storage contains no private-key bytes or native KeyStore aliases. The product path must continue to store the opaque handle inside the existing account-master-key encrypted device record in IndexedDB.
+
+## Physical Delete/missing-handle verification
+
+Use the isolated Capacitor POC APK on the Samsung Galaxy S24 FE after a test identity has been generated and saved. Press **3. Delete test identity**. A valid SUCCESS report must include:
+
+- `Native sign rejected after deletion: YES`
+- `Native inspect rejected after deletion: YES`
+- `Expected native error code: native_key_handle_missing_or_unavailable`
+- `Saved opaque handle removed: YES`
+
+The WebView test clears its local test record only after both native calls reject with the exact missing-handle code. A generic exception, wrong-scope failure or successful sign/inspect is a failed proof; use **Copy diagnostics** and do not treat it as successful deletion. This flow is local-only and sends no Worker/HTTP request.
 
 ## Current proof boundary
 

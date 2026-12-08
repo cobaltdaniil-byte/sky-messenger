@@ -216,26 +216,61 @@ async function restoreIdentity() {
   ]);
 }
 
+async function expectDeletedNativeHandleRejected(operationName, operation) {
+  let rejected = false;
+  let rejection;
+  try {
+    const result = await operation();
+    if (result instanceof Uint8Array) result.fill(0);
+  } catch (error) {
+    rejected = true;
+    rejection = error;
+  }
+
+  if (!rejected) {
+    throw new Error("Deleted native handle still allowed " + operationName);
+  }
+  const code = rejection && typeof rejection === "object" ? rejection.code : undefined;
+  if (code !== "native_key_handle_missing_or_unavailable") {
+    const detail = rejection instanceof Error ? rejection.message : String(rejection);
+    throw new Error(
+      operationName + " after deletion returned an unexpected error. Expected " +
+      "native_key_handle_missing_or_unavailable" + "; received " + String(code ?? "no error code") + ". " + detail,
+    );
+  }
+}
+
 async function deleteIdentity() {
   await runNativePreflight();
   diagnostics.setStage("Read saved identity before deletion");
   const record = readSavedIdentity();
   diagnostics.setStage("Call native Android Keystore delete()");
   await bridge.delete({ scope, handle: record.handle });
-  let missingHandleRejected = false;
-  diagnostics.setStage("Verify deleted native handle is no longer usable");
+
+  const probe = new TextEncoder().encode("SKY-ANDROID-KEYSTORE-DELETED-HANDLE-PROBE-v1");
   try {
-    await bridge.inspect({ scope, handle: record.handle });
-  } catch {
-    missingHandleRejected = true;
+    diagnostics.setStage("Verify deleted native handle cannot sign");
+    await expectDeletedNativeHandleRejected("sign()", () =>
+      bridge.sign({ scope, handle: record.handle, message: probe }),
+    );
+    diagnostics.setStage("Verify deleted native handle cannot be inspected");
+    await expectDeletedNativeHandleRejected("inspect()", () =>
+      bridge.inspect({ scope, handle: record.handle }),
+    );
+  } finally {
+    probe.fill(0);
   }
-  if (!missingHandleRejected) throw new Error("Deleted native handle was still usable");
+
+  // Retain the saved test record if either proof fails, so diagnostics can be
+  // copied and the exact handle can still be investigated.
   localStorage.removeItem(savedKey);
   writeResult([
     "Result: SUCCESS",
     "Build ID: " + diagnostics.buildId,
     "Exact account/device-scoped native alias deleted.",
-    "Missing handle rejected: YES",
+    "Native sign rejected after deletion: YES",
+    "Native inspect rejected after deletion: YES",
+    "Expected native error code: native_key_handle_missing_or_unavailable",
     "Saved opaque handle removed: YES"
   ]);
 }
