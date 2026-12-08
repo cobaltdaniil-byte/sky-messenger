@@ -738,3 +738,14 @@
 - Updated the isolated harness to persist and restore this encoded handle, verify encode/decode round-trip before saving, and continue testing exact account/device-scoped alias resolution. No production bridge, Capacitor plugin, Worker API or product APK was added.
 - Compiled the codec with Kotlin/JVM and ran positive round-trip plus negative malformed magic, unsupported purpose, all-zero ID and wrong-length checks: PASS. This does not substitute for the Android Gradle build or a physical-device KeyMint test.
 - Next: connect the same codec to an actual Android native bridge contract and get the isolated Gradle workflow run plus physical-device persistence/security-level evidence. Stage 2 remains in progress.
+
+
+### Android S24 FE KeyInfo lookup failure diagnosed and corrected — 2026-12-08
+
+- Recovered the prior physical-device report from the conversation history: Samsung Galaxy S24 FE (user reported Android 17) showed `native_key_security_level_unavailable` after Generate test identity. The previous harness hid the underlying Java exception and only displayed the wrapper code.
+- Root cause in source: the Ed25519 key is generated through `KeyPairGenerator.EC`, but Android exposes the resulting private key algorithm as `EdDSA`. The AndroidKeyStore provider registers `KeyFactory.EC` and `KeyFactory.RSA`, not `KeyFactory.EdDSA`; requesting `KeyFactory.getInstance(privateKey.algorithm, "AndroidKeyStore")` therefore fails before reading KeyInfo. This is a provider lookup bug in the POC, not evidence that the S24 FE lacks hardware-backed Ed25519.
+- Fixed KeyInfo inspection to use the registered `EC` KeyFactory for the EC-generated AndroidKeyStore key. No key export, software fallback, or change to the security-level classification.
+- Improved the isolated harness failure screen to show a bounded exception-cause chain (up to four causes, each message truncated) so any remaining device/provider error is actionable.
+- Updated `android-poc/README.md` with the provider-algorithm explanation.
+- Commits: `0767e842891888ad3c0dd8c50f21df4eaf04c950` (KeyInfo lookup fix), `6e94eed98339beb566c68df15c85045fdf37e1fb` (diagnostics), `f1c23a1a4ad8a6c74f9a65d1b0891f5d2770c3c5` (documentation).
+- Verification boundary: source commits are saved. The Android Gradle workflow is manual-only and no workflow-dispatch action is available in this session; no new APK or physical-device retest has yet been produced. Do not mark the Samsung test passed until a fresh APK is built and the user repeats Generate/Restore and reports the displayed security level.
