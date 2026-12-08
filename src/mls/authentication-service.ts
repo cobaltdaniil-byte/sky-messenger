@@ -23,22 +23,26 @@ type AuthenticationResult =
   | { kind: "ok" }
   | { kind: "error"; error: string };
 
-const ACTIVE_DEVICE_QUERY = `
-  SELECT d.device_uuid
+const REGISTERED_DEVICE_QUERY = `
+  SELECT d.device_uuid, d.revoked_at
   FROM account_devices AS d
   INNER JOIN accounts AS a ON a.account_uuid = d.account_uuid
   WHERE a.public_id = ?
     AND d.device_uuid = ?
     AND d.signing_key_fingerprint = ?
     AND d.signing_public_key = ?
-    AND d.revoked_at IS NULL
   LIMIT 1
 `;
 
-async function isActiveRegisteredDevice(
+interface RegisteredCredential {
+  identity: MlsDeviceIdentity;
+  revokedAt: number | null;
+}
+
+async function findRegisteredDevice(
   db: D1Database,
   item: CredentialWithKey,
-): Promise<MlsDeviceIdentity | null> {
+): Promise<RegisteredCredential | null> {
   if (
     !item ||
     item.credential?.credentialType !== BASIC_CREDENTIAL_TYPE ||
@@ -54,28 +58,34 @@ async function isActiveRegisteredDevice(
   );
   if (!identity) return null;
 
-  const registered = await db.prepare(ACTIVE_DEVICE_QUERY)
+  const registered = await db.prepare(REGISTERED_DEVICE_QUERY)
     .bind(
       identity.accountPublicId,
       identity.deviceId,
       identity.signingKeyFingerprint,
       toBase64Url(item.signaturePublicKey),
     )
-    .first<{ device_uuid: string }>();
+    .first<{ device_uuid: string; revoked_at: number | null }>();
 
-  return registered?.device_uuid === identity.deviceId ? identity : null;
+  return registered?.device_uuid === identity.deviceId
+    ? { identity, revokedAt: registered.revoked_at }
+    : null;
 }
 
 /**
  * Builds the ts-mls AuthenticationService contract without importing ts-mls
- * into the Worker runtime. It accepts only Basic Credentials that resolve to
- * a non-revoked row in account_devices and match the registered signing key.
+ * into the Worker runtime. It accepts only Basic Credentials that match a
+ * registered signing key. Revoked credentials are rejected except for one
+ * server-authorized device whose exact pre-revocation invitation Commit is
+ * being processed by a device that received that delivery.
  *
- * Credential updates are conservative: until the device registry supports
- * key-history/rotation records, oldCredential must still resolve to the same
- * active device identity and signing key.
+ * Credential updates remain conservative: oldCredential must still resolve
+ * to the same active device identity and signing key.
  */
-export function createMlsDeviceAuthenticationService(db: D1Database) {
+export function createMlsDeviceAuthenticationService(
+  db: D1Database,
+  allowedHistoricalDeviceId: string | null = null,
+) {
   return {
     batchSize: MAX_BATCH_SIZE,
 
@@ -89,17 +99,20 @@ export function createMlsDeviceAuthenticationService(db: D1Database) {
           }
 
           for (const item of batch) {
-            const current = await isActiveRegisteredDevice(db, item);
-            if (!current) {
+            const current = await findRegisteredDevice(db, item);
+            if (!current ||
+                (current.revokedAt !== null &&
+                 current.identity.deviceId !== allowedHistoricalDeviceId)) {
               return { kind: "error", error: "device_not_registered_or_revoked" };
             }
 
             if (item.oldCredential !== undefined) {
-              const previous = await isActiveRegisteredDevice(db, item.oldCredential);
+              const previous = await findRegisteredDevice(db, item.oldCredential);
               if (
                 !previous ||
-                previous.accountPublicId !== current.accountPublicId ||
-                previous.deviceId !== current.deviceId
+                previous.revokedAt !== null ||
+                previous.identity.accountPublicId !== current.identity.accountPublicId ||
+                previous.identity.deviceId !== current.identity.deviceId
               ) {
                 return { kind: "error", error: "previous_device_credential_not_active" };
               }

@@ -654,3 +654,10 @@
 - Hardened `removeDeviceFromConversations`: every local conversation group processes pending MLS inbox deliveries before inspecting target leaves and claiming the server coordinator. This prevents a stale ClientState from constructing a Remove Commit from an obsolete epoch after another participant has recently committed a membership change.
 - The real local Worker + persistent D1 E2E now deliberately leaves the elected sibling coordinator one epoch behind after the target device joins. Its cleanup path must catch up from the inbox before creating the target-bound Remove Commit.
 - This is a production client safety correction plus an E2E ordering assertion; CI for the updated HEAD is required before calling the increment verified.
+
+### Historical MLS credential validation for already-delivered invitations — 2026-12-08
+
+- CI #662 exposed a valid historical-membership case: an active sibling device can lag behind a Commit which invited a device that has since been revoked. A blanket active-only credential lookup wrongly prevented the sibling from catching up before creating its Remove Commit.
+- Added a narrowly scoped historical validation path. Client processing of a concrete MLS transport delivery supplies that delivery UUID with a device-signed request. Worker derives the only permitted revoked device from the immutable `mls_delivery_exclusions` row, requires the active requester to have a delivery receipt, requires a Commit delivery created before the target's `revoked_at`, and validates the credential's exact registered signing key. The client cannot choose the historical device ID.
+- The general credential path remains active-only. An unrelated revoked device, a mismatched public key, a request without the signed historical delivery context, or a delivery after revocation remains rejected. Credential updates still require an active matching old credential.
+- Added authentication-service tests for the exact-target exception and fail-closed cases. Next increment wires the signed delivery context from client `processMessage`, then reruns local Worker+D1 and the full CI.

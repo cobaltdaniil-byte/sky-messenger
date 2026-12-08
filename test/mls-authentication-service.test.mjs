@@ -34,19 +34,20 @@ async function makeDevice(accountPublicId, deviceId) {
 function createRegistryDb(records) {
   return {
     prepare(query) {
-      assert.match(query, /revoked_at IS NULL/);
       assert.match(query, /INNER JOIN accounts/);
       return {
         bind(accountPublicId, deviceId, fingerprint, publicKey) {
           return {
             async first() {
-              const match = records.some((record) =>
+              const match = records.find((record) =>
                 record.accountPublicId === accountPublicId &&
                 record.deviceId === deviceId &&
                 record.signingKeyFingerprint === fingerprint &&
                 record.signingPublicKey === publicKey
               );
-              return match ? { device_uuid: deviceId } : null;
+              return match
+                ? { device_uuid: deviceId, revoked_at: match.revokedAt ?? null }
+                : null;
             },
           };
         },
@@ -65,6 +66,10 @@ test("MLS AuthenticationService accepts only a key registered to an active accou
   assert.deepEqual(
     await service.validateCredentialBatch([[{ ...device, signaturePublicKey: new Uint8Array(32) }]]),
     { kind: "error", error: "device_not_registered_or_revoked" },
+  );
+  assert.match(
+    (await service.validateCredentialBatch([[device]])).kind,
+    /^ok$/u,
   );
 });
 
@@ -90,6 +95,35 @@ test("MLS AuthenticationService rejects unknown, revoked and cross-account devic
     await registryService.validateCredentialBatch([[
       { ...device, credential: crossAccountCredential },
     ]]),
+    { kind: "error", error: "device_not_registered_or_revoked" },
+  );
+});
+
+test("only the exact revoked device invited by a pre-revocation Commit may validate historically", async () => {
+  const historical = await makeDevice("123456789", "123e4567-e89b-42d3-a456-426614174010");
+  const otherRevoked = await makeDevice("123456789", "123e4567-e89b-42d3-a456-426614174011");
+  const active = await makeDevice("123456789", "123e4567-e89b-42d3-a456-426614174012");
+  const records = [
+    { ...historical.registryRecord, revokedAt: 200 },
+    { ...otherRevoked.registryRecord, revokedAt: 200 },
+    active.registryRecord,
+  ];
+  const db = createRegistryDb(records);
+  const service = createMlsDeviceAuthenticationService(db, historical.registryRecord.deviceId);
+
+  assert.deepEqual(await service.validateCredentialBatch([[historical]]), { kind: "ok" });
+  assert.deepEqual(await service.validateCredentialBatch([[active]]), { kind: "ok" });
+  assert.deepEqual(
+    await service.validateCredentialBatch([[otherRevoked]]),
+    { kind: "error", error: "device_not_registered_or_revoked" },
+  );
+  const spoofedKey = { ...historical, signaturePublicKey: otherRevoked.signaturePublicKey };
+  assert.deepEqual(
+    await service.validateCredentialBatch([[spoofedKey]]),
+    { kind: "error", error: "device_not_registered_or_revoked" },
+  );
+  assert.deepEqual(
+    await createMlsDeviceAuthenticationService(db).validateCredentialBatch([[historical]]),
     { kind: "error", error: "device_not_registered_or_revoked" },
   );
 });

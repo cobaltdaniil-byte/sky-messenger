@@ -3,6 +3,11 @@ import { decodeBase64Url } from "../device-identity.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "../auth/handlers.js";
 import { readJsonObject } from "../auth/validation.js";
 import { createMlsDeviceAuthenticationService } from "./authentication-service.js";
+import {
+  digestMlsRequestBody,
+  verifyMlsDeviceRequest,
+  type MlsTransportAccount,
+} from "./transport.js";
 
 const VALIDATE_CREDENTIALS_PATH = "/api/v1/mls/credentials/validate-batch";
 const MAX_BATCH_SIZE = 32;
@@ -107,12 +112,73 @@ export async function handleMlsRequest(
     return json({ error: "invalid_credential_batch" }, 400);
   }
 
+  const hasHistoricalDelivery = Object.prototype.hasOwnProperty.call(body, "historicalDeliveryId");
+  if (hasHistoricalDelivery &&
+      (!hasExactKeys(body, ["credentials", "historicalDeliveryId"]) ||
+       typeof body.historicalDeliveryId !== "string" ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(body.historicalDeliveryId))) {
+    return json({ error: "invalid_historical_delivery_context" }, 400);
+  }
+  if (!hasHistoricalDelivery && !hasExactKeys(body, ["credentials"])) {
+    return json({ error: "invalid_credential_batch" }, 400);
+  }
+
   const credentials = body.credentials.map(decodeBatchItem);
   if (credentials.some((item) => item === null)) {
     return json({ error: "invalid_credential_batch" }, 400);
   }
 
-  const service = createMlsDeviceAuthenticationService(env.DB);
+  let allowedHistoricalDeviceId: string | null = null;
+  if (hasHistoricalDelivery) {
+    const bodyBytes = new Uint8Array(await request.clone().arrayBuffer());
+    let bodyDigest: string;
+    try {
+      bodyDigest = await digestMlsRequestBody(bodyBytes);
+    } finally {
+      bodyBytes.fill(0);
+    }
+    const requester = await verifyMlsDeviceRequest(
+      request, url, account as MlsTransportAccount, env.DB, bodyDigest,
+    );
+    if ("response" in requester) return requester.response;
+
+    // A revoked credential may be validated only when this active device is
+    // processing the exact pre-revocation Commit which invited that device.
+    // The target UUID is derived from immutable server-side exclusion metadata,
+    // never from a client-supplied device ID.
+    allowedHistoricalDeviceId = await env.DB.prepare(`
+      SELECT target.device_uuid
+      FROM mls_deliveries delivery
+      INNER JOIN mls_delivery_exclusions exclusion
+        ON exclusion.delivery_uuid = delivery.delivery_uuid
+      INNER JOIN account_devices target
+        ON target.device_uuid = exclusion.excluded_device_uuid
+      INNER JOIN mls_device_delivery_receipts receipt
+        ON receipt.delivery_uuid = delivery.delivery_uuid
+      INNER JOIN conversation_members member
+        ON member.conversation_uuid = delivery.conversation_uuid
+       AND member.account_uuid = target.account_uuid
+      WHERE delivery.delivery_uuid = ?
+        AND delivery.packet_type = 'commit'
+        AND delivery.created_at < target.revoked_at
+        AND target.revoked_at IS NOT NULL
+        AND target.account_uuid = exclusion.excluded_account_uuid
+        AND receipt.account_uuid = ?
+        AND receipt.device_uuid = ?
+        AND delivery.expires_at > ?
+      LIMIT 1
+    `).bind(
+      body.historicalDeliveryId,
+      account.accountUuid,
+      requester.deviceId,
+      Date.now(),
+    ).first<{ device_uuid: string }>().then((row) => row?.device_uuid ?? null);
+    if (!allowedHistoricalDeviceId) {
+      return json({ valid: false, error: "credential_rejected" });
+    }
+  }
+
+  const service = createMlsDeviceAuthenticationService(env.DB, allowedHistoricalDeviceId);
   const result = await service.validateCredentialBatch([credentials as CredentialBatchItem[]]);
   if (result.kind === "ok") return json({ valid: true });
 

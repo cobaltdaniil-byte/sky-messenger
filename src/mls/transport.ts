@@ -14,12 +14,13 @@ const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
 const PACKET_TYPES = new Set(["proposal", "commit", "welcome", "application"]);
 const encoder = new TextEncoder();
 
-type Account = {
+export type MlsTransportAccount = {
   accountUuid: string;
   publicId: string;
   displayName: string;
   deviceId: string | null;
 };
+type Account = MlsTransportAccount;
 type OpaqueRow = Record<string, unknown>;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -62,7 +63,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer as ArrayBuffer;
 }
 
-async function digestBytes(bytes: Uint8Array): Promise<string> {
+export async function digestMlsRequestBody(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(bytes));
   return toBase64Url(new Uint8Array(digest));
 }
@@ -218,10 +219,10 @@ function deviceRequestBinding(request: Request, url: URL): string {
   ].join("\n");
 }
 
-async function verifyDeviceRequest(
+export async function verifyMlsDeviceRequest(
   request: Request,
   url: URL,
-  account: Account,
+  account: MlsTransportAccount,
   db: D1Database,
   bodyDigest: string,
 ): Promise<{ deviceId: string } | { response: Response }> {
@@ -331,7 +332,7 @@ async function publishKeyPackage(
   `).bind(deviceId, account.accountUuid).first<{ signing_public_key: string }>();
   if (!device) return json({ error: "device_not_active" }, 403);
 
-  const digest = await digestBytes(body.bytes);
+  const digest = await digestMlsRequestBody(body.bytes);
   const validSignature = await verifyKeyPackageAttestation(
     device.signing_public_key,
     attestation,
@@ -550,8 +551,8 @@ async function claimDeviceRevocation(
     return json({ error: "conversation_not_found" }, 404);
   }
 
-  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
-  const requester = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requester = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requester) return requester.response;
 
   const target = await db.prepare(`
@@ -750,8 +751,8 @@ async function sendDelivery(
   if (!(await consumeRateLimit(db, account.accountUuid, "delivery-send", 90, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
-  const digest = await digestBytes(body.bytes);
-  const senderDevice = await verifyDeviceRequest(request, url, account, db, digest);
+  const digest = await digestMlsRequestBody(body.bytes);
+  const senderDevice = await verifyMlsDeviceRequest(request, url, account, db, digest);
   if ("response" in senderDevice) return senderDevice.response;
   const senderDeviceUuid = senderDevice.deviceId;
 
@@ -1003,8 +1004,8 @@ async function pollDeliveries(
     return json({ error: "invalid_cursor_or_limit" }, 400);
   }
 
-  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
-  const requestingDevice = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
 
   const now = Date.now();
@@ -1083,8 +1084,8 @@ async function acknowledgeDelivery(
     return json({ error: "conversation_not_found" }, 404);
   }
 
-  const emptyBodyDigest = await digestBytes(new Uint8Array(0));
-  const requestingDevice = await verifyDeviceRequest(request, url, account, db, emptyBodyDigest);
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
 
   const now = Date.now();
