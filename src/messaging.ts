@@ -525,6 +525,121 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       }
     }
 
+    if (request.method === "DELETE") {
+      if (!creatorDevice) {
+        return json({
+          error: "group_creator_device_required",
+          message: "Отменять приглашения может только исходное устройство создателя группы.",
+        }, 403);
+      }
+      const body = await readJsonObject(request, 4096);
+      if (!body || Object.keys(body).length !== 1 || !validId(body.memberPublicId)) {
+        return json({ error: "invalid_group_member_request", message: "Укажи корректный SKY ID участника." }, 400);
+      }
+      const invitee = await env.DB.prepare(
+        "SELECT account_uuid FROM accounts WHERE public_id = ?",
+      ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+      if (!invitee) {
+        return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
+      }
+
+      type PendingInviteState = {
+        device_uuid: string | null;
+        key_package_uuid: string | null;
+        commit_delivery_uuid: string | null;
+        welcome_delivery_uuid: string | null;
+      };
+      let pending: PendingInviteState | null;
+      try {
+        pending = await env.DB.prepare(`
+          SELECT device_uuid, key_package_uuid, commit_delivery_uuid, welcome_delivery_uuid
+          FROM conversation_group_pending_invites
+          WHERE conversation_uuid = ? AND account_uuid = ?
+        `).bind(conversationId, invitee.account_uuid).first<PendingInviteState>();
+      } catch {
+        return json({ error: "group_invite_state_unavailable", message: "Не удалось проверить приглашение." }, 503);
+      }
+      if (!pending) {
+        return json({ error: "group_pending_invite_not_found", message: "Ожидающее приглашение не найдено." }, 404);
+      }
+      if (pending.device_uuid !== null || pending.key_package_uuid !== null ||
+          pending.commit_delivery_uuid !== null || pending.welcome_delivery_uuid !== null) {
+        return json({
+          error: "group_invite_already_advanced",
+          message: "Устройство уже подготовило защищённое подключение. Дождись завершения MLS Welcome.",
+        }, 409);
+      }
+
+      let cancellation;
+      try {
+        cancellation = await env.DB.batch([
+          env.DB.prepare(`
+            DELETE FROM conversation_group_pending_invites
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND device_uuid IS NULL AND key_package_uuid IS NULL
+              AND commit_delivery_uuid IS NULL AND welcome_delivery_uuid IS NULL
+              AND EXISTS (
+                SELECT 1 FROM conversations c
+                INNER JOIN conversation_groups group_info
+                  ON group_info.conversation_uuid = c.conversation_uuid
+                INNER JOIN account_devices creator_device
+                  ON creator_device.device_uuid = group_info.created_by_device_uuid
+                 AND creator_device.account_uuid = c.created_by
+                 AND creator_device.revoked_at IS NULL
+                WHERE c.conversation_uuid = ? AND c.kind = 'group'
+                  AND c.created_by = ? AND group_info.created_by_device_uuid = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_group_devices joined
+                WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
+              )
+          `).bind(
+            conversationId, invitee.account_uuid,
+            conversationId, account.accountUuid, account.deviceId,
+            conversationId, invitee.account_uuid,
+          ),
+          env.DB.prepare(`
+            DELETE FROM conversation_members
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_group_pending_invites pending
+                WHERE pending.conversation_uuid = ? AND pending.account_uuid = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_group_devices joined
+                WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM mls_deliveries delivery
+                WHERE delivery.conversation_uuid = ?
+                  AND delivery.recipient_uuid = ?
+                  AND delivery.packet_type IN ('commit', 'welcome')
+              )
+          `).bind(
+            conversationId, invitee.account_uuid,
+            conversationId, invitee.account_uuid,
+            conversationId, invitee.account_uuid,
+            conversationId, invitee.account_uuid,
+          ),
+        ]);
+      } catch {
+        return json({ error: "group_invite_cancel_failed", message: "Не удалось безопасно отменить приглашение." }, 503);
+      }
+
+      if (cancellation[0]?.meta.changes !== 1 || cancellation[1]?.meta.changes !== 1) {
+        return json({
+          error: "group_invite_cancel_race",
+          message: "Состояние приглашения изменилось. Обнови список участников.",
+        }, 409);
+      }
+      return json({
+        ok: true,
+        conversationId,
+        memberPublicId: body.memberPublicId,
+        status: "cancelled",
+      });
+    }
+
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     if (!creatorDevice) {
       return json({
