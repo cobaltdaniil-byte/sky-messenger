@@ -1122,10 +1122,10 @@ async function finalizeGroupInvitation(
   const conversation = await db.prepare(
     "SELECT kind, created_by FROM conversations WHERE conversation_uuid = ?",
   ).bind(conversationId).first<{ kind: string; created_by: string }>();
-  if (!conversation) return json({ error: "conversation_not_found" }, 404);
-  // Existing one-to-one MLS invitations share the local ledger, but do not
-  // participate in named-group membership promotion.
-  if (conversation.kind !== "group") {
+  // Legacy direct-message transports may not materialize the conversation
+  // index row. Membership was already authenticated above; only a known
+  // named group enters the stronger group-specific finalization path.
+  if (!conversation || conversation.kind !== "group") {
     // Direct conversations already use account-level Welcome receipts. This
     // signed acknowledgement confirms the sender may retire its durable pair.
     return json({ ok: true, group: false, finalized: true, duplicate: false });
