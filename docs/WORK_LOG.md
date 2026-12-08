@@ -968,3 +968,12 @@
 - SQLite trigger checks reject group metadata on direct conversations and prevent a group from becoming visible before its creator is a member. The group-name constraint is 1–64 non-whitespace characters.
 - Extended the migration verifier to build a three-member group fixture and check the direct-conversation, creator-membership, and invalid-name constraints.
 - This is only the schema foundation. No group creation API, participant UI, key distribution flow, or real multi-member group-message E2E is claimed complete. The migration is not yet applied to the remote Preview D1; that remains an explicit isolated Preview migration step before server code depends on this table.
+
+
+### Group MLS membership safety model — 2026-12-08
+
+- Starting checkpoint: `b171cd6c17ad33f09f4cb35954576967631bb7cb`; CI #48130877960 passed (226/226 Node tests, the three-member named-group schema fixture, local Worker/MLS E2E and two-user Chromium PWA E2E). PR #1 remains Draft, `main` unchanged.
+- Added migration `0015_group_mls_device_membership.sql`. A group conversation member is not automatically an MLS participant: only a device recorded in `conversation_group_devices` receives group Commit/application deliveries. A pending invitee remains outside that delivery set until their device has processed and acknowledged its targeted Welcome.
+- A group has at most one pending account/device invitation at a time. This serializes epoch-changing Commit/Welcome operations so a later Commit cannot pass an invitee before that invitee has joined the preceding epoch.
+- SQLite constraints verify active device/account ownership, group membership, unjoined invitation state, and the requirement that a device joins only after the pending invitation carries its claimed KeyPackage, Commit and Welcome markers.
+- This remains a schema-only checkpoint. Server routing, authenticated group APIs, UI, delivery-ack promotion and multi-member browser E2E are still to be implemented. Neither migration 0014 nor 0015 has been applied to remote Preview D1.

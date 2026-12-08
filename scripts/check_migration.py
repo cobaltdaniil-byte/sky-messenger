@@ -2373,3 +2373,113 @@ else:
     raise AssertionError("A group name must contain 1–64 non-whitespace characters")
 
 print("SKY named MLS group conversation schema checks passed.")
+
+
+# Group MLS state is tracked per joined device. An invitee becomes an active
+# group device only through the durable pending Welcome acknowledgement path.
+group_device_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0015_group_mls_device_membership.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_device_sql)
+
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("group-third-device", "third-account", "T" * 43, "U" * 43, backup_now + 24, backup_now + 24),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_devices (
+        conversation_uuid, account_uuid, device_uuid, joined_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "owner-account", "device-owner-one", backup_now + 25),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_devices (
+        conversation_uuid, account_uuid, device_uuid, joined_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "regular-account", "device-user-three", backup_now + 25),
+)
+assert connection.execute(
+    """
+    SELECT account_uuid, device_uuid
+    FROM conversation_group_devices
+    WHERE conversation_uuid = ? ORDER BY account_uuid
+    """,
+    ("group-conversation",),
+).fetchall() == [
+    ("owner-account", "device-owner-one"),
+    ("regular-account", "device-user-three"),
+], "Only devices explicitly joined to the MLS group belong to its active delivery set"
+
+# The third account is a conversation member but has not accepted a Welcome.
+# It may wait for a single invitation, but it is not an MLS group device yet.
+connection.execute(
+    """
+    INSERT INTO conversation_group_pending_invites (
+        conversation_uuid, account_uuid, created_at
+    ) VALUES (?, ?, ?)
+    """,
+    ("group-conversation", "third-account", backup_now + 26),
+)
+assert connection.execute(
+    """
+    SELECT account_uuid, device_uuid, key_package_uuid, commit_delivery_uuid, welcome_delivery_uuid
+    FROM conversation_group_pending_invites WHERE conversation_uuid = ?
+    """,
+    ("group-conversation",),
+).fetchone() == ("third-account", None, None, None, None)
+
+# A second outstanding invite cannot be created for the same group.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_pending_invites (
+            conversation_uuid, account_uuid, created_at
+        ) VALUES (?, ?, ?)
+        """,
+        ("group-conversation", "regular-account", backup_now + 27),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A group must not have two concurrent pending member invitations")
+
+# A device cannot join before being a conversation member or before its
+# invitation has a claimed KeyPackage, Commit and acknowledged Welcome.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_devices (
+            conversation_uuid, account_uuid, device_uuid, joined_at
+        ) VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "third-account", "group-third-device", backup_now + 28),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A pending group account cannot become an MLS device before Welcome acknowledgement")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_devices (
+            conversation_uuid, account_uuid, device_uuid, joined_at
+        ) VALUES (?, ?, ?, ?)
+        """,
+        ("direct-conversation", "owner-account", "device-owner-one", backup_now + 29),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Direct conversations must not use the group-device membership table")
+
+print("SKY MLS group device membership and serialized invitation schema checks passed.")
