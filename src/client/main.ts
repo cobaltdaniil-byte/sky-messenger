@@ -1185,23 +1185,35 @@ function renderContacts(contacts: ContactEntry[]): void {
     const name = contact.other_display_name || "Пользователь SKY";
     appendText(item, "strong", name);
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
-    if (contact.status === "pending" && contact.direction === "incoming") {
-      const accept = appendText(item, "button", "Принять", "small-action") as HTMLButtonElement;
-      accept.type = "button";
-      accept.addEventListener("click", async () => {
-        accept.disabled = true;
+    const addAction = (
+      label: string,
+      action: () => Promise<unknown>,
+      successMessage: string,
+    ): void => {
+      const button = appendText(item, "button", label, "small-action") as HTMLButtonElement;
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
         try {
-          await messagingApi.acceptContact(contact.other_public_id);
+          await action();
           await refreshMessenger();
-          if (contactMessage) contactMessage.textContent = "Контакт добавлен.";
+          if (contactMessage) contactMessage.textContent = successMessage;
         } catch (error) {
-          accept.disabled = false;
+          button.disabled = false;
           if (contactMessage) contactMessage.textContent = publicError(error);
         }
       });
+    };
+
+    if (contact.status === "pending" && contact.direction === "incoming") {
+      appendText(item, "span", "Входящий запрос", "item-meta");
+      addAction("Принять", () => messagingApi.acceptContact(contact.other_public_id), "Контакт добавлен.");
+      addAction("Отклонить", () => messagingApi.declineContactRequest(contact.other_public_id), "Запрос отклонён.");
+    } else if (contact.status === "pending" && contact.direction === "outgoing") {
+      appendText(item, "span", "Запрос отправлен", "item-meta");
+      addAction("Отменить запрос", () => messagingApi.cancelContactRequest(contact.other_public_id), "Запрос отменён.");
     } else {
-      appendText(item, "span", contact.status === "accepted" ? "В контактах" :
-        contact.direction === "incoming" ? "Входящий запрос" : "Запрос отправлен", "item-meta");
+      appendText(item, "span", contact.status === "accepted" ? "В контактах" : "Недоступен", "item-meta");
     }
     contactList.append(item);
   }

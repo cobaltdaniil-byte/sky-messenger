@@ -1576,10 +1576,70 @@ async function runTwoUserPwaMessagingE2E(
       { timeout: 15000 },
     );
 
+    // The requester can cancel only their own pending outgoing request.
+    const outgoingContact = pageA.locator("#contact-list .messenger-item")
+      .filter({ has: pageA.getByText("SKY ID " + accountBId, { exact: true }) });
+    await outgoingContact.getByRole("button", { name: "Отменить запрос" }).click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Запрос отменён.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    await outgoingContact.waitFor({ state: "detached", timeout: 10000 });
+
+    // Reload the independent recipient context: a cancelled request must not
+    // appear in its contact list.
+    const restoredBIdAfterCancel = await login(pageB, accountBLogin, accountBPassword);
+    if (restoredBIdAfterCancel !== accountBId) throw new Error("Second PWA context restored a different account after cancel");
+    await pageB.locator('[data-main-nav="contacts"]').click();
+    if (await pageB.locator("#contact-list .messenger-item").count() !== 0) {
+      throw new Error("Cancelled outgoing request remained visible to the recipient");
+    }
+
+    // Create a fresh request and verify that the recipient can decline it.
+    await pageA.locator("#contact-sky-id").fill(accountBId);
+    await pageA.locator("#contact-add-form button[type='submit']").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Запрос отправлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
     const restoredBId = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
     await pageB.locator('[data-main-nav="contacts"]').click();
-    await pageB.locator("#contact-list").waitFor({ state: "visible", timeout: 10000 });
+    const declinedContact = pageB.locator("#contact-list .messenger-item")
+      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
+    await declinedContact.waitFor({ state: "visible", timeout: 15000 });
+    await declinedContact.getByRole("button", { name: "Отклонить" }).click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Запрос отклонён.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    await declinedContact.waitFor({ state: "detached", timeout: 10000 });
+
+    // Reload the requester to verify that the rejected request was removed,
+    // then create a final request for the accepted-contact MLS E2E scenario.
+    const restoredAIdAfterDecline = await login(pageA, accountALogin, accountAPassword);
+    if (restoredAIdAfterDecline !== accountAId) throw new Error("First PWA context restored a different account after decline");
+    await pageA.locator('[data-main-nav="contacts"]').click();
+    if (await pageA.locator("#contact-list .messenger-item").count() !== 0) {
+      throw new Error("Declined incoming request remained visible to its original requester");
+    }
+    await pageA.locator("#contact-sky-id").fill(accountBId);
+    await pageA.locator("#contact-add-form button[type='submit']").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Запрос отправлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    const restoredBIdForAccept = await login(pageB, accountBLogin, accountBPassword);
+    if (restoredBIdForAccept !== accountBId) throw new Error("Second PWA context restored a different account before accept");
+    await pageB.locator('[data-main-nav="contacts"]').click();
     const incomingContact = pageB.locator("#contact-list .messenger-item")
       .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await incomingContact.waitFor({ state: "visible", timeout: 15000 });

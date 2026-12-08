@@ -58,6 +58,12 @@ export const messagingApi = {
   async requestContact(publicId: string): Promise<void> {
     await request("/api/v1/contacts/request", { method: "POST", body: JSON.stringify({ publicId }) });
   },
+  async cancelContactRequest(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/cancel", { method: "POST", body: JSON.stringify({ publicId }) });
+  },
+  async declineContactRequest(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/decline", { method: "POST", body: JSON.stringify({ publicId }) });
+  },
   async acceptContact(publicId: string): Promise<string> {
     const result = await request<{ conversationId: string }>("/api/v1/contacts/accept", {
       method: "POST", body: JSON.stringify({ publicId }),

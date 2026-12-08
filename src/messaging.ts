@@ -52,6 +52,32 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, status: "pending" }, 201);
   }
 
+  if (path === "contacts/cancel" || path === "contacts/decline") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readJsonObject(request, 4096);
+    if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
+    const peer = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
+      .bind(body.publicId).first<{ account_uuid: string }>();
+    if (!peer) return json({ error: "account_not_found" }, 404);
+    if (peer.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
+
+    // A sender may cancel only their own outgoing request. A recipient may
+    // decline only an incoming request. The pending predicate also makes the
+    // operation safe against a concurrent accept/cancel/decline race.
+    const requesterUuid = path === "contacts/cancel" ? account.accountUuid : peer.account_uuid;
+    const recipientUuid = path === "contacts/cancel" ? peer.account_uuid : account.accountUuid;
+    const removed = await env.DB.prepare(`
+      DELETE FROM contact_requests
+      WHERE requester_uuid = ? AND recipient_uuid = ? AND status = 'pending'
+    `).bind(requesterUuid, recipientUuid).run();
+    if (removed.meta.changes !== 1) return json({ error: "contact_request_not_found" }, 404);
+
+    return json({
+      ok: true,
+      status: path === "contacts/cancel" ? "cancelled" : "declined",
+    });
+  }
+
   if (path === "contacts") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const rows = await env.DB.prepare(`
