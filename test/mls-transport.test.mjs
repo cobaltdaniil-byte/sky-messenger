@@ -307,6 +307,28 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("AS unread_count") && sql.includes("FROM mls_deliveries d")) {
+          const [senderUuid, now, memberAccount, deliveredAccount, readAccount] = values;
+          const counts = new Map();
+          for (const delivery of db.deliveries.values()) {
+            if (delivery.senderUuid === senderUuid || delivery.packetType !== "application" ||
+                delivery.expiresAt <= now ||
+                !db.members.has(delivery.conversationId + ":" + memberAccount)) continue;
+            const receipts = [...db.receipts.values()].filter((receipt) =>
+              receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === deliveredAccount &&
+              db.devices.get(receipt.deviceId)?.active === true
+            );
+            if (!receipts.some((receipt) => receipt.deliveredAt !== null)) continue;
+            if ([...db.receipts.values()].some((receipt) =>
+              receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === readAccount &&
+              receipt.readAt !== null && db.devices.get(receipt.deviceId)?.active === true
+            )) continue;
+            counts.set(delivery.conversationId, (counts.get(delivery.conversationId) ?? 0) + 1);
+          }
+          return { results: [...counts.entries()].map(([conversation_uuid, unread_count]) => ({
+            conversation_uuid, unread_count,
+          })) };
+        }
         if (sql.includes("FROM mls_deliveries d") && sql.includes("client_message_id IN (")) {
           const [conversation, senderUuid, now, ...clientMessageIds] = values;
           const wantedIds = new Set(clientMessageIds);
@@ -1305,6 +1327,11 @@ test("MLS read receipts are per-device and sender aggregates count recipient acc
   });
   try {
     activateTestDevice(db, recipientAccount, recipient);
+    const unreadPath = "/api/v1/mls/unread-counts";
+    const unreadRequest = await makeSignedDeviceRequest(unreadPath, recipient.session);
+    const unreadResponse = await handleMlsTransportRequest(unreadRequest, new URL(unreadRequest.url), { DB: db });
+    assert.deepEqual((await unreadResponse.json()).conversations, [{ conversationId, unreadCount: 1 }]);
+
     const readPath = CONVERSATION_PREFIX + conversationId + "/mls/read";
     const markRequest = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
     const marked = await handleMlsTransportRequest(markRequest, new URL(markRequest.url), { DB: db });
@@ -1316,6 +1343,9 @@ test("MLS read receipts are per-device and sender aggregates count recipient acc
     assert.equal(db.receipts.get(appId + ":" + sibling.device.deviceId).readAt, null);
     assert.equal(db.receipts.get(appId + ":" + groupMember.device.deviceId).readAt, null);
     assert.equal(db.receipts.get(commitId + ":" + recipient.device.deviceId).readAt, null);
+    const unreadAfterRead = await makeSignedDeviceRequest(unreadPath, recipient.session);
+    const unreadAfterReadResponse = await handleMlsTransportRequest(unreadAfterRead, new URL(unreadAfterRead.url), { DB: db });
+    assert.deepEqual((await unreadAfterReadResponse.json()).conversations, []);
     const repeated = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
     const repeatedResponse = await handleMlsTransportRequest(repeated, new URL(repeated.url), { DB: db });
     assert.equal((await repeatedResponse.json()).marked, 0);

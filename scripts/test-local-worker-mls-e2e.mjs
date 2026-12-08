@@ -586,9 +586,19 @@ async function main() {
       item.direction === "inbound" && decoder.decode(item.message) === "Local Worker + D1 MLS message A to B")) {
       throw new Error("Recipient did not decrypt the local D1-delivered MLS message");
     }
+    const unreadBeforeRead = await transportB.getUnreadConversationCounts();
+    if (unreadBeforeRead.length !== 1 ||
+        unreadBeforeRead[0].conversationId !== conversationId ||
+        unreadBeforeRead[0].unreadCount !== 1) {
+      throw new Error("Local Worker + D1 unread conversation count was not correct before reading");
+    }
     const readReceipt = await transportB.markConversationRead(conversationId);
     if (readReceipt.marked !== 1) {
       throw new Error("Local D1 failed to mark the delivered application message as read on device B");
+    }
+    const unreadAfterRead = await transportB.getUnreadConversationCounts();
+    if (unreadAfterRead.length !== 0) {
+      throw new Error("Local Worker + D1 did not clear the account-level unread count after a device read receipt");
     }
     const senderStateAfterRead = await syncMlsConversation(managerA, conversationId);
     const sentA = senderStateAfterRead.messages.find((item) =>

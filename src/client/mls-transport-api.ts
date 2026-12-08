@@ -26,6 +26,11 @@ export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
   publicPackage: KeyPackage;
 }
 
+export interface MlsUnreadConversationCount {
+  conversationId: string;
+  unreadCount: number;
+}
+
 export interface MlsMessageReceiptSummary {
   clientMessageId: string;
   recipientCount: number;
@@ -83,6 +88,7 @@ export interface MlsTransportApi {
   acknowledgeDelivery(conversationId: string, deliveryId: string): Promise<void>;
   markConversationRead(conversationId: string): Promise<{ readAt: number; marked: number }>;
   getMessageReceiptSummaries(conversationId: string, clientMessageIds: string[]): Promise<MlsMessageReceiptSummary[]>;
+  getUnreadConversationCounts(): Promise<MlsUnreadConversationCount[]>;
 }
 
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
@@ -628,6 +634,34 @@ export function createMlsTransportApi(
           deliveredCount: value.deliveredCount,
           readCount: value.readCount,
         };
+      });
+    },
+
+    async getUnreadConversationCounts() {
+      const unreadPath = "/api/v1/mls/unread-counts";
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("GET", unreadPath, emptyBodyDigest);
+      const response = await fetcher(unreadPath, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if (!Array.isArray(payload.conversations)) {
+        throw new Error("MLS unread conversation response is malformed");
+      }
+      const seen = new Set<string>();
+      return payload.conversations.map((value) => {
+        if (!isRecord(value) ||
+            typeof value.conversationId !== "string" || !UUID_PATTERN.test(value.conversationId) ||
+            seen.has(value.conversationId) ||
+            typeof value.unreadCount !== "number" || !Number.isSafeInteger(value.unreadCount) ||
+            value.unreadCount < 1) {
+          throw new Error("MLS unread conversation item is malformed");
+        }
+        seen.add(value.conversationId);
+        return { conversationId: value.conversationId, unreadCount: value.unreadCount };
       });
     },
   };

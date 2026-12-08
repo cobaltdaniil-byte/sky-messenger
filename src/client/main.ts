@@ -244,7 +244,7 @@ let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
-let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries"> | null = null;
+let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
 let activeMlsReadReceiptFingerprint = "";
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
@@ -823,6 +823,7 @@ async function refreshMessenger(): Promise<void> {
     );
     renderContacts(contacts);
     renderConversations(conversations);
+    await refreshUnreadConversationBadges();
   } catch (error) {
     appendText(contactList, "p", publicError(error), "empty-state");
     appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
@@ -923,7 +924,38 @@ function renderConversations(conversations: ConversationEntry[]): void {
       "conversation-button",
     ) as HTMLButtonElement;
     button.type = "button";
+    button.dataset.conversationId = conversation.conversation_uuid;
     button.addEventListener("click", () => void openConversation(conversation));
+  }
+}
+
+
+async function refreshUnreadConversationBadges(): Promise<void> {
+  const transport = activeMlsReceiptTransport;
+  if (!transport || !conversationList || document.visibilityState !== "visible") return;
+  try {
+    const unread = await transport.getUnreadConversationCounts();
+    if (transport !== activeMlsReceiptTransport || !conversationList) return;
+    const counts = new Map(unread.map((item) => [item.conversationId, item.unreadCount]));
+    for (const button of Array.from(
+      conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
+    )) {
+      const count = counts.get(button.dataset.conversationId ?? "") ?? 0;
+      let badge = button.querySelector<HTMLElement>(".unread-count");
+      if (count === 0) {
+        badge?.remove();
+        continue;
+      }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "item-meta unread-count";
+        button.append(badge);
+      }
+      badge.textContent = String(count);
+      badge.setAttribute("aria-label", count + " непрочитанных");
+    }
+  } catch {
+    // Unread metadata is supplementary; its failure must not block the conversation list.
   }
 }
 
@@ -1088,6 +1120,7 @@ async function syncActiveMlsConversation(): Promise<void> {
       try {
         await activeMlsReceiptTransport.markConversationRead(conversation.conversation_uuid);
         activeMlsReadReceiptFingerprint = inboundReadFingerprint;
+        void refreshUnreadConversationBadges();
       } catch {
         // Retry on a later visible sync while this conversation remains open.
       }
@@ -1247,6 +1280,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (conversationPoll === null) {
     conversationPoll = setInterval(() => {
       void syncActiveMlsConversation();
+      void refreshUnreadConversationBadges();
     }, 5000);
   }
 }
