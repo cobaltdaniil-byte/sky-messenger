@@ -612,10 +612,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     const now = Date.now();
+    let invitationBatchCreated = false;
     try {
       // The serialized pending-invite row is the server-side gate: a second
       // account cannot be added until the current invitee ACKs its exact Welcome.
-      await env.DB.batch([
+      const batchResults = await env.DB.batch([
         env.DB.prepare(`
           INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
           SELECT ?, ?, ?
@@ -685,6 +686,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           conversationId,
         ),
       ]);
+      invitationBatchCreated = batchResults[0]?.meta.changes === 1 &&
+        batchResults[1]?.meta.changes === 1;
     } catch {
       // Re-read after a concurrent insert or transient D1 error. This makes
       // an exact retry idempotent while refusing a different in-flight target.
@@ -701,8 +704,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         conversationId,
         memberPublicId: body.memberPublicId,
         status: "pending",
-        duplicate: inviteState.existingMember && !inviteState.joined,
-      }, inviteState.existingMember ? 200 : 201);
+        duplicate: !invitationBatchCreated,
+      }, invitationBatchCreated ? 201 : 200);
     }
     if (inviteState.pending) {
       return json({
