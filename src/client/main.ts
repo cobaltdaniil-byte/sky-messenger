@@ -254,6 +254,8 @@ let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>()
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   clearRestoredHistoryMessages();
+  if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
+  unreadConversationPoll = null;
   activeMlsReceiptTransport = null;
   activeMlsReadReceiptFingerprint = "";
   activeDeviceSession?.dispose();
@@ -261,6 +263,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsGroupManager = null;
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
+  unreadConversationPoll = setInterval(() => {
+    void refreshUnreadConversationBadges();
+  }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
 
@@ -968,6 +973,7 @@ let mlsPackageListBusy = false;
 let mlsSendBusy = false;
 let activeMlsJoined = false;
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
+let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
 
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
@@ -1280,7 +1286,6 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (conversationPoll === null) {
     conversationPoll = setInterval(() => {
       void syncActiveMlsConversation();
-      void refreshUnreadConversationBadges();
     }, 5000);
   }
 }
@@ -1500,6 +1505,8 @@ logoutButton?.addEventListener("click", async () => {
   } catch {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
+    if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
+    unreadConversationPoll = null;
     activeMlsReceiptTransport = null;
     activeMlsReadReceiptFingerprint = "";
     activeDeviceSession?.dispose();
@@ -1540,6 +1547,8 @@ window.addEventListener("pagehide", () => {
   pendingCleanup();
   if (conversationPoll !== null) clearInterval(conversationPoll);
   conversationPoll = null;
+  if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
+  unreadConversationPoll = null;
   activeConversationId = null;
   activeConversation = null;
   activeInvitationRole = null;
