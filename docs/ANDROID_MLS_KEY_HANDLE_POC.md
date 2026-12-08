@@ -146,3 +146,10 @@ A standalone, non-product Android POC is maintained under `android-poc/`. It is 
 - Still open: physical Delete + missing-handle fail-closed scenario; wiring the native bridge into the real product device-registration / encrypted device-record v2 path; browser↔Android MLS KeyPackage/Commit/Welcome and bidirectional application-message interoperability; product shell lifecycle and release gates.
 - APK #54 is the last Android POC build for this milestone. Do not issue additional APK builds for ordinary PWA, Worker, CSS or messaging changes. Continue with browser and local Worker+D1 tests; only consider another Android build when native product integration is complete and there is a specific phone-side proof gate.
 
+
+
+## Owner-reported physical Android Delete proof — 8 December 2026
+
+- The owner supplied the completed result for isolated test Build ID `SKY-ANDROID-POC-54`: **SUCCESS**. The exact account/device-scoped native alias was deleted; native `sign` after deletion was rejected; native `inspect` after deletion was rejected; the expected native error was exactly `native_key_handle_missing_or_unavailable`; and the saved opaque handle was removed.
+- This closes the physical Delete/missing-handle proof for the specific isolated POC run reported by the owner. It does not imply product device-registration integration, a Worker HTTP registration, production key handling, or physical Android↔browser MLS interoperability.
+- Keep this owner-reported Build ID distinct from Android APK/Actions runs #54–#56 and their artifact IDs. In particular, this record does not claim that APK #56 artifact `16176433054` was installed or used for this test.
