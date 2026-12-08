@@ -1533,6 +1533,75 @@ async function runTwoUserPwaMessagingE2E(
     );
   }
 
+  async function waitForConversationsLoaded(page) {
+    await page.waitForFunction(
+      () => {
+        const list = document.querySelector("#conversation-list");
+        return list !== null &&
+          list.childElementCount > 0 &&
+          !(list.textContent ?? "").includes("Загружаем переписки…");
+      },
+      null,
+      { timeout: 15000 },
+    );
+  }
+
+  async function verifyMainNavigation(page) {
+    await page.locator("#main-view-chats").waitFor({ state: "visible", timeout: 10000 });
+    for (const view of ["contacts", "calls", "profile", "chats"]) {
+      await page.locator(`[data-main-nav="${view}"]`).click();
+      await page.locator(`#main-view-${view}`).waitFor({ state: "visible", timeout: 10000 });
+      assert.equal(
+        await page.locator("#stories-panel").isVisible(),
+        view === "chats",
+        "Stories must only appear in the Chats view",
+      );
+      assert.equal(
+        await page.locator("#chat-category-tabs").isVisible(),
+        view === "chats",
+        "Chat categories must only appear in the Chats view",
+      );
+      assert.equal(
+        await page.locator(`[data-main-nav="${view}"]`).getAttribute("aria-current"),
+        "page",
+        "The active navigation item must be exposed to assistive technology",
+      );
+    }
+    assert.equal(
+      await page.locator("#unread-chat-badge").isVisible(),
+      false,
+      "The aggregate unread badge must stay hidden when there are no unread conversations",
+    );
+  }
+
+  async function verifyMessengerSearch(page, peerPublicId) {
+    await page.locator('[data-main-nav="contacts"]').click();
+    await waitForContactsLoaded(page);
+    const contact = page.locator("#contact-list .messenger-item")
+      .filter({ has: page.getByText("SKY ID " + peerPublicId, { exact: true }) });
+    await contact.waitFor({ state: "visible", timeout: 15000 });
+
+    const search = page.locator("#main-search");
+    await search.fill(peerPublicId);
+    await contact.waitFor({ state: "visible", timeout: 10000 });
+    await search.fill("sky-no-match-" + peerPublicId);
+    await contact.waitFor({ state: "hidden", timeout: 10000 });
+    await search.fill("");
+    await contact.waitFor({ state: "visible", timeout: 10000 });
+
+    await page.locator('[data-main-nav="chats"]').click();
+    await waitForConversationsLoaded(page);
+    const conversation = page.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: "SKY Local User" });
+    await conversation.waitFor({ state: "visible", timeout: 15000 });
+    await search.fill("SKY Local User");
+    await conversation.waitFor({ state: "visible", timeout: 10000 });
+    await search.fill("sky-no-match-" + peerPublicId);
+    await conversation.waitFor({ state: "hidden", timeout: 10000 });
+    await search.fill("");
+    await conversation.waitFor({ state: "visible", timeout: 10000 });
+  }
+
   async function openConversation(page, peerName) {
     // The previous contact flow may have left this client in Contacts.
     await page.locator('[data-main-nav="chats"]').click();
@@ -1574,6 +1643,8 @@ async function runTwoUserPwaMessagingE2E(
     if (accountAId === accountBId) {
       throw new Error("The two browser PWA contexts unexpectedly share one SKY account");
     }
+    await verifyMainNavigation(pageA);
+    await verifyMainNavigation(pageB);
 
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
@@ -1674,6 +1745,7 @@ async function runTwoUserPwaMessagingE2E(
     // the real UI reload/login path instead of seeding a conversation row.
     const restoredAId = await login(pageA, accountALogin, accountAPassword);
     if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
+    await verifyMessengerSearch(pageA, accountBId);
     await openConversation(pageA, "SKY Local User");
     await openConversation(pageB, "SKY Local Owner");
 
