@@ -831,3 +831,11 @@
 - В `wrangler.jsonc` добавлен `preview_urls: true` согласно Cloudflare Previews Custom Domains documentation. Это включает workers.dev адрес только для Preview; production host и production branch не меняются.
 - Preview продолжает иметь пустой `previews` block и не получает production D1/secrets. Он подходит для просмотра PWA UI, но настоящая регистрация будет закрыта до безопасной настройки отдельной тестовой или production auth среды.
 - Следующий шаг: дождаться очередной Cloudflare Preview build и получить/проверить её preview URL. Нельзя пробовать регистрацию через Preview в качестве production-владельца.
+
+
+### Руководство по безопасному включению production-регистрации — 2026-12-08
+
+- Создан `docs/PRODUCTION_ENABLEMENT.md` с пошаговыми обязательными зависимостями: production D1, binding `DB`, полный набор миграций 0001–0013, OPAQUE setup/dummy record/HMAC secret, owner bootstrap token, production build-time pin `VITE_OPAQUE_SERVER_PUBLIC_KEY` и runtime `AUTH_ENABLED=true`.
+- Зафиксировано разделение production и Worker Preview: Preview не наследует production resources/secrets; его нельзя использовать для реального первого owner-аккаунта. Production owner token должен использоваться только при твоей первой production-регистрации.
+- Граница текущей готовности: PWA UI и OPAQUE client flow присутствуют в feature branch, Cloudflare Preview build успешен; production D1 binding/secrets/build pin/AUTH_ENABLED не подтверждены. Поэтому кнопка регистрации остаётся намеренно fail-closed.
+- Никакие production resources, Worker, `main`, секреты, DNS или существующие базы не менялись.
