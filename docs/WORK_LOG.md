@@ -839,3 +839,14 @@
 - Зафиксировано разделение production и Worker Preview: Preview не наследует production resources/secrets; его нельзя использовать для реального первого owner-аккаунта. Production owner token должен использоваться только при твоей первой production-регистрации.
 - Граница текущей готовности: PWA UI и OPAQUE client flow присутствуют в feature branch, Cloudflare Preview build успешен; production D1 binding/secrets/build pin/AUTH_ENABLED не подтверждены. Поэтому кнопка регистрации остаётся намеренно fail-closed.
 - Никакие production resources, Worker, `main`, секреты, DNS или существующие базы не менялись.
+
+
+### Подключение изолированной D1 к Cloudflare Preview — 2026-12-08
+
+- Пользователь создал отдельную D1 `sky-messenger-preview-db` и передал её database_id: `d751f63c-7e41-44ea-984e-986937988773`. ID используется только как идентификатор ресурса; это не секрет.
+- До изменений повторно прочитаны текущие `wrangler.jsonc`, `migrations/0001_auth.sql`, `src/env.ts`, `package.json` и руководство `docs/PRODUCTION_ENABLEMENT.md`. Runtime требует binding с именем `DB`; миграционная история проекта содержит файлы `0001_auth.sql`–`0013_mls_device_revocation_coordination.sql`.
+- Обновлён только Preview-блок `wrangler.jsonc`: добавлен `previews.d1_databases` с binding `DB`, именем `sky-messenger-preview-db` и переданным UUID. Top-level production-конфигурация не получила `d1_databases` и не изменилась.
+- Создан `wrangler.preview-migrations.jsonc` с отдельной верхнеуровневой миграционной целью `PREVIEW_DB`, тем же тестовым UUID и `migrations_dir: migrations`. Это нужно, чтобы удалённые миграции не могли случайно обратиться к production binding.
+- Изменения сохранены отдельными GitHub-коммитами: `21b6befc891cbccf1508b9823f47047c3d0dec3f` (Preview binding) и `4ea299ccb84141c5b9aedfa3689260621cc423c9` (конфиг миграций).
+- Миграции в D1 пока НЕ применены; удалённая D1 и Cloudflare Preview не проверены после этих коммитов. Следующий безопасный шаг — выполнить `npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc`, проверить список миграций, затем настроить только отдельные Preview auth secrets и клиентский публичный OPAQUE pin. Не копировать в Preview production owner token или production OPAQUE secrets.
+- `main`, PR merge state, production Worker/D1 bindings/secrets, production deployment, DNS и production данные не менялись. Не считать регистрацию включённой до применения миграций и настройки оставшихся Preview dependencies.
