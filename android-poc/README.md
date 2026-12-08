@@ -21,7 +21,7 @@ The generated debug APK is under:
 
 `android-poc/app/build/outputs/apk/debug/app-debug.apk`
 
-The PR workflow builds this debug POC only when `android-poc/**` or its workflow changes. A successful run uploads the APK as the 14-day Actions artifact `sky-android-keystore-poc-debug-apk`; download it from the run's **Artifacts** section. This is only a test build, not a product APK. Product APK signing and distribution remain the final product stage after web validation and closed web beta.
+The `Android Keystore POC` workflow is manually dispatched from the repository's **Actions** tab; pull-request updates do not start it automatically. A successful run uploads the APK as the 14-day Actions artifact `sky-android-keystore-poc-debug-apk`; download it from the run's **Artifacts** section. This is only a test build, not a product APK. Product APK signing and distribution remain the final product stage after web validation and closed web beta.
 
 ## Physical-device procedure
 
