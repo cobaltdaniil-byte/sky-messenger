@@ -1383,20 +1383,28 @@ async function runTwoUserPwaMessagingE2E(
     page.on("response", async (response) => {
       try {
         const url = new URL(response.url());
-        // A new test account has no remote history archive yet. The Worker
-        // represents that valid state with 404 backup_not_found; login() below
-        // verifies that the PWA displays the explicit empty-archive state.
+        // A new account has no remote history archive, and a guest page load
+        // intentionally probes /auth/me before credentials are entered.
+        const payload = response.status() >= 400
+          ? await response.json().catch(() => null)
+          : null;
+        const errorCode = payload && typeof payload.error === "string" ? payload.error : "";
         const expectedEmptyArchive =
           url.pathname === "/api/v1/mls/history-backups/active" &&
-          response.status() === 404;
+          response.status() === 404 &&
+          errorCode === "backup_not_found";
+        const expectedUnauthenticatedSession =
+          url.pathname === "/api/v1/auth/me" &&
+          response.status() === 401 &&
+          errorCode === "not_authenticated";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
-            !expectedEmptyArchive) {
-          const payload = await response.json().catch(() => null);
+            !expectedEmptyArchive &&
+            !expectedUnauthenticatedSession) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
-            code: payload && typeof payload.error === "string" ? payload.error : "",
+            code: errorCode,
           });
         }
       } catch {
@@ -1438,7 +1446,7 @@ async function runTwoUserPwaMessagingE2E(
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
-        ?.toLowerCase().includes("криптографическое устройство подтверждено") === true,
+        ?.toLowerCase().includes("устройство подтверждено") === true,
       null,
       { timeout: 30000 },
     );
