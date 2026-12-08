@@ -171,7 +171,11 @@ Until the proof-of-concept passes:
 
 ## 10. Follow-on POC checkpoint
 
-The first isolated handle codec and native bridge contract are recorded in `docs/ANDROID_MLS_KEY_HANDLE_POC.md`. This is not a native Android implementation and does not yet prove KeyStore or MLS interoperability. The next step is a deterministic provider/vault round-trip test using the pinned `ts-mls@2.0.0` interfaces, still without wiring the handles into the active browser client.
+The isolated Keystore generate/sign/inspect/delete implementation, exact 39-byte handle codec, encrypted device-record v2 and fake-bridge `ts-mls@2.0.0` provider/vault round-trip tests are in place. The real Samsung S24 FE test now confirms hardware-backed generation plus restore after force-stop and full device reboot on that one device.
+
+The TypeScript JSON transport adapter in `src/client/capacitor-mls-key-bridge.ts` is also in place and CI-verified. It deliberately has no direct Capacitor dependency and is not wired into the live PWA. The actual Kotlin `@CapacitorPlugin`, the local-asset Capacitor WebView shell and real JS-to-Kotlin calls are still missing.
+
+Next: implement the Capacitor plugin inside the isolated `android-poc/` project only, bundle a minimal local test page, and exercise generate/sign/inspect/delete through the actual WebView bridge. Keep the root PWA package/toolchain and production paths unchanged. Then proceed to Android↔PWA MLS KeyPackage/Commit/Welcome and messaging interoperability. Do not create the product APK before the roadmap's web-validation and closed-testing gates.
 
 
 ## 10. Refined native-key scope
