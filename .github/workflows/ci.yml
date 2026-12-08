@@ -120,6 +120,14 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
           ROTATE_OWNER_BOOTSTRAP_TOKEN: "true"
         run: node scripts/provision-preview-auth.mjs
+      - name: Upload one-time owner code as a short-lived private artifact
+        if: steps.preview-auth.outputs.owner_code_generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-owner-bootstrap-code
+          path: ${{ runner.temp }}/sky-preview-owner-bootstrap-code.txt
+          retention-days: 1
+          if-no-files-found: error
       - name: Build browser assets with the pinned Preview OPAQUE key
         env:
           VITE_OPAQUE_SERVER_PUBLIC_KEY: ${{ steps.preview-auth.outputs.public_key }}
