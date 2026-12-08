@@ -1,6 +1,6 @@
 # Android MLS device-key POC contract
 
-**Status:** The standalone native AndroidKeyStore POC has passed generate/sign, force-stop/relaunch restore, and full-device-reboot restore checks on one physical Samsung Galaxy S24 FE, based on user-reported on-device results. Product Capacitor integration and full Android/MLS interoperability remain incomplete.  
+**Status:** The standalone native AndroidKeyStore POC has passed generate/sign and force-stop/relaunch restore on one physical Samsung Galaxy S24 FE; full-device-reboot restore is user-reported for the standalone harness. The isolated Capacitor WebView → Kotlin → AndroidKeyStore POC build #54 has now also passed on-device Generate and Restore (same handle prefix after app relaunch), based on user-reported results. Product client integration, actual Worker registration, and Android↔browser MLS interoperability remain incomplete.  
 **Date:** 8 December 2026.
 
 ## Scope of the first Android native-key integration
@@ -50,7 +50,7 @@ Inside that envelope:
 
 ## Remaining proof gates
 
-1. Implement a local Kotlin Android Keystore plugin for Ed25519 key generation, signing, inspection, deletion and durable handle mapping. **Source and isolated Capacitor APK build are complete**; physical-device JavaScript→Kotlin bridge execution remains to be verified.
+1. Implement a local Kotlin Android Keystore plugin for Ed25519 key generation, signing, inspection, deletion and durable handle mapping. **Source, isolated Capacitor APK build, and physical-device Generate/Restore bridge execution on Samsung S24 FE are complete**. Physical Delete/missing-handle fail-closed behaviour remains to be checked.
 2. On representative physical devices, record the actual KeyMint security level/attestation. Never describe a software-backed key as hardware-backed. Devices without the agreed protection level must show an explicit reduced-protection state or fail closed.
 3. Physical Samsung Galaxy S24 FE persistence after both force-stop/relaunch and full device reboot has passed, based on the user's on-device report. Restore returned SUCCESS with the same saved identity, signature verification, `trusted-environment` / hardware-backed status, private-key bytes exported: NO, and rejection of a different account scope. Missing/revoked handle, logout and re-registration cases remain to be tested. No silent identity replacement.
 4. The minimal Capacitor local-asset shell and isolated WebView bridge POC have been built successfully in `android-poc/`. Physical-device WebView lifecycle and operation checks remain to be run.
@@ -113,3 +113,13 @@ A standalone, non-product Android POC is maintained under `android-poc/`. It is 
 - The new bridge APK has a separate package ID `com.sky.messenger.keystorepoc.bridge` so it can be installed alongside the earlier standalone APK without replacing its app data.
 - CI #700 (`48042311507`) on the same source commit passed 212/212 Node tests and all current TypeScript, migration, Worker dry-run, local Worker+D1 and Chromium PWA checks.
 - Next: install this new APK on the Samsung S24 FE and exercise Generate/Restore/Delete through the real JavaScript→Capacitor→Kotlin→AndroidKeyStore path. This build success is not yet proof that the WebView bridge works on device. No actual Worker request, product APK, PWA wiring, production deployment or main-branch change was made.
+
+## Capacitor bridge physical-device evidence — 8 December 2026
+
+- Isolated APK POC #54 was built from feature commit `8c0b1279065faaa3dbbbd52221c435efe66fea8e`; Android Keystore Actions run #54 (`48051519667`) completed SUCCESS and uploaded artifact `16164445555`. Project CI #703 (`48051528138`) also completed SUCCESS.
+- The user had previously seen the same JavaScript message because the older app was still installed: Android had not actually updated it. After uninstalling the older app and installing POC #54 cleanly, **Generate test identity returned SUCCESS**.
+- After closing/reopening the app, **Restore saved identity and sign returned SUCCESS with the same handle prefix**. The user additionally reported the phone-side test was successful. Treat the exact full-device-reboot scope as user-reported only where explicitly confirmed; do not infer a Worker request from the POC result.
+- POC #54 runs the real locally bundled JavaScript → Capacitor → Kotlin plugin → AndroidKeyStore path, signs locally, verifies the signature in WebView, inspects KeyInfo, and checks account-scope rejection. It makes no HTTP/Worker registration request.
+- Still open: physical Delete + missing-handle fail-closed scenario; wiring the native bridge into the real product device-registration / encrypted device-record v2 path; browser↔Android MLS KeyPackage/Commit/Welcome and bidirectional application-message interoperability; product shell lifecycle and release gates.
+- APK #54 is the last Android POC build for this milestone. Do not issue additional APK builds for ordinary PWA, Worker, CSS or messaging changes. Continue with browser and local Worker+D1 tests; only consider another Android build when native product integration is complete and there is a specific phone-side proof gate.
+
