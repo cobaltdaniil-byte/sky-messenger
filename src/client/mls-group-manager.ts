@@ -386,6 +386,7 @@ function createGroupSession(
     message: MlsFramedMessage,
     deliveryId?: string,
     deliveryMetadata?: { conversationId: string; createdAt: number; digest: string },
+    transportPayload?: Uint8Array,
   ): Promise<MlsIncomingResult | null> {
     let wireBytes: Uint8Array | null = null;
     let markerPayload: Uint8Array | null = null;
@@ -400,7 +401,14 @@ function createGroupSession(
              !/^[A-Za-z0-9_-]{43}$/u.test(deliveryMetadata.digest))) {
           throw new Error("Invalid MLS delivery metadata");
         }
-        wireBytes = encodeMlsWireMessage(message);
+        if (transportPayload !== undefined &&
+            (!(transportPayload instanceof Uint8Array) ||
+             transportPayload.byteLength === 0 || transportPayload.byteLength > 256 * 1024)) {
+          throw new Error("MLS incoming transport payload is invalid or oversized");
+        }
+        wireBytes = transportPayload === undefined
+          ? encodeMlsWireMessage(message)
+          : transportPayload.slice();
         const digestInput = new ArrayBuffer(wireBytes.byteLength);
         new Uint8Array(digestInput).set(wireBytes);
         digest = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput)));
@@ -898,7 +906,7 @@ function createGroupSession(
               conversationId,
               createdAt: delivery.createdAt,
               digest: delivery.digest,
-            });
+            }, delivery.bytes);
             if (result !== null) processed += 1;
             // ACK only after the encrypted ClientState + inbox marker commit.
             // If this request fails, a later poll is deduplicated by deliveryId.

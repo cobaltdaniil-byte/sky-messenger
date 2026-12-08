@@ -691,3 +691,10 @@
 - Strengthened the historical exception: request now includes conversation UUID and the exact message SHA-256; both are included in the device-signed request body. Worker requires the delivery UUID, conversation UUID, and D1 `payload_sha256` to match, as well as a pre-revocation invitation exclusion and a receipt for the active requester. It derives the one allowed historical device UUID only from D1.
 - Browser verifies that re-encoded incoming MLS message bytes hash to the transport digest before using this context; the digest originates from the polled D1 payload and transport has already verified payload bytes against it. This prevents using an old invitation delivery ID to validate a different Commit.
 - CI #667 result: 205/205 tests passed, migrations and Worker dry-run passed; real D1 E2E then failed on the ordinary-Commit fallback. The follow-up fixes are saved for a new full run.
+
+### Preserve exact incoming MLS delivery bytes and test digest fidelity — 2026-12-08
+
+- CI #668 passed 204/205 tests; one manager test fixture supplied placeholder digest strings instead of SHA-256 for its polled ciphertext. Production transport already verifies that digest against exact opaque bytes.
+- `syncInbox` now passes the original transport byte array into `processIncomingInternal`, which copies it before the delivery buffer is wiped and uses those exact bytes for inbox identity, SHA-256 binding and the device-signed historical credential request. It no longer relies on decode/re-encode reproducing the original TLS serialization.
+- Corrected both polled test fixtures to compute SHA-256 from the exact delivery bytes.
+- Updated the D1 E2E expectation for the second active device: because it synchronizes its inbox before scanning, the canonical Remove Commit is already applied and the target leaf is absent; the correct assertion is zero local removal Commit, with exactly one server-accepted Commit overall.

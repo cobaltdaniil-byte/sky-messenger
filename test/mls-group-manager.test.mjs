@@ -675,7 +675,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       clientMessageId: "incoming-client-message-0001",
       type: "application",
       senderPublicId: accountA,
-      digest: "A".repeat(43),
+      digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", outgoingFrame))),
       bytes: outgoingFrame.slice(),
       message: decodedOutgoing,
       createdAt: Date.now(),
@@ -802,13 +802,14 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       "inbox marker must survive a fresh group-session restore");
     const secondDeliveryId = "623e4567-e89b-42d3-a456-426614174005";
     deliveryAcknowledged = false;
+    const conflictingFrame = encodeMlsWireMessage(conflictingMessage);
     polledDelivery = {
       deliveryId: secondDeliveryId,
       clientMessageId: "incoming-client-message-0002",
       type: "application",
       senderPublicId: accountA,
-      digest: "B".repeat(43),
-      bytes: encodeMlsWireMessage(conflictingMessage),
+      digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", conflictingFrame))),
+      bytes: conflictingFrame,
       message: conflictingMessage,
       createdAt: Date.now(),
       expiresAt: Date.now() + 60_000,

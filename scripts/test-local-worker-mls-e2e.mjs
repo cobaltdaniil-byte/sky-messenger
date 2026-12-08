@@ -743,9 +743,8 @@ async function main() {
     process.stdout.write("Cross-device MLS E2E: second device attempting cleanup.\n");
     const competingCleanup = await restartedA.removeDeviceFromConversations(targetDevice.deviceId);
     process.stdout.write("Cross-device MLS E2E: second device observed coordinator.\n");
-    if (competingCleanup.groups.length !== 1 ||
-        competingCleanup.groups[0].deliveryStatus !== "awaiting_coordinator") {
-      throw new Error("The second active device did not observe the elected MLS coordinator");
+    if (competingCleanup.scannedConversationGroups !== 1 || competingCleanup.groups.length !== 0) {
+      throw new Error("The second active device did not apply the canonical Remove Commit before attempting a local removal");
     }
     const competingAttempts = attempts.filter((item) =>
       item.revocationTargetDeviceId === targetDevice.deviceId
@@ -769,7 +768,7 @@ async function main() {
       throw new Error("The revoked sibling device could still poll new MLS deliveries");
     }
     process.stdout.write(
-      "Local Worker + persistent D1 cross-device MLS revocation E2E passed: two active sibling sessions, target leaf added, target server-revoked, one sibling elected and committed, competing device consumed the canonical Commit without a fork, and revoked polling denied.\n",
+      "Local Worker + persistent D1 cross-device MLS revocation E2E passed: two active sibling sessions, target leaf added, target server-revoked, one sibling elected and committed, lagging sibling synchronized exact delivery bytes then observed target already excluded without a second Commit, and revoked polling denied.\n",
     );
 
     const backupFetch = authenticatedFetch(baseUrl, accountA.token);
