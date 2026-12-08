@@ -16,6 +16,9 @@
     "command": "npm run build"
   },
   "previews": {
+    "vars": {
+      "AUTH_ENABLED": "true"
+    },
     "d1_databases": [
       {
         "binding": "DB",
