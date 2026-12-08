@@ -2397,15 +2397,7 @@ connection.execute(
         conversation_uuid, account_uuid, device_uuid, joined_at
     ) VALUES (?, ?, ?, ?)
     """,
-    ("group-conversation", "owner-account", "device-owner-one", backup_now + 25),
-)
-connection.execute(
-    """
-    INSERT INTO conversation_group_devices (
-        conversation_uuid, account_uuid, device_uuid, joined_at
-    ) VALUES (?, ?, ?, ?)
-    """,
-    ("group-conversation", "regular-account", "device-user-three", backup_now + 25),
+    ("group-conversation", "owner-account", "device-owner-two", backup_now + 25),
 )
 assert connection.execute(
     """
@@ -2415,9 +2407,8 @@ assert connection.execute(
     """,
     ("group-conversation",),
 ).fetchall() == [
-    ("owner-account", "device-owner-one"),
-    ("regular-account", "device-user-three"),
-], "Only devices explicitly joined to the MLS group belong to its active delivery set"
+    ("owner-account", "device-owner-two"),
+], "Only a verified, active owner device starts the group's MLS delivery set"
 
 # The third account is a conversation member but has not accepted a Welcome.
 # It may wait for a single invitation, but it is not an MLS group device yet.
@@ -2452,8 +2443,8 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("A group must not have two concurrent pending member invitations")
 
-# A device cannot join before being a conversation member or before its
-# invitation has a claimed KeyPackage, Commit and acknowledged Welcome.
+# A device cannot join before its KeyPackage has been claimed and both the
+# corresponding Commit and Welcome are durably recorded.
 try:
     connection.execute(
         """
@@ -2468,6 +2459,62 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("A pending group account cannot become an MLS device before Welcome acknowledgement")
 
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "group-third-package", "third-account", "group-third-device",
+        sqlite3.Binary(b"group-key-package"), "V" * 43, "W" * 86,
+        backup_now + 26, backup_now + 26 + 86_400_000,
+        "owner-account", backup_now + 27,
+    ),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_pending_invites
+    SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?, welcome_delivery_uuid = ?
+    WHERE conversation_uuid = ?
+    """,
+    (
+        "group-third-device", "group-third-package",
+        "group-commit-delivery", "group-welcome-delivery",
+        "group-conversation",
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_devices (
+        conversation_uuid, account_uuid, device_uuid, joined_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "third-account", "group-third-device", backup_now + 29),
+)
+assert connection.execute(
+    """
+    SELECT account_uuid, device_uuid
+    FROM conversation_group_devices
+    WHERE conversation_uuid = ? ORDER BY account_uuid
+    """,
+    ("group-conversation",),
+).fetchall() == [
+    ("owner-account", "device-owner-two"),
+    ("third-account", "group-third-device"),
+], "A target device joins only after the claimed KeyPackage, Commit and Welcome are recorded"
+
+# The acknowledged Welcome clears the single-flight invitation gate.
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+    ("group-conversation",),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+    ("group-conversation",),
+).fetchone() == (0,)
+
 try:
     connection.execute(
         """
@@ -2475,7 +2522,7 @@ try:
             conversation_uuid, account_uuid, device_uuid, joined_at
         ) VALUES (?, ?, ?, ?)
         """,
-        ("direct-conversation", "owner-account", "device-owner-one", backup_now + 29),
+        ("direct-conversation", "owner-account", "device-owner-two", backup_now + 30),
     )
 except sqlite3.IntegrityError:
     pass

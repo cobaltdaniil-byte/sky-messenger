@@ -977,3 +977,10 @@
 - A group has at most one pending account/device invitation at a time. This serializes epoch-changing Commit/Welcome operations so a later Commit cannot pass an invitee before that invitee has joined the preceding epoch.
 - SQLite constraints verify active device/account ownership, group membership, unjoined invitation state, and the requirement that a device joins only after the pending invitation carries its claimed KeyPackage, Commit and Welcome markers.
 - This remains a schema-only checkpoint. Server routing, authenticated group APIs, UI, delivery-ack promotion and multi-member browser E2E are still to be implemented. Neither migration 0014 nor 0015 has been applied to remote Preview D1.
+
+
+### Group MLS membership fixture correction — 2026-12-08
+
+- CI `48132001546` confirmed both new migrations apply to local D1, but the schema verifier initially selected `device-owner-one`, which an earlier revocation test had already revoked. The database correctly rejected that fixture.
+- Corrected the owner fixture to use the still-active `device-owner-two`, and expanded the test to model a complete invitation: an unjoined member remains outside the group device set; a claimed KeyPackage and Commit/Welcome markers are required before device insertion; successful join clears the serialized pending-invite gate.
+- No production code or migration SQL changed in this correction. CI re-verification is pending.
