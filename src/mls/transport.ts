@@ -1142,7 +1142,7 @@ async function markConversationMessagesRead(
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-read", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const updated = await db.prepare([
@@ -1186,7 +1186,7 @@ async function listMessageReceiptSummaries(
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-receipts", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const placeholders = ids.map(() => "?").join(", ");
