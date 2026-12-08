@@ -1823,13 +1823,20 @@ async function runThreeUserPwaMessagingE2E(
           response.request().method() === "POST" &&
           response.status() === 403 &&
           errorCode === "group_creator_device_required";
+        const expectedCancellationAfterWelcomeStarted =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
+          response.request().method() === "DELETE" &&
+          response.status() === 409 &&
+          errorCode === "group_invite_already_advanced";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
             !expectedUnauthenticatedSession &&
             !expectedGroupCreationResponseLoss &&
             !expectedPendingGroupInviteGate &&
-            !expectedNonCreatorGroupInvite) {
+            !expectedNonCreatorGroupInvite &&
+            !expectedCancellationAfterWelcomeStarted) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
@@ -2444,6 +2451,38 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(blockedConcurrentInvite.payload.error, "group_invite_pending",
       "The server must reject a second pending group invitation even if the UI is bypassed");
 
+    // Before the invitee publishes a KeyPackage, the creator may safely cancel
+    // the pending slot. The member row must disappear so the same contact can
+    // be invited again without leaving a stale conversation member behind.
+    const pendingThirdMemberRow = pageB.locator("#group-members-list .group-member-item")
+      .filter({ hasText: "SKY ID " + accountCId });
+    const cancelPendingInviteButton = pendingThirdMemberRow.locator(".group-member-cancel-button");
+    await cancelPendingInviteButton.waitFor({ state: "visible", timeout: 15000 });
+    pageB.once("dialog", (dialog) => void dialog.accept());
+    await cancelPendingInviteButton.click();
+    await pageB.waitForFunction(
+      (publicId) => {
+        const form = document.querySelector("#group-member-add-form");
+        const status = document.querySelector("#group-members-status")?.textContent ?? "";
+        const rows = [...document.querySelectorAll("#group-members-list .group-member-item")];
+        return form instanceof HTMLFormElement && !form.hidden &&
+          status.includes("Предыдущее приглашение принято.") &&
+          !rows.some((row) => row.textContent?.includes("SKY ID " + publicId));
+      },
+      accountCId,
+      { timeout: 20000 },
+    );
+
+    // The same contact may now be re-invited; the next pending slot is fresh.
+    await pageB.locator("#group-member-add-select").selectOption(accountCId);
+    await pageB.locator("#group-member-add-submit").click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-members-status")?.textContent
+        ?.includes("Следующее приглашение пока заблокировано") === true,
+      null,
+      { timeout: 15000 },
+    );
+
     // The third account already has an accepted contact relationship with the
     // creator. Refresh its PWA after the membership row is created, then publish
     // this device's own KeyPackage and accept its exact targeted Welcome.
@@ -2486,6 +2525,26 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: "Пригласить устройство" }).first();
     await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await thirdGroupInviteButton.click();
+
+    const pendingAfterWelcomeCreation = await pageB.evaluate(async (conversationId) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+      return { status: response.status, payload: await response.json() };
+    }, firstGroupConversationId);
+    assert.equal(pendingAfterWelcomeCreation.status, 200);
+    assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.stage, "waiting_for_welcome_ack",
+      "After the targeted Commit/Welcome is stored, the invite is no longer cancellable");
+    const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberPublicId }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
+    assert.equal(lateCancellation.status, 409);
+    assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
+      "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
+
     await waitForComposer(pageB);
     await waitForComposer(pageA);
     await waitForComposer(pageC);
