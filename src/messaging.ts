@@ -601,8 +601,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         message: "Сначала дождись, пока предыдущий участник примет защищённое приглашение.",
       }, 409);
     }
+    if (inviteState.joined && inviteState.existingMember) {
+      return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, status: "joined", duplicate: true });
+    }
     if (inviteState.joined) {
-      return json({ error: "group_member_already_joined", message: "Этот человек уже состоит в группе." }, 409);
+      return json({ error: "group_member_state_conflict", message: "Состояние участника группы требует проверки." }, 409);
     }
     if (inviteState.existingMember) {
       return json({
@@ -697,6 +700,9 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       inviteState = await readInviteState();
     } catch {
       return json({ error: "group_invite_state_unavailable", message: "Не удалось подтвердить создание приглашения." }, 503);
+    }
+    if (inviteState.joined && inviteState.existingMember) {
+      return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, status: "joined", duplicate: true });
     }
     if (inviteState.pending?.account_uuid === invitee.account_uuid) {
       return json({
