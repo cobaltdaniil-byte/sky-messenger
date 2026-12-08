@@ -139,11 +139,14 @@ private key material to the Worker.
 - Ответ содержит только clientMessageId, recipientCount, deliveredCount, readCount. Сводка считает уникальные аккаунты-получатели, а не количество их физических устройств; отозванные устройства и не-участники не увеличивают счётчики. Сервер не раскрывает отправителю перечень устройств/получателей в этой сводке.
 - mls_device_delivery_receipts.read_at уже существовал в миграции 0011_mls_device_delivery_receipts.sql; новая миграция не потребовалась.
 - PWA вызывает read endpoint только в видимой активной переписке после синхронизации входящих сообщений. Отправитель получает агрегированное состояние при следующем видимом sync. Архив истории остаётся read-only и не получает live receipt state. Используется polling; push-доставка статусов этим изменением не добавлялась.
+- GET /api/v1/mls/unread-counts — device-signed сводка непрочитанных application deliveries по беседам текущего аккаунта. Сообщение учитывается, когда оно не истекло, доставлено хотя бы на одно активное устройство аккаунта и не прочитано ни на одном активном устройстве аккаунта. Чтение на любом активном устройстве снимает unread; отозванные устройства не участвуют. Ответ содержит только conversation ID и count.
+- PWA отображает unread-count badges в списке бесед. После первичной загрузки списка они обновляются раз в 15 секунд и при переходе read receipt; опрос работает и без открытого чата, только когда страница видима и существует активная device session. Таймер очищается при смене устройства, logout и pagehide.
 - Для обоих новых маршрутов переиспользуется rate-limit action delivery-poll, разрешённый закрытым CHECK в mls_rate_limits.action; новая категория потребовала бы отдельной миграции.
 
 ### 9.3 Проверка и ограничения выпуска
 
 - GitHub Actions CI #673 на кодовом checkpoint 28749acde443d893cf63b39acb7fd998a9d7a75e завершился success: 206/206 tests, 0 failures, TypeScript, migrations, Worker dry-run, local Worker + persistent D1 и Chromium PWA E2E.
+- CI #675 на unread-count code checkpoint 305a52237fc35429314972d12980b5c8171a8947 и CI #676 на timer refinement checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb завершились success: оба 206/206 tests, 0 failures; local Worker + persistent D1 и Chromium PWA E2E passed.
 - PR #1 остаётся Draft; main и production не изменялись.
-- Независимая проверка Cloudflare Workers Builds: sky-messenger на этом commit завершилась failure с build ID bb73b39d-a097-4118-9193-9ccfe0cf7f72. GitHub check не содержит фактического build error или annotations. Это unresolved release blocker; состояние production deployment не выводится из одного этого check.
+- Независимая проверка Cloudflare Workers Builds: sky-messenger на code checkpoint 28749acde443d893cf63b39acb7fd998a9d7a75e завершилась failure с build ID bb73b39d-a097-4118-9193-9ccfe0cf7f72; на последнем code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb она также завершилась failure с build ID b5a6af6e-6ddc-4ef4-a554-153f726309af. GitHub check не содержит фактического build error или annotations. Это unresolved release blocker; состояние production deployment не выводится из одного этого check.
 

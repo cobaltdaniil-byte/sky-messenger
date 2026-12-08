@@ -719,3 +719,14 @@
 - PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
 - Separate Cloudflare Workers Builds: sky-messenger check for this exact code checkpoint completed with failure. Its current build ID is bb73b39d-a097-4118-9193-9ccfe0cf7f72; GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state. Inspect the Cloudflare build log before considering merge/release.
 
+
+
+### MLS unread conversation counts and persistent PWA badges — 2026-12-08
+
+- Added device-signed GET /api/v1/mls/unread-counts. The Worker counts unexpired inbound application deliveries in conversations where the requesting account is a member, at least one active account device has received the delivery, and no active account device has marked it read.
+- Unread state is account-scoped: a read receipt from any active device clears the unread count for that account. Revoked devices do not count as active delivery/read devices. The route returns only conversation IDs and counts, never message content.
+- PWA conversation buttons now display unread-count badges. Counts load after the conversation list and refresh every 15 seconds while an active device session exists and the page is visible, including when the user stays on the list without opening a conversation. The independent timer is cleared on device replacement, logout and pagehide.
+- Added Worker route assertions for the 1 -> 0 unread transition and a persistent local Worker + D1 E2E assertion for the same transition. CI #675 on code checkpoint 305a52237fc35429314972d12980b5c8171a8947 passed 206/206 tests; CI #676 on code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb also passed 206/206 tests, TypeScript, migrations, Wrangler dry-run, local Worker + persistent D1 and Chromium PWA E2E.
+- PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
+- Separate Cloudflare Workers Builds: sky-messenger check for code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb completed with failure. Build ID: b5a6af6e-6ddc-4ef4-a554-153f726309af. GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state.
+
