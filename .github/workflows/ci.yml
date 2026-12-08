@@ -41,7 +41,16 @@ jobs:
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
     needs: verify
-    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/feature/account-registration'
+    if: >-
+      github.repository == 'cobaltdaniil-byte/sky-messenger' &&
+      (
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.ref == 'feature/account-registration' &&
+         github.event.pull_request.head.repo.full_name == github.repository)
+        ||
+        ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+         github.ref == 'refs/heads/feature/account-registration')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
