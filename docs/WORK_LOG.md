@@ -661,3 +661,9 @@
 - Added a narrowly scoped historical validation path. Client processing of a concrete MLS transport delivery supplies that delivery UUID with a device-signed request. Worker derives the only permitted revoked device from the immutable `mls_delivery_exclusions` row, requires the active requester to have a delivery receipt, requires a Commit delivery created before the target's `revoked_at`, and validates the credential's exact registered signing key. The client cannot choose the historical device ID.
 - The general credential path remains active-only. An unrelated revoked device, a mismatched public key, a request without the signed historical delivery context, or a delivery after revocation remains rejected. Credential updates still require an active matching old credential.
 - Added authentication-service tests for the exact-target exception and fail-closed cases. Next increment wires the signed delivery context from client `processMessage`, then reruns local Worker+D1 and the full CI.
+
+### Device-signed historical MLS validation is bound to the packet being processed — 2026-12-08
+
+- Browser `MlsAuthenticationService` now supports an optional historical-delivery scope. Only the exact `processIncomingDelivery/syncInbox` call receives a per-message auth service instance; unrelated concurrent group sessions and ordinary validation keep the active-only path.
+- While processing a received transport delivery, the client includes that delivery UUID in the validation request and signs the full request body with the active device's Ed25519 key. The Worker verifies the device proof and nonce before deriving the one allowed historical target from D1.
+- Added client tests proving the historical request is device-signed and delivery-bound, while ordinary MLS credential validation sends no bypass metadata.

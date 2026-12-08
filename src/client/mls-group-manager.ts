@@ -280,6 +280,8 @@ function createGroupSession(
   recordId: string,
   initialLease: DecryptedMlsState<ClientState>,
   context: MlsContext,
+  deviceSession: ActiveDeviceSession,
+  fetcher: typeof fetch,
   accountPublicId: string,
   activeDeviceId: string,
   masterKey: CryptoKey,
@@ -423,7 +425,20 @@ function createGroupSession(
           }
         }
       }
-      const result = await processMessage({ context, state: stateLease.value, message });
+      const messageContext = deliveryId !== undefined && deliveryMetadata !== undefined
+        ? {
+            ...context,
+            authService: createMlsAuthenticationService(fetcher, deviceSession, {
+              conversationId: deliveryMetadata.conversationId,
+              deliveryId,
+            }),
+          }
+        : context;
+      const result = await processMessage({
+        context: messageContext,
+        state: stateLease.value,
+        message,
+      });
       const authenticatedData = result.aad.slice();
       const senderLeafIndex = result.senderLeafIndex;
       const applicationData = result.kind === "applicationMessage" ? result.message.slice() : undefined;
@@ -1115,14 +1130,15 @@ function createGroupSession(
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
-  const defaultTransport = createMlsTransportApi(options.fetcher ?? fetch, session);
+  const fetcher = options.fetcher ?? fetch;
+  const defaultTransport = createMlsTransportApi(fetcher, session);
   const transport: MlsGroupTransport = options.transport ?? defaultTransport;
   const publishKeyPackageTransport = options.transport?.publishKeyPackage ?? defaultTransport.publishKeyPackage;
   const listKeyPackagesTransport = options.transport?.listKeyPackages ?? defaultTransport.listKeyPackages;
   const claimKeyPackageTransport = options.transport?.claimKeyPackage ?? defaultTransport.claimKeyPackage;
   const context: MlsContext = {
     cipherSuite: session.cipherSuite,
-    authService: createMlsAuthenticationService(options.fetcher ?? fetch),
+    authService: createMlsAuthenticationService(fetcher),
   };
   const accountPublicId = session.accountPublicId;
   const lockManager = options.locks ?? globalThis.navigator?.locks;
@@ -1276,7 +1292,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
           if (!lease) throw new Error("Created MLS group state could not be restored");
           const groupSession = createGroupSession(
-            recordId, lease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
+            recordId, lease, context, session, fetcher, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
           );
           transferredLock = true;
           return groupSession;
@@ -1324,7 +1340,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           await vault.remove(accountPublicId, input.privateKeyPackageRecordId);
           privateLease.dispose();
           const groupSession = createGroupSession(
-            input.groupRecordId, groupLease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
+            input.groupRecordId, groupLease, context, session, fetcher, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
           );
           transferredLock = true;
           return groupSession;
@@ -1346,7 +1362,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         const lease = await vault.loadClientState(masterKey, accountPublicId, recordId);
         if (!lease) return null;
         const groupSession = createGroupSession(
-          recordId, lease, context, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
+          recordId, lease, context, session, fetcher, accountPublicId, session.deviceId, masterKey, vault, transport, groupLock,
         );
         transferredLock = true;
         return groupSession;
@@ -1398,7 +1414,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           const lease = await vault.loadClientState(masterKey, accountPublicId, item.recordId);
           if (!lease) continue;
           const group = createGroupSession(
-            item.recordId, lease, context, accountPublicId, session.deviceId,
+            item.recordId, lease, context, session, fetcher, accountPublicId, session.deviceId,
             masterKey, vault, transport, groupLock,
           );
           transferredLock = true;
