@@ -37,6 +37,36 @@ export interface GroupCreationResult {
   duplicate: boolean;
 }
 
+export interface GroupMemberEntry {
+  public_id: string;
+  display_name: string;
+  status: "joined" | "pending" | "not_joined";
+}
+
+export interface GroupPendingInvite {
+  publicId: string;
+  displayName: string;
+  stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+}
+
+export interface GroupMembersResult {
+  ok: true;
+  conversationId: string;
+  groupName: string;
+  members: GroupMemberEntry[];
+  pendingInvite: GroupPendingInvite | null;
+  isCreatorDevice: boolean;
+  canInvite: boolean;
+}
+
+export interface AddGroupMemberResult {
+  ok: true;
+  conversationId: string;
+  memberPublicId: string;
+  status: "pending";
+  duplicate: boolean;
+}
+
 export interface StoredMessage {
   message_uuid: string;
   sender_is_self: number;
@@ -99,6 +129,20 @@ export const messagingApi = {
       method: "POST",
       body: JSON.stringify({ conversationId, groupName, memberPublicId }),
     });
+  },
+  async groupMembers(conversationId: string): Promise<GroupMembersResult> {
+    return request<GroupMembersResult>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+    );
+  },
+  async addGroupMember(
+    conversationId: string,
+    memberPublicId: string,
+  ): Promise<AddGroupMemberResult> {
+    return request<AddGroupMemberResult>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+      { method: "POST", body: JSON.stringify({ memberPublicId }) },
+    );
   },
   async conversations(): Promise<ConversationListResult> {
     return request<ConversationListResult>("/api/v1/conversations");
