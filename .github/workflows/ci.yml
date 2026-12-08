@@ -87,94 +87,83 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
           npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
-      - name: Inspect Cloudflare Workers Builds Preview settings (read-only)
-        continue-on-error: true
+
+  deploy_preview:
+    name: Deploy Cloudflare Preview and verify browser entrypoint
+    needs: [verify, migrate_preview_d1]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.ref == 'feature/account-registration' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: sky-messenger-feature-preview
+      cancel-in-progress: false
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+      - name: Build browser assets
+        run: npm run build
+      - name: Deploy isolated Cloudflare Worker Preview
+        id: preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
         run: |
+          set -euo pipefail
+          log_file="$(mktemp)"
+          trap 'rm -f "$log_file"' EXIT
+          npx wrangler preview 2>&1 | tee "$log_file"
+          preview_url="$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$log_file" | head -n 1 || true)"
+          if [ -z "$preview_url" ]; then
+            echo "::error::Wrangler completed without returning a workers.dev Preview URL."
+            exit 1
+          fi
+          echo "url=$preview_url" >> "$GITHUB_OUTPUT"
+          echo "Cloudflare Preview URL: $preview_url"
+      - name: Smoke-test deployed Preview API
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+        run: |
           node --input-type=module <<'NODE'
-          const token = process.env.CLOUDFLARE_API_TOKEN;
-          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-          const base = `https://api.cloudflare.com/client/v4/accounts/${account}`;
+          const base = process.env.PREVIEW_URL;
+          if (!base || !base.startsWith("https://")) {
+            throw new Error("Preview URL was not provided by the deployment step.");
+          }
           async function get(path) {
-            const response = await fetch(base + path, {
-              headers: { Authorization: `Bearer ${token}` },
+            const response = await fetch(new URL(path, base), {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(15000),
             });
-            const body = await response.json().catch(() => ({}));
-            if (!response.ok || body.success !== true) {
-              const errors = Array.isArray(body.errors)
-                ? body.errors.map((item) => `${item.code ?? "?"}: ${item.message ?? "request failed"}`).join("; ")
-                : "Cloudflare API did not return success";
-              throw new Error(`GET ${path} failed (HTTP ${response.status}): ${errors}`);
+            const body = await response.json().catch(() => null);
+            if (!response.ok || !body) {
+              throw new Error(`${path} returned HTTP ${response.status}: ${JSON.stringify(body)}`);
             }
-            return body.result;
+            return body;
           }
-          try {
-            const scripts = await get("/workers/scripts");
-            const worker = scripts.find((item) => item.id === "sky-messenger");
-            if (!worker?.tag) throw new Error("Worker sky-messenger was not found in this Cloudflare account.");
-            const prefix = `/builds/workers/${worker.tag}`;
-            const [settings, previewResult, buildResult] = await Promise.all([
-              get(prefix),
-              get(prefix + "/previews"),
-              get(prefix + "/builds"),
-            ]);
-            const previews = Array.isArray(previewResult) ? previewResult : previewResult?.previews ?? [];
-            const builds = Array.isArray(buildResult) ? buildResult : buildResult?.builds ?? [];
-            const preview = previews.find((item) => item.branch === "feature/account-registration");
-            const matchingBuilds = builds
-              .filter((item) => item.build_trigger_metadata?.branch === "feature/account-registration")
-              .slice(0, 5);
-            const diagnostics = {
-              worker: "sky-messenger",
-              repository: settings.git_repository?.repo_name ?? null,
-              production_branch: settings.git_repository?.branch ?? null,
-              previews_enabled: settings.previews_enabled ?? null,
-              preview_command: settings.previews_base_config?.deploy_command ?? null,
-              preview_root_directory: settings.previews_base_config?.root_directory ?? "/",
-              preview_branch: preview ? {
-                preview_id: preview.preview_id,
-                auto_build: preview.auto_build,
-                auto_delete: preview.auto_delete,
-              } : null,
-              recent_branch_builds: matchingBuilds.map((item) => ({
-                build_uuid: item.build_uuid,
-                status: item.status,
-                build_outcome: item.build_outcome,
-                commit_hash: item.build_trigger_metadata?.commit_hash ?? null,
-                created_on: item.created_on ?? null,
-              })),
-            };
-            console.log("Cloudflare Workers Builds diagnostics (no secret values):");
-            console.log(JSON.stringify(diagnostics, null, 2));
-            if (preview?.preview_id) {
-              const details = await get(prefix + `/previews/${preview.preview_id}`);
-              const candidates = {};
-              for (const key of ["preview_url", "preview_urls", "deployment_url", "version_url", "url"]) {
-                if (details?.[key] !== undefined) candidates[key] = details[key];
-              }
-              if (Object.keys(candidates).length) {
-                console.log("Preview URL fields:", JSON.stringify(candidates));
-              }
-            }
-            for (const item of matchingBuilds) {
-              if (!item.build_uuid) continue;
-              try {
-                const logResult = await get(`/builds/builds/${item.build_uuid}/logs`);
-                const logText = typeof logResult === "string" ? logResult : JSON.stringify(logResult);
-                const urls = [...new Set(logText.split("\n").flatMap((line) => line.split(" ")).filter((url) => url.startsWith("https://") && (url.includes("workers.dev") || url.includes("cloudflareaccess.com"))))]
-;
-                if (urls.length) {
-                  console.log(`Preview-related URLs for build ${item.build_uuid}:`, JSON.stringify(urls));
-                  break;
-                }
-              } catch (error) {
-                console.log("Build log lookup unavailable:", error.message);
-              }
-            }
-          } catch (error) {
-            console.log("Read-only Workers Builds diagnostics unavailable:", error.message);
-            console.log("The existing Cloudflare token may not include Workers Builds Configuration read permission.");
+          const health = await get("/health");
+          if (health.ok !== true || health.service !== "sky-messenger-api") {
+            throw new Error("Cloudflare Preview health check did not identify SKY Messenger.");
           }
+          const status = await get("/api/v1/status");
+          console.log("Preview URL:", base);
+          console.log("Health:", JSON.stringify(health));
+          console.log("Authentication status:", JSON.stringify({
+            authenticationConfigured: status.authenticationConfigured,
+            features: status.features,
+          }));
+          if (status.authenticationConfigured !== true) {
+            throw new Error("Preview D1 or required OPAQUE server secrets are not bound to this Preview.");
+          }
+          if (status.features?.registration !== true || status.features?.authentication !== true) {
+            throw new Error("Preview authentication is still disabled.");
+          }
+          console.log("Cloudflare Preview is serving SKY with registration and login enabled.");
           NODE
