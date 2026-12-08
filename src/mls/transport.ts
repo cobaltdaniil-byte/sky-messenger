@@ -957,6 +957,28 @@ async function sendDelivery(
               senderDeviceUuid, deliveryId,
             );
         statements.push(groupReceipts);
+        if (packetType === "application" && revocationTargetDeviceId === null) {
+          // A finalized invite has received its exact Welcome receipt but is not
+          // yet a joined device. Queue the new-epoch application packet for that
+          // one device; it can decrypt it only after accepting the Welcome.
+          statements.push(db.prepare([
+            "INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)",
+            "SELECT ?, pending.account_uuid, pending.device_uuid",
+            "FROM conversation_group_pending_invites pending",
+            "INNER JOIN mls_device_delivery_receipts welcome_receipt",
+            " ON welcome_receipt.delivery_uuid = pending.welcome_delivery_uuid",
+            " AND welcome_receipt.account_uuid = pending.account_uuid",
+            " AND welcome_receipt.device_uuid = pending.device_uuid",
+            "INNER JOIN account_devices device",
+            " ON device.device_uuid = pending.device_uuid",
+            " AND device.account_uuid = pending.account_uuid",
+            " AND device.revoked_at IS NULL",
+            "WHERE pending.conversation_uuid = ?",
+            " AND pending.device_uuid IS NOT NULL",
+            " AND pending.welcome_delivery_uuid IS NOT NULL",
+            " AND pending.device_uuid <> ?",
+          ].join("\n")).bind(deliveryId, conversationId, senderDeviceUuid));
+        }
       }
     } else {
       statements.push(revocationTargetDeviceId === null
@@ -1270,6 +1292,39 @@ async function finalizeGroupInvitation(
         " AND pending.welcome_delivery_uuid = ?",
       ].join("\n")).bind(
         conversationId, match.account_uuid, match.device_uuid, match.key_package_uuid,
+        match.commit_delivery_uuid, match.welcome_delivery_uuid,
+      ),
+      // If the creator queued a new-epoch application packet before the
+      // invitee ACKed Welcome, backfill its receipt for this exact target.
+      db.prepare([
+        "INSERT OR IGNORE INTO mls_device_delivery_receipts",
+        "(delivery_uuid, account_uuid, device_uuid)",
+        "SELECT application.delivery_uuid, pending.account_uuid, pending.device_uuid",
+        "FROM conversation_group_pending_invites pending",
+        "INNER JOIN mls_deliveries commit_delivery",
+        " ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid",
+        " AND commit_delivery.packet_type = 'commit'",
+        "INNER JOIN mls_device_delivery_receipts welcome_receipt",
+        " ON welcome_receipt.delivery_uuid = pending.welcome_delivery_uuid",
+        " AND welcome_receipt.account_uuid = pending.account_uuid",
+        " AND welcome_receipt.device_uuid = pending.device_uuid",
+        "INNER JOIN mls_deliveries application",
+        " ON application.conversation_uuid = pending.conversation_uuid",
+        " AND application.packet_type = 'application'",
+        " AND application.created_at >= commit_delivery.created_at",
+        " AND application.expires_at > ?",
+        "INNER JOIN account_devices device",
+        " ON device.device_uuid = pending.device_uuid",
+        " AND device.account_uuid = pending.account_uuid",
+        " AND device.revoked_at IS NULL",
+        "WHERE pending.conversation_uuid = ?",
+        " AND pending.account_uuid = ?",
+        " AND pending.device_uuid = ?",
+        " AND pending.key_package_uuid = ?",
+        " AND pending.commit_delivery_uuid = ?",
+        " AND pending.welcome_delivery_uuid = ?",
+      ].join("\n")).bind(
+        now, conversationId, match.account_uuid, match.device_uuid, match.key_package_uuid,
         match.commit_delivery_uuid, match.welcome_delivery_uuid,
       ),
     ]);
