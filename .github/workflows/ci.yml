@@ -133,6 +133,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
+          VITE_OPAQUE_SERVER_PUBLIC_KEY: \${{ steps.preview-auth.outputs.public_key }}
         run: |
           set -euo pipefail
           log_file="$(mktemp)"
@@ -199,7 +200,7 @@ jobs:
         with:
           script: |
             const branch = context.payload.pull_request?.head?.ref ??
-              context.ref.replace(/^refs\\/heads\\//, "");
+              context.ref.replace(/^refs\/heads\//, "");
             const path = "wrangler.browser-preview.jsonc";
             const { data: file } = await github.rest.repos.getContent({
               owner: context.repo.owner,
@@ -224,7 +225,7 @@ jobs:
               repo: context.repo.repo,
               path,
               message: "ci: pin isolated Preview OPAQUE server identity",
-              content: Buffer.from(JSON.stringify(config, null, 2) + "\\n").toString("base64"),
+              content: Buffer.from(JSON.stringify(config, null, 2) + "\n").toString("base64"),
               sha: file.sha,
               branch,
             });
