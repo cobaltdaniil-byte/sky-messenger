@@ -166,16 +166,27 @@ jobs:
           if (!healthResponse.ok || health?.ok !== true || health?.service !== "sky-messenger-api") {
             throw new Error("The deployed Worker health endpoint did not identify SKY Messenger.");
           }
-          const statusResponse = await fetch(new URL("/api/v1/status", base), {
-            headers: { Accept: "application/json" },
-            signal: AbortSignal.timeout(15000),
-          });
-          const status = await statusResponse.json().catch(() => null);
-          if (!statusResponse.ok ||
-              status?.authenticationConfigured !== true ||
-              status?.features?.registration !== true ||
-              status?.features?.authentication !== true) {
-            throw new Error("Preview registration/login are not enabled: " + JSON.stringify({
+          let status = null;
+          let authReady = false;
+          for (let attempt = 1; attempt <= 12; attempt += 1) {
+            const statusResponse = await fetch(new URL("/api/v1/status", base), {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(15000),
+              cache: "no-store",
+            });
+            status = await statusResponse.json().catch(() => null);
+            authReady = statusResponse.ok &&
+              status?.authenticationConfigured === true &&
+              status?.features?.registration === true &&
+              status?.features?.authentication === true;
+            if (authReady) break;
+            if (attempt < 12) {
+              console.log(`Preview auth is still propagating (attempt ${attempt}/12).`);
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+          }
+          if (!authReady) {
+            throw new Error("Preview registration/login did not become ready after bounded propagation retries: " + JSON.stringify({
               authenticationConfigured: status?.authenticationConfigured,
               features: status?.features,
             }));
