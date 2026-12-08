@@ -265,6 +265,44 @@ function createAuthClient(baseUrl, serverPublicKey) {
   };
 }
 
+async function inspectRememberedAccountKeyRecords(page) {
+  return page.evaluate(async () => {
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("sky-messenger-account-key-vault", 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("account-keys")) {
+          request.result.createObjectStore("account-keys", { keyPath: "accountPublicId" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("Could not inspect remembered account keys"));
+      request.onblocked = () => reject(new Error("Remembered account key database is blocked"));
+    });
+
+    try {
+      if (!database.objectStoreNames.contains("account-keys")) return [];
+      const records = await new Promise((resolve, reject) => {
+        const request = database.transaction("account-keys", "readonly")
+          .objectStore("account-keys")
+          .getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error ?? new Error("Could not read remembered account keys"));
+      });
+      return records.map((record) => ({
+        accountPublicId: record.accountPublicId,
+        fields: Object.keys(record).sort(),
+        keyType: record.masterKey?.type ?? null,
+        extractable: record.masterKey?.extractable ?? null,
+        algorithm: record.masterKey?.algorithm?.name ?? null,
+        usages: Array.isArray(record.masterKey?.usages) ? [...record.masterKey.usages] : [],
+        proofPresent: Boolean(record.proof && record.proof.version === 1),
+      }));
+    } finally {
+      database.close();
+    }
+  });
+}
+
 async function createOpaqueServerMaterial() {
   await opaque.ready;
   const serverSetup = opaque.server.createSetup();
@@ -400,6 +438,19 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
     const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
     assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
+    const rememberedRecords = await inspectRememberedAccountKeyRecords(page);
+    assert.equal(rememberedRecords.length, 1,
+      "Opting in must persist exactly one remembered account key");
+    assert.equal(rememberedRecords[0]?.accountPublicId, accountId);
+    assert.deepEqual(rememberedRecords[0]?.fields,
+      ["accountPublicId", "masterKey", "proof", "savedAt"],
+      "IndexedDB must store only the account ID, non-extractable key, proof and timestamp");
+    assert.equal(rememberedRecords[0]?.keyType, "secret");
+    assert.equal(rememberedRecords[0]?.extractable, false,
+      "The remembered CryptoKey must be non-extractable");
+    assert.equal(rememberedRecords[0]?.algorithm, "HKDF");
+    assert.deepEqual(rememberedRecords[0]?.usages, ["deriveKey"]);
+    assert.equal(rememberedRecords[0]?.proofPresent, true);
     await markRecoveryKeyLegacy(accountId);
 
     await page.waitForFunction(
@@ -433,6 +484,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/auth/me" && response.status === 200
     ), "PWA reload must validate the existing HttpOnly session with /auth/me");
+    assert.equal((await inspectRememberedAccountKeyRecords(page)).length, 1,
+      "Reload must preserve exactly one remembered account key");
 
     // Logout lives in Profile, so open that view before using the control.
     await page.locator('[data-main-nav="profile"]').click();
@@ -447,6 +500,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       false,
       "Explicit logout must clear the HttpOnly session cookie",
     );
+    assert.deepEqual(await inspectRememberedAccountKeyRecords(page), [],
+      "Explicit logout must delete the remembered CryptoKey from IndexedDB");
 
     await page.locator("#login-identifier").fill(login);
     await page.locator("#login-password").fill("incorrect-browser-password");
@@ -457,9 +512,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       { timeout: 15000 },
     );
     assert.equal(await page.locator("#account-panel").isVisible(), false);
+    await page.locator("#remember-device").uncheck();
 
-    // Correct password must restore the same account master key and the locally
-    // encrypted IndexedDB device identity, then re-authenticate the device.
+    // Correct password must restore the account without opting this browser
+    // back into persistent account-key storage.
     await page.locator("#login-password").fill(password);
     await page.locator("#login-submit").click();
     await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').waitFor({
@@ -496,6 +552,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     const loggedInText = await page.locator("#account-copy").textContent();
     assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
+    assert.deepEqual(await inspectRememberedAccountKeyRecords(page), [],
+      "A password login with the remember option unchecked must not persist the account key");
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
         ?.toLowerCase().includes("прежний код восстановления подтверждён") === true,
