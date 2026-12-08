@@ -418,6 +418,307 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json(groupResult(created, false), 201);
   }
 
+  const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
+  if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
+    const conversationId = groupMembersMatch[1].toLowerCase();
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
+    }
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
+    }
+
+    type GroupMetadata = {
+      created_by: string;
+      group_name: string;
+      created_by_device_uuid: string;
+      creator_device_active: number;
+      creator_device_joined: number;
+    };
+    const loadGroup = () => env.DB!.prepare(`
+      SELECT c.created_by, g.group_name, g.created_by_device_uuid,
+        EXISTS (
+          SELECT 1 FROM account_devices device
+          WHERE device.device_uuid = g.created_by_device_uuid
+            AND device.account_uuid = c.created_by
+            AND device.revoked_at IS NULL
+        ) AS creator_device_active,
+        EXISTS (
+          SELECT 1 FROM conversation_group_devices joined
+          WHERE joined.conversation_uuid = c.conversation_uuid
+            AND joined.account_uuid = c.created_by
+            AND joined.device_uuid = g.created_by_device_uuid
+        ) AS creator_device_joined
+      FROM conversations c
+      INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
+      WHERE c.conversation_uuid = ? AND c.kind = 'group'
+    `).bind(conversationId).first<GroupMetadata>();
+
+    let group: GroupMetadata | null;
+    try {
+      group = await loadGroup();
+    } catch {
+      return json({ error: "group_schema_not_ready", message: "Групповые функции пока не включены на сервере." }, 503);
+    }
+    if (!group) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
+
+    const creatorDevice = group.created_by === account.accountUuid &&
+      group.created_by_device_uuid === account.deviceId &&
+      group.creator_device_active === 1 &&
+      group.creator_device_joined === 1;
+
+    if (request.method === "GET") {
+      try {
+        const [memberRows, pendingInvite] = await Promise.all([
+          env.DB.prepare(`
+            SELECT account.public_id, account.display_name,
+              CASE
+                WHEN joined.account_uuid IS NOT NULL THEN 'joined'
+                WHEN pending.account_uuid IS NOT NULL THEN 'pending'
+                ELSE 'not_joined'
+              END AS status
+            FROM conversation_members member
+            INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+            LEFT JOIN conversation_group_devices joined
+              ON joined.conversation_uuid = member.conversation_uuid
+             AND joined.account_uuid = member.account_uuid
+            LEFT JOIN conversation_group_pending_invites pending
+              ON pending.conversation_uuid = member.conversation_uuid
+             AND pending.account_uuid = member.account_uuid
+            WHERE member.conversation_uuid = ?
+            ORDER BY member.joined_at, account.public_id
+          `).bind(conversationId).all<{
+            public_id: string;
+            display_name: string;
+            status: "joined" | "pending" | "not_joined";
+          }>(),
+          env.DB.prepare(`
+            SELECT account.public_id, account.display_name,
+              CASE
+                WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
+                ELSE 'waiting_for_welcome_ack'
+              END AS stage
+            FROM conversation_group_pending_invites pending
+            INNER JOIN accounts account ON account.account_uuid = pending.account_uuid
+            WHERE pending.conversation_uuid = ?
+          `).bind(conversationId).first<{
+            public_id: string;
+            display_name: string;
+            stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+          }>(),
+        ]);
+        return json({
+          ok: true,
+          conversationId,
+          groupName: group.group_name,
+          members: memberRows.results,
+          pendingInvite: pendingInvite ? {
+            publicId: pendingInvite.public_id,
+            displayName: pendingInvite.display_name,
+            stage: pendingInvite.stage,
+          } : null,
+          isCreatorDevice: creatorDevice,
+          canInvite: creatorDevice && pendingInvite === null,
+        });
+      } catch {
+        return json({ error: "group_members_unavailable", message: "Не удалось загрузить список участников группы." }, 503);
+      }
+    }
+
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (!creatorDevice) {
+      return json({
+        error: "group_creator_device_required",
+        message: "Добавлять участников может только исходное устройство создателя группы.",
+      }, 403);
+    }
+    const body = await readJsonObject(request, 4096);
+    if (!body || Object.keys(body).length !== 1 ||
+        !validId(body.memberPublicId)) {
+      return json({ error: "invalid_group_member_request", message: "Укажи корректный SKY ID участника." }, 400);
+    }
+    if (body.memberPublicId === account.publicId) {
+      return json({ error: "group_cannot_invite_self", message: "Нельзя добавить в группу самого себя повторно." }, 400);
+    }
+
+    const invitee = await env.DB.prepare(
+      "SELECT account_uuid FROM accounts WHERE public_id = ?",
+    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    if (!invitee) return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
+
+    const acceptedContact = await env.DB.prepare(`
+      SELECT 1 AS ok FROM contact_requests
+      WHERE status = 'accepted'
+        AND (
+          (requester_uuid = ? AND recipient_uuid = ?)
+          OR (requester_uuid = ? AND recipient_uuid = ?)
+        )
+      LIMIT 1
+    `).bind(
+      account.accountUuid, invitee.account_uuid,
+      invitee.account_uuid, account.accountUuid,
+    ).first<{ ok: number }>();
+    if (!acceptedContact) {
+      return json({
+        error: "group_invitee_not_accepted_contact",
+        message: "Сначала добавь этого человека в подтверждённые контакты.",
+      }, 409);
+    }
+
+    const readInviteState = async () => {
+      const [pending, existingMember, joined] = await Promise.all([
+        env.DB!.prepare(
+          "SELECT account_uuid FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+        ).bind(conversationId).first<{ account_uuid: string }>(),
+        env.DB!.prepare(
+          "SELECT 1 AS ok FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
+        ).bind(conversationId, invitee.account_uuid).first<{ ok: number }>(),
+        env.DB!.prepare(
+          "SELECT 1 AS ok FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
+        ).bind(conversationId, invitee.account_uuid).first<{ ok: number }>(),
+      ]);
+      return { pending, existingMember: Boolean(existingMember), joined: Boolean(joined) };
+    };
+
+    let inviteState;
+    try {
+      inviteState = await readInviteState();
+    } catch {
+      return json({ error: "group_invite_state_unavailable", message: "Не удалось проверить состояние приглашения." }, 503);
+    }
+    if (inviteState.pending) {
+      if (inviteState.pending.account_uuid === invitee.account_uuid) {
+        return json({
+          ok: true,
+          conversationId,
+          memberPublicId: body.memberPublicId,
+          status: "pending",
+          duplicate: true,
+        });
+      }
+      return json({
+        error: "group_invite_pending",
+        message: "Сначала дождись, пока предыдущий участник примет защищённое приглашение.",
+      }, 409);
+    }
+    if (inviteState.joined) {
+      return json({ error: "group_member_already_joined", message: "Этот человек уже состоит в группе." }, 409);
+    }
+    if (inviteState.existingMember) {
+      return json({
+        error: "group_member_state_conflict",
+        message: "Состояние этого участника требует проверки; повторное приглашение остановлено.",
+      }, 409);
+    }
+
+    const now = Date.now();
+    try {
+      // The serialized pending-invite row is the server-side gate: a second
+      // account cannot be added until the current invitee ACKs its exact Welcome.
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversations c
+            INNER JOIN conversation_groups group_info
+              ON group_info.conversation_uuid = c.conversation_uuid
+            INNER JOIN conversation_group_devices creator_device
+              ON creator_device.conversation_uuid = c.conversation_uuid
+             AND creator_device.account_uuid = c.created_by
+             AND creator_device.device_uuid = group_info.created_by_device_uuid
+            INNER JOIN account_devices active_device
+              ON active_device.device_uuid = group_info.created_by_device_uuid
+             AND active_device.account_uuid = c.created_by
+             AND active_device.revoked_at IS NULL
+            WHERE c.conversation_uuid = ? AND c.kind = 'group'
+              AND c.created_by = ? AND group_info.created_by_device_uuid = ?
+          )
+          AND EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'accepted'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_group_pending_invites
+            WHERE conversation_uuid = ?
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_members
+            WHERE conversation_uuid = ? AND account_uuid = ?
+          )
+        `).bind(
+          conversationId, invitee.account_uuid, now,
+          conversationId, account.accountUuid, account.deviceId,
+          account.accountUuid, invitee.account_uuid,
+          invitee.account_uuid, account.accountUuid,
+          conversationId, conversationId, invitee.account_uuid,
+        ),
+        env.DB.prepare(`
+          INSERT INTO conversation_group_pending_invites
+            (conversation_uuid, account_uuid, created_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversation_members
+            WHERE conversation_uuid = ? AND account_uuid = ?
+          )
+          AND EXISTS (
+            SELECT 1 FROM conversation_group_devices
+            WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_group_devices
+            WHERE conversation_uuid = ? AND account_uuid = ?
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_group_pending_invites
+            WHERE conversation_uuid = ?
+          )
+        `).bind(
+          conversationId, invitee.account_uuid, now,
+          conversationId, invitee.account_uuid,
+          conversationId, account.accountUuid, account.deviceId,
+          conversationId, invitee.account_uuid,
+          conversationId,
+        ),
+      ]);
+    } catch {
+      // Re-read after a concurrent insert or transient D1 error. This makes
+      // an exact retry idempotent while refusing a different in-flight target.
+    }
+
+    try {
+      inviteState = await readInviteState();
+    } catch {
+      return json({ error: "group_invite_state_unavailable", message: "Не удалось подтвердить создание приглашения." }, 503);
+    }
+    if (inviteState.pending?.account_uuid === invitee.account_uuid) {
+      return json({
+        ok: true,
+        conversationId,
+        memberPublicId: body.memberPublicId,
+        status: "pending",
+        duplicate: inviteState.existingMember && !inviteState.joined,
+      }, inviteState.existingMember ? 200 : 201);
+    }
+    if (inviteState.pending) {
+      return json({
+        error: "group_invite_pending",
+        message: "Сначала дождись, пока предыдущий участник примет защищённое приглашение.",
+      }, 409);
+    }
+    if (inviteState.joined) {
+      return json({ error: "group_member_already_joined", message: "Этот человек уже состоит в группе." }, 409);
+    }
+    return json({
+      error: "group_invite_creation_failed",
+      message: "Не удалось подготовить приглашение. Обнови список участников и повтори попытку.",
+    }, 503);
+  }
+
   if (path === "conversations") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     // Preview may intentionally still run migrations 0001–0013. Keep the
