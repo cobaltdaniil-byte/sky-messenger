@@ -85,6 +85,8 @@ jobs:
             exit 1
           fi
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
       - name: Inspect Cloudflare Workers Builds Preview settings (read-only)
         continue-on-error: true
         env:
@@ -161,7 +163,7 @@ jobs:
               try {
                 const logResult = await get(`/builds/builds/${item.build_uuid}/logs`);
                 const logText = typeof logResult === "string" ? logResult : JSON.stringify(logResult);
-                const urls = [...new Set(logText.match(/https:\\/\\/[^\\s"'<>]+/g) ?? [])]
+                const urls = [...new Set(logText.split("\n").flatMap((line) => line.split(" ")).filter((url) => url.startsWith("https://") && (url.includes("workers.dev") || url.includes("cloudflareaccess.com"))))]
                   .filter((url) => /workers\\.dev|cloudflareaccess\\.com/i.test(url));
                 if (urls.length) {
                   console.log(`Preview-related URLs for build ${item.build_uuid}:`, JSON.stringify(urls));
@@ -176,5 +178,3 @@ jobs:
             console.log("The existing Cloudflare token may not include Workers Builds Configuration read permission.");
           }
           NODE
-          npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
-          npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
