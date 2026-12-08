@@ -730,3 +730,11 @@
 - PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
 - Separate Cloudflare Workers Builds: sky-messenger check for code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb completed with failure. Build ID: b5a6af6e-6ddc-4ef4-a554-153f726309af. GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state.
 
+
+
+### Android POC handle encoding aligned with the TypeScript MLS contract — 2026-12-08
+
+- Added `NativeMlsKeyHandleCodec.kt` implementing the exact 39-byte `SKYKH` magic/version + device-signing purpose + 32-byte random ID format defined in `src/client/mls-native-key-handles.ts`.
+- Updated the isolated harness to persist and restore this encoded handle, verify encode/decode round-trip before saving, and continue testing exact account/device-scoped alias resolution. No production bridge, Capacitor plugin, Worker API or product APK was added.
+- Compiled the codec with Kotlin/JVM and ran positive round-trip plus negative malformed magic, unsupported purpose, all-zero ID and wrong-length checks: PASS. This does not substitute for the Android Gradle build or a physical-device KeyMint test.
+- Next: connect the same codec to an actual Android native bridge contract and get the isolated Gradle workflow run plus physical-device persistence/security-level evidence. Stage 2 remains in progress.
