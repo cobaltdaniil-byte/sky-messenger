@@ -434,6 +434,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       response.path === "/api/v1/auth/me" && response.status === 200
     ), "PWA reload must validate the existing HttpOnly session with /auth/me");
 
+    // Logout lives in Profile, so open that view before using the control.
+    await page.locator('[data-main-nav="profile"]').click();
+    await page.locator("#logout-button").waitFor({ state: "visible", timeout: 10000 });
+
     // Explicit logout must revoke the cookie and delete the remembered local key.
     await page.locator("#logout-button").click();
     await page.locator("#panel-login").waitFor({ state: "visible", timeout: 15000 });
