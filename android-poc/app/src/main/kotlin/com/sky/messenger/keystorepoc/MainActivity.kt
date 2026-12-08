@@ -191,7 +191,18 @@ class MainActivity : Activity() {
                     onFailure = { error ->
                         val code = (error as? NativeKeyStorePocException)?.code
                             ?: error.javaClass.simpleName
-                        "Result: FAILED\nCode: $code\nNo software-key fallback was attempted."
+                        val causeDetails = generateSequence(error as Throwable?) { it.cause }
+                            .take(4)
+                            .map { cause ->
+                                val message = cause.message
+                                    ?.replace(Regex("[\\\\r\\\\n]+"), " ")
+                                    ?.take(180)
+                                if (message.isNullOrBlank()) cause.javaClass.simpleName
+                                else "${cause.javaClass.simpleName}: $message"
+                            }
+                            .joinToString("\\nCaused by: ")
+                        "Result: FAILED\\nCode: $code\\nDetails: $causeDetails\\n" +
+                            "No software-key fallback was attempted."
                     },
                 )
                 runOnUiThread {
