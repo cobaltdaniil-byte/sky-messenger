@@ -185,6 +185,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   const masterB = await makeMasterKey(0x52);
   const transportAttempts = [];
   let transportAttempt = 0;
+  const finalizationAttempts = [];
+  let finalizationAttempt = 0;
   const keyPackagePublishAttempts = [];
   let keyPackagePublishAttempt = 0;
   const publishedKeyPackages = new Map();
@@ -268,6 +270,22 @@ test("application MLS group manager prepares one-time packages, joins, persists 
         digest: "A".repeat(43),
         createdAt: Date.now(),
         duplicate: true,
+      };
+    },
+    async finalizeGroupInvitation(requestedConversationId, input) {
+      finalizationAttempts.push({
+        conversationId: requestedConversationId,
+        ...input,
+      });
+      finalizationAttempt += 1;
+      if (finalizationAttempt === 1) {
+        throw new Error("simulated lost group invitation finalization response");
+      }
+      return {
+        group: true,
+        finalized: true,
+        duplicate: true,
+        targetDeviceId: sessionB.deviceId,
       };
     },
   };
@@ -561,6 +579,12 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(queuedWelcome.conversationId, conversationId);
     assert.equal(queuedWelcome.recipientPublicId, accountB);
     assert.equal(queuedWelcome.keyPackageId, keyPackageId);
+    assert.equal(queuedCommit.invitationOperationRecordId, invitationRecordId);
+    assert.equal(queuedWelcome.invitationOperationRecordId, invitationRecordId);
+    assert.equal(queuedCommit.invitationOperationId, invitationOperationId);
+    assert.equal(queuedWelcome.invitationOperationId, invitationOperationId);
+    assert.equal(queuedCommit.invitationDeviceId, sessionB.deviceId);
+    assert.equal(queuedWelcome.invitationDeviceId, sessionB.deviceId);
     assert.ok(
       [wireformats.mls_public_message, wireformats.mls_private_message].includes(
         decodeMlsWireMessage(Buffer.from(queuedCommit.wireBytes, "base64url")).wireformat,
@@ -587,19 +611,45 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     await groupA.close();
     groupA = await managerA.loadGroup(groupRecordIdForHandshakeRecovery);
     assert.ok(groupA, "group state and pending handshake packets must recover after restart");
+    await assert.rejects(
+      () => groupA.flushOutbox(conversationId),
+      /simulated lost group invitation finalization response/u,
+      "a lost finalization response must keep both already-sent handshake packets queued",
+    );
+    assert.equal(
+      (await vault.listQueueRecords(masterA.masterKey, accountA, "transport-outbox"))
+        .filter((record) => handshakeQueueIds.includes(record.recordId)).length,
+      2,
+      "Commit and Welcome remain durable until the server confirms the exact pair",
+    );
+    assert.equal(finalizationAttempts.length, 1);
+    assert.equal(finalizationAttempts[0].conversationId, conversationId);
+    assert.equal(finalizationAttempts[0].keyPackageId, keyPackageId);
+    assert.equal(finalizationAttempts[0].commitClientMessageId, transportAttempts[1].clientMessageId);
+    assert.equal(finalizationAttempts[0].welcomeClientMessageId, transportAttempts[2].clientMessageId);
+
     assert.equal(await groupA.flushOutbox(conversationId), 2,
-      "retry must send the original Commit then the targeted Welcome");
-    assert.deepEqual(transportAttempts.map((attempt) => attempt.type), ["commit", "commit", "welcome"]);
+      "retry must resend the same Commit and targeted Welcome before idempotent finalization");
+    assert.deepEqual(transportAttempts.map((attempt) => attempt.type),
+      ["commit", "commit", "welcome", "commit", "welcome"]);
     assert.equal(transportAttempts[0].clientMessageId, transportAttempts[1].clientMessageId);
+    assert.equal(transportAttempts[1].clientMessageId, transportAttempts[3].clientMessageId);
     assert.deepEqual(transportAttempts[0].bytes, transportAttempts[1].bytes);
+    assert.deepEqual(transportAttempts[1].bytes, transportAttempts[3].bytes);
     assert.equal(transportAttempts[0].excludedRecipientPublicId, accountB);
     assert.equal(transportAttempts[1].excludedRecipientPublicId, accountB,
       "a Commit retry after restart must preserve its new-member exclusion");
+    assert.equal(transportAttempts[3].excludedRecipientPublicId, accountB,
+      "a retry after lost finalization must preserve the same new-member exclusion");
     assert.equal(transportAttempts[0].keyPackageId, keyPackageId);
     assert.equal(transportAttempts[2].recipientPublicId, accountB);
+    assert.equal(transportAttempts[4].recipientPublicId, accountB);
     assert.equal(transportAttempts[2].keyPackageId, keyPackageId);
+    assert.equal(transportAttempts[4].keyPackageId, keyPackageId);
     assert.equal(transportAttempts[2].excludedRecipientPublicId, undefined,
       "the Welcome remains explicitly targeted rather than using Commit exclusion metadata");
+    assert.deepEqual(finalizationAttempts[0], finalizationAttempts[1],
+      "finalization retry must refer to the exact same Commit/Welcome pair");
     assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[0]), null);
     assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, handshakeQueueIds[1]), null);
     for (const attempt of transportAttempts) attempt.bytes.fill(0);
