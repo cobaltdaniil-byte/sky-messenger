@@ -1772,6 +1772,8 @@ async function runTwoUserPwaMessagingE2E(
     "PWA UI reply B to A after MLS Welcome",
     "PWA UI message queued during simulated offline delivery",
     "PWA UI message after browser reload and MLS restore",
+    "PWA group message B to A after targeted Welcome",
+    "PWA group reply A to B after targeted Welcome",
   ];
 
   for (const page of [pageA, pageB]) {
@@ -2252,7 +2254,7 @@ async function runTwoUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, targeted MLS Welcome, bidirectional live messages, offline outbox retry, cookie + non-extractable key restore after reload, and no plaintext in API request bodies.",
+      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation, targeted group Welcome, bidirectional direct/group messages, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const details = [
