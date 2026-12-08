@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
+  "account_id": "34840354b98b0f4caf4017be274a15f2",
   "d1_databases": [
     {
       "binding": "PREVIEW_DB",
