@@ -1414,7 +1414,7 @@ async function runTwoUserPwaMessagingE2E(
     // through the second independent PWA UI after it performs a fresh login.
     await pageA.locator("#contact-sky-id").fill(accountBId);
     await pageA.locator("#contact-add-form button[type='submit']").click();
-    await page.waitForFunction(
+    await pageA.waitForFunction(
       () => document.querySelector("#contact-message")?.textContent
         ?.includes("Запрос отправлен.") === true,
       null,
@@ -1427,7 +1427,7 @@ async function runTwoUserPwaMessagingE2E(
       .filter({ hasText: "SKY ID " + accountAId });
     await incomingContact.waitFor({ state: "visible", timeout: 15000 });
     await incomingContact.getByRole("button", { name: "Принять" }).click();
-    await page.waitForFunction(
+    await pageB.waitForFunction(
       () => document.querySelector("#contact-message")?.textContent
         ?.includes("Контакт добавлен.") === true,
       null,
