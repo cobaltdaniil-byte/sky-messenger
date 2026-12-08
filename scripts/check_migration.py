@@ -2382,6 +2382,18 @@ group_device_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(group_device_sql)
 
+# The owner receives a dedicated active device fixture: both earlier owner
+# devices have already been revoked by previous schema-security assertions.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("group-owner-device", "owner-account", "group-owner-signing-" + "a" * 24,
+     "group-owner-fingerprint-" + "b" * 24, backup_now + 24, backup_now + 24),
+)
 connection.execute(
     """
     INSERT INTO account_devices (
@@ -2397,7 +2409,7 @@ connection.execute(
         conversation_uuid, account_uuid, device_uuid, joined_at
     ) VALUES (?, ?, ?, ?)
     """,
-    ("group-conversation", "owner-account", "device-owner-two", backup_now + 25),
+    ("group-conversation", "owner-account", "group-owner-device", backup_now + 25),
 )
 assert connection.execute(
     """
@@ -2407,7 +2419,7 @@ assert connection.execute(
     """,
     ("group-conversation",),
 ).fetchall() == [
-    ("owner-account", "device-owner-two"),
+    ("owner-account", "group-owner-device"),
 ], "Only a verified, active owner device starts the group's MLS delivery set"
 
 # The third account is a conversation member but has not accepted a Welcome.
@@ -2501,7 +2513,7 @@ assert connection.execute(
     """,
     ("group-conversation",),
 ).fetchall() == [
-    ("owner-account", "device-owner-two"),
+    ("owner-account", "group-owner-device"),
     ("third-account", "group-third-device"),
 ], "A target device joins only after the claimed KeyPackage, Commit and Welcome are recorded"
 
@@ -2522,7 +2534,7 @@ try:
             conversation_uuid, account_uuid, device_uuid, joined_at
         ) VALUES (?, ?, ?, ?)
         """,
-        ("direct-conversation", "owner-account", "device-owner-two", backup_now + 30),
+        ("direct-conversation", "owner-account", "group-owner-device", backup_now + 30),
     )
 except sqlite3.IntegrityError:
     pass

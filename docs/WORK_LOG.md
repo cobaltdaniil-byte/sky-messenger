@@ -984,3 +984,10 @@
 - CI `48132001546` confirmed both new migrations apply to local D1, but the schema verifier initially selected `device-owner-one`, which an earlier revocation test had already revoked. The database correctly rejected that fixture.
 - Corrected the owner fixture to use the still-active `device-owner-two`, and expanded the test to model a complete invitation: an unjoined member remains outside the group device set; a claimed KeyPackage and Commit/Welcome markers are required before device insertion; successful join clears the serialized pending-invite gate.
 - No production code or migration SQL changed in this correction. CI re-verification is pending.
+
+
+### Group schema fixture isolation — 2026-12-08
+
+- CI `48132615242` repeated the expected fail-closed result because `device-owner-two` was also revoked by an earlier MLS security fixture. The assertion was correct; the group test fixture was not isolated from earlier revocation cases.
+- Added a dedicated fresh active `group-owner-device` row for this schema test, separate from all devices deliberately revoked earlier. This tests that group creation accepts a valid active creator device while preserving the trigger's rejection of revoked devices.
+- No migration SQL or runtime application code changed. CI re-verification is pending.
