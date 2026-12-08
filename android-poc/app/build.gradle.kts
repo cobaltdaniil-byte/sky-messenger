@@ -22,5 +22,9 @@ android {
 }
 
 dependencies {
+    // Match the explicit app-level AndroidX dependencies from Capacitor 9.1.1's official template.
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.coordinatorlayout:coordinatorlayout:1.3.0")
+    implementation("androidx.core:core-splashscreen:1.2.0")
     implementation(project(":capacitor-android"))
 }
