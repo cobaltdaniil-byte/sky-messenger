@@ -17,6 +17,17 @@ export interface ConversationEntry {
   latest_message_at: number | null;
 }
 
+export interface GroupCreationResult {
+  ok: true;
+  conversationId: string;
+  groupName: string;
+  creatorDeviceId: string;
+  memberCount: number;
+  joinedAccountCount: number;
+  pendingInviteCount: number;
+  duplicate: boolean;
+}
+
 export interface StoredMessage {
   message_uuid: string;
   sender_is_self: number;
@@ -69,6 +80,16 @@ export const messagingApi = {
       method: "POST", body: JSON.stringify({ publicId }),
     });
     return result.conversationId;
+  },
+  async createGroup(
+    conversationId: string,
+    groupName: string,
+    memberPublicId: string,
+  ): Promise<GroupCreationResult> {
+    return request("/api/v1/conversations/groups", {
+      method: "POST",
+      body: JSON.stringify({ conversationId, groupName, memberPublicId }),
+    });
   },
   async conversations(): Promise<ConversationEntry[]> {
     const result = await request<{ conversations: ConversationEntry[] }>("/api/v1/conversations");
