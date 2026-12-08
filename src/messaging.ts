@@ -589,13 +589,25 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
                 WHERE c.conversation_uuid = ? AND c.kind = 'group'
                   AND c.created_by = ? AND group_info.created_by_device_uuid = ?
               )
+              AND EXISTS (
+                SELECT 1 FROM conversation_members member
+                WHERE member.conversation_uuid = ? AND member.account_uuid = ?
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM conversation_group_devices joined
                 WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
               )
+              AND NOT EXISTS (
+                SELECT 1 FROM mls_deliveries delivery
+                WHERE delivery.conversation_uuid = ?
+                  AND delivery.recipient_uuid = ?
+                  AND delivery.packet_type IN ('commit', 'welcome')
+              )
           `).bind(
             conversationId, invitee.account_uuid,
             conversationId, account.accountUuid, account.deviceId,
+            conversationId, invitee.account_uuid,
+            conversationId, invitee.account_uuid,
             conversationId, invitee.account_uuid,
           ),
           env.DB.prepare(`
