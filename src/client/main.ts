@@ -215,6 +215,28 @@ app.innerHTML = `
               </div>
               <section class="conversation-preview" id="conversation-preview" hidden>
                 <h3 id="conversation-title">Переписка</h3>
+                <section class="group-members-panel" id="group-members-panel" hidden
+                  aria-labelledby="group-members-title">
+                  <div class="group-members-heading">
+                    <h4 id="group-members-title">Участники группы</h4>
+                    <button class="small-action" id="group-members-refresh" type="button">Обновить</button>
+                  </div>
+                  <p class="form-message group-members-status" id="group-members-status"
+                    role="status" aria-live="polite">Загружаем участников…</p>
+                  <div class="messenger-list group-members-list" id="group-members-list"></div>
+                  <form class="group-create-form group-member-add-form" id="group-member-add-form" hidden>
+                    <label for="group-member-add-select">
+                      Следующий участник
+                      <select id="group-member-add-select" required>
+                        <option value="">Выбери подтверждённый контакт</option>
+                      </select>
+                    </label>
+                    <p class="privacy-note">Новое приглашение станет доступно после того, как предыдущий участник примет свой адресованный MLS Welcome.</p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-member-add-submit" type="submit" disabled>Добавить участника</button>
+                    </div>
+                  </form>
+                </section>
                 <div id="message-history" class="message-history"></div>
                 <section class="mls-setup-panel" id="mls-setup-panel" aria-label="Защищённое подключение устройств">
                   <h4>Защищённое подключение</h4>
@@ -990,12 +1012,22 @@ const groupCreateSubmit = document.querySelector<HTMLButtonElement>("#group-crea
 const groupCreateCancel = document.querySelector<HTMLButtonElement>("#group-create-cancel");
 const groupCreateHelp = document.querySelector<HTMLElement>("#group-create-help");
 const groupCreateStatus = document.querySelector<HTMLElement>("#group-create-status");
+const groupMembersPanel = document.querySelector<HTMLElement>("#group-members-panel");
+const groupMembersRefresh = document.querySelector<HTMLButtonElement>("#group-members-refresh");
+const groupMembersStatus = document.querySelector<HTMLElement>("#group-members-status");
+const groupMembersList = document.querySelector<HTMLElement>("#group-members-list");
+const groupMemberAddForm = document.querySelector<HTMLFormElement>("#group-member-add-form");
+const groupMemberAddSelect = document.querySelector<HTMLSelectElement>("#group-member-add-select");
+const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-member-add-submit");
 const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-category]")];
 let activeChatCategory: "all" | "groups" = "all";
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
+let groupMemberAddBusy = false;
+let groupMembersRequestSequence = 0;
+let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 
 interface PendingGroupCreation {
   conversationId: string;
