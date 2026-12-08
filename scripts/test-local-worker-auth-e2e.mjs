@@ -502,6 +502,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 30000 },
     );
+    // The backup controls live in Profile, while showAccount() deliberately
+    // returns to Chats after password/recovery authentication.
+    await page.locator('[data-main-nav="profile"]').click();
+    await page.locator("#history-backup-save").waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await page.locator("#history-backup-save").isVisible(), true,
       "Authenticated account must show the manual backup action");
     assert.equal(await page.locator("#history-backup-download").isVisible(), true,
