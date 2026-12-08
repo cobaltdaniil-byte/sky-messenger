@@ -1287,13 +1287,28 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     // The invite targets peerSession's exact KeyPackage; the account's second active
     // device must not inherit membership or receive group application deliveries.
     accountGroupStateStore = createMemoryMlsStateStore();
+    let dropFinalizationResponse = true;
+    const creatorFetcher = async (request, init) => {
+      const response = await accountClient.network.fetcher(request, init);
+      const requestUrl = request instanceof Request ? request.url : String(request);
+      if (dropFinalizationResponse &&
+          requestUrl.includes("/mls/group-invitations/finalize")) {
+        dropFinalizationResponse = false;
+        const accepted = await response.clone().json();
+        assert.equal(accepted.ok, true);
+        assert.equal(accepted.finalized, true,
+          "The local Worker must finalize the exact group invitation before the simulated lost response");
+        throw new Error("simulated lost Worker group invitation finalization response");
+      }
+      return response;
+    };
     accountGroupManager = createMlsGroupManager({
       session: deviceSession,
       masterKey,
       vault: createMlsStateVault(accountGroupStateStore),
       locks: createTestLockManager(),
-      fetcher: accountClient.network.fetcher,
-      transport: createMlsTransportApi(accountClient.network.fetcher, deviceSession),
+      fetcher: creatorFetcher,
+      transport: createMlsTransportApi(creatorFetcher, deviceSession),
     });
     const primaryGroupPackageId = randomUUID();
     await peerManager.publishKeyPackage(primaryGroupPackageId);
@@ -1316,11 +1331,26 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
     assert.equal(invitation.deviceId, peerSession.deviceId);
     assert.equal(invitation.queuedPacketCount, 2);
+    await assert.rejects(
+      () => flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
+      /simulated lost Worker group invitation finalization response/u,
+      "A lost HTTP response after the D1 commit must retain both immutable outbox packets",
+    );
+    assert.equal(dropFinalizationResponse, false);
     const finalizedPackets = await flushMlsConversationOutbox(
       accountGroupManager, groupCreationInput.conversationId,
     );
     assert.equal(finalizedPackets, 2,
-      "The creator must send Commit + targeted Welcome and finalize their exact pair");
+      "A retry must idempotently reuse the exact Commit and targeted Welcome pair");
+
+    const secondaryGroupTransport = createMlsTransportApi(
+      peerSecondaryClient.network.fetcher, peerSecondarySession,
+    );
+    const secondaryBeforeWelcomeAck = await secondaryGroupTransport.pollDeliveries(
+      groupCreationInput.conversationId,
+    );
+    assert.equal(secondaryBeforeWelcomeAck.deliveries.length, 0,
+      "The second active device must not receive the primary device's targeted Welcome");
 
     const acceptedGroupInvite = await syncMlsConversation(
       peerManager, groupCreationInput.conversationId,
@@ -1337,14 +1367,21 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
-    const secondaryGroupTransport = createMlsTransportApi(
-      peerSecondaryClient.network.fetcher, peerSecondarySession,
-    );
     const secondaryBeforeGroupMessage = await secondaryGroupTransport.pollDeliveries(
       groupCreationInput.conversationId,
     );
     assert.equal(secondaryBeforeGroupMessage.deliveries.length, 0,
       "A second active account device that did not accept Welcome must not receive group history/handshake");
+    await assert.rejects(
+      () => secondaryGroupTransport.sendDelivery(
+        groupCreationInput.conversationId,
+        "application",
+        encoder.encode("unjoined device must be rejected"),
+        randomUUID(),
+      ),
+      /group_device_not_joined/u,
+      "An unjoined active device must not be allowed to send group application packets",
+    );
 
     const groupMessage = encoder.encode("Device-scoped SKY group delivery E2E");
     const groupAssociatedData = encoder.encode("SKY named MLS group E2E");
