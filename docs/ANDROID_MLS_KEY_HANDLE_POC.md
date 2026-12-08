@@ -73,6 +73,14 @@ Inside that envelope:
 - **Physical Delete test has not yet been executed or reported by the owner.** Install/update the isolated POC #55 on Samsung Galaxy S24 FE, create/save a test identity, press Delete, and copy diagnostics. Success requires exact error code and both sign/inspect rejection fields. A generic failure is not a pass.
 - This artifact is an isolated debug POC only. It does not connect to Worker, does not alter production account keys, and is not the product APK. Physical Android↔browser MLS interoperability and separately approved product integration remain open.
 
+## Signing-certificate compatibility and side-by-side Delete Proof APK #56 — 8 December 2026
+
+- APK #54 (artifact `16164445555`, package `com.sky.messenger.keystorepoc.bridge`) and APK #55 (artifact `16176766808`, same package ID) were downloaded and their APK v2 signing certificates compared. Certificate SHA-256 values differ: #54 `3d2e87b70b28bf76712b257233c2f959d286325f82fbbfa9a3d33d951b851dbe`, #55 `ffed96a83c991c92c404ec9b9f7d0a85580a047722cb0b5e6bb5e63a12f95f9c`. Therefore #55 cannot be installed as an in-place update over #54. Do not uninstall #54 to install #55 if its app data and test identity must be preserved.
+- A side-by-side proof app was created in commit `6289e78414c5ff0d9410bfaae9c160dacf1c82da`: application ID `com.sky.messenger.keystorepoc.deleteproof`, app label **SKY Delete Proof**, version `0.1.0`. It has its own package UID, localStorage and AndroidKeyStore namespace. Leave #54 installed; install this package separately and generate a fresh test identity inside SKY Delete Proof before deletion.
+- Build #56 (`48081800642`) completed **SUCCESS**: Gradle `:app:assembleDebug`, Kotlin compilation and artifact upload all passed. Artifact ID `16176433054`, size 3,808,838 bytes, SHA-256 `62700974a131b2ab9e46f8e99948bc84a143faf94fa721c7a25258d1ea45be7f`, expires 22 December 2026 14:31:25 UTC.
+- PR CI #743 (`48081818097`) on the same source commit passed **215/215 tests**, 0 failures; Node fail-closed and provider interoperability tests, Worker+D1 and Chromium PWA E2E passed.
+- **Physical Delete test has not yet been executed or reported by the owner.** Install SKY Delete Proof alongside #54, create/save a new identity within it, press **3. Delete test identity**, then **Copy diagnostics**. A pass requires sign and inspect both rejected with `native_key_handle_missing_or_unavailable` and the saved local handle removed.
+
 ## Pinned source facts
 
 - `ts-mls@2.0.0` PrivateKeyPackage fields and generation: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/keyPackage.ts
