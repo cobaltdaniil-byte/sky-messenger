@@ -1448,7 +1448,7 @@ async function runTwoUserPwaMessagingE2E(
     const restoredBId = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
     const incomingContact = pageB.locator("#contact-list .messenger-item")
-      .filter({ hasText: "SKY ID " + accountAId });
+      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await incomingContact.waitFor({ state: "visible", timeout: 15000 });
     await incomingContact.getByRole("button", { name: "Принять" }).click();
     await pageB.waitForFunction(
