@@ -749,3 +749,4 @@
 - Updated `android-poc/README.md` with the provider-algorithm explanation.
 - Commits: `0767e842891888ad3c0dd8c50f21df4eaf04c950` (KeyInfo lookup fix), `6e94eed98339beb566c68df15c85045fdf37e1fb` (diagnostics), `f1c23a1a4ad8a6c74f9a65d1b0891f5d2770c3c5` (documentation).
 - Verification boundary: source commits are saved. The Android Gradle workflow is manual-only and no workflow-dispatch action is available in this session; no new APK or physical-device retest has yet been produced. Do not mark the Samsung test passed until a fresh APK is built and the user repeats Generate/Restore and reports the displayed security level.
+- Follow-up source cleanup: corrected the failure-screen newline escaping and Kotlin interpolation; final diagnostic text now renders readable cause lines rather than literal escape sequences. Commits `4317bd151aa99acd92797f112b1ae89e5afab323` and `44f7b8b61dd193d83118bbd86959ef805f3d2b9a`.
