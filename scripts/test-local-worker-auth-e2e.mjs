@@ -2360,6 +2360,15 @@ async function runThreeUserPwaMessagingE2E(
         siblingCreatorLogin.account.id,
         siblingCreatorMasterKey,
       );
+      const siblingCreatorTransport = createMlsTransportApi(
+        siblingCreatorClient.network.fetcher,
+        siblingCreatorSession,
+      );
+      const siblingGroupDeliveries = await siblingCreatorTransport.pollDeliveries(
+        firstGroupConversationId,
+      );
+      assert.equal(siblingGroupDeliveries.deliveries.length, 0,
+        "A sibling device for the creator account must not receive group MLS messages without its own Welcome");
       const siblingRosterResponse = await siblingCreatorClient.network.fetcher(
         "/api/v1/conversations/" + firstGroupConversationId + "/members",
       );
