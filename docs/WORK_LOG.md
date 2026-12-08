@@ -1059,3 +1059,12 @@
 - PR CI #841 (`48154592370`) completed **SUCCESS** on exact branch/PR HEAD `2857343c534e36e4c6314db77add51e8b356317e`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, PWA restore and three-account group creation/sequential invitations/authorization/targeted-Welcome/message E2E passed.
 - The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
 - PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Exact creator-device authorization and sibling-device regression check — 2026-12-09
+
+- Extended the three-account Chromium E2E with a second separately authenticated and registered device for the group creator's **same SKY account**. The sibling device can read the group roster but must receive `isCreatorDevice: false` and `canInvite: false`; its direct member-add request must return `403 group_creator_device_required`.
+- This verifies that creator privileges are bound to the exact `created_by_device_uuid`, not inherited by all devices belonging to the creator account. The already-joined invitee remains unable to add members as verified in CI #841.
+- PR CI #843 (`48156387309`) completed **SUCCESS** on exact branch/PR HEAD `af6b11bbe9a642dd3f6545a2b64dc528a3b1076c`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/sequential-invite/authorization E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
+- PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
