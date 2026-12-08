@@ -11,5 +11,8 @@
       "/health",
       "/api/*"
     ]
+  },
+  "build": {
+    "command": "npm run build"
   }
 }
