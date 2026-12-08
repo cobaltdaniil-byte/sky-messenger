@@ -12,6 +12,7 @@ import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransport
 import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
+import { countUnreadConversations } from "./unread-chat-count.js";
 import { mlsStateVault } from "./mls-vault.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
@@ -111,9 +112,187 @@ app.innerHTML = `
 
       <section id="recovery-root" class="form-panel" hidden></section>
       <section id="account-panel" class="form-panel" hidden>
-        <h2 id="account-heading">Аккаунт готов</h2>
-        <p class="section-copy" id="account-copy"></p>
-        <section class="device-management-panel" aria-labelledby="device-management-title">
+        <div class="messenger-app">
+          <header class="messenger-topbar">
+            <div class="messenger-brand">
+              <span class="messenger-brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" role="presentation">
+                  <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+                  <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="messenger-brand-copy">
+                <strong>SKY</strong>
+                <span>Твоё пространство общения</span>
+              </span>
+            </div>
+            <label class="messenger-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+              <span class="visually-hidden">Поиск по чатам и контактам</span>
+              <input id="main-search" type="search" autocomplete="off" placeholder="Поиск по чатам и контактам" />
+            </label>
+            <div class="messenger-account-chip" aria-label="Текущий аккаунт">
+              <span class="messenger-account-avatar" aria-hidden="true">S</span>
+              <span class="messenger-account-meta">
+                <strong id="messenger-top-name">SKY</strong>
+                <span id="messenger-top-id">Аккаунт</span>
+              </span>
+            </div>
+          </header>
+
+          <section class="stories-panel" id="stories-panel" aria-label="Истории">
+            <div class="stories-heading">
+              <div>
+                <h2>Истории</h2>
+                <p>Короткие моменты от твоих контактов</p>
+              </div>
+              <span class="feature-note">Публикации ещё не подключены</span>
+            </div>
+            <div class="stories-rail">
+              <button class="story-create" type="button" disabled aria-label="Моя история. Создание историй пока недоступно">
+                <span class="story-create-circle" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </span>
+                <span>Моя история</span>
+              </button>
+              <p class="stories-empty">Здесь появятся истории твоих контактов</p>
+            </div>
+          </section>
+
+          <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
+            <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
+            <button class="chat-category" type="button" disabled aria-label="Группы — раздел ещё не подключён">Группы</button>
+            <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
+          </nav>
+
+          <main class="messenger-main-area">
+            <section class="main-view" id="main-view-chats" data-main-view="chats">
+              <div class="main-view-heading">
+                <div>
+                  <h2>Переписки</h2>
+                  <p>Твои личные и групповые разговоры</p>
+                </div>
+              </div>
+              <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
+                <p class="empty-state">Загружаем переписки…</p>
+              </div>
+              <section class="conversation-preview" id="conversation-preview" hidden>
+                <h3 id="conversation-title">Переписка</h3>
+                <div id="message-history" class="message-history"></div>
+                <section class="mls-setup-panel" id="mls-setup-panel" aria-label="Защищённое подключение устройств">
+                  <h4>Защищённое подключение</h4>
+                  <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
+                  <div class="mls-setup-actions">
+                    <button class="small-action" id="mls-publish-key-package" type="button">Опубликовать ключ моего устройства</button>
+                    <button class="small-action" id="mls-refresh-key-packages" type="button">Найти устройства собеседника</button>
+                    <button class="small-action" id="mls-sync-inbox" type="button">Проверить приглашения</button>
+                  </div>
+                  <div class="messenger-list" id="mls-key-package-list"></div>
+                </section>
+                <form class="mls-message-form" id="mls-message-form" hidden>
+                  <label for="mls-message-input">Защищённое сообщение</label>
+                  <textarea id="mls-message-input" rows="3" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
+                  <div class="mls-message-actions">
+                    <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
+                    <button class="small-action" id="mls-outbox-retry" type="button" hidden>Повторить доставку</button>
+                  </div>
+                  <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
+                </form>
+                <p class="privacy-note">Сообщения в этом поле шифруются MLS на устройстве. Сервер получает только сериализованные зашифрованные пакеты. Совместимость и безопасность приложения всё ещё проходят проверку; не используй тестовую сборку для особо чувствительных переписок.</p>
+              </section>
+            </section>
+
+            <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
+              <div class="main-view-heading">
+                <div>
+                  <h2>Контакты</h2>
+                  <p>Находи людей по публичному SKY ID</p>
+                </div>
+              </div>
+              <form class="contact-add-form" id="contact-add-form">
+                <label for="contact-sky-id">Добавить контакт по SKY ID</label>
+                <div class="contact-add-row">
+                  <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="SKY ID" required />
+                  <button class="install-button" type="submit">Найти</button>
+                </div>
+                <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
+              </form>
+              <div id="contact-list" class="messenger-list contact-list" aria-live="polite">
+                <p class="empty-state">Загружаем контакты…</p>
+              </div>
+            </section>
+
+            <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
+              <div class="feature-placeholder">
+                <span class="feature-placeholder-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
+                </span>
+                <h2>Звонки и конференции</h2>
+                <p>Голосовые, видеозвонки и групповые конференции предусмотрены концепцией SKY. Этот раздел появится после завершения проверки защищённого медиасоединения.</p>
+              </div>
+            </section>
+
+            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
+              <div class="profile-heading">
+                <h2 id="account-heading">Аккаунт готов</h2>
+                <p class="section-copy" id="account-copy"></p>
+              </div>
+              <section class="device-management-panel" aria-labelledby="device-management-title">
+                <div class="device-management-heading">
+                  <div>
+                    <h3 id="device-management-title">Устройства</h3>
+                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                  </div>
+                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                </div>
+                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                <div class="device-management-list" id="device-management-list">
+                  <p class="empty-state">Список появится после подтверждения устройства.</p>
+                </div>
+              </section>
+              <section class="invitation-recovery" id="invitation-recovery" aria-live="polite">
+                <h3>Восстановление приглашений</h3>
+                <p class="empty-state" id="invitation-recovery-help">Проверяем сохранённые операции…</p>
+                <div class="messenger-list" id="invitation-recovery-list"></div>
+              </section>
+              <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                <div class="history-backup-heading">
+                  <h3 id="history-backup-title">Резервная копия истории</h3>
+                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+                </div>
+                <div class="history-backup-actions">
+                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
+                </div>
+                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+              </section>
+              <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
+              <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
+            </section>
+          </main>
+
+          <nav class="messenger-bottom-nav" aria-label="Основная навигация">
+            <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span>
+              <span>Чаты</span>
+              <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
+              <span>Контакты</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="calls" aria-label="Звонки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg></span>
+              <span>Звонки</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Профиль">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+              <span>Профиль</span>
+            </button>
+          </nav>
+        </div>
+      </section>
           <div class="device-management-heading">
             <div>
               <h3 id="device-management-title">Устройства</h3>
@@ -188,9 +367,7 @@ app.innerHTML = `
             <p class="privacy-note">Сообщения в этом поле шифруются MLS на устройстве. Сервер получает только сериализованные зашифрованные пакеты. Совместимость и безопасность приложения всё ещё проходят проверку; не используй тестовую сборку для особо чувствительных переписок.</p>
           </section>
         </section>
-        <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
-        <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
-      </section>
+
 
       <div class="server-status" id="server-status" role="status" aria-live="polite">
         <span class="status-indicator" aria-hidden="true"></span>
@@ -229,6 +406,15 @@ const recoveryRoot = document.querySelector<HTMLElement>("#recovery-root");
 const accountPanel = document.querySelector<HTMLElement>("#account-panel");
 const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
+const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
+const topAccountId = document.querySelector<HTMLElement>("#messenger-top-id");
+const mainSearchInput = document.querySelector<HTMLInputElement>("#main-search");
+const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
+const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
+const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
+const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-view]")];
+const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
+const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tabs");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
 const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
 const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
@@ -334,6 +520,34 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
   }
 }
 
+type MainViewName = "chats" | "contacts" | "calls" | "profile";
+
+function showMainView(name: MainViewName): void {
+  for (const panel of mainViewPanels) {
+    panel.hidden = panel.dataset.mainView !== name;
+  }
+  for (const button of mainNavButtons) {
+    const active = button.dataset.mainNav === name;
+    button.classList.toggle("is-active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  if (storiesPanel) storiesPanel.hidden = name !== "chats";
+  if (chatCategoryTabs) chatCategoryTabs.hidden = name !== "chats";
+}
+
+function updateUnreadChatBadge(count: number): void {
+  if (!unreadChatBadge) return;
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  unreadChatBadge.hidden = safeCount === 0;
+  unreadChatBadge.textContent = safeCount > 0 ? String(safeCount) : "";
+  unreadChatBadge.setAttribute("aria-label", safeCount + " непрочитанных чатов");
+  chatsNavButton?.setAttribute(
+    "aria-label",
+    safeCount > 0 ? "Чаты, непрочитанных переписок: " + safeCount : "Чаты",
+  );
+}
+
 function setStatus(message: string, state: "online" | "offline" | "locked"): void {
   if (!statusElement) return;
   statusElement.dataset.state = state;
@@ -365,6 +579,10 @@ function showAccount(name: string, id: string, message: string): void {
   if (accountPanel) accountPanel.hidden = false;
   if (accountHeading) accountHeading.textContent = message;
   if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
+  if (topAccountName) topAccountName.textContent = name;
+  if (topAccountId) topAccountId.textContent = "SKY ID " + id;
+  showMainView("chats");
+  if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
 }
 
@@ -674,12 +892,35 @@ for (const button of tabButtons) {
   });
 }
 
+for (const button of mainNavButtons) {
+  button.addEventListener("click", () => {
+    const view = button.dataset.mainNav;
+    if (view === "chats" || view === "contacts" || view === "calls" || view === "profile") {
+      showMainView(view);
+    }
+  });
+}
+
 
 const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form");
 const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+
+function filterMessengerLists(rawQuery: string): void {
+  const query = rawQuery.trim().toLocaleLowerCase();
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>("button.conversation-button") ?? []) {
+    button.hidden = query.length > 0 && !(button.textContent ?? "").toLocaleLowerCase().includes(query);
+  }
+  for (const item of contactList?.querySelectorAll<HTMLElement>(".messenger-item") ?? []) {
+    item.hidden = query.length > 0 && !(item.textContent ?? "").toLocaleLowerCase().includes(query);
+  }
+}
+
+mainSearchInput?.addEventListener("input", () => {
+  filterMessengerLists(mainSearchInput.value);
+});
 const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
@@ -941,6 +1182,7 @@ async function refreshUnreadConversationBadges(): Promise<void> {
   try {
     const unread = await transport.getUnreadConversationCounts();
     if (transport !== activeMlsReceiptTransport || !conversationList) return;
+    updateUnreadChatBadge(countUnreadConversations(unread));
     const counts = new Map(unread.map((item) => [item.conversationId, item.unreadCount]));
     for (const button of Array.from(
       conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
@@ -957,7 +1199,7 @@ async function refreshUnreadConversationBadges(): Promise<void> {
         button.append(badge);
       }
       badge.textContent = String(count);
-      badge.setAttribute("aria-label", count + " непрочитанных");
+      badge.setAttribute("aria-label", count + " непрочитанных сообщений");
     }
   } catch {
     // Unread metadata is supplementary; its failure must not block the conversation list.
@@ -1509,6 +1751,7 @@ logoutButton?.addEventListener("click", async () => {
     unreadConversationPoll = null;
     activeMlsReceiptTransport = null;
     activeMlsReadReceiptFingerprint = "";
+    updateUnreadChatBadge(0);
     activeDeviceSession?.dispose();
     activeDeviceSession = null;
     mlsGroupManager = null;
