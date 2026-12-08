@@ -1118,9 +1118,6 @@ async function finalizeGroupInvitation(
   const digest = await digestMlsRequestBody(body.bytes);
   const senderDevice = await verifyMlsDeviceRequest(request, url, account, db, digest);
   if ("response" in senderDevice) return senderDevice.response;
-  if (account.deviceId !== senderDevice.deviceId) {
-    return json({ error: "device_session_mismatch" }, 403);
-  }
 
   const conversation = await db.prepare(
     "SELECT kind, created_by FROM conversations WHERE conversation_uuid = ?",
