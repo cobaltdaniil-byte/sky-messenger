@@ -1352,6 +1352,27 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(secondaryBeforeWelcomeAck.deliveries.length, 0,
       "The second active device must not receive the primary device's targeted Welcome");
 
+    // Queue an application packet in the new MLS epoch before the invitee
+    // ACKs Welcome. The server must retain one receipt for that exact pending device.
+    const preAckGroupMessage = encoder.encode("SKY group message before Welcome ACK");
+    const preAckAssociatedData = encoder.encode("SKY named MLS group E2E");
+    try {
+      await queueMlsConversationMessage(
+        accountGroupManager,
+        groupCreationInput.conversationId,
+        preAckGroupMessage,
+        preAckAssociatedData,
+      );
+    } finally {
+      preAckGroupMessage.fill(0);
+      preAckAssociatedData.fill(0);
+    }
+    assert.equal(
+      await flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
+      1,
+      "A finalized pending invite must receive new-epoch application packets before Welcome ACK",
+    );
+
     const acceptedGroupInvite = await syncMlsConversation(
       peerManager, groupCreationInput.conversationId,
     );
@@ -1360,6 +1381,10 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         "The selected primary device must join only after accepting its targeted Welcome");
       assert.equal(acceptedGroupInvite.acceptedWelcomes.length, 1);
       assert.equal(acceptedGroupInvite.acceptedWelcomes[0].keyPackageId, primaryGroupPackageId);
+      assert.ok(acceptedGroupInvite.messages.some((item) =>
+        item.direction === "inbound" &&
+        decoder.decode(item.message) === "SKY group message before Welcome ACK",
+      ), "The exact Welcome-accepted device must decrypt queued new-epoch application data");
     } finally {
       for (const item of acceptedGroupInvite.messages) {
         item.message.fill(0);
@@ -1399,7 +1424,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(
       await flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
       1,
-      "The joined group creator must be able to deliver one encrypted application message",
+      "The joined group creator must be able to deliver another encrypted application message after ACK",
     );
 
     const receivedGroupMessage = await syncMlsConversation(
