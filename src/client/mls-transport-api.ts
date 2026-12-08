@@ -45,6 +45,13 @@ export interface MlsDeviceRevocationClaim {
   coordinatorIsCurrent?: boolean;
 }
 
+export interface GroupInvitationFinalizationResult {
+  group: boolean;
+  finalized: boolean;
+  duplicate: boolean;
+  targetDeviceId?: string;
+}
+
 export interface PolledMlsDelivery {
   deliveryId: string;
   clientMessageId: string;
@@ -80,6 +87,14 @@ export interface MlsTransportApi {
     excludedRecipientPublicId?: string,
     deviceRevocationTargetId?: string,
   ): Promise<{ deliveryId: string; digest: string; createdAt: number; duplicate: boolean }>;
+  finalizeGroupInvitation(
+    conversationId: string,
+    input: {
+      keyPackageId: string;
+      commitClientMessageId: string;
+      welcomeClientMessageId: string;
+    },
+  ): Promise<GroupInvitationFinalizationResult>;
   pollDeliveries(
     conversationId: string,
     after?: string,
@@ -495,6 +510,52 @@ export function createMlsTransportApi(
         createdAt: payload.createdAt,
         duplicate: payload.duplicate === true,
       };
+    },
+
+    async finalizeGroupInvitation(conversationId, input) {
+      if (!UUID_PATTERN.test(input.keyPackageId) ||
+          !CLIENT_MESSAGE_ID_PATTERN.test(input.commitClientMessageId) ||
+          !CLIENT_MESSAGE_ID_PATTERN.test(input.welcomeClientMessageId) ||
+          input.commitClientMessageId === input.welcomeClientMessageId) {
+        throw new Error("Invalid MLS group invitation finalization");
+      }
+      const finalizationPath = conversationPath(conversationId, "group-invitations/finalize");
+      const body = JSON.stringify(input);
+      const bodyBytes = encoder.encode(body);
+      const bodyDigest = await digestBytes(bodyBytes);
+      const deviceHeaders = await signedDeviceHeaders("POST", finalizationPath, bodyDigest);
+      try {
+        const response = await fetcher(finalizationPath, {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            ...deviceHeaders,
+          },
+          body,
+        });
+        const payload = await readJson(response);
+        if (payload.ok !== true ||
+            typeof payload.group !== "boolean" ||
+            typeof payload.finalized !== "boolean" ||
+            typeof payload.duplicate !== "boolean" ||
+            (payload.targetDeviceId !== undefined &&
+              (typeof payload.targetDeviceId !== "string" || !UUID_PATTERN.test(payload.targetDeviceId)))) {
+          throw new Error("MLS group invitation finalization response is malformed");
+        }
+        return {
+          group: payload.group,
+          finalized: payload.finalized,
+          duplicate: payload.duplicate,
+          ...(payload.targetDeviceId === undefined ? {} : {
+            targetDeviceId: payload.targetDeviceId,
+          }),
+        };
+      } finally {
+        bodyBytes.fill(0);
+      }
     },
 
     async pollDeliveries(conversationId, after, limit = 25) {
