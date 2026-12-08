@@ -660,6 +660,44 @@ input::placeholder { color: #a4b5c1; }
 .group-create-actions .install-button,
 .group-create-actions .small-action { margin: 0; }
 .group-create-status { margin: 0 0 12px; }
+
+.group-members-panel {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 14px;
+  border: 1px solid #e4edf4;
+  border-radius: 15px;
+  background: #fbfdff;
+}
+.group-members-panel[hidden] { display: none; }
+.group-members-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.group-members-heading h4 { margin: 0; font-size: .96rem; }
+.group-members-heading .small-action { margin: 0; }
+.group-members-status { margin: 0; }
+.group-members-list { display: grid; gap: 7px; }
+.group-member-item {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid #e8f1f7;
+  border-radius: 12px;
+  background: #fff;
+}
+.group-member-add-form { margin: 0; }
+.group-member-add-form label {
+  display: grid;
+  gap: 7px;
+  color: #486477;
+  font-size: .78rem;
+  font-weight: 650;
+}
+.group-member-add-form select { width: 100%; min-width: 0; }
 .conversation-list { gap: 9px; }
 .conversation-button {
   display: flex;
