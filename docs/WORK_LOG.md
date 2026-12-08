@@ -698,3 +698,11 @@
 - `syncInbox` now passes the original transport byte array into `processIncomingInternal`, which copies it before the delivery buffer is wiped and uses those exact bytes for inbox identity, SHA-256 binding and the device-signed historical credential request. It no longer relies on decode/re-encode reproducing the original TLS serialization.
 - Corrected both polled test fixtures to compute SHA-256 from the exact delivery bytes.
 - Updated the D1 E2E expectation for the second active device: because it synchronizes its inbox before scanning, the canonical Remove Commit is already applied and the target leaf is absent; the correct assertion is zero local removal Commit, with exactly one server-accepted Commit overall.
+
+### Cross-device MLS revocation coordination verified — 2026-12-08
+
+- Code checkpoint `92978c28eb6fd43b0dccbfc989fb4b6ce8f724c3` passed GitHub Actions CI #669 (`47992172511`): 205/205 tests, TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1, Chromium PWA E2E.
+- Real local Worker + D1 cross-device scenario passed: two sibling devices joined the same MLS group; elected coordinator was intentionally one epoch behind; after the target sibling was revoked it synchronized the exact invitation Commit using the server-authorized historical credential path, emitted one target-bound Remove Commit, and the second active device applied that canonical Commit before its local leaf scan. No competing Commit was created; revoked polling was denied.
+- Fresh-device MLS rejoin, second-browser read-only history restore, MLS history backup API / D1 revision-CAS, and local Chromium PWA E2E also passed.
+- PR #1 remains Draft and unmerged. `main` remains `16ac1d585d3ec10473827c672263cfa67d96c4c7`; production Worker/D1, secrets, DNS and infrastructure were not changed.
+- Separate Cloudflare check `Workers Builds: sky-messenger` for the same code checkpoint completed with `failure`. GitHub's check output exposes only build ID `a8dfa973-65d2-448e-b7db-c492a200e43a` and the Cloudflare Dashboard details link, with no error text or annotations. This is unresolved and must be inspected in Cloudflare before any merge/release; do not infer production deployment state from the stale bot comment for an older commit.
