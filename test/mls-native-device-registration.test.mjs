@@ -166,6 +166,40 @@ test("Android device registration stores and restores a scoped opaque Ed25519 ha
   second.dispose();
 });
 
+test("Android device registration fails closed when its stored native handle is missing", async () => {
+  const account = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"),
+    recoveryPhrase,
+    {},
+  );
+  const bridge = new FakeNativeKeyBridge();
+  const store = createMemoryDeviceStore();
+  const network = createRegistrationFetcher();
+  const manager = createNativeDeviceRegistrationManager(bridge, {
+    store,
+    fetcher: network.fetcher,
+  });
+
+  const first = await manager.ensureRegistered(accountPublicId, account.masterKey);
+  const scope = { accountPublicId, deviceId: first.deviceId };
+  const handle = decodeNativeMlsKeyHandle(first.signatureKeyPair.signKey);
+  await bridge.delete({ scope, handle });
+  first.dispose();
+
+  await assert.rejects(
+    () => manager.ensureRegistered(accountPublicId, account.masterKey),
+    /native_key_handle_missing_or_wrong_scope/u,
+  );
+
+  assert.equal(bridge.generated, 1, "a missing native handle must not create a replacement identity");
+  assert.equal(bridge.signed, 1, "a deleted native handle must not sign again");
+  assert.equal(
+    network.calls.filter((call) => call.path === "/api/v1/devices/register").length,
+    1,
+    "a missing native handle must not submit another device registration",
+  );
+});
+
 test("browser device registration fails closed when it encounters an Android-only key handle", async () => {
   const account = await createAccountKeyMaterial(
     Buffer.alloc(64, 0x42).toString("base64url"),
