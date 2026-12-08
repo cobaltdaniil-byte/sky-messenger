@@ -182,9 +182,34 @@ app.innerHTML = `
               <div class="main-view-heading">
                 <div>
                   <h2>Переписки</h2>
-                  <p>Твои личные переписки</p>
+                  <p>Личные и групповые переписки</p>
                 </div>
+                <button class="small-action group-create-toggle" id="group-create-toggle"
+                  type="button" aria-expanded="false" aria-controls="group-create-form"
+                  disabled hidden>Создать группу</button>
               </div>
+              <form class="group-create-form" id="group-create-form" hidden>
+                <div class="group-create-fields">
+                  <label for="group-create-name">
+                    Название группы
+                    <input id="group-create-name" type="text" maxlength="64" autocomplete="off"
+                      placeholder="Например, Друзья" required />
+                  </label>
+                  <label for="group-create-member">
+                    Первый участник
+                    <select id="group-create-member" required>
+                      <option value="">Выбери подтверждённый контакт</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="privacy-note">Сначала приглашается один подтверждённый контакт. Следующего участника можно добавить после завершения предыдущего защищённого приглашения.</p>
+                <p class="form-message group-create-help" id="group-create-help" role="status" aria-live="polite"></p>
+                <div class="group-create-actions">
+                  <button class="install-button" id="group-create-submit" type="submit" disabled>Создать группу</button>
+                  <button class="small-action" id="group-create-cancel" type="button">Отмена</button>
+                </div>
+              </form>
+              <p class="form-message group-create-status" id="group-create-status" role="status" aria-live="polite"></p>
               <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
                 <p class="empty-state">Загружаем переписки…</p>
               </div>
@@ -957,10 +982,20 @@ const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
 const groupCategoryButton = document.querySelector<HTMLButtonElement>('[data-chat-category="groups"]');
+const groupCreateToggle = document.querySelector<HTMLButtonElement>("#group-create-toggle");
+const groupCreateForm = document.querySelector<HTMLFormElement>("#group-create-form");
+const groupCreateName = document.querySelector<HTMLInputElement>("#group-create-name");
+const groupCreateMember = document.querySelector<HTMLSelectElement>("#group-create-member");
+const groupCreateSubmit = document.querySelector<HTMLButtonElement>("#group-create-submit");
+const groupCreateCancel = document.querySelector<HTMLButtonElement>("#group-create-cancel");
+const groupCreateHelp = document.querySelector<HTMLElement>("#group-create-help");
+const groupCreateStatus = document.querySelector<HTMLElement>("#group-create-status");
 const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-category]")];
 let activeChatCategory: "all" | "groups" = "all";
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
+let acceptedContacts: ContactEntry[] = [];
+let groupCreationBusy = false;
 
 function filterMessengerLists(rawQuery: string): void {
   const query = rawQuery.trim().toLocaleLowerCase();
@@ -1107,6 +1142,41 @@ historyBackupDownloadButton?.addEventListener("click", async () => {
   }
 });
 
+function updateGroupCreationControls(): void {
+  if (groupCreateToggle) {
+    groupCreateToggle.disabled =
+      !groupConversationsAvailable || !mlsGroupManager || groupCreationBusy;
+  }
+  if (!groupCreateMember || !groupCreateSubmit) return;
+
+  const previousSelection = groupCreateMember.value;
+  groupCreateMember.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = acceptedContacts.length
+    ? "Выбери подтверждённый контакт"
+    : "Нет подтверждённых контактов";
+  groupCreateMember.append(placeholder);
+
+  for (const contact of acceptedContacts) {
+    const option = document.createElement("option");
+    option.value = contact.other_public_id;
+    option.textContent = (contact.other_display_name || "Пользователь SKY") +
+      " · SKY ID " + contact.other_public_id;
+    groupCreateMember.append(option);
+  }
+  if (acceptedContacts.some((contact) => contact.other_public_id === previousSelection)) {
+    groupCreateMember.value = previousSelection;
+  }
+  groupCreateMember.disabled = acceptedContacts.length === 0 || groupCreationBusy;
+  groupCreateSubmit.disabled = acceptedContacts.length === 0 || groupCreationBusy;
+  if (groupCreateHelp) {
+    groupCreateHelp.textContent = acceptedContacts.length
+      ? "Приглашение отправится только выбранному подтверждённому контакту."
+      : "Сначала добавь контакт в разделе «Контакты» и дождись подтверждения запроса.";
+  }
+}
+
 async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
   contactList.replaceChildren();
@@ -1117,9 +1187,9 @@ async function refreshMessenger(): Promise<void> {
       messagingApi.contacts(),
       messagingApi.conversations(),
     ]);
+    acceptedContacts = contacts.filter((contact) => contact.status === "accepted");
     acceptedContactDirections = new Map(
-      contacts.filter((contact) => contact.status === "accepted")
-        .map((contact) => [contact.other_public_id, contact.direction]),
+      acceptedContacts.map((contact) => [contact.other_public_id, contact.direction]),
     );
     groupConversationsAvailable = conversationResult.groupFeaturesAvailable;
     if (groupCategoryButton) {
@@ -1130,6 +1200,7 @@ async function refreshMessenger(): Promise<void> {
       );
     }
     loadedConversations = conversationResult.conversations;
+    updateGroupCreationControls();
     if (!groupConversationsAvailable && activeChatCategory === "groups") {
       setActiveChatCategory("all");
     }
@@ -1139,6 +1210,8 @@ async function refreshMessenger(): Promise<void> {
   } catch (error) {
     appendText(contactList, "p", publicError(error), "empty-state");
     appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+    groupConversationsAvailable = false;
+    updateGroupCreationControls();
   }
 }
 
@@ -1245,6 +1318,11 @@ function setActiveChatCategory(category: "all" | "groups"): void {
     if (active) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   }
+  if (groupCreateToggle) groupCreateToggle.hidden = category !== "groups";
+  if (category !== "groups" && groupCreateForm) {
+    groupCreateForm.hidden = true;
+    groupCreateToggle?.setAttribute("aria-expanded", "false");
+  }
   renderConversations(loadedConversations);
 }
 
@@ -1254,6 +1332,83 @@ for (const button of chatCategoryButtons) {
     if (category === "all" || category === "groups") setActiveChatCategory(category);
   });
 }
+
+groupCreateToggle?.addEventListener("click", () => {
+  if (groupCreateToggle.disabled || !groupCreateForm) return;
+  groupCreateForm.hidden = !groupCreateForm.hidden;
+  groupCreateToggle.setAttribute("aria-expanded", String(!groupCreateForm.hidden));
+  if (!groupCreateForm.hidden) groupCreateName?.focus();
+});
+
+groupCreateCancel?.addEventListener("click", () => {
+  groupCreateForm?.reset();
+  if (groupCreateForm) groupCreateForm.hidden = true;
+  groupCreateToggle?.setAttribute("aria-expanded", "false");
+  if (groupCreateStatus) groupCreateStatus.textContent = "";
+  updateGroupCreationControls();
+});
+
+groupCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const manager = mlsGroupManager;
+  const session = activeDeviceSession;
+  if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
+      !groupCreateName || !groupCreateMember || !groupCreateSubmit) return;
+
+  const groupName = groupCreateName.value.trim();
+  const memberPublicId = groupCreateMember.value;
+  const groupNameLength = Array.from(groupName).length;
+  if (groupNameLength < 1 || groupNameLength > 64) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Название группы должно содержать от 1 до 64 символов.";
+    return;
+  }
+  if (!acceptedContacts.some((contact) =>
+    contact.status === "accepted" && contact.other_public_id === memberPublicId)) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Выбери контакт, с которым уже подтверждена связь.";
+    return;
+  }
+
+  groupCreationBusy = true;
+  groupCreateSubmit.textContent = "Создаём группу…";
+  if (groupCreateStatus) groupCreateStatus.textContent =
+    "Создаём группу и фиксируем приглашение для выбранного контакта…";
+  updateGroupCreationControls();
+  try {
+    const created = await messagingApi.createGroup(
+      crypto.randomUUID(),
+      groupName,
+      memberPublicId,
+    );
+    groupCreateForm.reset();
+    groupCreateForm.hidden = true;
+    groupCreateToggle?.setAttribute("aria-expanded", "false");
+    setActiveChatCategory("groups");
+    await refreshMessenger();
+
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === created.conversationId && item.kind === "group");
+    if (conversation) {
+      await openConversation(conversation);
+      if (groupCreateStatus) {
+        groupCreateStatus.textContent = created.duplicate
+          ? "Эта группа уже была создана ранее. Открыл её для продолжения защищённого приглашения."
+          : "Группа «" + created.groupName +
+            "» создана. Теперь опубликуй ключ устройства участника и отправь ему защищённое приглашение.";
+      }
+    } else if (groupCreateStatus) {
+      groupCreateStatus.textContent = "Группа создана, но список пока не обновился. Обнови переписки.";
+    }
+  } catch (error) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Не удалось создать группу: " + publicError(error);
+  } finally {
+    groupCreationBusy = false;
+    groupCreateSubmit.textContent = "Создать группу";
+    updateGroupCreationControls();
+  }
+});
 
 function renderConversations(conversations: ConversationEntry[]): void {
   if (!conversationList) return;

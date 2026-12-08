@@ -620,7 +620,46 @@ input::placeholder { color: #a4b5c1; }
 
 .messenger-main-area { display: grid; gap: 15px; min-width: 0; }
 .main-view { min-width: 0; }
-.main-view-heading { margin-bottom: 15px; }
+.main-view-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+.group-create-toggle { flex: 0 0 auto; margin: 0; }
+.group-create-form {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 13px;
+  padding: 16px;
+  border: 1px solid #dcecf6;
+  border-radius: 16px;
+  background: #f8fcff;
+}
+.group-create-form[hidden],
+.group-create-toggle[hidden],
+.group-create-status:empty { display: none; }
+.group-create-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.group-create-fields label {
+  display: grid;
+  gap: 7px;
+  color: #486477;
+  font-size: .78rem;
+  font-weight: 650;
+}
+.group-create-fields input,
+.group-create-fields select { width: 100%; min-width: 0; }
+.group-create-form .privacy-note { margin: 0; }
+.group-create-help { margin: 0; }
+.group-create-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.group-create-actions .install-button,
+.group-create-actions .small-action { margin: 0; }
+.group-create-status { margin: 0 0 12px; }
 .conversation-list { gap: 9px; }
 .conversation-button {
   display: flex;
@@ -754,4 +793,10 @@ input::placeholder { color: #a4b5c1; }
   .chat-category { padding: 9px 13px; }
   .messenger-bottom-nav { border-radius: 16px; }
   .bottom-nav-item { min-height: 58px; }
+}
+
+@media (max-width: 620px) {
+  .group-create-fields { grid-template-columns: minmax(0, 1fr); }
+  .main-view-heading { align-items: flex-start; }
+  .group-create-toggle { max-width: 48%; white-space: normal; }
 }

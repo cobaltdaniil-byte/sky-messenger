@@ -2182,6 +2182,62 @@ async function runTwoUserPwaMessagingE2E(
       "PWA UI message after browser reload and MLS restore",
     );
 
+    // Create a real group through the authenticated PWA form, then join the
+    // invitee's exact browser device through its targeted MLS Welcome.
+    const groupName = "SKY PWA group E2E";
+    await pageB.locator('[data-chat-category="groups"]').click();
+    const createGroupButton = pageB.locator("#group-create-toggle");
+    await createGroupButton.waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await createGroupButton.isEnabled(), true,
+      "The group creation action must be enabled after local group migrations");
+    await createGroupButton.click();
+    await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
+    await pageB.locator("#group-create-name").fill(groupName);
+    await pageB.locator("#group-create-member").selectOption(accountAId);
+    await pageB.locator("#group-create-submit").click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-create-status")?.textContent
+        ?.includes("создана.") === true,
+      null,
+      { timeout: 20000 },
+    );
+    const ownerGroup = pageB.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
+    assert.match((await ownerGroup.textContent()) ?? "", /участников: 2/u);
+
+    const refreshedAId = await login(pageA, accountALogin, accountAPassword);
+    if (refreshedAId !== accountAId) throw new Error("Invitee PWA restored a different account before joining the group");
+    await pageA.locator('[data-chat-category="groups"]').click();
+    const inviteeGroup = pageA.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await inviteeGroup.waitFor({ state: "visible", timeout: 15000 });
+    assert.match((await inviteeGroup.textContent()) ?? "", /участников: 2/u);
+    await inviteeGroup.click();
+    if (!await pageA.locator("#mls-publish-key-package").isVisible() ||
+        await pageA.locator("#mls-refresh-key-packages").isVisible()) {
+      throw new Error("Invitee PWA did not enter the device-scoped group recipient role");
+    }
+    await pageA.locator("#mls-publish-key-package").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#mls-setup-status")?.textContent
+        ?.includes("Ключ этого устройства опубликован.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    if (!await pageB.locator("#mls-refresh-key-packages").isVisible()) {
+      throw new Error("Group creator device did not retain the MLS invitation initiator role");
+    }
+    await pageB.locator("#mls-refresh-key-packages").click();
+    const groupInviteButton = pageB.locator("#mls-key-package-list button")
+      .filter({ hasText: "Пригласить устройство" }).first();
+    await groupInviteButton.waitFor({ state: "visible", timeout: 20000 });
+    await groupInviteButton.click();
+    await waitForComposer(pageB);
+    await waitForComposer(pageA);
+    await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
+    await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
+
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
       for (const body of requestBodies) {
