@@ -1495,6 +1495,9 @@ async function runTwoUserPwaMessagingE2E(
 
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
+    // The form is inside the Contacts view, while a successful login opens Chats.
+    await pageA.locator('[data-main-nav="contacts"]').click();
+    await pageA.locator("#contact-sky-id").waitFor({ state: "visible", timeout: 10000 });
     await pageA.locator("#contact-sky-id").fill(accountBId);
     await pageA.locator("#contact-add-form button[type='submit']").click();
     await pageA.waitForFunction(
@@ -1506,6 +1509,8 @@ async function runTwoUserPwaMessagingE2E(
 
     const restoredBId = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
+    await pageB.locator('[data-main-nav="contacts"]').click();
+    await pageB.locator("#contact-list").waitFor({ state: "visible", timeout: 10000 });
     const incomingContact = pageB.locator("#contact-list .messenger-item")
       .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await incomingContact.waitFor({ state: "visible", timeout: 15000 });
