@@ -171,11 +171,11 @@ Until the proof-of-concept passes:
 
 ## 10. Follow-on POC checkpoint
 
-The isolated Keystore generate/sign/inspect/delete implementation, exact 39-byte handle codec, encrypted device-record v2 and fake-bridge `ts-mls@2.0.0` provider/vault round-trip tests are in place. The real Samsung S24 FE test now confirms hardware-backed generation plus restore after force-stop and full device reboot on that one device.
+The isolated Keystore generate/sign/inspect/delete implementation, exact 39-byte handle codec, encrypted device-record v2 and fake-bridge `ts-mls@2.0.0` provider/vault round-trip tests are in place. The Samsung S24 FE has passed physical-device native key generation plus restore after force-stop and full device reboot, with the KeyInfo level reported as `trusted-environment` / hardware-backed.
 
-The TypeScript JSON transport adapter in `src/client/capacitor-mls-key-bridge.ts` is also in place and CI-verified. It deliberately has no direct Capacitor dependency and is not wired into the live PWA. The actual Kotlin `@CapacitorPlugin`, the local-asset Capacitor WebView shell and real JS-to-Kotlin calls are still missing.
+The TypeScript JSON transport adapter, Kotlin `@CapacitorPlugin` and local-asset Capacitor WebView shell are now implemented inside `android-poc/`. The isolated Capacitor APK compiled and uploaded successfully in Actions run #51 (`48042300541`); project CI #700 (`48042311507`) passed 212/212 tests and the current PWA/Worker E2E suite. Capacitor dependencies remain confined to `android-poc/`; the root PWA runtime was not changed.
 
-Next: implement the Capacitor plugin inside the isolated `android-poc/` project only, bundle a minimal local test page, and exercise generate/sign/inspect/delete through the actual WebView bridge. Keep the root PWA package/toolchain and production paths unchanged. Then proceed to Android↔PWA MLS KeyPackage/Commit/Welcome and messaging interoperability. Do not create the product APK before the roadmap's web-validation and closed-testing gates.
+Next: install the new side-by-side bridge APK on the Samsung S24 FE and verify real JS-to-Kotlin generate/sign/inspect/delete, WebView signature verification, wrong-account rejection, force-stop restore and reboot restore. After that, wire the native adapter into Android device registration through the encrypted device-record v2 path and test Android↔PWA MLS KeyPackage/Commit/Welcome and bidirectional encrypted messaging. Keep the normal browser/PWA path unchanged. Do not create or distribute the product APK before the roadmap's web-validation and closed-testing gates.
 
 
 ## 10. Refined native-key scope
