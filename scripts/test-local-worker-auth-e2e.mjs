@@ -1287,6 +1287,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     // The invite targets peerSession's exact KeyPackage; the account's second active
     // device must not inherit membership or receive group application deliveries.
     accountGroupStateStore = createMemoryMlsStateStore();
+    const accountGroupVault = createMlsStateVault(accountGroupStateStore);
     let dropFinalizationResponse = true;
     const creatorFetcher = async (request, init) => {
       const response = await accountClient.network.fetcher(request, init);
@@ -1305,7 +1306,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     accountGroupManager = createMlsGroupManager({
       session: deviceSession,
       masterKey,
-      vault: createMlsStateVault(accountGroupStateStore),
+      vault: accountGroupVault,
       locks: createTestLockManager(),
       fetcher: creatorFetcher,
       transport: createMlsTransportApi(creatorFetcher, deviceSession),
@@ -1397,16 +1398,6 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
     assert.equal(secondaryBeforeGroupMessage.deliveries.length, 0,
       "A second active account device that did not accept Welcome must not receive group history/handshake");
-    await assert.rejects(
-      () => secondaryGroupTransport.sendDelivery(
-        groupCreationInput.conversationId,
-        "application",
-        encoder.encode("unjoined device must be rejected"),
-        randomUUID(),
-      ),
-      /group_device_not_joined/u,
-      "An unjoined active device must not be allowed to send group application packets",
-    );
 
     const groupMessage = encoder.encode("Device-scoped SKY group delivery E2E");
     const groupAssociatedData = encoder.encode("SKY named MLS group E2E");
@@ -1421,6 +1412,44 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       groupMessage.fill(0);
       groupAssociatedData.fill(0);
     }
+
+    // Reuse a genuine encrypted application wire packet to verify the server
+    // rejects an unjoined sibling device after client-side wire validation.
+    const queuedCreatorRecords = await accountGroupVault.listQueueRecords(
+      masterKey, accountLogin.account.id, "transport-outbox",
+    );
+    let validGroupApplication: Uint8Array | null = null;
+    try {
+      for (const record of queuedCreatorRecords) {
+        try {
+          const queued = JSON.parse(decoder.decode(record.payload));
+          if (queued.packetType === "application" && typeof queued.wireBytes === "string") {
+            validGroupApplication = Uint8Array.from(Buffer.from(queued.wireBytes, "base64url"));
+            break;
+          }
+        } finally {
+          record.payload.fill(0);
+        }
+      }
+    } finally {
+      for (const record of queuedCreatorRecords) record.payload.fill(0);
+    }
+    assert.ok(validGroupApplication, "A genuine encrypted MLS application packet must be queued");
+    try {
+      await assert.rejects(
+        () => secondaryGroupTransport.sendDelivery(
+          groupCreationInput.conversationId,
+          "application",
+          validGroupApplication!,
+          randomUUID(),
+        ),
+        /group_device_not_joined/u,
+        "An unjoined active device must be rejected by the Worker after packet validation",
+      );
+    } finally {
+      validGroupApplication.fill(0);
+    }
+
     assert.equal(
       await flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
       1,
