@@ -1593,6 +1593,9 @@ async function runTwoUserPwaMessagingE2E(
     const restoredBIdAfterCancel = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBIdAfterCancel !== accountBId) throw new Error("Second PWA context restored a different account after cancel");
     await pageB.locator('[data-main-nav="contacts"]').click();
+    await pageB.locator("#contact-list .empty-state")
+      .filter({ hasText: "Пока нет контактов." })
+      .waitFor({ state: "visible", timeout: 15000 });
     if (await pageB.locator("#contact-list .messenger-item").count() !== 0) {
       throw new Error("Cancelled outgoing request remained visible to the recipient");
     }
@@ -1626,6 +1629,9 @@ async function runTwoUserPwaMessagingE2E(
     const restoredAIdAfterDecline = await login(pageA, accountALogin, accountAPassword);
     if (restoredAIdAfterDecline !== accountAId) throw new Error("First PWA context restored a different account after decline");
     await pageA.locator('[data-main-nav="contacts"]').click();
+    await pageA.locator("#contact-list .empty-state")
+      .filter({ hasText: "Пока нет контактов." })
+      .waitFor({ state: "visible", timeout: 15000 });
     if (await pageA.locator("#contact-list .messenger-item").count() !== 0) {
       throw new Error("Declined incoming request remained visible to its original requester");
     }
