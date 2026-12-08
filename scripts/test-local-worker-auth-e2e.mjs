@@ -379,6 +379,22 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.getByRole("button", { name: "Подтвердить" }).click();
 
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    assert.equal(await page.locator("#main-view-chats").isVisible(), true,
+      "Successful registration must land on the SKY Chats home screen");
+    assert.equal(await page.locator("#stories-panel").isVisible(), true,
+      "The Stories strip belongs above the chat categories on the home screen");
+    assert.equal(await page.locator("#unread-chat-badge").isVisible(), false,
+      "The global unread-chat badge must be hidden when there are no unread conversations");
+    await page.locator('[data-main-nav="contacts"]').click();
+    assert.equal(await page.locator("#main-view-contacts").isVisible(), true,
+      "The Contacts navigation item must open the Contacts view");
+    await page.locator('[data-main-nav="calls"]').click();
+    assert.equal(await page.locator("#main-view-calls").isVisible(), true,
+      "The Calls navigation item must open the honest not-yet-connected state");
+    await page.locator('[data-main-nav="profile"]').click();
+    assert.equal(await page.locator("#main-view-profile").isVisible(), true,
+      "The Profile navigation item must expose account and device controls");
+    await page.locator('[data-main-nav="chats"]').click();
     const createdAccountText = await page.locator("#account-copy").textContent();
     assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
     const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
@@ -552,6 +568,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 30000 },
     );
+    await passwordPage.locator('[data-main-nav="profile"]').click();
     const passwordCurrentDevice = passwordPage.locator(
       "#device-management-list .device-item[data-current-device='true']",
     );
@@ -572,6 +589,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/mls/history-backups/active" && response.status === 200
     ), "Clean password login must automatically download the authenticated remote archive");
+    await passwordPage.locator('[data-main-nav="chats"]').click();
     const passwordConversation = passwordPage.locator("#conversation-list button")
       .filter({ hasText: "SKY Local User" });
     await passwordConversation.waitFor({ state: "visible", timeout: 15000 });
@@ -679,6 +697,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       return Boolean(current && oldDevice &&
         current.getAttribute("data-device-id") !== id);
     }, firstDeviceId, { timeout: 15000 });
+    await recoveryPage.locator('[data-main-nav="profile"]').click();
     const currentDeviceItem = recoveryPage.locator("#device-management-list .device-item[data-current-device='true']");
     await currentDeviceItem.waitFor({ state: "visible", timeout: 15000 });
     const currentDeviceId = await currentDeviceItem.getAttribute("data-device-id");
@@ -744,6 +763,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/mls/history-backups/active" && response.status === 200
     ), "Clean-context recovery must automatically download the authenticated remote archive");
+    await recoveryPage.locator('[data-main-nav="chats"]').click();
     const restoredConversation = recoveryPage.locator("#conversation-list button")
       .filter({ hasText: "SKY Local User" });
     await restoredConversation.waitFor({ state: "visible", timeout: 15000 });
