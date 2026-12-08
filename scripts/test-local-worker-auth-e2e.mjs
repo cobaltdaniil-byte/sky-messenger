@@ -1752,6 +1752,7 @@ async function waitForNextAuthRateLimitWindow() {
 
 async function runThreeUserPwaMessagingE2E(
   baseUrl,
+  serverPublicKey,
   accountALogin,
   accountAPassword,
   accountBLogin,
@@ -2332,6 +2333,60 @@ async function runThreeUserPwaMessagingE2E(
     await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
     await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
 
+    // A second device belonging to the creator's same account may read the
+    // roster, but must not inherit the original device's invitation authority.
+    const siblingCreatorClient = createAuthClient(baseUrl, serverPublicKey);
+    let siblingCreatorMasterKey = null;
+    let siblingCreatorSession = null;
+    try {
+      const siblingCreatorLogin = await siblingCreatorClient.flow.login({
+        login: accountBLogin,
+        password: accountBPassword,
+      });
+      if (siblingCreatorLogin.account.id !== accountBId) {
+        throw new Error("The sibling creator device authenticated a different SKY account");
+      }
+      siblingCreatorMasterKey = siblingCreatorLogin.masterKey;
+      const siblingDeviceStore = {
+        async get() { return null; },
+        async put() {},
+        async remove() {},
+      };
+      const siblingDeviceRegistration = createDeviceRegistrationManager({
+        fetcher: siblingCreatorClient.network.fetcher,
+        store: siblingDeviceStore,
+      });
+      siblingCreatorSession = await siblingDeviceRegistration.ensureRegistered(
+        siblingCreatorLogin.account.id,
+        siblingCreatorMasterKey,
+      );
+      const siblingRosterResponse = await siblingCreatorClient.network.fetcher(
+        "/api/v1/conversations/" + firstGroupConversationId + "/members",
+      );
+      assert.equal(siblingRosterResponse.status, 200);
+      const siblingRoster = await siblingRosterResponse.json();
+      assert.equal(siblingRoster.isCreatorDevice, false,
+        "A sibling device must not inherit the exact creator-device MLS role");
+      assert.equal(siblingRoster.canInvite, false,
+        "A sibling device must not be allowed to reserve the group's next invite slot");
+      const siblingInviteResponse = await siblingCreatorClient.network.fetcher(
+        "/api/v1/conversations/" + firstGroupConversationId + "/members",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberPublicId: accountCId }),
+        },
+      );
+      assert.equal(siblingInviteResponse.status, 403);
+      assert.equal((await siblingInviteResponse.json()).error, "group_creator_device_required",
+        "Only the exact original creator device may add group members");
+    } finally {
+      await siblingCreatorClient.api.logout().catch(() => {});
+      siblingCreatorSession?.dispose();
+      siblingCreatorSession = null;
+      siblingCreatorMasterKey = null;
+    }
+
     // The first invite must be acknowledged before the creator can reserve the
     // serialized pending slot for a third account.
     await pageB.locator("#group-member-add-form")
@@ -2774,6 +2829,7 @@ async function main() {
     // registers a real third browser device for the same peer account.
     await runThreeUserPwaMessagingE2E(
       baseUrl,
+      serverPublicKey,
       ownerLogin,
       ownerPassword,
       secondLogin,
