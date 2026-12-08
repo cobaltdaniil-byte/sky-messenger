@@ -1823,6 +1823,12 @@ async function runThreeUserPwaMessagingE2E(
           response.request().method() === "POST" &&
           response.status() === 403 &&
           errorCode === "group_creator_device_required";
+        const expectedNonCreatorGroupInviteCancellation =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
+          response.request().method() === "DELETE" &&
+          response.status() === 403 &&
+          errorCode === "group_creator_device_required";
         const expectedCancellationAfterWelcomeStarted =
           firstGroupConversationId !== null &&
           url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
@@ -1836,6 +1842,7 @@ async function runThreeUserPwaMessagingE2E(
             !expectedGroupCreationResponseLoss &&
             !expectedPendingGroupInviteGate &&
             !expectedNonCreatorGroupInvite &&
+            !expectedNonCreatorGroupInviteCancellation &&
             !expectedCancellationAfterWelcomeStarted) {
           apiFailures.push({
             path: url.pathname,
@@ -2509,6 +2516,20 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(unauthorizedGroupMemberAdd.status, 403);
     assert.equal(unauthorizedGroupMemberAdd.payload.error, "group_creator_device_required",
       "Only the original creator device may add group members");
+    const unauthorizedInviteCancellation = await pageC.evaluate(
+      async ({ conversationId, memberPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberPublicId }),
+        });
+        return { status: response.status, payload: await response.json() };
+      },
+      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
+    );
+    assert.equal(unauthorizedInviteCancellation.status, 403);
+    assert.equal(unauthorizedInviteCancellation.payload.error, "group_creator_device_required",
+      "An invitee must not cancel its own pending invitation through the group-management API");
     if (!await pageC.locator("#mls-publish-key-package").isVisible() ||
         await pageC.locator("#mls-refresh-key-packages").isVisible()) {
       throw new Error("Third invitee PWA did not enter the device-scoped group recipient role");
@@ -2525,6 +2546,16 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: "Пригласить устройство" }).first();
     await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await thirdGroupInviteButton.click();
+    await pageB.waitForFunction(
+      async (conversationId) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        if (!response.ok) return false;
+        const payload = await response.json();
+        return payload.pendingInvite?.stage === "waiting_for_welcome_ack";
+      },
+      firstGroupConversationId,
+      { timeout: 20000 },
+    );
 
     const pendingAfterWelcomeCreation = await pageB.evaluate(async (conversationId) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
