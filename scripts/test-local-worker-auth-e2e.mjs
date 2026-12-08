@@ -17,6 +17,7 @@ import { createMlsHistoryBackupApi } from "../.test-build/src/client/mls-history
 import {
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
+  queueMlsConversationMessage,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
@@ -1061,6 +1062,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   const peerClient = createAuthClient(input.baseUrl, input.serverPublicKey);
   let masterKey = null;
   let deviceSession = null;
+  let accountGroupManager = null;
+  let accountGroupStateStore = null;
   let inboxPayload = null;
   let peerMasterKey = null;
   let peerSession = null;
@@ -1280,6 +1283,115 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       transport: createMlsTransportApi(peerSecondaryClient.network.fetcher, peerSecondarySession),
     });
 
+    // Exercise the named-group invitation lifecycle against the real local Worker + D1.
+    // The invite targets peerSession's exact KeyPackage; the account's second active
+    // device must not inherit membership or receive group application deliveries.
+    accountGroupStateStore = createMemoryMlsStateStore();
+    accountGroupManager = createMlsGroupManager({
+      session: deviceSession,
+      masterKey,
+      vault: createMlsStateVault(accountGroupStateStore),
+      locks: createTestLockManager(),
+      fetcher: accountClient.network.fetcher,
+      transport: createMlsTransportApi(accountClient.network.fetcher, deviceSession),
+    });
+    const primaryGroupPackageId = randomUUID();
+    await peerManager.publishKeyPackage(primaryGroupPackageId);
+    const availablePrimaryPackages = await accountGroupManager.listKeyPackages(
+      groupCreationInput.conversationId, 20,
+    );
+    const primaryGroupPackage = availablePrimaryPackages.find((item) =>
+      item.packageId === primaryGroupPackageId &&
+      item.ownerPublicId === peerLogin.account.id &&
+      item.deviceId === peerSession.deviceId,
+    );
+    assert.ok(primaryGroupPackage,
+      "The group creator must discover the exact registered invitee device KeyPackage");
+
+    const invitation = await prepareMlsConversationInvitation(
+      accountGroupManager,
+      groupCreationInput.conversationId,
+      peerLogin.account.id,
+      primaryGroupPackage.packageId,
+    );
+    assert.equal(invitation.deviceId, peerSession.deviceId);
+    assert.equal(invitation.queuedPacketCount, 2);
+    const finalizedPackets = await flushMlsConversationOutbox(
+      accountGroupManager, groupCreationInput.conversationId,
+    );
+    assert.equal(finalizedPackets, 2,
+      "The creator must send Commit + targeted Welcome and finalize their exact pair");
+
+    const acceptedGroupInvite = await syncMlsConversation(
+      peerManager, groupCreationInput.conversationId,
+    );
+    try {
+      assert.equal(acceptedGroupInvite.joined, true,
+        "The selected primary device must join only after accepting its targeted Welcome");
+      assert.equal(acceptedGroupInvite.acceptedWelcomes.length, 1);
+      assert.equal(acceptedGroupInvite.acceptedWelcomes[0].keyPackageId, primaryGroupPackageId);
+    } finally {
+      for (const item of acceptedGroupInvite.messages) {
+        item.message.fill(0);
+        item.authenticatedData.fill(0);
+      }
+    }
+
+    const secondaryGroupTransport = createMlsTransportApi(
+      peerSecondaryClient.network.fetcher, peerSecondarySession,
+    );
+    const secondaryBeforeGroupMessage = await secondaryGroupTransport.pollDeliveries(
+      groupCreationInput.conversationId,
+    );
+    assert.equal(secondaryBeforeGroupMessage.deliveries.length, 0,
+      "A second active account device that did not accept Welcome must not receive group history/handshake");
+
+    const groupMessage = encoder.encode("Device-scoped SKY group delivery E2E");
+    const groupAssociatedData = encoder.encode("SKY named MLS group E2E");
+    try {
+      await queueMlsConversationMessage(
+        accountGroupManager,
+        groupCreationInput.conversationId,
+        groupMessage,
+        groupAssociatedData,
+      );
+    } finally {
+      groupMessage.fill(0);
+      groupAssociatedData.fill(0);
+    }
+    assert.equal(
+      await flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
+      1,
+      "The joined group creator must be able to deliver one encrypted application message",
+    );
+
+    const receivedGroupMessage = await syncMlsConversation(
+      peerManager, groupCreationInput.conversationId,
+    );
+    try {
+      assert.ok(receivedGroupMessage.joined);
+      assert.ok(receivedGroupMessage.messages.some((item) =>
+        item.direction === "inbound" &&
+        decoder.decode(item.message) === "Device-scoped SKY group delivery E2E",
+      ), "The exact Welcome-accepted device must decrypt the group application message");
+    } finally {
+      for (const item of receivedGroupMessage.messages) {
+        item.message.fill(0);
+        item.authenticatedData.fill(0);
+      }
+    }
+
+    const secondaryAfterGroupMessage = await secondaryGroupTransport.pollDeliveries(
+      groupCreationInput.conversationId,
+    );
+    assert.equal(secondaryAfterGroupMessage.deliveries.length, 0,
+      "Group application deliveries must not fan out to another unjoined device on the same account");
+
+    await accountGroupManager.close?.();
+    accountGroupManager = null;
+    accountGroupStateStore.clear();
+    accountGroupStateStore = null;
+
     const secondaryPackageId = randomUUID();
     await peerSecondaryManager.publishKeyPackage(secondaryPackageId);
     const accountObserverTransport = createMlsTransportApi(accountClient.network.fetcher, deviceSession);
@@ -1483,6 +1595,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     peerLegacyMasterKey = null;
     await peerLegacyClient?.api.logout().catch(() => {});
     inboxPayload?.fill(0);
+    accountGroupManager = null;
+    accountGroupStateStore?.clear();
+    accountGroupStateStore = null;
     deviceSession?.dispose();
     masterKey = null;
     await accountClient.api.logout().catch(() => {});
