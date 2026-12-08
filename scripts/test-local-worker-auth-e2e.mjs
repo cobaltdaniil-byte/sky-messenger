@@ -1440,7 +1440,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         () => secondaryGroupTransport.sendDelivery(
           groupCreationInput.conversationId,
           "application",
-          validGroupApplication!,
+          validGroupApplication,
           randomUUID(),
         ),
         /group_device_not_joined/u,
