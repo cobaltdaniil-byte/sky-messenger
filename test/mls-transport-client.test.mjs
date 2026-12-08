@@ -499,3 +499,78 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
     session.dispose();
   }
 });
+
+test("browser MLS transport signs exact group invitation finalization metadata", async () => {
+  const { session } = await makeSession();
+  const operation = {
+    keyPackageId: packageId,
+    commitClientMessageId: "commit-invitation-client-0001",
+    welcomeClientMessageId: "welcome-invitation-client-0001",
+  };
+  try {
+    let captured;
+    const api = createMlsTransportApi(async (url, init) => {
+      captured = { url, init };
+      assert.equal(url,
+        `/api/v1/conversations/${conversationId}/mls/group-invitations/finalize`);
+      assert.equal(init.method, "POST");
+      assert.equal(init.credentials, "same-origin");
+      assert.equal(init.cache, "no-store");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("Content-Type"), "application/json");
+      assert.equal(headers.get("X-SKY-Device-ID"), session.deviceId);
+      assert.deepEqual(JSON.parse(init.body), operation);
+      return new Response(JSON.stringify({
+        ok: true,
+        group: true,
+        finalized: true,
+        duplicate: false,
+        targetDeviceId: "223e4567-e89b-42d3-a456-426614174005",
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    }, session);
+
+    const result = await api.finalizeGroupInvitation(conversationId, operation);
+    assert.deepEqual(result, {
+      group: true,
+      finalized: true,
+      duplicate: false,
+      targetDeviceId: "223e4567-e89b-42d3-a456-426614174005",
+    });
+
+    const headers = new Headers(captured.init.headers);
+    const timestamp = headers.get("X-SKY-Device-Timestamp");
+    const nonce = headers.get("X-SKY-Device-Nonce");
+    const bodyBytes = encoder.encode(captured.init.body);
+    const proof = deviceRequestProofPayload(
+      session.accountPublicId,
+      session.deviceId,
+      "POST",
+      captured.url,
+      timestamp,
+      nonce,
+      await digest(bodyBytes),
+    );
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      session.signatureKeyPair.publicKey,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const valid = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      Buffer.from(headers.get("X-SKY-Device-Signature"), "base64url"),
+      proof,
+    );
+    proof.fill(0);
+    bodyBytes.fill(0);
+    assert.equal(valid, true, "the finalization signature must bind the exact JSON request body");
+    await assert.rejects(
+      () => api.finalizeGroupInvitation("invalid-conversation", operation),
+      /Invalid MLS conversation ID/u,
+    );
+  } finally {
+    session.dispose();
+  }
+});
