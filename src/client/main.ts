@@ -202,7 +202,7 @@ app.innerHTML = `
                     </select>
                   </label>
                 </div>
-                <p class="privacy-note">Сначала приглашается один подтверждённый контакт. Следующего участника можно добавить после завершения предыдущего защищённого приглашения.</p>
+                <p class="privacy-note">Сейчас группа создаётся с одним первым приглашённым участником. Добавление следующих участников появится в отдельном проверяемом этапе.</p>
                 <p class="form-message group-create-help" id="group-create-help" role="status" aria-live="polite"></p>
                 <div class="group-create-actions">
                   <button class="install-button" id="group-create-submit" type="submit" disabled>Создать группу</button>
@@ -997,6 +997,71 @@ let loadedConversations: ConversationEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
 
+interface PendingGroupCreation {
+  conversationId: string;
+  groupName: string;
+  memberPublicId: string;
+}
+
+let pendingGroupCreation: PendingGroupCreation | null = null;
+let pendingGroupCreationAccountId: string | null = null;
+
+function pendingGroupCreationStorageKey(accountPublicId: string): string {
+  return "sky.pending-group-creation.v1:" + accountPublicId;
+}
+
+function restorePendingGroupCreationForActiveAccount(): void {
+  const accountPublicId = activeAccountPublicId;
+  if (!accountPublicId || pendingGroupCreationAccountId === accountPublicId) return;
+
+  pendingGroupCreationAccountId = accountPublicId;
+  pendingGroupCreation = null;
+  try {
+    const serialized = sessionStorage.getItem(pendingGroupCreationStorageKey(accountPublicId));
+    if (!serialized) return;
+    const value: unknown = JSON.parse(serialized);
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    const validConversationId = typeof record.conversationId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
+        .test(record.conversationId);
+    const validGroupName = typeof record.groupName === "string" &&
+      Array.from(record.groupName.trim()).length >= 1 &&
+      Array.from(record.groupName.trim()).length <= 64;
+    const validMemberId = typeof record.memberPublicId === "string" &&
+      /^(1|[0-9]{9})$/u.test(record.memberPublicId);
+    if (validConversationId && validGroupName && validMemberId) {
+      pendingGroupCreation = {
+        conversationId: record.conversationId as string,
+        groupName: (record.groupName as string).trim(),
+        memberPublicId: record.memberPublicId as string,
+      };
+    }
+  } catch {
+    // Session storage is optional; the in-memory retry remains available.
+  }
+}
+
+function persistPendingGroupCreation(accountPublicId: string, pending: PendingGroupCreation): void {
+  try {
+    sessionStorage.setItem(pendingGroupCreationStorageKey(accountPublicId), JSON.stringify(pending));
+  } catch {
+    // The operation still remains retryable in memory for this page session.
+  }
+}
+
+function clearPendingGroupCreation(accountPublicId: string): void {
+  try {
+    sessionStorage.removeItem(pendingGroupCreationStorageKey(accountPublicId));
+  } catch {
+    // The operation is also cleared from memory; stale storage is validated on next load.
+  }
+  if (pendingGroupCreationAccountId === accountPublicId) {
+    pendingGroupCreation = null;
+    pendingGroupCreationAccountId = accountPublicId;
+  }
+}
+
 function filterMessengerLists(rawQuery: string): void {
   const query = rawQuery.trim().toLocaleLowerCase();
   for (const button of conversationList?.querySelectorAll<HTMLButtonElement>("button.conversation-button") ?? []) {
@@ -1143,9 +1208,14 @@ historyBackupDownloadButton?.addEventListener("click", async () => {
 });
 
 function updateGroupCreationControls(): void {
+  restorePendingGroupCreationForActiveAccount();
+  const pending = pendingGroupCreationAccountId === activeAccountPublicId
+    ? pendingGroupCreation
+    : null;
   if (groupCreateToggle) {
     groupCreateToggle.disabled =
       !groupConversationsAvailable || !mlsGroupManager || groupCreationBusy;
+    groupCreateToggle.textContent = pending ? "Продолжить создание группы" : "Создать группу";
   }
   if (!groupCreateMember || !groupCreateSubmit) return;
 
@@ -1165,15 +1235,30 @@ function updateGroupCreationControls(): void {
       " · SKY ID " + contact.other_public_id;
     groupCreateMember.append(option);
   }
-  if (acceptedContacts.some((contact) => contact.other_public_id === previousSelection)) {
-    groupCreateMember.value = previousSelection;
+  const preferredSelection = pending?.memberPublicId ?? previousSelection;
+  if (acceptedContacts.some((contact) => contact.other_public_id === preferredSelection)) {
+    groupCreateMember.value = preferredSelection;
   }
-  groupCreateMember.disabled = acceptedContacts.length === 0 || groupCreationBusy;
-  groupCreateSubmit.disabled = acceptedContacts.length === 0 || groupCreationBusy;
+  if (groupCreateName) {
+    groupCreateName.readOnly = Boolean(pending);
+    if (pending) groupCreateName.value = pending.groupName;
+  }
+  groupCreateMember.disabled = acceptedContacts.length === 0 || groupCreationBusy || Boolean(pending);
+  const pendingContactAvailable = !pending ||
+    acceptedContacts.some((contact) => contact.other_public_id === pending.memberPublicId);
+  groupCreateSubmit.disabled =
+    acceptedContacts.length === 0 || groupCreationBusy || !pendingContactAvailable;
+  groupCreateSubmit.textContent = pending ? "Повторить создание" : "Создать группу";
   if (groupCreateHelp) {
-    groupCreateHelp.textContent = acceptedContacts.length
-      ? "Приглашение отправится только выбранному подтверждённому контакту."
-      : "Сначала добавь контакт в разделе «Контакты» и дождись подтверждения запроса.";
+    groupCreateHelp.textContent = pending
+      ? "Предыдущий ответ сервера не получен. Повтори попытку с теми же данными: будет использован прежний ID, чтобы не создать дубликат."
+      : acceptedContacts.length
+        ? "Приглашение отправится только выбранному подтверждённому контакту."
+        : "Сначала добавь контакт в разделе «Контакты» и дождись подтверждения запроса.";
+  }
+  if (pending && groupCreateStatus && !groupCreateStatus.textContent) {
+    groupCreateStatus.textContent =
+      "Есть незавершённая попытка создания группы. Продолжи её с теми же данными.";
   }
 }
 
@@ -1341,11 +1426,11 @@ groupCreateToggle?.addEventListener("click", () => {
 });
 
 groupCreateCancel?.addEventListener("click", () => {
-  groupCreateForm?.reset();
+  if (!pendingGroupCreation) groupCreateForm?.reset();
+  else updateGroupCreationControls();
   if (groupCreateForm) groupCreateForm.hidden = true;
   groupCreateToggle?.setAttribute("aria-expanded", "false");
-  if (groupCreateStatus) groupCreateStatus.textContent = "";
-  updateGroupCreationControls();
+  if (groupCreateStatus && !pendingGroupCreation) groupCreateStatus.textContent = "";
 });
 
 groupCreateForm?.addEventListener("submit", async (event) => {
@@ -1357,17 +1442,37 @@ groupCreateForm?.addEventListener("submit", async (event) => {
 
   const groupName = groupCreateName.value.trim();
   const memberPublicId = groupCreateMember.value;
+  const accountPublicId = activeAccountPublicId;
   const groupNameLength = Array.from(groupName).length;
   if (groupNameLength < 1 || groupNameLength > 64) {
     if (groupCreateStatus) groupCreateStatus.textContent =
       "Название группы должно содержать от 1 до 64 символов.";
     return;
   }
+  if (!accountPublicId) return;
   if (!acceptedContacts.some((contact) =>
     contact.status === "accepted" && contact.other_public_id === memberPublicId)) {
     if (groupCreateStatus) groupCreateStatus.textContent =
       "Выбери контакт, с которым уже подтверждена связь.";
     return;
+  }
+
+  if (pendingGroupCreation &&
+      (pendingGroupCreationAccountId !== accountPublicId ||
+       pendingGroupCreation.groupName !== groupName ||
+       pendingGroupCreation.memberPublicId !== memberPublicId)) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Предыдущая попытка ещё не подтверждена. Повтори её с тем же названием и участником.";
+    return;
+  }
+  if (!pendingGroupCreation) {
+    pendingGroupCreation = {
+      conversationId: crypto.randomUUID(),
+      groupName,
+      memberPublicId,
+    };
+    pendingGroupCreationAccountId = accountPublicId;
+    persistPendingGroupCreation(accountPublicId, pendingGroupCreation);
   }
 
   groupCreationBusy = true;
@@ -1376,11 +1481,14 @@ groupCreateForm?.addEventListener("submit", async (event) => {
     "Создаём группу и фиксируем приглашение для выбранного контакта…";
   updateGroupCreationControls();
   try {
+    const attempt = pendingGroupCreation;
+    if (!attempt) throw new Error("Не удалось восстановить ID попытки создания группы.");
     const created = await messagingApi.createGroup(
-      crypto.randomUUID(),
-      groupName,
-      memberPublicId,
+      attempt.conversationId,
+      attempt.groupName,
+      attempt.memberPublicId,
     );
+    clearPendingGroupCreation(accountPublicId);
     groupCreateForm.reset();
     groupCreateForm.hidden = true;
     groupCreateToggle?.setAttribute("aria-expanded", "false");
@@ -1402,10 +1510,10 @@ groupCreateForm?.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (groupCreateStatus) groupCreateStatus.textContent =
-      "Не удалось создать группу: " + publicError(error);
+      "Нет подтверждения от сервера. Повтори отправку: сохранён прежний ID запроса, чтобы не создать дубликат. " +
+      publicError(error);
   } finally {
     groupCreationBusy = false;
-    groupCreateSubmit.textContent = "Создать группу";
     updateGroupCreationControls();
   }
 });

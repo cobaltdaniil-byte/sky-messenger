@@ -2196,13 +2196,67 @@ async function runTwoUserPwaMessagingE2E(
     await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
     await pageB.locator("#group-create-name").fill(groupName);
     await pageB.locator("#group-create-member").selectOption(accountAId);
+    let droppedGroupCreationResponse = false;
+    let groupCreationRequestCount = 0;
+    let firstGroupConversationId = null;
+    const groupCreationRoute = "**/api/v1/conversations/groups";
+    await pageB.route(groupCreationRoute, async (route) => {
+      const payload = route.request().postDataJSON();
+      assert.equal(typeof payload?.conversationId, "string");
+      if (firstGroupConversationId === null) {
+        firstGroupConversationId = payload.conversationId;
+      } else {
+        assert.equal(payload.conversationId, firstGroupConversationId,
+          "Retry after a lost creation response must reuse the same idempotency ID");
+      }
+      groupCreationRequestCount += 1;
+      const response = await route.fetch();
+      if (!droppedGroupCreationResponse && response.status() === 201) {
+        droppedGroupCreationResponse = true;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "simulated_group_response_loss",
+            message: "Simulated loss of the successful group creation response",
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ response });
+    });
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("создана.") === true,
+        ?.includes("Нет подтверждения от сервера.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await pageB.locator("#group-create-submit").textContent(), "Повторить создание");
+
+    // Reload the same tab: the idempotency ID and metadata must survive in session storage.
+    const reloadedBId = await login(pageB, accountBLogin, accountBPassword);
+    if (reloadedBId !== accountBId) throw new Error("Creator PWA restored a different account during group-create retry");
+    await pageB.locator('[data-chat-category="groups"]').click();
+    const continueGroupButton = pageB.locator("#group-create-toggle");
+    await continueGroupButton.waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await continueGroupButton.textContent(), "Продолжить создание группы");
+    await continueGroupButton.click();
+    await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await pageB.locator("#group-create-name").inputValue(), groupName);
+    assert.equal(await pageB.locator("#group-create-member").inputValue(), accountAId);
+    await pageB.locator("#group-create-submit").click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-create-status")?.textContent
+        ?.includes("Открыл её для продолжения защищённого приглашения.") === true,
       null,
       { timeout: 20000 },
     );
+    assert.equal(droppedGroupCreationResponse, true);
+    assert.equal(groupCreationRequestCount, 2,
+      "The first group response was lost, then one idempotent retry must complete creation");
+    await pageB.unroute(groupCreationRoute);
+
     const ownerGroup = pageB.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
