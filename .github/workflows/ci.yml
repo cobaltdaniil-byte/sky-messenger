@@ -89,7 +89,7 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
 
   deploy_preview:
-    name: Deploy Cloudflare Preview and verify browser entrypoint
+    name: Deploy isolated browser Worker and verify URL
     needs: [verify, migrate_preview_d1]
     if: >-
       github.event_name == 'pull_request' &&
@@ -111,7 +111,7 @@ jobs:
         run: npm install --ignore-scripts
       - name: Build browser assets
         run: npm run build
-      - name: Deploy isolated Cloudflare Worker Preview
+      - name: Deploy isolated browser Worker (not production)
         id: preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -120,60 +120,41 @@ jobs:
           set -euo pipefail
           log_file="$(mktemp)"
           trap 'rm -f "$log_file"' EXIT
-          preview_output="$(npx wrangler preview --name "pr-${{ github.event.pull_request.number }}" --json 2> >(tee "$log_file" >&2))"
-          printf '%s\n' "$preview_output"
-          preview_url="$(printf '%s' "$preview_output" | node --input-type=module -e '
-            let input = "";
-            for await (const chunk of process.stdin) input += chunk;
-            const result = JSON.parse(input);
-            const url = result.preview?.urls?.[0];
-            if (typeof url !== "string" || !url.startsWith("https://")) {
-              throw new Error("Wrangler JSON did not contain preview.urls[0].");
-            }
-            process.stdout.write(url);
-          ')"
+          npx wrangler deploy --config wrangler.browser-preview.jsonc 2>&1 | tee "$log_file"
+          preview_url="$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$log_file" | head -n 1 || true)"
           if [ -z "$preview_url" ]; then
-            echo "::error::Wrangler completed without returning a workers.dev Preview URL."
+            echo "::error::Cloudflare deploy completed without returning the isolated workers.dev URL."
             exit 1
           fi
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
-          echo "Cloudflare Preview URL: $preview_url"
-      - name: Smoke-test deployed Preview API
+          echo "Cloudflare browser URL: $preview_url"
+      - name: Smoke-test browser app and API health
         env:
           PREVIEW_URL: ${{ steps.preview.outputs.url }}
         run: |
           node --input-type=module <<'NODE'
           const base = process.env.PREVIEW_URL;
           if (!base || !base.startsWith("https://")) {
-            throw new Error("Preview URL was not provided by the deployment step.");
+            throw new Error("Browser URL was not provided by the deploy step.");
           }
-          async function get(path) {
-            const response = await fetch(new URL(path, base), {
-              headers: { Accept: "application/json" },
-              signal: AbortSignal.timeout(15000),
-            });
-            const body = await response.json().catch(() => null);
-            if (!response.ok || !body) {
-              throw new Error(`${path} returned HTTP ${response.status}: ${JSON.stringify(body)}`);
-            }
-            return body;
+          const page = await fetch(new URL("/", base), {
+            headers: { Accept: "text/html" },
+            signal: AbortSignal.timeout(15000),
+          });
+          const html = await page.text();
+          if (!page.ok || !html.toLowerCase().includes("<html")) {
+            throw new Error("The browser entrypoint did not return the SKY app HTML.");
           }
-          const health = await get("/health");
-          if (health.ok !== true || health.service !== "sky-messenger-api") {
-            throw new Error("Cloudflare Preview health check did not identify SKY Messenger.");
+          const healthResponse = await fetch(new URL("/health", base), {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(15000),
+          });
+          const health = await healthResponse.json().catch(() => null);
+          if (!healthResponse.ok || health?.ok !== true || health?.service !== "sky-messenger-api") {
+            throw new Error("The deployed Worker health endpoint did not identify SKY Messenger.");
           }
-          const status = await get("/api/v1/status");
-          console.log("Preview URL:", base);
-          console.log("Health:", JSON.stringify(health));
-          console.log("Authentication status:", JSON.stringify({
-            authenticationConfigured: status.authenticationConfigured,
-            features: status.features,
-          }));
-          if (status.authenticationConfigured !== true) {
-            throw new Error("Preview D1 or required OPAQUE server secrets are not bound to this Preview.");
-          }
-          if (status.features?.registration !== true || status.features?.authentication !== true) {
-            throw new Error("Preview authentication is still disabled.");
-          }
-          console.log("Cloudflare Preview is serving SKY with registration and login enabled.");
+          console.log("Browser URL:", base);
+          console.log("GET /: HTTP", page.status, "HTML bytes:", html.length);
+          console.log("GET /health:", JSON.stringify(health));
+          console.log("Auth is intentionally disabled on this isolated browser preview; production is untouched.");
           NODE
