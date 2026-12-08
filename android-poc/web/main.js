@@ -15,7 +15,7 @@ const buttons = [...document.querySelectorAll("button")];
 function bytesToBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/gu, "-").replace(/\\//gu, "_").replace(/=+$/gu, "");
+  return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
 }
 
 function base64UrlToBytes(value) {
@@ -40,7 +40,7 @@ function readSavedIdentity() {
 function writeResult(lines, success = true) {
   status.textContent = success ? "SUCCESS" : "FAILED";
   status.dataset.state = success ? "success" : "error";
-  output.textContent = lines.join("\\n");
+  output.textContent = lines.join("\n");
 }
 
 function setBusy(busy) {
@@ -62,7 +62,7 @@ async function makePayload(publicKeyBase64Url) {
     scope.deviceId,
     publicKeyBase64Url,
     challengeText,
-  ].join("\\n"));
+  ].join("\n"));
 }
 
 async function proveSigning(handle, publicKeyBase64Url) {
