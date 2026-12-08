@@ -195,13 +195,13 @@ class MainActivity : Activity() {
                             .take(4)
                             .map { cause ->
                                 val message = cause.message
-                                    ?.replace(Regex("[\\\\r\\\\n]+"), " ")
+                                    ?.replace(Regex("[\\r\\n]+"), " ")
                                     ?.take(180)
                                 if (message.isNullOrBlank()) cause.javaClass.simpleName
-                                else "${cause.javaClass.simpleName}: $message"
+                                else "\${cause.javaClass.simpleName}: $message"
                             }
-                            .joinToString("\\nCaused by: ")
-                        "Result: FAILED\\nCode: $code\\nDetails: $causeDetails\\n" +
+                            .joinToString("\nCaused by: ")
+                        "Result: FAILED\nCode: $code\nDetails: $causeDetails\n" +
                             "No software-key fallback was attempted."
                     },
                 )
