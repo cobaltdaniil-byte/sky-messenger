@@ -1106,7 +1106,9 @@ async function finalizeGroupInvitation(
   // Existing one-to-one MLS invitations share the local ledger, but do not
   // participate in named-group membership promotion.
   if (conversation.kind !== "group") {
-    return json({ ok: true, group: false, finalized: false, duplicate: false });
+    // Direct conversations already use account-level Welcome receipts. This
+    // signed acknowledgement confirms the sender may retire its durable pair.
+    return json({ ok: true, group: false, finalized: true, duplicate: false });
   }
   if (conversation.created_by !== account.accountUuid) {
     return json({ error: "group_creator_required" }, 403);
