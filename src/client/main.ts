@@ -1670,7 +1670,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
-    if (listedGroup) {
+    if (listedGroup && listedGroup.group_name !== result.groupName) {
       listedGroup.group_name = result.groupName;
       renderConversations(loadedConversations);
     }

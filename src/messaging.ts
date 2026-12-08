@@ -441,20 +441,20 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
     let groupExists: { ok: number } | null;
     try {
-      groupExists = await env.DB.prepare(\`
+      groupExists = await env.DB.prepare(`
         SELECT 1 AS ok
         FROM conversations c
         INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
         WHERE c.conversation_uuid = ? AND c.kind = 'group'
-      \`).bind(conversationId).first<{ ok: number }>();
+      `).bind(conversationId).first<{ ok: number }>();
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось проверить группу." }, 503);
     }
     if (!groupExists) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
 
-    let renamed;
+    let renamed: { meta: { changes: number } } | null = null;
     try {
-      renamed = await env.DB.prepare(\`
+      renamed = await env.DB.prepare(`
         UPDATE conversation_groups
         SET group_name = ?
         WHERE conversation_uuid = ?
@@ -477,11 +477,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
               AND c.created_by = ?
               AND conversation_groups.created_by_device_uuid = device.device_uuid
           )
-      \`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
+      `).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
     }
-    if (renamed.meta.changes !== 1) {
+    if (!renamed || renamed.meta.changes !== 1) {
       return json({
         error: "group_creator_device_required",
         message: "Менять название может только исходное активное устройство создателя группы.",
