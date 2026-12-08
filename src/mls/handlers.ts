@@ -106,6 +106,10 @@ export async function handleMlsRequest(
   const account = await resolveAuthenticatedAccount(request, env);
   if (!account) return json({ error: "not_authenticated" }, 401);
 
+  // Preserve a clone before readJsonObject consumes the body. The parser
+  // enforces MAX_REQUEST_BYTES on the original request; the clone is read only
+  // after that bound has been checked and only for the signed historical path.
+  const rawBodyRequest = request.clone();
   const body = await readJsonObject(request, MAX_REQUEST_BYTES);
   if (!body || !Array.isArray(body.credentials) ||
       body.credentials.length === 0 || body.credentials.length > MAX_BATCH_SIZE) {
@@ -133,7 +137,7 @@ export async function handleMlsRequest(
 
   let allowedHistoricalDeviceId: string | null = null;
   if (hasHistoricalDelivery) {
-    const bodyBytes = new Uint8Array(await request.clone().arrayBuffer());
+    const bodyBytes = new Uint8Array(await rawBodyRequest.arrayBuffer());
     let bodyDigest: string;
     try {
       bodyDigest = await digestMlsRequestBody(bodyBytes);

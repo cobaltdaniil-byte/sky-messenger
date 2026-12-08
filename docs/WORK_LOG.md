@@ -673,3 +673,8 @@
 - Narrowed the parsed historical delivery UUID to a validated string before passing it to D1, fixing the TypeScript failure reported by CI #663.
 - The historical proof query accepts an invitation Commit with `created_at <= revoked_at`. Both values are millisecond timestamps; equality is possible when a valid invitation and subsequent revoke occur within one millisecond. The delivery route itself requires the KeyPackage target to be active at Commit acceptance, so equality does not permit a new post-revocation invitation.
 - Restored multiline formatting for all `createGroupSession` call sites; no functional change in that formatting correction.
+
+### Preserve original JSON bytes for historical device-proof verification — 2026-12-08
+
+- Fixed credential handler request-body handling: clone the untouched request before `readJsonObject` consumes the original body. The JSON reader enforces the 32 KiB limit first; only the validated historical-request branch reads the clone to calculate the exact Ed25519 body digest.
+- This keeps the signed-body proof verifiable without re-reading an already-consumed Request or allocating an unbounded body before the request-size guard.
