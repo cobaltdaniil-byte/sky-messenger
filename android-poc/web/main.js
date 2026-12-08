@@ -152,7 +152,15 @@ async function run(action) {
     await action();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    writeResult(["Result: FAILED", message, "No software-key fallback was attempted."], false);
+    const stack = error instanceof Error && error.stack ? error.stack : "Stack unavailable";
+    writeResult([
+      "Result: FAILED",
+      "Action: " + action.name,
+      "Error: " + message,
+      "Stack:",
+      ...stack.split("\n").slice(0, 8),
+      "No software-key fallback was attempted."
+    ], false);
   } finally {
     setBusy(false);
   }
