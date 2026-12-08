@@ -991,3 +991,12 @@
 - CI `48132615242` repeated the expected fail-closed result because `device-owner-two` was also revoked by an earlier MLS security fixture. The assertion was correct; the group test fixture was not isolated from earlier revocation cases.
 - Added a dedicated fresh active `group-owner-device` row for this schema test, separate from all devices deliberately revoked earlier. This tests that group creation accepts a valid active creator device while preserving the trigger's rejection of revoked devices.
 - No migration SQL or runtime application code changed. CI re-verification is pending.
+
+
+### Durable checkpoint after group schema safety fixes — 2026-12-08
+
+- Starting branch HEAD: `939e680aa7baebf1b09770d9492de98627cc271c`; CI run `48133106699` failed in the local schema verifier because the test-only creator device used public-key/fingerprint strings of the wrong length. The runtime MLS/Worker code was not changed by that run.
+- Hardened migration `0014`: every group records the exact active device that created the initial MLS epoch. A different sibling device for the same account cannot be treated as already joined.
+- Hardened migration `0015`: an invitee may join only after its claimed KeyPackage, matching Commit and targeted Welcome are stored, and the Welcome delivery receipt for that exact account/device has been acknowledged. The group has one pending invite at a time to serialize epoch changes.
+- Updated the verifier with correctly sized device keys and real D1 fixture rows for Commit, Welcome and the device delivery receipt. These checks are intended to fail closed for an unacknowledged or mismatched invitation.
+- This remains a schema-only group foundation; server/API/UI and multi-member browser E2E still remain. Remote Preview D1 has not been migrated. PR #1 stays Draft; `main` and production are unchanged. CI for this checkpoint is pending.

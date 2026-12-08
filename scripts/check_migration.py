@@ -2275,15 +2275,31 @@ else:
 print("SKY durable MLS device revocation coordination schema checks passed.")
 
 
-# Named MLS groups use the existing conversations and conversation_members
-# authorization model. The new metadata row is accepted only for a group whose
-# creator is already a member; direct conversations cannot be relabelled.
+# Named MLS groups bind their initial epoch to one active creator device.
 group_sql = (
     Path(__file__).resolve().parents[1] / "migrations" / "0014_group_conversations.sql"
 ).read_text(encoding="utf-8")
 connection.executescript(group_sql)
 
 insert_account("third-account", "333333333", "third-login-hmac")
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("group-owner-device", "owner-account", "A" * 43, "B" * 43, backup_now + 19, backup_now + 19),
+)
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    ("group-owner-sibling-device", "owner-account", "C" * 43, "D" * 43, backup_now + 19, backup_now + 19),
+)
 connection.execute(
     """
     INSERT INTO conversations (
@@ -2305,14 +2321,15 @@ connection.executemany(
 )
 connection.execute(
     """
-    INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
-    VALUES (?, ?, ?)
+    INSERT INTO conversation_groups
+      (conversation_uuid, group_name, created_by_device_uuid, created_at)
+    VALUES (?, ?, ?, ?)
     """,
-    ("group-conversation", "SKY test group", backup_now + 20),
+    ("group-conversation", "SKY test group", "group-owner-device", backup_now + 20),
 )
 assert connection.execute(
     """
-    SELECT g.group_name, c.created_by,
+    SELECT g.group_name, c.created_by, g.created_by_device_uuid,
       (SELECT COUNT(*) FROM conversation_members m
        WHERE m.conversation_uuid = c.conversation_uuid)
     FROM conversation_groups g
@@ -2320,24 +2337,24 @@ assert connection.execute(
     WHERE g.conversation_uuid = ?
     """,
     ("group-conversation",),
-).fetchone() == ("SKY test group", "owner-account", 3)
+).fetchone() == ("SKY test group", "owner-account", "group-owner-device", 3)
 
-# Group metadata cannot be attached to a direct conversation.
+# Metadata cannot be attached to a direct conversation.
 try:
     connection.execute(
         """
-        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
-        VALUES (?, ?, ?)
+        INSERT INTO conversation_groups
+          (conversation_uuid, group_name, created_by_device_uuid, created_at)
+        VALUES (?, ?, ?, ?)
         """,
-        ("direct-conversation", "not a group", backup_now + 21),
+        ("direct-conversation", "not a group", "group-owner-device", backup_now + 21),
     )
 except sqlite3.IntegrityError:
     pass
 else:
     raise AssertionError("Group metadata must not be attachable to direct conversations")
 
-# A group creator must be present in the conversation member set before the
-# group can become visible in the conversation list.
+# A creator with no conversation membership must not publish group metadata.
 connection.execute(
     """
     INSERT INTO conversations (
@@ -2349,10 +2366,11 @@ connection.execute(
 try:
     connection.execute(
         """
-        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
-        VALUES (?, ?, ?)
+        INSERT INTO conversation_groups
+          (conversation_uuid, group_name, created_by_device_uuid, created_at)
+        VALUES (?, ?, ?, ?)
         """,
-        ("group-without-owner", "Invalid group", backup_now + 22),
+        ("group-without-owner", "Invalid group", "group-owner-device", backup_now + 22),
     )
 except sqlite3.IntegrityError:
     pass
@@ -2362,10 +2380,11 @@ else:
 try:
     connection.execute(
         """
-        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
-        VALUES (?, ?, ?)
+        INSERT INTO conversation_groups
+          (conversation_uuid, group_name, created_by_device_uuid, created_at)
+        VALUES (?, ?, ?, ?)
         """,
-        ("group-without-owner", "   ", backup_now + 23),
+        ("group-without-owner", "   ", "group-owner-device", backup_now + 23),
     )
 except sqlite3.IntegrityError:
     pass
@@ -2382,18 +2401,6 @@ group_device_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(group_device_sql)
 
-# The owner receives a dedicated active device fixture: both earlier owner
-# devices have already been revoked by previous schema-security assertions.
-connection.execute(
-    """
-    INSERT INTO account_devices (
-        device_uuid, account_uuid, signing_public_key,
-        signing_key_fingerprint, created_at, last_seen_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
-    """,
-    ("group-owner-device", "owner-account", "group-owner-signing-" + "a" * 24,
-     "group-owner-fingerprint-" + "b" * 24, backup_now + 24, backup_now + 24),
-)
 connection.execute(
     """
     INSERT INTO account_devices (
@@ -2420,10 +2427,25 @@ assert connection.execute(
     ("group-conversation",),
 ).fetchall() == [
     ("owner-account", "group-owner-device"),
-], "Only a verified, active owner device starts the group's MLS delivery set"
+], "Only the exact active creator device starts the group's MLS delivery set"
+
+# An active sibling device has no copy of the creator's current MLS state and
+# cannot be inserted as the initial group device.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_devices (
+            conversation_uuid, account_uuid, device_uuid, joined_at
+        ) VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "owner-account", "group-owner-sibling-device", backup_now + 25),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A sibling device must not inherit the creator's MLS group state")
 
 # The third account is a conversation member but has not accepted a Welcome.
-# It may wait for a single invitation, but it is not an MLS group device yet.
 connection.execute(
     """
     INSERT INTO conversation_group_pending_invites (
@@ -2455,8 +2477,7 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("A group must not have two concurrent pending member invitations")
 
-# A device cannot join before its KeyPackage has been claimed and both the
-# corresponding Commit and Welcome are durably recorded.
+# A device cannot join before its KeyPackage, Commit and Welcome are recorded.
 try:
     connection.execute(
         """
@@ -2479,10 +2500,50 @@ connection.execute(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
-        "group-third-package", "third-account", "group-third-device",
+        "70000000-0000-4000-8000-000000000003", "third-account", "group-third-device",
         sqlite3.Binary(b"group-key-package"), "V" * 43, "W" * 86,
         backup_now + 26, backup_now + 26 + 86_400_000,
         "owner-account", backup_now + 27,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000001",
+        "group-conversation", "owner-account", "group-commit-client-0001",
+        sqlite3.Binary(b"group-commit"), "X" * 43, backup_now + 27,
+        backup_now + 27 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'welcome', ?, ?, ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000002",
+        "group-conversation", "owner-account", "third-account",
+        "70000000-0000-4000-8000-000000000003",
+        "group-welcome-client-0001", sqlite3.Binary(b"group-welcome"),
+        "Y" * 43, backup_now + 27, backup_now + 27 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_device_delivery_receipts (
+        delivery_uuid, account_uuid, device_uuid, delivered_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000002",
+        "third-account", "group-third-device", backup_now + 28,
     ),
 )
 connection.execute(
@@ -2492,8 +2553,10 @@ connection.execute(
     WHERE conversation_uuid = ?
     """,
     (
-        "group-third-device", "group-third-package",
-        "group-commit-delivery", "group-welcome-delivery",
+        "group-third-device",
+        "70000000-0000-4000-8000-000000000003",
+        "70000000-0000-4000-8000-000000000001",
+        "70000000-0000-4000-8000-000000000002",
         "group-conversation",
     ),
 )
@@ -2515,7 +2578,7 @@ assert connection.execute(
 ).fetchall() == [
     ("owner-account", "group-owner-device"),
     ("third-account", "group-third-device"),
-], "A target device joins only after the claimed KeyPackage, Commit and Welcome are recorded"
+], "A target device joins only after the actual targeted Welcome was acknowledged"
 
 # The acknowledged Welcome clears the single-flight invitation gate.
 connection.execute(
