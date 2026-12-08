@@ -171,7 +171,30 @@ if (present.length === 0) {
   }
   writeConfig(config, publicKey);
   writeOutput("persist_pin", "false");
-  process.stdout.write("Reusing the existing isolated Preview OPAQUE identity; no secrets were changed.\n");
+
+  if (process.env.ROTATE_OWNER_BOOTSTRAP_TOKEN === "true") {
+    bootstrapToken = randomBytes(32).toString("base64url");
+    putSecrets({ OWNER_BOOTSTRAP_TOKEN: bootstrapToken });
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        [
+          "## New one-time first-account setup code",
+          "",
+          "Use this code in **Код первоначальной настройки владельца** in the registration form. It is valid for the first account on the isolated Preview database.",
+          "",
+          `\u0060\u0060\u0060text\n${bootstrapToken}\n\u0060\u0060\u0060`,
+          "",
+          "The matching code is installed as a secret on sky-messenger-pr-1. It is not committed to Git.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    }
+    process.stdout.write("Rotated only the first-account bootstrap code on the isolated Preview Worker.\n");
+  } else {
+    process.stdout.write("Reusing the existing isolated Preview OPAQUE identity; no secrets were changed.\n");
+  }
 }
 
 writeOutput("public_key", publicKey);
