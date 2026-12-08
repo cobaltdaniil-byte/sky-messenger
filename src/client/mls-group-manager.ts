@@ -1207,7 +1207,7 @@ function createGroupSession(
             }
           }
 
-          for (const [operationRecordId, invitation] of invitationBatches) {
+          for (const invitation of invitationBatches.values()) {
             const commit = invitation.commit;
             const welcome = invitation.welcome;
             if (!commit || !welcome) {
@@ -1221,8 +1221,8 @@ function createGroupSession(
               commitClientMessageId: commit.clientMessageId,
               welcomeClientMessageId: welcome.clientMessageId,
             });
-            if (!finalized.finalized && finalized.group) {
-              throw new Error("MLS group invitation was not finalized by the server");
+            if (!finalized.finalized) {
+              throw new Error("MLS invitation was not finalized by the server");
             }
             // Finalization is idempotent. Only now may the immutable handshake
             // ciphertexts be removed from the local encrypted outbox.
