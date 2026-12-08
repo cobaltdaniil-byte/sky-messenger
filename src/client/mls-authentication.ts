@@ -173,13 +173,13 @@ export function createMlsAuthenticationService(
             }
 
             const payload: unknown = await response.json();
-          if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-            return { kind: "error", error: "invalid_mls_authentication_response" };
-          }
+            if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+              return { kind: "error", error: "invalid_mls_authentication_response" };
+            }
 
-          if ((payload as Record<string, unknown>).valid !== true) {
-            return { kind: "error", error: "mls_credential_rejected" };
-          }
+            if ((payload as Record<string, unknown>).valid !== true) {
+              return { kind: "error", error: "mls_credential_rejected" };
+            }
           } finally {
             bodyBytes.fill(0);
           }

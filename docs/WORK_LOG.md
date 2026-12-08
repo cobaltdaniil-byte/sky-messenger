@@ -667,3 +667,9 @@
 - Browser `MlsAuthenticationService` now supports an optional historical-delivery scope. Only the exact `processIncomingDelivery/syncInbox` call receives a per-message auth service instance; unrelated concurrent group sessions and ordinary validation keep the active-only path.
 - While processing a received transport delivery, the client includes that delivery UUID in the validation request and signs the full request body with the active device's Ed25519 key. The Worker verifies the device proof and nonce before deriving the one allowed historical target from D1.
 - Added client tests proving the historical request is device-signed and delivery-bound, while ordinary MLS credential validation sends no bypass metadata.
+
+### Historical MLS validation type and same-millisecond ordering correction — 2026-12-08
+
+- Narrowed the parsed historical delivery UUID to a validated string before passing it to D1, fixing the TypeScript failure reported by CI #663.
+- The historical proof query accepts an invitation Commit with `created_at <= revoked_at`. Both values are millisecond timestamps; equality is possible when a valid invitation and subsequent revoke occur within one millisecond. The delivery route itself requires the KeyPackage target to be active at Commit acceptance, so equality does not permit a new post-revocation invitation.
+- Restored multiline formatting for all `createGroupSession` call sites; no functional change in that formatting correction.

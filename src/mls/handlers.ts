@@ -113,10 +113,13 @@ export async function handleMlsRequest(
   }
 
   const hasHistoricalDelivery = Object.prototype.hasOwnProperty.call(body, "historicalDeliveryId");
+  const historicalDeliveryId = typeof body.historicalDeliveryId === "string"
+    ? body.historicalDeliveryId
+    : null;
   if (hasHistoricalDelivery &&
       (!hasExactKeys(body, ["credentials", "historicalDeliveryId"]) ||
-       typeof body.historicalDeliveryId !== "string" ||
-       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(body.historicalDeliveryId))) {
+       historicalDeliveryId === null ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(historicalDeliveryId))) {
     return json({ error: "invalid_historical_delivery_context" }, 400);
   }
   if (!hasHistoricalDelivery && !hasExactKeys(body, ["credentials"])) {
@@ -160,7 +163,7 @@ export async function handleMlsRequest(
        AND member.account_uuid = target.account_uuid
       WHERE delivery.delivery_uuid = ?
         AND delivery.packet_type = 'commit'
-        AND delivery.created_at < target.revoked_at
+        AND delivery.created_at <= target.revoked_at
         AND target.revoked_at IS NOT NULL
         AND target.account_uuid = exclusion.excluded_account_uuid
         AND receipt.account_uuid = ?
@@ -168,7 +171,7 @@ export async function handleMlsRequest(
         AND delivery.expires_at > ?
       LIMIT 1
     `).bind(
-      body.historicalDeliveryId,
+      historicalDeliveryId,
       account.accountUuid,
       requester.deviceId,
       Date.now(),
