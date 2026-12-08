@@ -33,7 +33,7 @@ The `Android Keystore POC` workflow is manually dispatched from the repository's
 6. Record device model, Android version/build, security patch level, `securityLevel`, `hardwareBacked`, signature success and alias-retrieval success.
 7. Tap **Delete saved test identity** and confirm the same handle can no longer be used.
 
-The harness stores only a random opaque handle ID and public key in test-only SharedPreferences to simulate process restart. The product will store that ID inside the existing account-master-key AES-GCM device record. No private-key bytes or raw KeyStore alias are written to preferences or returned to the UI.
+The harness stores only the exact 39-byte `SKYKH` opaque handle encoding and public key in test-only SharedPreferences to simulate process restart. The product will store that ID inside the existing account-master-key AES-GCM device record. No private-key bytes or raw KeyStore alias are written to preferences or returned to the UI.
 
 ## Security behaviour
 
