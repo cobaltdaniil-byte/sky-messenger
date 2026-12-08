@@ -2289,7 +2289,7 @@ connection.execute(
         signing_key_fingerprint, created_at, last_seen_at
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("group-owner-device", "owner-account", "A" * 43, "B" * 43, backup_now + 19, backup_now + 19),
+    ("group-owner-device", "owner-account", "K" * 43, "L" * 43, backup_now + 19, backup_now + 19),
 )
 connection.execute(
     """
@@ -2298,7 +2298,7 @@ connection.execute(
         signing_key_fingerprint, created_at, last_seen_at
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
-    ("group-owner-sibling-device", "owner-account", "C" * 43, "D" * 43, backup_now + 19, backup_now + 19),
+    ("group-owner-sibling-device", "owner-account", "M" * 43, "N" * 43, backup_now + 19, backup_now + 19),
 )
 connection.execute(
     """
