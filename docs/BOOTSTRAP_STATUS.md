@@ -1404,12 +1404,14 @@
 
 ## Checkpoint: trusted browser session restore — 8 декабря 2026 г.
 
-- Ветка: `feature/account-registration`; PR #1 остаётся Draft против `main`.
+- Проверенный кодовый HEAD: `7fc856f817708cd624518773e2bd2bf854966e7f` (`test: verify remembered browser key lifecycle`), ветка `feature/account-registration`. PR #1 остаётся открытым Draft против `main`, не слит.
 - Добавлен отдельный IndexedDB account-key vault: сохраняет только неэкспортируемый HKDF `CryptoKey`, account ID, временную метку и зашифрованную account-bound проверку. Пароль, OPAQUE export key и 12 слов не сохраняются.
 - При запуске PWA сначала выполняется `GET /api/v1/auth/me` по существующей Secure/HttpOnly cookie; только затем проверяются локальный verifier и device identity, загружаются чаты/контакты и архив истории.
-- По умолчанию «Запомнить это устройство» выключено; пользователь явно включает его на экране авторизации. При отключении прежний сохранённый ключ аккаунта удаляется. При отключении прежний сохранённый ключ аккаунта удаляется.
+- По умолчанию «Запомнить это устройство» выключено; пользователь явно включает его на экране авторизации. При выключенной опции прежняя сохранённая запись аккаунта удаляется.
 - Ручной logout удаляет текущий сохранённый account key и закрывает cookie-сессию. Истёкшая/отозванная cookie не позволяет использовать локальный ключ для API.
 - Добавлен purpose-separated HKDF/AES-GCM verifier с AAD, привязанным к account ID. Неверный ключ или перенесённая запись не проходят локальную проверку.
-- Chromium E2E обновлён: регистрация → reload без ввода пароля → успешный `/auth/me` → подтверждение того же аккаунта → manual logout → cookie/key cleanup → неверный пароль → обычный password login. Двухпользовательский PWA сценарий также проверяет автоматическое восстановление после reload.
+- Дополнен Chromium E2E: после opt-in проверяются точный набор полей IndexedDB (`accountPublicId`, `masterKey`, `proof`, `savedAt`), `CryptoKey.type=secret`, `extractable=false`, HKDF и единственное usage `deriveKey`; после reload запись сохраняется; после logout удаляется; password login с выключенной опцией не сохраняет её повторно.
+- GitHub Actions run `48117477113` для точного code HEAD завершился **SUCCESS**: **221/221 Node tests**, 0 failures, TypeScript, D1/SQLite migration checks, Wrangler Worker dry-run, local Worker+D1 MLS E2E, local Worker+D1 OPAQUE E2E, Chromium PWA E2E и two-user Chromium PWA messaging E2E прошли.
+- Изолированный Preview Worker `https://sky-messenger-pr-1.sky-messenger.workers.dev` успешно развернулся; browser app, `/health` и auth/status smoke-check прошли. Это тестовый Preview, не production deployment.
 - Важно: non-extractable CryptoKey снижает риск простой выгрузки ключа из IndexedDB, но не защищает от XSS или вредоносного same-origin JavaScript. Запоминать устройство следует только в личном защищённом браузере.
-- GitHub Actions на обновлённом HEAD должен подтвердить TypeScript, unit tests, local Worker+D1 E2E и Chromium PWA E2E; до получения зелёного CI эта точка не считается проверенной. Production Worker/D1, Secrets, DNS и `main` не менялись.
+- `main` остался на `16ac1d585d3ec10473827c672263cfa67d96c4c7`; production Worker/D1, Secrets, DNS и deployment не менялись. PR #1 не слит.
