@@ -33,16 +33,11 @@ jobs:
 
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
+    # Preview D1 is already migrated. Keep schema changes behind an explicit manual workflow run.
     if: >-
       github.repository == 'cobaltdaniil-byte/sky-messenger' &&
-      (
-        (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.ref == 'feature/account-registration' &&
-         github.event.pull_request.head.repo.full_name == github.repository)
-        ||
-        (github.event_name == 'workflow_dispatch' &&
-         github.ref == 'refs/heads/feature/account-registration')
-      )
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/feature/account-registration'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -89,7 +84,7 @@ jobs:
 
   deploy_preview:
     name: Deploy isolated browser Worker and verify URL
-    needs: migrate_preview_d1
+    # Deploy independently: the separate Preview D1 is already migrated and needs no write access.
     permissions:
       contents: write
     # The target is the separately named sky-messenger-pr-1 Worker.
