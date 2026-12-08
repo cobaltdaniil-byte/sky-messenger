@@ -73,6 +73,6 @@ jobs:
             echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN."
             exit 1
           fi
-          npx wrangler d1 migrations list sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
-          npx wrangler d1 migrations apply sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
-          npx wrangler d1 migrations list sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
