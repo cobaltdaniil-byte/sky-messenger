@@ -65,6 +65,14 @@ Inside that envelope:
 - The native-side bridge is an in-memory WebCrypto test fixture and deliberately reports `securityLevel: software` and `hardwareBacked: false`. This is evidence for Node-level provider/protocol compatibility only. It is not physical AndroidKeyStore/Capacitor verification, Android hardware attestation, a Worker registration from Android, or proof of a real Android↔browser product deployment.
 - Physical Delete/missing-handle fail-closed behaviour on the existing isolated APK and physical Android↔browser MLS interoperability remain open. Product device-registration integration is also not wired to the native provider and remains a separate security-sensitive change.
 
+## Strict Delete/missing-handle proof and APK #55 — 8 December 2026
+
+- The isolated WebView POC Delete action was strengthened in commit `a707823c4ebea430cf9c764fbdcbbd7a43d5f5df`. After `bridge.delete()`, it now requires both `bridge.sign()` and `bridge.inspect()` to reject with the exact Capacitor native error code `native_key_handle_missing_or_unavailable`. Success, generic errors, wrong-scope errors and any other code fail the proof. The test-only localStorage record is removed only after both expected failures.
+- Android POC build #55 (`48080124773`) passed Node 24 asset preparation, JDK 21, Android SDK 37.0, Gradle 9.8.2, Kotlin compilation and `:app:assembleDebug`. Artifact `sky-android-keystore-poc-debug-apk`, ID `16176766808`, archive size 3,808,826 bytes, ZIP SHA-256 `d0df3ffeb6bba0742206e7b583728acfedf58cbae7a685cad0a31ac917276e98`, expiry 22 December 2026 14:23:10 UTC.
+- PR CI #741 (`48080139043`) on the same source SHA passed **215/215 tests**; Node missing-handle test `ok 150` and native-provider/browser MLS interop test `ok 195` passed. Full local Worker+D1, OPAQUE, MLS and Chromium PWA E2E also passed.
+- **Physical Delete test has not yet been executed or reported by the owner.** Install/update the isolated POC #55 on Samsung Galaxy S24 FE, create/save a test identity, press Delete, and copy diagnostics. Success requires exact error code and both sign/inspect rejection fields. A generic failure is not a pass.
+- This artifact is an isolated debug POC only. It does not connect to Worker, does not alter production account keys, and is not the product APK. Physical Android↔browser MLS interoperability and separately approved product integration remain open.
+
 ## Pinned source facts
 
 - `ts-mls@2.0.0` PrivateKeyPackage fields and generation: https://github.com/LukaJCB/ts-mls/blob/v2.0.0/src/keyPackage.ts
