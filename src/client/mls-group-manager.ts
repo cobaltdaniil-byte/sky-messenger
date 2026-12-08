@@ -167,7 +167,7 @@ export interface MlsGroupManager {
 
 type MlsGroupTransport =
   Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
-  Partial<Pick<MlsTransportApi, "claimDeviceRevocation">>;
+  Partial<Pick<MlsTransportApi, "claimDeviceRevocation" | "finalizeGroupInvitation">>;
 
 export interface MlsGroupManagerOptions {
   session: ActiveDeviceSession;
@@ -175,7 +175,8 @@ export interface MlsGroupManagerOptions {
   vault?: MlsStateVault;
   fetcher?: typeof fetch;
   transport?: MlsGroupTransport &
-    Partial<Pick<MlsTransportApi, "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage">>;
+    Partial<Pick<MlsTransportApi,
+      "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage" | "finalizeGroupInvitation">>;
   /** Optional Web Locks implementation for deterministic tests; browsers use navigator.locks. */
   locks?: LockManager;
 }
@@ -507,6 +508,19 @@ function createGroupSession(
              !(delivery.invitationOperation.payload instanceof Uint8Array))) {
           throw new Error("Invalid MLS invitation operation binding");
         }
+        let invitationOperation: MlsInvitationOperation | null = null;
+        if (delivery.invitationOperation) {
+          invitationOperation = decodeMlsInvitationOperation(delivery.invitationOperation.payload);
+          if (invitationOperation.status !== "prepared" ||
+              invitationOperation.conversationId !== delivery.conversationId ||
+              invitationOperation.recipientPublicId !== delivery.recipientPublicId ||
+              invitationOperation.keyPackageId !== delivery.keyPackageId ||
+              invitationOperation.groupRecordId !== recordId ||
+              invitationOperation.deviceId === null ||
+              invitationOperation.deviceId !== invitationOperation.deviceId.toLowerCase()) {
+            throw new Error("MLS invitation ledger entry does not match the requested member delivery");
+          }
+        }
 
         if (delivery.invitationOperation) {
           const stored = await vault.loadInvitationOperation(masterKey, accountPublicId, delivery.invitationOperation.recordId);
@@ -578,6 +592,11 @@ function createGroupSession(
             conversationId: delivery.conversationId,
             excludedRecipientPublicId: delivery.recipientPublicId,
             keyPackageId: delivery.keyPackageId,
+            ...(delivery.invitationOperation && invitationOperation ? {
+              invitationOperationRecordId: delivery.invitationOperation.recordId,
+              invitationOperationId: invitationOperation.operationId,
+              invitationDeviceId: invitationOperation.deviceId,
+            } : {}),
             wireBytes: toBase64Url(commitWireBytes),
           }));
           welcomeQueuePayload = new TextEncoder().encode(JSON.stringify({
@@ -592,23 +611,21 @@ function createGroupSession(
             conversationId: delivery.conversationId,
             recipientPublicId: delivery.recipientPublicId,
             keyPackageId: delivery.keyPackageId,
+            ...(delivery.invitationOperation && invitationOperation ? {
+              invitationOperationRecordId: delivery.invitationOperation.recordId,
+              invitationOperationId: invitationOperation.operationId,
+              invitationDeviceId: invitationOperation.deviceId,
+            } : {}),
             wireBytes: toBase64Url(welcomeWireBytes),
           }));
           const queueRecords: MlsQueueRecordInput[] = [
             { recordId: commitQueueRecordId, kind: "transport-outbox", payload: commitQueuePayload },
             { recordId: welcomeQueueRecordId, kind: "transport-outbox", payload: welcomeQueuePayload },
           ];
-          if (delivery.invitationOperation) {
-            const operation = decodeMlsInvitationOperation(delivery.invitationOperation.payload);
-            if (operation.status !== "prepared" || operation.conversationId !== delivery.conversationId ||
-                operation.recipientPublicId !== delivery.recipientPublicId ||
-                operation.keyPackageId !== delivery.keyPackageId || operation.groupRecordId !== recordId ||
-                operation.deviceId === null) {
-              throw new Error("MLS invitation ledger entry does not match the committed group operation");
-            }
+          if (delivery.invitationOperation && invitationOperation) {
             const committedAt = Date.now();
             const committed: MlsInvitationOperation = {
-              ...operation,
+              ...invitationOperation,
               status: "committed",
               updatedAt: committedAt,
               committedAt,
@@ -1004,6 +1021,9 @@ function createGroupSession(
           keyPackageId?: string;
           excludedRecipientPublicId?: string;
           deviceRemovalTargetId?: string;
+          invitationOperationRecordId?: string;
+          invitationOperationId?: string;
+          invitationDeviceId?: string;
         }> = [];
         try {
           for (const record of records) {
@@ -1014,6 +1034,23 @@ function createGroupSession(
             const keyPackageId = payload.keyPackageId;
             const excludedRecipientPublicId = payload.excludedRecipientPublicId;
             const queuedDeviceRemovalTargetId = payload.deviceRemovalTargetId;
+            const invitationOperationRecordId = payload.invitationOperationRecordId;
+            const invitationOperationId = payload.invitationOperationId;
+            const invitationDeviceId = payload.invitationDeviceId;
+            const hasInvitationMetadata =
+              invitationOperationRecordId !== undefined ||
+              invitationOperationId !== undefined ||
+              invitationDeviceId !== undefined;
+            const validInvitationMetadata = !hasInvitationMetadata ||
+              (typeof invitationOperationRecordId === "string" &&
+               /^invitation:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(invitationOperationRecordId) &&
+               typeof invitationOperationId === "string" &&
+               DELIVERY_ID_PATTERN.test(invitationOperationId) &&
+               invitationOperationRecordId === "invitation:" + invitationOperationId &&
+               typeof invitationDeviceId === "string" &&
+               DEVICE_ID_PATTERN.test(invitationDeviceId) &&
+               invitationDeviceId === invitationDeviceId.toLowerCase() &&
+               (packetType === "commit" || packetType === "welcome"));
             const validWelcomeRouting = packetType === "welcome" &&
               typeof recipientPublicId === "string" &&
               /^(?:1|[0-9]{9})$/u.test(recipientPublicId) &&
@@ -1044,6 +1081,7 @@ function createGroupSession(
                 !CLIENT_MESSAGE_ID_PATTERN.test(payload.clientMessageId) || typeof payload.createdAt !== "number" ||
                 !Number.isSafeInteger(payload.createdAt) || payload.createdAt < 0 ||
                 typeof payload.wireBytes !== "string" ||
+                !validInvitationMetadata ||
                 (payload.conversationId !== undefined &&
                   (typeof payload.conversationId !== "string" ||
                    !CONVERSATION_ID_PATTERN.test(payload.conversationId) ||
@@ -1075,6 +1113,11 @@ function createGroupSession(
               ...(queuedDeviceRemovalTargetId === undefined ? {} : {
                 deviceRemovalTargetId: queuedDeviceRemovalTargetId as string,
               }),
+              ...(hasInvitationMetadata ? {
+                invitationOperationRecordId: invitationOperationRecordId as string,
+                invitationOperationId: invitationOperationId as string,
+                invitationDeviceId: invitationDeviceId as string,
+              } : {}),
             });
           }
         } catch (error) {
@@ -1085,8 +1128,52 @@ function createGroupSession(
         }
         pending.sort((left, right) => left.createdAt - right.createdAt);
         let sent = 0;
+        const invitationBatches = new Map<string, {
+          operationId: string;
+          deviceId: string;
+          commit?: typeof pending[number];
+          welcome?: typeof pending[number];
+        }>();
         try {
           for (const item of pending) {
+            if (item.invitationOperationRecordId !== undefined) {
+              const batch = invitationBatches.get(item.invitationOperationRecordId) ?? {
+                operationId: item.invitationOperationId!,
+                deviceId: item.invitationDeviceId!,
+              };
+              if (batch.operationId !== item.invitationOperationId ||
+                  batch.deviceId !== item.invitationDeviceId) {
+                throw new Error("MLS invitation outbox records have conflicting operation identities");
+              }
+              if (item.packetType === "commit") {
+                if (batch.commit) throw new Error("MLS invitation outbox contains duplicate Commit records");
+                if (item.excludedRecipientPublicId === undefined ||
+                    item.keyPackageId === undefined ||
+                    item.recipientPublicId !== undefined ||
+                    item.deviceRemovalTargetId !== undefined) {
+                  throw new Error("MLS invitation Commit routing metadata is malformed");
+                }
+                batch.commit = item;
+              } else if (item.packetType === "welcome") {
+                if (batch.welcome) throw new Error("MLS invitation outbox contains duplicate Welcome records");
+                if (item.recipientPublicId === undefined ||
+                    item.keyPackageId === undefined ||
+                    item.excludedRecipientPublicId !== undefined ||
+                    item.deviceRemovalTargetId !== undefined) {
+                  throw new Error("MLS invitation Welcome routing metadata is malformed");
+                }
+                batch.welcome = item;
+              } else {
+                throw new Error("MLS invitation outbox contains an unsupported packet type");
+              }
+              if (batch.commit && batch.welcome &&
+                  (batch.commit.keyPackageId !== batch.welcome.keyPackageId ||
+                   batch.commit.excludedRecipientPublicId !== batch.welcome.recipientPublicId)) {
+                throw new Error("MLS invitation Commit and Welcome target different recipients");
+              }
+              invitationBatches.set(item.invitationOperationRecordId, batch);
+            }
+
             if (item.deviceRemovalTargetId !== undefined) {
               if (!transport.claimDeviceRevocation) {
                 throw new Error("MLS device revocation coordinator is unavailable in this transport");
@@ -1105,13 +1192,43 @@ function createGroupSession(
                 throw new Error("Another active device currently coordinates this MLS removal");
               }
             }
+
             await transport.sendDelivery(
               conversationId, item.packetType, item.wireBytes, item.clientMessageId,
               item.recipientPublicId, item.keyPackageId, item.excludedRecipientPublicId,
               item.deviceRemovalTargetId,
             );
-            await vault.remove(accountPublicId, item.queueRecordId);
-            sent += 1;
+
+            // Keep both invitation packets durable until the server confirms the
+            // exact targeted Commit/Welcome pair. This makes lost responses retryable.
+            if (item.invitationOperationRecordId === undefined) {
+              await vault.remove(accountPublicId, item.queueRecordId);
+              sent += 1;
+            }
+          }
+
+          for (const [operationRecordId, invitation] of invitationBatches) {
+            const commit = invitation.commit;
+            const welcome = invitation.welcome;
+            if (!commit || !welcome) {
+              throw new Error("MLS invitation outbox is missing its Commit or targeted Welcome");
+            }
+            if (!transport.finalizeGroupInvitation) {
+              throw new Error("MLS group invitation finalization is unavailable in this transport");
+            }
+            const finalized = await transport.finalizeGroupInvitation(conversationId, {
+              keyPackageId: commit.keyPackageId!,
+              commitClientMessageId: commit.clientMessageId,
+              welcomeClientMessageId: welcome.clientMessageId,
+            });
+            if (!finalized.finalized && finalized.group) {
+              throw new Error("MLS group invitation was not finalized by the server");
+            }
+            // Finalization is idempotent. Only now may the immutable handshake
+            // ciphertexts be removed from the local encrypted outbox.
+            await vault.remove(accountPublicId, commit.queueRecordId);
+            await vault.remove(accountPublicId, welcome.queueRecordId);
+            sent += 2;
           }
           return sent;
         } finally {
