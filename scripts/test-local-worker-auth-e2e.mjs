@@ -1236,10 +1236,19 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const peerConversationResponse = await peerClient.network.fetcher("/api/v1/conversations");
     assert.equal(peerConversationResponse.ok, true);
     const peerConversations = await peerConversationResponse.json();
-    assert.ok(peerConversations.conversations.some((conversation) =>
+    assert.equal(peerConversations.groupFeaturesAvailable, true,
+      "The real local D1 must expose all device-scoped group tables before enabling the group category");
+    const listedGroup = peerConversations.conversations.find((conversation) =>
       conversation.conversation_uuid === groupCreationInput.conversationId &&
-      conversation.kind === "group"),
-    "Both accepted group members must see the account-level group conversation");
+      conversation.kind === "group");
+    assert.ok(listedGroup,
+      "Both accepted group members must see the account-level group conversation");
+    assert.equal(listedGroup.group_name, groupCreationInput.groupName);
+    assert.equal(listedGroup.created_by_device_uuid, deviceSession.deviceId);
+    assert.equal(listedGroup.created_by_public_id, accountLogin.account.id);
+    assert.equal(listedGroup.member_count, 2);
+    assert.equal(listedGroup.other_public_id, null,
+      "A group must not be presented as a direct conversation with one arbitrary member");
 
     peerStateStore = createMemoryMlsStateStore();
     peerManager = createMlsGroupManager({

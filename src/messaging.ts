@@ -420,9 +420,54 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
   if (path === "conversations") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-    const rows = await env.DB.prepare(`
+    // Preview may intentionally still run migrations 0001–0013. Keep the
+    // existing direct-chat list working until all device-scoped group tables exist.
+    const groupSchema = await env.DB.prepare(`
+      SELECT COUNT(*) AS installed
+      FROM sqlite_master
+      WHERE type = 'table'
+        AND name IN (
+          'conversation_groups',
+          'conversation_group_devices',
+          'conversation_group_pending_invites'
+        )
+    `).first<{ installed: number }>();
+    const groupFeaturesAvailable = groupSchema?.installed === 3;
+    const query = groupFeaturesAvailable ? `
+      SELECT c.conversation_uuid, c.kind, c.created_at,
+        CASE WHEN c.kind = 'direct' THEN other.public_id ELSE NULL END AS other_public_id,
+        CASE WHEN c.kind = 'direct' THEN other.display_name ELSE NULL END AS other_display_name,
+        group_info.group_name,
+        group_info.created_by_device_uuid,
+        creator.public_id AS created_by_public_id,
+        (SELECT COUNT(*) FROM conversation_members members
+          WHERE members.conversation_uuid = c.conversation_uuid) AS member_count,
+        (SELECT envelope_json FROM encrypted_messages m
+          WHERE m.conversation_uuid = c.conversation_uuid
+          ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
+        (SELECT created_at FROM encrypted_messages m
+          WHERE m.conversation_uuid = c.conversation_uuid
+          ORDER BY m.created_at DESC LIMIT 1) AS latest_message_at
+      FROM conversation_members mine
+      JOIN conversations c ON c.conversation_uuid = mine.conversation_uuid
+      LEFT JOIN conversation_members theirs
+        ON c.kind = 'direct'
+       AND theirs.conversation_uuid = c.conversation_uuid
+       AND theirs.account_uuid <> mine.account_uuid
+      LEFT JOIN accounts other ON other.account_uuid = theirs.account_uuid
+      LEFT JOIN conversation_groups group_info
+        ON group_info.conversation_uuid = c.conversation_uuid
+      LEFT JOIN accounts creator ON creator.account_uuid = c.created_by
+      WHERE mine.account_uuid = ?
+      ORDER BY COALESCE(latest_message_at, c.created_at) DESC LIMIT 100
+    ` : `
       SELECT c.conversation_uuid, c.kind, c.created_at,
         other.public_id AS other_public_id, other.display_name AS other_display_name,
+        NULL AS group_name,
+        NULL AS created_by_device_uuid,
+        creator.public_id AS created_by_public_id,
+        (SELECT COUNT(*) FROM conversation_members members
+          WHERE members.conversation_uuid = c.conversation_uuid) AS member_count,
         (SELECT envelope_json FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
@@ -434,10 +479,14 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       LEFT JOIN conversation_members theirs
         ON theirs.conversation_uuid = c.conversation_uuid AND theirs.account_uuid <> mine.account_uuid
       LEFT JOIN accounts other ON other.account_uuid = theirs.account_uuid
+      LEFT JOIN accounts creator ON creator.account_uuid = c.created_by
       WHERE mine.account_uuid = ?
       ORDER BY COALESCE(latest_message_at, c.created_at) DESC LIMIT 100
-    `).bind(account.accountUuid).all<Record<string, unknown>>();
-    return json({ conversations: rows.results });
+    `;
+    const rows = await env.DB.prepare(query)
+      .bind(account.accountUuid)
+      .all<Record<string, unknown>>();
+    return json({ conversations: rows.results, groupFeaturesAvailable });
   }
 
   const readMatch = path.match(/^conversations\/([0-9a-f-]+)\/read$/i);

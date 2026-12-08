@@ -14,7 +14,16 @@ export interface ConversationEntry {
   created_at: number;
   other_public_id: string | null;
   other_display_name: string | null;
+  group_name: string | null;
+  created_by_device_uuid: string | null;
+  created_by_public_id: string | null;
+  member_count: number;
   latest_message_at: number | null;
+}
+
+export interface ConversationListResult {
+  conversations: ConversationEntry[];
+  groupFeaturesAvailable: boolean;
 }
 
 export interface GroupCreationResult {
@@ -91,9 +100,8 @@ export const messagingApi = {
       body: JSON.stringify({ conversationId, groupName, memberPublicId }),
     });
   },
-  async conversations(): Promise<ConversationEntry[]> {
-    const result = await request<{ conversations: ConversationEntry[] }>("/api/v1/conversations");
-    return result.conversations;
+  async conversations(): Promise<ConversationListResult> {
+    return request<ConversationListResult>("/api/v1/conversations");
   },
   async messages(conversationId: string): Promise<StoredMessage[]> {
     const result = await request<{ messages: StoredMessage[] }>(

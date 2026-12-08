@@ -173,7 +173,7 @@ app.innerHTML = `
 
           <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
             <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
-            <button class="chat-category" type="button" disabled aria-label="Группы — раздел ещё не подключён">Группы</button>
+            <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
             <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
           </nav>
 
@@ -956,6 +956,11 @@ const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id")
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const groupCategoryButton = document.querySelector<HTMLButtonElement>('[data-chat-category="groups"]');
+const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-category]")];
+let activeChatCategory: "all" | "groups" = "all";
+let groupConversationsAvailable = false;
+let loadedConversations: ConversationEntry[] = [];
 
 function filterMessengerLists(rawQuery: string): void {
   const query = rawQuery.trim().toLocaleLowerCase();
@@ -1108,7 +1113,7 @@ async function refreshMessenger(): Promise<void> {
   conversationList.replaceChildren();
   await refreshInvitationRecovery();
   try {
-    const [contacts, conversations] = await Promise.all([
+    const [contacts, conversationResult] = await Promise.all([
       messagingApi.contacts(),
       messagingApi.conversations(),
     ]);
@@ -1116,8 +1121,20 @@ async function refreshMessenger(): Promise<void> {
       contacts.filter((contact) => contact.status === "accepted")
         .map((contact) => [contact.other_public_id, contact.direction]),
     );
+    groupConversationsAvailable = conversationResult.groupFeaturesAvailable;
+    if (groupCategoryButton) {
+      groupCategoryButton.disabled = !groupConversationsAvailable;
+      groupCategoryButton.setAttribute(
+        "aria-label",
+        groupConversationsAvailable ? "Группы" : "Группы — ожидается настройка тестовой базы",
+      );
+    }
+    loadedConversations = conversationResult.conversations;
+    if (!groupConversationsAvailable && activeChatCategory === "groups") {
+      setActiveChatCategory("all");
+    }
     renderContacts(contacts);
-    renderConversations(conversations);
+    renderConversations(loadedConversations);
     await refreshUnreadConversationBadges();
   } catch (error) {
     appendText(contactList, "p", publicError(error), "empty-state");
@@ -1219,20 +1236,60 @@ function renderContacts(contacts: ContactEntry[]): void {
   }
 }
 
+function setActiveChatCategory(category: "all" | "groups"): void {
+  if (category === "groups" && !groupConversationsAvailable) return;
+  activeChatCategory = category;
+  for (const button of chatCategoryButtons) {
+    const active = button.dataset.chatCategory === category;
+    button.classList.toggle("is-active", active);
+    if (active) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  renderConversations(loadedConversations);
+}
+
+for (const button of chatCategoryButtons) {
+  button.addEventListener("click", () => {
+    const category = button.dataset.chatCategory;
+    if (category === "all" || category === "groups") setActiveChatCategory(category);
+  });
+}
+
 function renderConversations(conversations: ConversationEntry[]): void {
   if (!conversationList) return;
   conversationList.replaceChildren();
-  if (!conversations.length) appendText(conversationList, "p", "Переписок пока нет.", "empty-state");
-  for (const conversation of conversations) {
-    const button = appendText(
+  const visible = activeChatCategory === "groups"
+    ? conversations.filter((conversation) => conversation.kind === "group")
+    : conversations;
+  if (!visible.length) {
+    appendText(
       conversationList,
-      "button",
-      conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`,
-      "conversation-button",
-    ) as HTMLButtonElement;
+      "p",
+      activeChatCategory === "groups" ? "Групповых переписок пока нет." : "Переписок пока нет.",
+      "empty-state",
+    );
+  }
+  for (const conversation of visible) {
+    const isGroup = conversation.kind === "group";
+    const title = isGroup
+      ? conversation.group_name || "Группа"
+      : conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`;
+    const button = document.createElement("button");
     button.type = "button";
+    button.className = "conversation-button";
     button.dataset.conversationId = conversation.conversation_uuid;
+    button.dataset.conversationKind = conversation.kind;
+    appendText(button, "strong", title);
+    if (isGroup) {
+      const memberCount = Number.isSafeInteger(conversation.member_count)
+        ? conversation.member_count
+        : 0;
+      appendText(button, "span", `Группа · участников: ${memberCount}`, "item-meta");
+    } else if (conversation.other_public_id) {
+      appendText(button, "span", `SKY ID ${conversation.other_public_id}`, "item-meta");
+    }
     button.addEventListener("click", () => void openConversation(conversation));
+    conversationList.append(button);
   }
 }
 
@@ -1443,6 +1500,10 @@ async function syncActiveMlsConversation(): Promise<void> {
     } else if (synced.skippedWelcomes.length > 0) {
       mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
         synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
+    } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
+      mlsSetupStatus.textContent = "Выбери опубликованный ключ участника. После подготовки приглашения исходное устройство создателя сохранит MLS-группу и отправит Commit + Welcome.";
+    } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === null) {
+      mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
     } else if (!synced.joined) {
       mlsSetupStatus.textContent = "Это устройство ещё не вступило в MLS-группу. Отправка сообщений закрыта до приёма Welcome.";
     } else if (synced.processed > 0 || synced.acknowledged > 0) {
@@ -1552,12 +1613,23 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   activeMlsInboxCursor = undefined;
   const direction = conversation.other_public_id
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
-  activeInvitationRole = direction === "incoming" ? "initiator"
-    : direction === "outgoing" ? "recipient" : null;
+  if (conversation.kind === "group") {
+    const currentDeviceId = activeDeviceSession?.deviceId;
+    activeInvitationRole = conversation.created_by_device_uuid === currentDeviceId
+      ? "initiator"
+      : conversation.created_by_public_id === activeAccountPublicId
+        ? null
+        : "recipient";
+  } else {
+    activeInvitationRole = direction === "incoming" ? "initiator"
+      : direction === "outgoing" ? "recipient" : null;
+  }
   if (mlsPublishButton) mlsPublishButton.hidden = activeInvitationRole !== "recipient";
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.hidden = activeInvitationRole !== "initiator";
   conversationPreview.hidden = false;
-  conversationTitle.textContent = conversation.other_display_name || "Переписка";
+  conversationTitle.textContent = conversation.kind === "group"
+    ? conversation.group_name || "Группа"
+    : conversation.other_display_name || "Переписка";
   messageHistory.replaceChildren();
   updateMlsComposerAvailability(false);
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
@@ -1565,6 +1637,15 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (!mlsGroupManager) {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
+  } else if (conversation.kind === "group" && activeInvitationRole === "initiator") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Это исходное устройство создателя группы. Найди ключ приглашённого участника, чтобы создать MLS-группу и отправить адресованные ему Commit и Welcome.";
+  } else if (conversation.kind === "group" && activeInvitationRole === "recipient") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Тебя пригласили в группу. Опубликуй одноразовый ключ этого устройства и проверь входящие Welcome.";
+  } else if (conversation.kind === "group") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Группа создана на другом устройстве этого аккаунта. Текущее устройство не получает MLS-доступ автоматически.";
   } else if (activeInvitationRole === "initiator") {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Ты принял запрос контакта и инициируешь защищённую переписку. Собеседник должен опубликовать одноразовый ключ своего устройства.";
