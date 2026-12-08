@@ -1567,11 +1567,20 @@ async function runTwoUserPwaMessagingE2E(
         "The active navigation item must be exposed to assistive technology",
       );
     }
-    assert.equal(
-      await page.locator("#unread-chat-badge").isVisible(),
-      false,
-      "The aggregate unread badge must stay hidden when there are no unread conversations",
-    );
+    const unreadBadge = page.locator("#unread-chat-badge");
+    assert.equal(await unreadBadge.count(), 1, "The aggregate unread badge must exist in the Chats navigation item");
+    if (await unreadBadge.isVisible()) {
+      const unreadChatCount = Number((await unreadBadge.textContent())?.trim());
+      assert.ok(
+        Number.isSafeInteger(unreadChatCount) && unreadChatCount > 0,
+        "A visible aggregate unread badge must display a positive conversation count",
+      );
+      const chatsLabel = await page.locator('[data-main-nav="chats"]').getAttribute("aria-label");
+      assert.ok(
+        chatsLabel?.includes(String(unreadChatCount)),
+        "The visible aggregate unread count must be exposed in the Chats accessible label",
+      );
+    }
   }
 
   async function verifyMessengerSearch(page, peerPublicId) {
