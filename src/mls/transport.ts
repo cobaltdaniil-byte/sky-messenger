@@ -1649,7 +1649,7 @@ export async function handleMlsTransportRequest(
   const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
   const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
-  const groupInvitationFinalize = path.match(/^\\/api\\/v1\\/conversations\\/([0-9a-f-]{36})\\/mls\\/group-invitations\\/finalize$/i);
+  const groupInvitationFinalize = path.match(new RegExp("^/api/v1/conversations/([0-9a-f-]{36})/mls/group-invitations/finalize$", "i"));
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
   const acknowledgement = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries\/([0-9a-f-]{36})\/ack$/i);
   const conversationRead = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/read$/i);
