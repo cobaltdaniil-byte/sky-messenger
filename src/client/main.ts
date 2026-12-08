@@ -1761,9 +1761,11 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
       memberPublicId,
     );
     if (groupMembersStatus) {
-      groupMembersStatus.textContent = result.duplicate
-        ? "Этот контакт уже ожидает приглашения. Продолжи его подключение — второй pending-слот не создавался."
-        : "Участник добавлен в список группы. Теперь он должен открыть группу и опубликовать одноразовый ключ своего устройства.";
+      groupMembersStatus.textContent = result.status === "joined"
+        ? "Этот участник уже подтвердил вход в группу. Повторный запрос не создал новое приглашение."
+        : result.duplicate
+          ? "Этот контакт уже ожидает приглашения. Продолжи его подключение — второй pending-слот не создавался."
+          : "Участник добавлен в список группы. Теперь он должен открыть группу и опубликовать одноразовый ключ своего устройства.";
     }
     await refreshMessenger();
   } catch (error) {
