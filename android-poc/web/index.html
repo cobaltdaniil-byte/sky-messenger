@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>SKY Keystore Bridge POC</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <p class="eyebrow">SKY MESSENGER · ANDROID POC</p>
+        <h1>Native device identity</h1>
+        <p class="lede">A local WebView test of the Capacitor bridge to Android Keystore.</p>
+      </header>
+      <section class="actions" aria-label="Keystore actions">
+        <button id="generate" type="button">1. Generate test identity</button>
+        <button id="restore" type="button">2. Restore saved identity and sign</button>
+        <button id="delete" type="button" class="danger">3. Delete test identity</button>
+      </section>
+      <section class="result" aria-live="polite">
+        <div class="result-heading">
+          <h2>Result</h2>
+          <span id="status" class="status">READY</span>
+        </div>
+        <pre id="output">Generate a test identity, then force-stop or reboot the app and use Restore.</pre>
+      </section>
+      <p class="note">
+        Test-only storage: localStorage contains only the opaque native handle and public key.
+        No private-key bytes, KeyStore aliases or network requests leave the native bridge.
+        The product uses the encrypted device record in IndexedDB instead.
+      </p>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

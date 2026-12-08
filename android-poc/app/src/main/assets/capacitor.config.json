@@ -1,0 +1,8 @@
+{
+  "appId": "com.sky.messenger.keystorepoc.bridge",
+  "appName": "SKY Keystore Bridge POC",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
