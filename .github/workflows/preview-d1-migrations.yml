@@ -1,0 +1,67 @@
+name: Apply isolated Preview D1 migrations
+
+on:
+  push:
+    branches:
+      - feature/account-registration
+    paths:
+      - "migrations/**"
+      - "wrangler.preview-migrations.jsonc"
+      - ".github/workflows/preview-d1-migrations.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-preview-d1-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply migrations to sky-messenger-preview-db only
+    if: github.ref == 'refs/heads/feature/account-registration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install pinned Wrangler
+        run: npm ci --ignore-scripts
+
+      - name: Verify the exact remote D1 target
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = JSON.parse(fs.readFileSync("wrangler.preview-migrations.jsonc", "utf8"));
+          const db = config.d1_databases?.find((item) => item.binding === "PREVIEW_DB");
+          if (config.account_id !== "34840354b98b0f4caf4017be274a15f2") {
+            throw new Error("Unexpected Cloudflare account_id; refusing to run migrations.");
+          }
+          if (!db ||
+              db.database_name !== "sky-messenger-preview-db" ||
+              db.database_id !== "d751f63c-7e41-44ea-984e-986937988773" ||
+              db.migrations_dir !== "migrations") {
+            throw new Error("Preview D1 target does not match the approved database; refusing to run.");
+          }
+          console.log("Verified target: sky-messenger-preview-db (isolated Preview D1).");
+          NODE
+
+      - name: Check and apply only Preview D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN."
+            exit 1
+          fi
+          npx wrangler d1 migrations list sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations apply sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
+          npx wrangler d1 migrations list sky-messenger-preview-db --remote --config wrangler.preview-migrations.jsonc
