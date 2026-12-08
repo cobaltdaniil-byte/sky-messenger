@@ -1387,7 +1387,6 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(secondaryAfterGroupMessage.deliveries.length, 0,
       "Group application deliveries must not fan out to another unjoined device on the same account");
 
-    await accountGroupManager.close?.();
     accountGroupManager = null;
     accountGroupStateStore.clear();
     accountGroupStateStore = null;
