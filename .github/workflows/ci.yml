@@ -51,8 +51,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install pinned Wrangler
-        run: npm ci --ignore-scripts
+      - name: Install Wrangler dependencies
+        run: npm install --ignore-scripts
       - name: Verify the exact remote D1 target
         run: |
           node --input-type=module <<'NODE'
