@@ -120,8 +120,18 @@ jobs:
           set -euo pipefail
           log_file="$(mktemp)"
           trap 'rm -f "$log_file"' EXIT
-          npx wrangler preview 2>&1 | tee "$log_file"
-          preview_url="$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$log_file" | head -n 1 || true)"
+          preview_output="$(npx wrangler preview --name "pr-${{ github.event.pull_request.number }}" --json 2> >(tee "$log_file" >&2))"
+          printf '%s\n' "$preview_output"
+          preview_url="$(printf '%s' "$preview_output" | node --input-type=module -e '
+            let input = "";
+            for await (const chunk of process.stdin) input += chunk;
+            const result = JSON.parse(input);
+            const url = result.preview?.urls?.[0];
+            if (typeof url !== "string" || !url.startsWith("https://")) {
+              throw new Error("Wrangler JSON did not contain preview.urls[0].");
+            }
+            process.stdout.write(url);
+          ')"
           if [ -z "$preview_url" ]; then
             echo "::error::Wrangler completed without returning a workers.dev Preview URL."
             exit 1
