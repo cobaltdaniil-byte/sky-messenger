@@ -677,8 +677,11 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       response.path === "/api/v1/mls/history-backups/active" && response.status === 200
     ), "Clean password login must automatically download the authenticated remote archive");
     await passwordPage.locator('[data-main-nav="chats"]').click();
-    const passwordConversation = passwordPage.locator("#conversation-list button")
-      .filter({ hasText: "SKY Local User" });
+    // The test account now also has a group with this peer; bind the
+    // history assertion to the exact direct conversation, not a shared display name.
+    const passwordConversation = passwordPage.locator(
+      '#conversation-list button[data-conversation-id="' + seededHistory.conversationId + '"]',
+    );
     await passwordConversation.waitFor({ state: "visible", timeout: 15000 });
     await passwordConversation.click();
     const passwordRestoredArticle = passwordPage.locator("#message-history article")
