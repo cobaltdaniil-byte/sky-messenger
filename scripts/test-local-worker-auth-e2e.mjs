@@ -854,8 +854,9 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       response.path === "/api/v1/mls/history-backups/active" && response.status === 200
     ), "Clean-context recovery must automatically download the authenticated remote archive");
     await recoveryPage.locator('[data-main-nav="chats"]').click();
-    const restoredConversation = recoveryPage.locator("#conversation-list button")
-      .filter({ hasText: "SKY Local User" });
+    const restoredConversation = recoveryPage.locator(
+      '#conversation-list button[data-conversation-id="' + seededHistory.conversationId + '"]',
+    );
     await restoredConversation.waitFor({ state: "visible", timeout: 15000 });
     await restoredConversation.click();
     const restoredArticle = recoveryPage.locator("#message-history article")
