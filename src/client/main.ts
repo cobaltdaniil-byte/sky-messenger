@@ -221,6 +221,19 @@ app.innerHTML = `
                     <h4 id="group-members-title">Участники группы</h4>
                     <button class="small-action" id="group-members-refresh" type="button">Обновить</button>
                   </div>
+                  <form class="group-create-form group-rename-form" id="group-rename-form" hidden>
+                    <label for="group-rename-name">
+                      Название группы
+                      <input id="group-rename-name" type="text" maxlength="64"
+                        autocomplete="off" required />
+                    </label>
+                    <p class="form-message group-rename-status" id="group-rename-status"
+                      role="status" aria-live="polite"></p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-rename-submit"
+                        type="submit" disabled>Сохранить название</button>
+                    </div>
+                  </form>
                   <p class="form-message group-members-status" id="group-members-status"
                     role="status" aria-live="polite">Загружаем участников…</p>
                   <div class="messenger-list group-members-list" id="group-members-list"></div>
@@ -1013,6 +1026,10 @@ const groupCreateCancel = document.querySelector<HTMLButtonElement>("#group-crea
 const groupCreateHelp = document.querySelector<HTMLElement>("#group-create-help");
 const groupCreateStatus = document.querySelector<HTMLElement>("#group-create-status");
 const groupMembersPanel = document.querySelector<HTMLElement>("#group-members-panel");
+const groupRenameForm = document.querySelector<HTMLFormElement>("#group-rename-form");
+const groupRenameInput = document.querySelector<HTMLInputElement>("#group-rename-name");
+const groupRenameSubmit = document.querySelector<HTMLButtonElement>("#group-rename-submit");
+const groupRenameStatus = document.querySelector<HTMLElement>("#group-rename-status");
 const groupMembersRefresh = document.querySelector<HTMLButtonElement>("#group-members-refresh");
 const groupMembersStatus = document.querySelector<HTMLElement>("#group-members-status");
 const groupMembersList = document.querySelector<HTMLElement>("#group-members-list");
@@ -1026,6 +1043,8 @@ let loadedConversations: ConversationEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
 let groupMemberAddBusy = false;
+let groupRenameBusy = false;
+let groupRenameDirty = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 
@@ -1648,6 +1667,21 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     activeGroupMembersResult = result;
+    if (activeConversation) activeConversation.group_name = result.groupName;
+    if (conversationTitle) conversationTitle.textContent = result.groupName;
+    const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
+    if (listedGroup) {
+      listedGroup.group_name = result.groupName;
+      renderConversations(loadedConversations);
+    }
+    if (groupRenameForm) groupRenameForm.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    if (groupRenameInput && !groupRenameDirty && !groupRenameBusy) {
+      groupRenameInput.value = result.groupName;
+    }
+    if (groupRenameSubmit) {
+      groupRenameSubmit.disabled = groupRenameBusy;
+      groupRenameSubmit.textContent = groupRenameBusy ? "Сохраняем…" : "Сохранить название";
+    }
     groupMembersList.replaceChildren();
     const memberIds = new Set(result.members.map((item) => item.public_id));
     for (const member of result.members) {
@@ -1766,6 +1800,64 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
 groupMembersRefresh?.addEventListener("click", () => {
   if (activeConversation?.kind === "group") {
     void refreshGroupMembers(activeConversation.conversation_uuid);
+  }
+});
+
+groupRenameInput?.addEventListener("input", () => {
+  groupRenameDirty = true;
+  if (groupRenameStatus) groupRenameStatus.textContent = "";
+});
+
+groupRenameForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+      !activeDeviceSession || !groupRenameInput || groupRenameBusy) return;
+
+  const groupName = groupRenameInput.value.trim();
+  const groupNameLength = Array.from(groupName).length;
+  if (groupNameLength < 1 || groupNameLength > 64) {
+    if (groupRenameStatus) {
+      groupRenameStatus.textContent = "Название группы должно содержать от 1 до 64 символов.";
+    }
+    return;
+  }
+  if (groupName === state.groupName) {
+    groupRenameDirty = false;
+    groupRenameInput.value = state.groupName;
+    if (groupRenameStatus) groupRenameStatus.textContent = "Название уже установлено.";
+    return;
+  }
+
+  groupRenameBusy = true;
+  groupRenameInput.disabled = true;
+  if (groupRenameSubmit) {
+    groupRenameSubmit.disabled = true;
+    groupRenameSubmit.textContent = "Сохраняем…";
+  }
+  if (groupRenameStatus) groupRenameStatus.textContent = "Сохраняем новое название…";
+  try {
+    const updated = await messagingApi.renameGroup(conversation.conversation_uuid, groupName);
+    groupRenameDirty = false;
+    conversation.group_name = updated.groupName;
+    if (conversationTitle) conversationTitle.textContent = updated.groupName;
+    const listedGroup = loadedConversations.find(
+      (item) => item.conversation_uuid === conversation.conversation_uuid,
+    );
+    if (listedGroup) listedGroup.group_name = updated.groupName;
+    renderConversations(loadedConversations);
+    await refreshMessenger();
+    if (groupRenameStatus) groupRenameStatus.textContent = "Название группы сохранено.";
+  } catch (error) {
+    if (groupRenameStatus) groupRenameStatus.textContent = publicError(error);
+  } finally {
+    groupRenameBusy = false;
+    groupRenameInput.disabled = false;
+    if (groupRenameSubmit) {
+      groupRenameSubmit.disabled = false;
+      groupRenameSubmit.textContent = "Сохранить название";
+    }
   }
 });
 

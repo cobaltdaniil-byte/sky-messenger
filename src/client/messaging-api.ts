@@ -153,6 +153,15 @@ export const messagingApi = {
       { method: "DELETE", body: JSON.stringify({ memberPublicId }) },
     );
   },
+  async renameGroup(
+    conversationId: string,
+    groupName: string,
+  ): Promise<{ ok: true; conversationId: string; groupName: string }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/name`,
+      { method: "PATCH", body: JSON.stringify({ groupName }) },
+    );
+  },
   async conversations(): Promise<ConversationListResult> {
     return request<ConversationListResult>("/api/v1/conversations");
   },

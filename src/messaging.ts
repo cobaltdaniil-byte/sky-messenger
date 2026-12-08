@@ -418,6 +418,78 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json(groupResult(created, false), 201);
   }
 
+  const groupNameMatch = path.match(/^conversations\/([0-9a-f-]+)\/name$/i);
+  if (groupNameMatch && validUuid(groupNameMatch[1])) {
+    const conversationId = groupNameMatch[1].toLowerCase();
+    if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
+    }
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
+    }
+
+    const body = await readJsonObject(request, 4096);
+    if (!body || Object.keys(body).length !== 1 || typeof body.groupName !== "string") {
+      return json({ error: "invalid_group_name", message: "Укажи название группы." }, 400);
+    }
+    const groupName = body.groupName.trim();
+    const groupNameLength = Array.from(groupName).length;
+    if (groupNameLength < 1 || groupNameLength > 64) {
+      return json({ error: "invalid_group_name", message: "Название группы должно содержать от 1 до 64 символов." }, 400);
+    }
+
+    let groupExists: { ok: number } | null;
+    try {
+      groupExists = await env.DB.prepare(\`
+        SELECT 1 AS ok
+        FROM conversations c
+        INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
+        WHERE c.conversation_uuid = ? AND c.kind = 'group'
+      \`).bind(conversationId).first<{ ok: number }>();
+    } catch {
+      return json({ error: "group_rename_unavailable", message: "Не удалось проверить группу." }, 503);
+    }
+    if (!groupExists) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
+
+    let renamed;
+    try {
+      renamed = await env.DB.prepare(\`
+        UPDATE conversation_groups
+        SET group_name = ?
+        WHERE conversation_uuid = ?
+          AND EXISTS (
+            SELECT 1
+            FROM conversations c
+            INNER JOIN conversation_members creator_member
+              ON creator_member.conversation_uuid = c.conversation_uuid
+             AND creator_member.account_uuid = c.created_by
+            INNER JOIN account_devices device
+              ON device.device_uuid = ?
+             AND device.account_uuid = c.created_by
+             AND device.revoked_at IS NULL
+            INNER JOIN conversation_group_devices joined
+              ON joined.conversation_uuid = c.conversation_uuid
+             AND joined.account_uuid = c.created_by
+             AND joined.device_uuid = device.device_uuid
+            WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+              AND c.kind = 'group'
+              AND c.created_by = ?
+              AND conversation_groups.created_by_device_uuid = device.device_uuid
+          )
+      \`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
+    } catch {
+      return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
+    }
+    if (renamed.meta.changes !== 1) {
+      return json({
+        error: "group_creator_device_required",
+        message: "Менять название может только исходное активное устройство создателя группы.",
+      }, 403);
+    }
+    return json({ ok: true, conversationId, groupName });
+  }
+
   const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
   if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
     const conversationId = groupMembersMatch[1].toLowerCase();

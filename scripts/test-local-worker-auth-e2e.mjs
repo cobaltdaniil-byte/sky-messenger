@@ -1835,6 +1835,18 @@ async function runThreeUserPwaMessagingE2E(
           response.request().method() === "DELETE" &&
           response.status() === 409 &&
           errorCode === "group_invite_already_advanced";
+        const expectedNonCreatorGroupRename =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/name" &&
+          response.request().method() === "PATCH" &&
+          response.status() === 403 &&
+          errorCode === "group_creator_device_required";
+        const expectedInvalidGroupRename =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/name" &&
+          response.request().method() === "PATCH" &&
+          response.status() === 400 &&
+          errorCode === "invalid_group_name";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
@@ -1843,7 +1855,9 @@ async function runThreeUserPwaMessagingE2E(
             !expectedPendingGroupInviteGate &&
             !expectedNonCreatorGroupInvite &&
             !expectedNonCreatorGroupInviteCancellation &&
-            !expectedCancellationAfterWelcomeStarted) {
+            !expectedCancellationAfterWelcomeStarted &&
+            !expectedNonCreatorGroupRename &&
+            !expectedInvalidGroupRename) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
@@ -2240,7 +2254,7 @@ async function runThreeUserPwaMessagingE2E(
 
     // Create a real group through the authenticated PWA form, then join the
     // invitee's exact browser device through its targeted MLS Welcome.
-    const groupName = "SKY PWA group E2E";
+    let groupName = "SKY PWA group E2E";
     await pageB.locator('[data-chat-category="groups"]').click();
     const createGroupButton = pageB.locator("#group-create-toggle");
     await createGroupButton.waitFor({ state: "visible", timeout: 10000 });
@@ -2314,6 +2328,34 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: groupName });
     await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await ownerGroup.textContent()) ?? "", /участников: 2/u);
+    await ownerGroup.click();
+    await pageB.locator("#group-rename-form").waitFor({ state: "visible", timeout: 10000 });
+
+    const invalidGroupRename = await pageB.evaluate(async (conversationId) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/name", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupName: "x".repeat(65) }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, firstGroupConversationId);
+    assert.equal(invalidGroupRename.status, 400);
+    assert.equal(invalidGroupRename.payload.error, "invalid_group_name");
+
+    const renamedGroupName = "SKY PWA renamed group E2E";
+    await pageB.locator("#group-rename-name").fill(renamedGroupName);
+    await pageB.locator("#group-rename-submit").click();
+    await pageB.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
+        document.querySelector("#group-rename-status")?.textContent
+          ?.includes("Название группы сохранено.") === true,
+      renamedGroupName,
+      { timeout: 15000 },
+    );
+    groupName = renamedGroupName;
+    const renamedOwnerGroup = pageB.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await renamedOwnerGroup.waitFor({ state: "visible", timeout: 10000 });
 
     const refreshedAId = await login(pageA, accountALogin, accountAPassword);
     if (refreshedAId !== accountAId) throw new Error("Invitee PWA restored a different account before joining the group");
@@ -2323,6 +2365,21 @@ async function runThreeUserPwaMessagingE2E(
     await inviteeGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await inviteeGroup.textContent()) ?? "", /участников: 2/u);
     await inviteeGroup.click();
+    assert.equal(
+      await pageA.locator("#conversation-title").textContent(),
+      groupName,
+      "The renamed group title must be visible to an existing member",
+    );
+    const unauthorizedRecipientRename = await pageA.evaluate(async ({ conversationId, groupName }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/name", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupName }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, groupName: "Recipient must not rename this group" });
+    assert.equal(unauthorizedRecipientRename.status, 403);
+    assert.equal(unauthorizedRecipientRename.payload.error, "group_creator_device_required");
     if (!await pageA.locator("#mls-publish-key-package").isVisible() ||
         await pageA.locator("#mls-refresh-key-packages").isVisible()) {
       throw new Error("Invitee PWA did not enter the device-scoped group recipient role");
@@ -2392,6 +2449,17 @@ async function runThreeUserPwaMessagingE2E(
         "A sibling device must not inherit the exact creator-device MLS role");
       assert.equal(siblingRoster.canInvite, false,
         "A sibling device must not be allowed to reserve the group's next invite slot");
+      const siblingRenameResponse = await siblingCreatorClient.network.fetcher(
+        "/api/v1/conversations/" + firstGroupConversationId + "/name",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ groupName: "Sibling device must not rename this group" }),
+        },
+      );
+      assert.equal(siblingRenameResponse.status, 403);
+      assert.equal((await siblingRenameResponse.json()).error, "group_creator_device_required",
+        "A sibling device must not inherit the original creator device's rename authority");
       const siblingInviteResponse = await siblingCreatorClient.network.fetcher(
         "/api/v1/conversations/" + firstGroupConversationId + "/members",
         {

@@ -661,6 +661,20 @@ input::placeholder { color: #a4b5c1; }
 .group-create-actions .small-action { margin: 0; }
 .group-create-status { margin: 0 0 12px; }
 
+.group-rename-form {
+  margin: 0;
+  padding: 12px;
+}
+.group-rename-form label {
+  display: grid;
+  gap: 7px;
+  color: #486477;
+  font-size: .78rem;
+  font-weight: 650;
+}
+.group-rename-form input { width: 100%; min-width: 0; }
+.group-rename-status { margin: 0; }
+
 .group-members-panel {
   display: grid;
   gap: 10px;
