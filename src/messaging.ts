@@ -1,6 +1,7 @@
 import type { Env } from "./env.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { isEncryptedEnvelope, readJsonObject } from "./auth/validation.js";
+import { keyedDigest } from "./auth/encoding.js";
 
 const API = "/api/v1/";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -16,6 +17,40 @@ const uuid = () => crypto.randomUUID();
 const validId = (v: unknown): v is string => typeof v === "string" && (v === "1" || /^[0-9]{9}$/.test(v));
 const validUuid = (v: unknown): v is string => typeof v === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+
+const CONTACT_REQUEST_LIMIT = 20;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+
+async function consumeContactRequestRateLimit(
+  request: Request,
+  env: Env,
+): Promise<boolean> {
+  const secret = env.AUTH_INDEX_SECRET;
+  if (!secret || !env.DB) throw new Error("contact_rate_limit_not_configured");
+  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  const subjectHash = await keyedDigest(
+    secret,
+    "sky-rate-limit-v1",
+    "contact-request:" + ip,
+  );
+  const now = Date.now();
+  const windowStart = Math.floor(now / RATE_LIMIT_WINDOW_MS) * RATE_LIMIT_WINDOW_MS;
+  const result = await env.DB.prepare(`
+    INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
+    VALUES (?, 'contact-request', ?, 1)
+    ON CONFLICT(subject_hash, action, window_start)
+    DO UPDATE SET hits = hits + 1
+    WHERE hits < ?
+  `).bind(subjectHash, windowStart, CONTACT_REQUEST_LIMIT).run();
+
+  if (windowStart % 3_600_000 === 0) {
+    await env.DB.prepare(
+      "DELETE FROM auth_rate_limits WHERE window_start < ?",
+    ).bind(windowStart - 86_400_000).run();
+  }
+
+  return result.meta.changes === 1;
+}
 
 async function member(env: Env, conversation: string, account: string): Promise<boolean> {
   const row = await env.DB!.prepare(
@@ -39,6 +74,20 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
     if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
+
+    let allowed: boolean;
+    try {
+      allowed = await consumeContactRequestRateLimit(request, env);
+    } catch {
+      return json({ error: "rate_limit_unavailable", message: "Поиск контактов временно недоступен." }, 503);
+    }
+    if (!allowed) {
+      return json({
+        error: "rate_limited",
+        message: "Слишком много запросов на добавление контактов. Повтори попытку через минуту.",
+      }, 429);
+    }
+
     const target = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
       .bind(body.publicId).first<{ account_uuid: string }>();
     if (!target) return json({ error: "account_not_found" }, 404);

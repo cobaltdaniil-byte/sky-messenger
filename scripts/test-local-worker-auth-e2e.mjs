@@ -1520,6 +1520,19 @@ async function runTwoUserPwaMessagingE2E(
     return publicId;
   }
 
+  async function waitForContactsLoaded(page) {
+    await page.waitForFunction(
+      () => {
+        const list = document.querySelector("#contact-list");
+        return list !== null &&
+          list.childElementCount > 0 &&
+          !(list.textContent ?? "").includes("Загружаем контакты…");
+      },
+      null,
+      { timeout: 15000 },
+    );
+  }
+
   async function openConversation(page, peerName) {
     // The previous contact flow may have left this client in Contacts.
     await page.locator('[data-main-nav="chats"]').click();
@@ -1593,10 +1606,10 @@ async function runTwoUserPwaMessagingE2E(
     const restoredBIdAfterCancel = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBIdAfterCancel !== accountBId) throw new Error("Second PWA context restored a different account after cancel");
     await pageB.locator('[data-main-nav="contacts"]').click();
-    await pageB.locator("#contact-list .empty-state")
-      .filter({ hasText: "Пока нет контактов." })
-      .waitFor({ state: "visible", timeout: 15000 });
-    if (await pageB.locator("#contact-list .messenger-item").count() !== 0) {
+    await waitForContactsLoaded(pageB);
+    const cancelledContact = pageB.locator("#contact-list .messenger-item")
+      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
+    if (await cancelledContact.count() !== 0) {
       throw new Error("Cancelled outgoing request remained visible to the recipient");
     }
 
@@ -1629,10 +1642,10 @@ async function runTwoUserPwaMessagingE2E(
     const restoredAIdAfterDecline = await login(pageA, accountALogin, accountAPassword);
     if (restoredAIdAfterDecline !== accountAId) throw new Error("First PWA context restored a different account after decline");
     await pageA.locator('[data-main-nav="contacts"]').click();
-    await pageA.locator("#contact-list .empty-state")
-      .filter({ hasText: "Пока нет контактов." })
-      .waitFor({ state: "visible", timeout: 15000 });
-    if (await pageA.locator("#contact-list .messenger-item").count() !== 0) {
+    await waitForContactsLoaded(pageA);
+    const declinedContactOnRequester = pageA.locator("#contact-list .messenger-item")
+      .filter({ has: pageA.getByText("SKY ID " + accountBId, { exact: true }) });
+    if (await declinedContactOnRequester.count() !== 0) {
       throw new Error("Declined incoming request remained visible to its original requester");
     }
     await pageA.locator("#contact-sky-id").fill(accountBId);
