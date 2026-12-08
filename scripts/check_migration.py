@@ -2273,3 +2273,103 @@ else:
     raise AssertionError("A coordinator claim cannot cross account ownership boundaries")
 
 print("SKY durable MLS device revocation coordination schema checks passed.")
+
+
+# Named MLS groups use the existing conversations and conversation_members
+# authorization model. The new metadata row is accepted only for a group whose
+# creator is already a member; direct conversations cannot be relabelled.
+group_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0014_group_conversations.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_sql)
+
+insert_account("third-account", "333333333", "third-login-hmac")
+connection.execute(
+    """
+    INSERT INTO conversations (
+        conversation_uuid, kind, direct_key, created_by, created_at
+    ) VALUES (?, 'group', NULL, ?, ?)
+    """,
+    ("group-conversation", "owner-account", backup_now + 20),
+)
+connection.executemany(
+    """
+    INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+    VALUES (?, ?, ?)
+    """,
+    [
+        ("group-conversation", "owner-account", backup_now + 20),
+        ("group-conversation", "regular-account", backup_now + 20),
+        ("group-conversation", "third-account", backup_now + 20),
+    ],
+)
+connection.execute(
+    """
+    INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
+    VALUES (?, ?, ?)
+    """,
+    ("group-conversation", "SKY test group", backup_now + 20),
+)
+assert connection.execute(
+    """
+    SELECT g.group_name, c.created_by,
+      (SELECT COUNT(*) FROM conversation_members m
+       WHERE m.conversation_uuid = c.conversation_uuid)
+    FROM conversation_groups g
+    JOIN conversations c ON c.conversation_uuid = g.conversation_uuid
+    WHERE g.conversation_uuid = ?
+    """,
+    ("group-conversation",),
+).fetchone() == ("SKY test group", "owner-account", 3)
+
+# Group metadata cannot be attached to a direct conversation.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
+        VALUES (?, ?, ?)
+        """,
+        ("direct-conversation", "not a group", backup_now + 21),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Group metadata must not be attachable to direct conversations")
+
+# A group creator must be present in the conversation member set before the
+# group can become visible in the conversation list.
+connection.execute(
+    """
+    INSERT INTO conversations (
+        conversation_uuid, kind, direct_key, created_by, created_at
+    ) VALUES (?, 'group', NULL, ?, ?)
+    """,
+    ("group-without-owner", "owner-account", backup_now + 22),
+)
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
+        VALUES (?, ?, ?)
+        """,
+        ("group-without-owner", "Invalid group", backup_now + 22),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A group cannot be created before its creator is a member")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_groups (conversation_uuid, group_name, created_at)
+        VALUES (?, ?, ?)
+        """,
+        ("group-without-owner", "   ", backup_now + 23),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A group name must contain 1–64 non-whitespace characters")
+
+print("SKY named MLS group conversation schema checks passed.")
