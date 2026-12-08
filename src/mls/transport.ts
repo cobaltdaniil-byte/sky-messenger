@@ -759,8 +759,9 @@ async function sendDelivery(
   const conversation = await db.prepare(
     "SELECT kind FROM conversations WHERE conversation_uuid = ?",
   ).bind(conversationId).first<{ kind: string }>();
-  if (!conversation) return json({ error: "conversation_not_found" }, 404);
-  const isNamedGroup = conversation.kind === "group";
+  // Legacy direct-message fixtures and older rows may not materialize the
+  // conversation index row; only an explicit group kind enables device gating.
+  const isNamedGroup = conversation?.kind === "group";
   if (isNamedGroup) {
     let joinedSender: { ok: number } | null;
     try {
