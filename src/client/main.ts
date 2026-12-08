@@ -1661,6 +1661,45 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
           ? "Ожидает защищённого приглашения"
           : "Подключение не подтверждено — требуется проверка";
       appendText(item, "span", statusText, "item-meta");
+      const canCancelBeforeKeyPackage =
+        result.isCreatorDevice &&
+        result.pendingInvite?.publicId === member.public_id &&
+        result.pendingInvite.stage === "waiting_for_key_package" &&
+        Boolean(mlsGroupManager && activeDeviceSession);
+      if (member.status === "pending" && canCancelBeforeKeyPackage) {
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "small-action group-member-cancel-button";
+        cancelButton.textContent = "Отменить приглашение";
+        cancelButton.disabled = groupMemberAddBusy;
+        cancelButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || !window.confirm(
+            "Отменить приглашение? Это можно сделать только до публикации ключа устройства и создания MLS Welcome.",
+          )) return;
+          groupMemberAddBusy = true;
+          cancelButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          if (groupMembersStatus) {
+            groupMembersStatus.textContent = "Проверяем, что MLS-приглашение ещё не началось…";
+          }
+          try {
+            await messagingApi.cancelGroupMemberInvite(conversationId, member.public_id);
+            if (groupMembersStatus) {
+              groupMembersStatus.textContent =
+                "Приглашение отменено до криптографического подключения. Контакт удалён из ожидающих участников.";
+            }
+          } catch (error) {
+            if (groupMembersStatus) {
+              groupMembersStatus.textContent = publicError(error);
+            }
+          } finally {
+            groupMemberAddBusy = false;
+            await refreshGroupMembers(conversationId);
+            await refreshMessenger();
+          }
+        });
+        item.append(cancelButton);
+      }
       groupMembersList.append(item);
     }
 
