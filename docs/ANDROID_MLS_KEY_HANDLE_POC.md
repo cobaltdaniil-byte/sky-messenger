@@ -54,9 +54,16 @@ Inside that envelope:
 2. On representative physical devices, record the actual KeyMint security level/attestation. Never describe a software-backed key as hardware-backed. Devices without the agreed protection level must show an explicit reduced-protection state or fail closed.
 3. Physical Samsung Galaxy S24 FE persistence after both force-stop/relaunch and full device reboot has passed, based on the user's on-device report. Restore returned SUCCESS with the same saved identity, signature verification, `trusted-environment` / hardware-backed status, private-key bytes exported: NO, and rejection of a different account scope. Missing/revoked handle, logout and re-registration cases remain to be tested. No silent identity replacement.
 4. The minimal Capacitor local-asset shell and isolated WebView bridge POC have been built successfully in `android-poc/`. Physical-device WebView lifecycle and operation checks remain to be run.
-5. Run full Android-to-web and web-to-Android MLS interoperability with the existing ciphersuite and standard HPKE provider.
+5. Run full Android-to-web and web-to-Android MLS interoperability with the existing ciphersuite and standard HPKE provider. **Node-level signature-provider interoperability is now covered** by `test/mls-two-device-handshake.test.mjs` and PR CI #739: a software-backed fake native-handle participant and a browser participant exchanged KeyPackage, Commit/Welcome and bidirectional application messages. This does not complete the physical Android↔browser gate.
 6. Confirm that encrypted device-key record v1 continues to restore on browsers and that v2 is accepted only by the native provider.
 7. Do not generate the product APK until the web PWA is validated and the Android key-storage POC passes.
+
+## Automated fail-closed and MLS provider interoperability checkpoint — 8 December 2026
+
+- Test-only commit `62d8ab8c0a515a206c7de1db620e518e8c31ac96` adds a missing-native-handle recovery test to `test/mls-native-device-registration.test.mjs`. After the fake native key is deleted, restoring from the encrypted device record rejects with `native_key_handle_missing_or_wrong_scope`; it does not silently generate a replacement identity, sign again or submit another device-registration request. PR CI #738 (`48077552078`) passed **214/214 tests**.
+- Test-only commit `6154ec8aaf4550f8c02033383f0e5a7c44ee2536` adds `native Ed25519 handle and browser software device interoperate through MLS Welcome and bidirectional messages` to `test/mls-two-device-handshake.test.mjs`. The test uses the current `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` ciphersuite, keeps the standard HPKE provider unchanged, and verifies KeyPackage creation, Commit/targeted Welcome, browser join, and application messages in both directions. PR CI #739 (`48078262057`) passed **215/215 tests**.
+- The native-side bridge is an in-memory WebCrypto test fixture and deliberately reports `securityLevel: software` and `hardwareBacked: false`. This is evidence for Node-level provider/protocol compatibility only. It is not physical AndroidKeyStore/Capacitor verification, Android hardware attestation, a Worker registration from Android, or proof of a real Android↔browser product deployment.
+- Physical Delete/missing-handle fail-closed behaviour on the existing isolated APK and physical Android↔browser MLS interoperability remain open. Product device-registration integration is also not wired to the native provider and remains a separate security-sensitive change.
 
 ## Pinned source facts
 
