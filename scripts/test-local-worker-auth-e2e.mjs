@@ -913,6 +913,9 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(recoveredCookie.secure, true);
     assert.equal(recoveredCookie.sameSite, "Strict");
 
+    // Password/phrase recovery returns to Chats; logout is inside Profile.
+    await recoveryPage.locator('[data-main-nav="profile"]').click();
+    await recoveryPage.locator("#logout-button").waitFor({ state: "visible", timeout: 10000 });
     await recoveryPage.locator("#logout-button").click();
     await recoveryPage.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
     assert.equal(
