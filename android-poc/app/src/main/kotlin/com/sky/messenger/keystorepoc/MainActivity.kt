@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 /**
  * Manual physical-device harness for the isolated AndroidKeyStore POC.
  *
- * It stores only the random opaque handle ID and public key in test-only
+ * It stores only the exact 39-byte SKYKH opaque handle and public key in test-only
  * SharedPreferences so a tester can close/reopen the app and check alias
  * persistence. No Worker, network, product database or private-key export.
  */
@@ -53,10 +53,15 @@ class MainActivity : Activity() {
 
         content.addView(actionButton("1. Generate test identity") {
             val generated = keyStore.generate(scope)
+            val encodedHandle = NativeMlsKeyHandleCodec.encode(generated.handle)
+            check(encodedHandle.size == NativeMlsKeyHandleCodec.ENCODED_HANDLE_BYTES)
+            val decodedHandle = NativeMlsKeyHandleCodec.decode(encodedHandle)
+            check(decodedHandle == generated.handle) { "Native handle codec does not round-trip" }
             preferences.edit()
-                .putString("handle_id", generated.handle.handleId)
+                .putString("encoded_handle", encodeBase64Url(encodedHandle))
                 .putString("public_key", encodeBase64Url(generated.publicKey))
                 .apply()
+            encodedHandle.fill(0)
 
             val proof = runRegistrationProof(generated.handle)
             formatResult(
@@ -131,14 +136,18 @@ class MainActivity : Activity() {
     }
 
     private fun readSavedHandle(): NativeDeviceSigningHandle {
-        val id = preferences.getString("handle_id", null)
+        val encoded = preferences.getString("encoded_handle", null)
             ?: throw NativeKeyStorePocException("native_test_handle_not_saved")
-        return NativeDeviceSigningHandle(
-            version = 1,
-            algorithm = "Ed25519",
-            purpose = "device-signing",
-            handleId = id,
-        )
+        val bytes = try {
+            Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        } catch (error: IllegalArgumentException) {
+            throw NativeKeyStorePocException("native_test_handle_encoding_invalid", error)
+        }
+        return try {
+            NativeMlsKeyHandleCodec.decode(bytes)
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     private fun readSavedPublicKey(): ByteArray {
