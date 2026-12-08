@@ -7,7 +7,10 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/health", "/api/*"]
+    "run_worker_first": [
+      "/health",
+      "/api/*"
+    ]
   },
   "build": {
     "command": "npm run build"
@@ -21,6 +24,7 @@
     }
   ],
   "vars": {
-    "AUTH_ENABLED": "true"
+    "AUTH_ENABLED": "true",
+    "OPAQUE_SERVER_PUBLIC_KEY": "vJYk807n_cNtRn3-5uD_LUzYBovaKJ_oNmRf1cSl0CM"
   }
 }
