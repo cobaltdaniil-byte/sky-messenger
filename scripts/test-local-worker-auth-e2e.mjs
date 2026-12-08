@@ -1795,10 +1795,18 @@ async function runTwoUserPwaMessagingE2E(
           url.pathname === "/api/v1/auth/me" &&
           response.status() === 401 &&
           errorCode === "not_authenticated";
+        // The group-creation E2E deliberately replaces one successful 201
+        // response with this exact 503 to simulate a lost response. Keep all
+        // other API errors visible to the shared failure assertion.
+        const expectedGroupCreationResponseLoss =
+          url.pathname === "/api/v1/conversations/groups" &&
+          response.status() === 503 &&
+          errorCode === "simulated_group_response_loss";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
-            !expectedUnauthenticatedSession) {
+            !expectedUnauthenticatedSession &&
+            !expectedGroupCreationResponseLoss) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
