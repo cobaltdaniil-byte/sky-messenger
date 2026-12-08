@@ -230,7 +230,7 @@ async function decryptWithBytes(
 async function encryptWithMasterKey(
   masterKey: CryptoKey,
   plaintext: Uint8Array,
-  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  purpose: "private-profile" | "device-signing-key" | "account-key-store-verifier" | MlsEnvelopePurpose,
   binding?: MlsEnvelopeBinding,
 ): Promise<EncryptedEnvelope> {
   const salt = getRandomBytes(SALT_BYTES);
@@ -258,7 +258,7 @@ async function encryptWithMasterKey(
 async function decryptWithMasterKey(
   masterKey: CryptoKey,
   envelope: EncryptedEnvelope,
-  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  purpose: "private-profile" | "device-signing-key" | "account-key-store-verifier" | MlsEnvelopePurpose,
   binding?: MlsEnvelopeBinding,
 ): Promise<Uint8Array> {
   const maxCiphertextChars = purpose.startsWith("mls-") ? MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS : 90_000;

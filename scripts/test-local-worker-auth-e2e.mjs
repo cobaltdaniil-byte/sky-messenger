@@ -335,6 +335,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
   try {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await page.locator("#tab-register").click();
+    await page.locator("#remember-device").check();
     await page.locator("#register-submit").waitFor({ state: "visible" });
     await page.waitForFunction(
       () => {
@@ -1418,6 +1419,7 @@ async function runTwoUserPwaMessagingE2E(
         null,
         { timeout: 15000 },
       );
+      await page.locator("#remember-device").check();
       await page.locator("#login-identifier").fill(loginName);
       await page.locator("#login-password").fill(password);
       await page.locator("#login-submit").click();

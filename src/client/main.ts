@@ -63,7 +63,7 @@ app.innerHTML = `
 
       <div class="remember-device-option" id="remember-device-option">
         <label for="remember-device">
-          <input id="remember-device" type="checkbox" checked />
+          <input id="remember-device" type="checkbox" />
           <span>
             <strong>Запомнить это устройство</strong>
             <small>После обновления страницы вход восстановится автоматически. Сохраняется только неэкспортируемый ключ — пароль и 12 слов не сохраняются.</small>
