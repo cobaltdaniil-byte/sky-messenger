@@ -681,6 +681,10 @@ input::placeholder { color: #a4b5c1; }
 .group-members-heading .small-action { margin: 0; }
 .group-members-status { margin: 0; }
 .group-members-list { display: grid; gap: 7px; }
+.group-member-cancel-button {
+  justify-self: start;
+  margin-top: 5px;
+}
 .group-member-item {
   display: grid;
   gap: 3px;
