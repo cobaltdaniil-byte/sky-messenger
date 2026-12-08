@@ -415,13 +415,33 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(registrationCookie.secure, true);
     assert.equal(registrationCookie.sameSite, "Strict");
 
-    // Reload intentionally returns to the locked login UI: the master key is not
-    // persisted as an extractable value or silently restored from the cookie.
+    // A trusted browser reload must restore the server cookie and the same
+    // non-extractable account master key from IndexedDB without a password prompt.
     await page.reload({ waitUntil: "networkidle" });
+    await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    assert.ok(
+      (await page.locator("#account-copy").textContent())?.includes(accountId),
+      "A trusted browser reload must restore the same account",
+    );
+    await page.waitForFunction(
+      () => document.querySelector("#server-status")?.textContent
+        ?.includes("Сессия восстановлена автоматически") === true,
+      null,
+      { timeout: 30000 },
+    );
+    assert.ok(apiResponses.some((response) =>
+      response.path === "/api/v1/auth/me" && response.status === 200
+    ), "PWA reload must validate the existing HttpOnly session with /auth/me");
+
+    // Explicit logout must revoke the cookie and delete the remembered local key.
+    await page.locator("#logout-button").click();
+    await page.locator("#panel-login").waitFor({ state: "visible", timeout: 15000 });
     assert.equal(await page.locator("#account-panel").isVisible(), false);
-    assert.equal(await page.locator("#panel-login").isVisible(), true);
-    assert.equal(await page.locator("#history-backup-save").isVisible(), false,
-      "Backup controls must remain hidden before an authenticated account is unlocked");
+    assert.equal(
+      (await context.cookies(baseUrl)).some((cookie) => cookie.name === "__Host-sky_session"),
+      false,
+      "Explicit logout must clear the HttpOnly session cookie",
+    );
 
     await page.locator("#login-identifier").fill(login);
     await page.locator("#login-password").fill("incorrect-browser-password");
@@ -1385,17 +1405,23 @@ async function runTwoUserPwaMessagingE2E(
 
   async function login(page, loginName, password) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.waitForFunction(
-      () => {
-        const button = document.querySelector("#login-submit");
-        return button !== null && !button.disabled;
-      },
-      null,
-      { timeout: 15000 },
-    );
-    await page.locator("#login-identifier").fill(loginName);
-    await page.locator("#login-password").fill(password);
-    await page.locator("#login-submit").click();
+    // The page may restore an existing trusted session. Only submit credentials
+    // when the cookie has no matching local remembered key.
+    try {
+      await page.locator("#account-panel").waitFor({ state: "visible", timeout: 5000 });
+    } catch {
+      await page.waitForFunction(
+        () => {
+          const button = document.querySelector("#login-submit");
+          return button !== null && !button.disabled;
+        },
+        null,
+        { timeout: 15000 },
+      );
+      await page.locator("#login-identifier").fill(loginName);
+      await page.locator("#login-password").fill(password);
+      await page.locator("#login-submit").click();
+    }
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
@@ -1556,8 +1582,8 @@ async function runTwoUserPwaMessagingE2E(
       .filter({ hasText: "PWA UI message queued during simulated offline delivery" })
       .waitFor({ state: "visible", timeout: 25000 });
 
-    // Reload the sender PWA. Its in-memory account key is intentionally gone;
-    // password login must restore the same encrypted browser device + MLS state.
+    // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
+    // restore the same encrypted browser device + MLS state without a password.
     const afterReloadId = await login(pageA, accountALogin, accountAPassword);
     if (afterReloadId !== accountAId) throw new Error("PWA reload restored a different account");
     await openConversation(pageA, "SKY Local User");
@@ -1585,7 +1611,7 @@ async function runTwoUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, targeted MLS Welcome, bidirectional live messages, offline outbox retry, browser reload/MLS restore and no plaintext in API request bodies.",
+      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, targeted MLS Welcome, bidirectional live messages, offline outbox retry, cookie + non-extractable key restore after reload, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const details = [

@@ -2,7 +2,7 @@
 
 Рабочее название самостоятельного мессенджера SKY. Репозиторий приватный.
 
-## Текущий статус — 7 декабря 2026 г.
+## Текущий статус — 8 декабря 2026 г.
 
 Проект находится в активной разработке конечного продукта. Рабочая ветка — `feature/account-registration`; PR #1 открыт как Draft против `main`. Production Worker и production D1 этой веткой не изменяются.
 
@@ -13,6 +13,7 @@
 - контакты, direct conversations и Worker API для непрозрачной MLS доставки;
 - MLS group manager, локальный зашифрованный vault, KeyPackage publish/claim, Commit/Welcome, durable outbox/inbox и invitation recovery;
 - PWA auth/recovery flow, composer и отображение сообщений для устройства, реально присоединённого к MLS-группе;
+- автоматическое восстановление доверенной браузерной сессии после перезагрузки через HttpOnly cookie + неэкспортируемый CryptoKey в IndexedDB;
 - local Worker + настоящая локальная D1 проверка OPAQUE registration/login и двухпользовательского MLS transport;
 - Chromium PWA E2E для регистрации, recovery phrase, legacy recovery enrollment, clean-context recovery, device identity restore, logout и отдельного clean second-browser encrypted history restore.
 
@@ -27,6 +28,12 @@
 Cloudflare Workers Builds preview для синхронизирующего commit `c257ddefd030be62d2fced3bccaddbc855cd922a` сообщил Failed / Not deployed. Это отдельная проверка Cloudflare, не GitHub Actions; deployment не состоялся. Причина должна быть разобрана до merge/release.
 
 Никакая текущая сборка или тестовый сценарий не выдаётся за работающий публичный мессенджер.
+
+## Автоматическое восстановление доверенной веб-сессии
+
+В feature-ветке PWA поддерживает необязательное запоминание личного браузера: после успешного входа, регистрации или восстановления аккаунта клиент может сохранить в IndexedDB **неэкспортируемый HKDF CryptoKey** и account-bound зашифрованную проверку. При следующем открытии сначала проверяется HttpOnly cookie через `GET /api/v1/auth/me`, затем локальный ключ и зарегистрированное устройство. Пароль, OPAQUE export key и recovery phrase в IndexedDB не записываются. По умолчанию опция включена, но её можно отключить на экране авторизации.
+
+Ручной выход удаляет сохранённый ключ этого аккаунта из IndexedDB и завершает серверную cookie-сессию. При истёкшей/отозванной cookie локальный ключ сам по себе не даёт доступ к API. Неэкспортируемость CryptoKey не защищает от вредоносного same-origin JavaScript или XSS: такой код потенциально может использовать ключ через WebCrypto. Поэтому запоминать следует только собственный защищённый браузер; функция не заменяет блокировку устройства и аудит клиента.
 
 ## Технологии текущего этапа
 

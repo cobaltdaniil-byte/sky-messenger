@@ -19,5 +19,8 @@
 
 17. PWA CSP оставляет `script-src 'self'` и разрешает только узкий `'wasm-unsafe-eval'`, необходимый для OPAQUE WebAssembly. Не добавлять общий `'unsafe-eval'` или `'unsafe-inline'` ради криптографической библиотеки.
 18. OPAQUE browser runtime, зашифрованные key envelopes и локальная зашифрованная device identity должны проходить Chromium E2E; пароль, телефон и recovery phrase не должны попадать в API request bodies.
+19. Запоминание браузера хранит только неэкспортируемый account master CryptoKey в IndexedDB и account-bound proof; пароль, OPAQUE export key и recovery phrase не сохраняются. На старте сначала проверяется серверная HttpOnly cookie, затем локальный proof и device identity.
+20. Ручной logout удаляет remembered key текущего аккаунта. Потеря/отзыв/истечение cookie запрещает автоматическое восстановление доступа к серверным API.
+21. Неэкспортируемый CryptoKey не является защитой от XSS/same-origin script compromise: код того же origin может вызывать операции с ключом. Доверенное хранение разрешено только как осознанная опция личного браузера.
 
-Текущая защита клиентских ключей и вход проверены частично end-to-end на Chromium, включая locked reload и device-key restore после пароля. Это не заменяет полное восстановление после потери всех устройств, Android/iPhone native testing, threat-model review и независимый security audit.
+Текущая защита клиентских ключей и вход проверены частично end-to-end на Chromium, включая автоматическое восстановление cookie-сессии + неэкспортируемого account key после reload, явный logout и device-key restore. Это не заменяет полное восстановление после потери всех устройств, Android/iPhone native testing, threat-model review и независимый security audit.

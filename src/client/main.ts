@@ -1,5 +1,7 @@
 import "./styles.css";
 import { authApi } from "./auth-api.js";
+import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
+import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
 import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
@@ -57,6 +59,16 @@ app.innerHTML = `
       <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
         <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
         <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
+      </div>
+
+      <div class="remember-device-option" id="remember-device-option">
+        <label for="remember-device">
+          <input id="remember-device" type="checkbox" checked />
+          <span>
+            <strong>Запомнить это устройство</strong>
+            <small>После обновления страницы вход восстановится автоматически. Сохраняется только неэкспортируемый ключ — пароль и 12 слов не сохраняются.</small>
+          </span>
+        </label>
       </div>
 
       <section id="panel-login" class="form-panel" role="tabpanel" aria-labelledby="tab-login">
@@ -267,7 +279,7 @@ app.innerHTML = `
                 <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
                 <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
               </section>
-              <p class="privacy-note">Ключ аккаунта сейчас хранится только в памяти этой вкладки. После перезагрузки войди снова, чтобы восстановить его из парольного конверта.</p>
+              <p class="privacy-note">При включённом «Запомнить это устройство» неэкспортируемый мастер-ключ хранится локально в IndexedDB. Пароль и recovery-фраза не сохраняются. Используй эту возможность только на личном устройстве: вредоносный код с этого же сайта потенциально может пользоваться доступным приложению ключом.</p>
               <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
             </section>
           </div>
@@ -348,11 +360,15 @@ const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#hist
 const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
 const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
 const historyBackupArchiveStore = createIndexedDbMlsHistoryArchiveStore();
+const accountKeyStore = createIndexedDbAccountKeyStore();
+const rememberDeviceOption = document.querySelector<HTMLElement>("#remember-device-option");
+const rememberDeviceCheckbox = document.querySelector<HTMLInputElement>("#remember-device");
 
 let canLogin = false;
 let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
+let activeAccountPublicId: string | null = null;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
 let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
@@ -429,6 +445,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
   if (tabList) tabList.hidden = false;
+  if (rememberDeviceOption) rememberDeviceOption.hidden = false;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
 
@@ -499,6 +516,7 @@ function setAvailability(registration: boolean, authentication: boolean): void {
 
 function showAccount(name: string, id: string, message: string): void {
   if (tabList) tabList.hidden = true;
+  if (rememberDeviceOption) rememberDeviceOption.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
@@ -772,6 +790,112 @@ function showFormError(target: HTMLElement | null, message: string): void {
 function publicError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   return "Не удалось выполнить операцию. Попробуй ещё раз.";
+}
+
+
+async function persistAccountKeyForTrustedDevice(
+  accountPublicId: string,
+  masterKey: CryptoKey,
+): Promise<string> {
+  if (rememberDeviceCheckbox?.checked !== true) {
+    try {
+      await accountKeyStore.remove(accountPublicId);
+      return "Автоматическое восстановление на этом устройстве выключено.";
+    } catch {
+      return "Не удалось удалить прежний локальный ключ. Проверь хранилище браузера.";
+    }
+  }
+
+  try {
+    const proof = await createAccountKeyStoreProof(masterKey, accountPublicId);
+    await accountKeyStore.put({
+      accountPublicId,
+      masterKey,
+      proof,
+      savedAt: Date.now(),
+    });
+    return "Это устройство запомнено: после обновления страницы доступ восстановится автоматически.";
+  } catch (error) {
+    try {
+      await accountKeyStore.remove(accountPublicId);
+    } catch {
+      // Do not hide the original storage failure.
+    }
+    return "Вход работает, но браузер не смог сохранить ключ для автоматического входа: " + publicError(error);
+  }
+}
+
+async function restoreRememberedSession(): Promise<void> {
+  let account: Awaited<ReturnType<typeof authApi.getCurrentAccount>>;
+  try {
+    account = await authApi.getCurrentAccount();
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+    if (status === 401 || status === 503) return;
+    setStatus("Не удалось проверить сохранённую серверную сессию: " + publicError(error), "offline");
+    return;
+  }
+
+  let stored: Awaited<ReturnType<typeof accountKeyStore.get>>;
+  try {
+    stored = await accountKeyStore.get(account.id);
+  } catch (error) {
+    setStatus(
+      "Серверная сессия найдена, но локальное хранилище ключа недоступно. Войди с паролем: " + publicError(error),
+      "locked",
+    );
+    return;
+  }
+
+  if (!stored) {
+    setStatus(
+      "Серверная сессия активна, но ключ этого браузера не сохранён. Войди с паролем, чтобы разблокировать аккаунт.",
+      "locked",
+    );
+    return;
+  }
+
+  if (!(await verifyAccountKeyStoreProof(stored.masterKey, account.id, stored.proof))) {
+    try {
+      await accountKeyStore.remove(account.id);
+    } catch {
+      // The invalid record is never used even if IndexedDB refuses cleanup.
+    }
+    setStatus(
+      "Локальный ключ не прошёл проверку для этого аккаунта. Для безопасности войди с паролем ещё раз.",
+      "locked",
+    );
+    return;
+  }
+
+  accountMasterKey = stored.masterKey;
+  activeAccountPublicId = account.id;
+  showAccount(account.name, account.id, "Сессия восстановлена");
+  setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
+
+  try {
+    await ensureActiveDevice(account.id, stored.masterKey);
+    setStatus("Сессия восстановлена автоматически. Устройство подтверждено.", "online");
+  } catch (error) {
+    setStatus(
+      "Сессия восстановлена, но устройство пока не подтверждено: " + publicError(error),
+      "offline",
+    );
+  }
+  await refreshMessenger();
+}
+
+async function bootstrapApplication(): Promise<void> {
+  busy = true;
+  try {
+    await refreshAuthAvailability();
+    await restoreRememberedSession();
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
 }
 
 async function refreshAuthAvailability(): Promise<void> {
@@ -1498,17 +1622,19 @@ recoveryForm?.addEventListener("submit", async (event) => {
     const recovered = await authFlow.recover({ login, recoveryPhrase });
     recoveryPhrase = "";
     if (recoveryPhraseInput) recoveryPhraseInput.value = "";
+    const rememberMessage = await persistAccountKeyForTrustedDevice(recovered.account.id, recovered.masterKey);
     accountMasterKey = recovered.masterKey;
+    activeAccountPublicId = recovered.account.id;
     showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен");
     try {
       await ensureActiveDevice(recovered.account.id, recovered.masterKey);
       setStatus(
-        "Master key восстановлен. Новое криптографическое устройство создано и подтверждено. Старая история требует отдельной зашифрованной резервной копии.",
+        "Master key восстановлен. Новое криптографическое устройство создано и подтверждено. " + rememberMessage,
         "online",
       );
     } catch (deviceError) {
       setStatus(
-        "Ключ аккаунта восстановлен, но новое устройство не подтверждено: " + publicError(deviceError),
+        "Ключ аккаунта восстановлен, но новое устройство не подтверждено: " + publicError(deviceError) + " " + rememberMessage,
         "offline",
       );
     }
@@ -1538,15 +1664,17 @@ loginForm?.addEventListener("submit", async (event) => {
 
   try {
     const result = await authFlow.login({ login, password });
+    const rememberMessage = await persistAccountKeyForTrustedDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
+    activeAccountPublicId = result.account.id;
     if (passwordInput) passwordInput.value = "";
     showAccount(result.account.name, result.account.id, "Вход выполнен");
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
-      setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено.", "online");
+      setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено. " + rememberMessage, "online");
     } catch (deviceError) {
       // Keep login available, but MLS operations remain unavailable until this device is verified.
-      setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}`, "offline");
+      setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
     }
     await refreshMessenger();
     if (!result.recoveryConfigured) {
@@ -1622,16 +1750,18 @@ registerForm?.addEventListener("submit", async (event) => {
       container: recoveryRoot,
       onComplete: async (phrase) => {
         const completed = await pending.complete(phrase);
+        const rememberMessage = await persistAccountKeyForTrustedDevice(completed.account.id, completed.masterKey);
         accountMasterKey = completed.masterKey;
+        activeAccountPublicId = completed.account.id;
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
         showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
-          setStatus("Регистрация завершена, устройство подтверждено. Код восстановления сохранён.", "online");
+          setStatus("Регистрация завершена, устройство подтверждено. " + rememberMessage, "online");
         } catch (deviceError) {
           // The account is already created; a later login can retry device registration.
-          setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}`, "offline");
+          setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
         }
         await refreshMessenger();
       },
@@ -1666,12 +1796,22 @@ logoutButton?.addEventListener("click", async () => {
   busy = true;
   if (logoutButton) logoutButton.disabled = true;
   let serverRevoked = false;
+  let rememberedKeyRemoved = false;
+  const accountToForget = activeAccountPublicId ?? activeDeviceSession?.accountPublicId ?? null;
   try {
     await authApi.logout();
     serverRevoked = true;
   } catch {
     // The local key is still cleared, but server-side revocation is not confirmed.
   } finally {
+    if (accountToForget) {
+      try {
+        await accountKeyStore.remove(accountToForget);
+        rememberedKeyRemoved = true;
+      } catch {
+        // Keep the final status honest if IndexedDB could not remove the key.
+      }
+    }
     if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
     unreadConversationPoll = null;
     activeMlsReceiptTransport = null;
@@ -1681,6 +1821,7 @@ logoutButton?.addEventListener("click", async () => {
     activeDeviceSession = null;
     mlsGroupManager = null;
     accountMasterKey = null;
+    activeAccountPublicId = null;
     activeConversationId = null;
     activeConversation = null;
     activeInvitationRole = null;
@@ -1702,10 +1843,12 @@ logoutButton?.addEventListener("click", async () => {
     busy = false;
     showTab("login");
     setStatus(
-      serverRevoked
-        ? "Сервер подтвердил завершение сессии. Локальный ключ закрыт."
-        : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
-      serverRevoked ? "locked" : "offline",
+      serverRevoked && rememberedKeyRemoved
+        ? "Сервер подтвердил завершение сессии. Сохранённый ключ удалён из этого браузера."
+        : serverRevoked
+          ? "Серверная сессия завершена, но локальный ключ не удалось гарантированно удалить. Очисти данные сайта в настройках браузера."
+          : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
+      serverRevoked && rememberedKeyRemoved ? "locked" : "offline",
     );
     setAvailability(canRegister, canLogin);
   }
@@ -1731,7 +1874,7 @@ window.addEventListener("pagehide", () => {
   if (historyBackupStatus) historyBackupStatus.textContent = "";
 });
 
-void refreshAuthAvailability();
+void bootstrapApplication();
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
