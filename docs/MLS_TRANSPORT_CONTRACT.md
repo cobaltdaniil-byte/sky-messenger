@@ -1,7 +1,7 @@
 # Контракт непрозрачной доставки MLS
 
 Дата: 6 декабря 2026 г.  
-Статус: проектирование; API и D1-схема ещё не изменялись. Документ фиксирует следующий технический этап и границы безопасности.
+Статус: исторический дизайн-контракт с проверенным implementation addendum в §9. Формулировки «предлагается» и ранние ограничения в §3–§8 отражают состояние на момент проектирования; текущие реализованные маршруты и границы подтверждены в §9.
 
 ## 1. Цель
 
@@ -120,3 +120,30 @@ The client rejects a Welcome without a valid UUID or a non-Welcome packet that
 carries KeyPackage routing metadata. The metadata lets the receiving device
 select the matching local private/public KeyPackage pair without exposing any
 private key material to the Worker.
+
+
+## 9. Текущее состояние реализации — 2026-12-08
+
+Этот раздел дополняет и, где формулировки расходятся, заменяет ранний проектный статус выше.
+
+### 9.1 Реализованный транспорт и proof-of-possession
+
+- MLS KeyPackage publish/list/one-time claim, opaque delivery send/poll/ack и device-revocation coordination реализованы отдельными Worker handlers.
+- MLS transport requests подписываются активным зарегистрированным устройством Ed25519; Worker проверяет nonce, timestamp, HTTP method, точный path и body digest. Одна лишь account cookie не заменяет device proof.
+- Delivery payload остаётся непрозрачным BLOB. Worker не декодирует и не сохраняет plaintext, MLS private keys или private KeyPackages.
+
+### 9.2 Read receipts
+
+- POST /api/v1/conversations/{conversationId}/mls/read — пустой POST, подписанный активным устройством. Он выставляет read_at только для application deliveries этой беседы, уже подтверждённых как доставленные именно этому устройству. Повторный вызов идемпотентен.
+- GET /api/v1/conversations/{conversationId}/mls/message-receipts?ids={comma-separated-UUIDs} — подписанный GET для сводки исходящих application messages текущего аккаунта. Допускается от 1 до 100 уникальных message IDs.
+- Ответ содержит только clientMessageId, recipientCount, deliveredCount, readCount. Сводка считает уникальные аккаунты-получатели, а не количество их физических устройств; отозванные устройства и не-участники не увеличивают счётчики. Сервер не раскрывает отправителю перечень устройств/получателей в этой сводке.
+- mls_device_delivery_receipts.read_at уже существовал в миграции 0011_mls_device_delivery_receipts.sql; новая миграция не потребовалась.
+- PWA вызывает read endpoint только в видимой активной переписке после синхронизации входящих сообщений. Отправитель получает агрегированное состояние при следующем видимом sync. Архив истории остаётся read-only и не получает live receipt state. Используется polling; push-доставка статусов этим изменением не добавлялась.
+- Для обоих новых маршрутов переиспользуется rate-limit action delivery-poll, разрешённый закрытым CHECK в mls_rate_limits.action; новая категория потребовала бы отдельной миграции.
+
+### 9.3 Проверка и ограничения выпуска
+
+- GitHub Actions CI #673 на кодовом checkpoint 28749acde443d893cf63b39acb7fd998a9d7a75e завершился success: 206/206 tests, 0 failures, TypeScript, migrations, Worker dry-run, local Worker + persistent D1 и Chromium PWA E2E.
+- PR #1 остаётся Draft; main и production не изменялись.
+- Независимая проверка Cloudflare Workers Builds: sky-messenger на этом commit завершилась failure с build ID bb73b39d-a097-4118-9193-9ccfe0cf7f72. GitHub check не содержит фактического build error или annotations. Это unresolved release blocker; состояние production deployment не выводится из одного этого check.
+

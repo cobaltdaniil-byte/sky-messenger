@@ -706,3 +706,16 @@
 - Fresh-device MLS rejoin, second-browser read-only history restore, MLS history backup API / D1 revision-CAS, and local Chromium PWA E2E also passed.
 - PR #1 remains Draft and unmerged. `main` remains `16ac1d585d3ec10473827c672263cfa67d96c4c7`; production Worker/D1, secrets, DNS and infrastructure were not changed.
 - Separate Cloudflare check `Workers Builds: sky-messenger` for the same code checkpoint completed with `failure`. GitHub's check output exposes only build ID `a8dfa973-65d2-448e-b7db-c492a200e43a` and the Cloudflare Dashboard details link, with no error text or annotations. This is unresolved and must be inspected in Cloudflare before any merge/release; do not infer production deployment state from the stale bot comment for an older commit.
+
+
+### MLS per-device read receipts implemented and CI-verified — 2026-12-08
+
+- Added device-signed POST /api/v1/conversations/{conversationId}/mls/read. It only marks application deliveries already acknowledged as delivered by the requesting active device; repeated calls preserve the first read timestamp. The Worker does not receive or decrypt message content.
+- Added device-signed GET /api/v1/conversations/{conversationId}/mls/message-receipts?ids=... for the sender's own application messages. It returns counts by recipient account (not by physical device), excluding revoked devices and non-members. Requests are limited to 100 unique message IDs.
+- The PWA marks delivered inbound application messages read while the conversation is open and the page is visible. Live outbound messages display sent/delivered/read state; archived history remains read-only. Receipt metadata failures do not block message rendering.
+- The existing mls_device_delivery_receipts.read_at column was reused; no migration or schema change was needed. Both endpoints reuse the existing delivery-poll rate-limit action because mls_rate_limits.action has a closed CHECK allow-list. The initial CI failure on the intermediate implementation exposed this constraint; the final implementation uses only the allowed action and passed CI.
+- Added a signed Worker route test covering per-device marking, idempotency, multi-device account aggregation, and exclusion of MLS Commit packets. Extended scripts/test-local-worker-mls-e2e.mjs to exercise read marking and sender-visible aggregation against a real local Worker + persistent D1 database.
+- Final code checkpoint 28749acde443d893cf63b39acb7fd998a9d7a75e passed GitHub Actions CI #673 (47996020323): 206/206 tests, 0 failures; TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1 E2E, recovery/rejoin/history backup E2E, and local Chromium PWA E2E passed.
+- PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
+- Separate Cloudflare Workers Builds: sky-messenger check for this exact code checkpoint completed with failure. Its current build ID is bb73b39d-a097-4118-9193-9ccfe0cf7f72; GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state. Inspect the Cloudflare build log before considering merge/release.
+
