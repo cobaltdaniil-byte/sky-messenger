@@ -15,6 +15,14 @@
   "build": {
     "command": "npm run build"
   },
-  "previews": {},
+  "previews": {
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "sky-messenger-preview-db",
+        "database_id": "d751f63c-7e41-44ea-984e-986937988773"
+      }
+    ]
+  },
   "preview_urls": true
 }
