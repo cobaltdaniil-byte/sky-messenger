@@ -1822,14 +1822,6 @@ async function main() {
     await loginClient.api.logout();
     await secondClient.api.logout();
 
-    await runTwoUserPwaMessagingE2E(
-      baseUrl,
-      ownerLogin,
-      ownerPassword,
-      secondLogin,
-      secondPassword,
-    );
-
     const browserLogin = "sky-browser-" + randomBytes(4).toString("hex");
     const browserPassword = "SKY-browser-password-for-local-e2e-2026!";
     const browserPhone = "+33600000003";
@@ -1862,6 +1854,17 @@ async function main() {
         peerLogin: secondLogin,
         peerPassword: secondPassword,
       }),
+    );
+
+    // Run after the fresh-device/archive test: that test intentionally asserts
+    // the peer account has exactly the two devices it creates. This UI scenario
+    // registers a real third browser device for the same peer account.
+    await runTwoUserPwaMessagingE2E(
+      baseUrl,
+      ownerLogin,
+      ownerPassword,
+      secondLogin,
+      secondPassword,
     );
 
     ownerRegistration.masterKey = null;
