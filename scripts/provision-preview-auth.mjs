@@ -1,6 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as opaque from "@serenity-kit/opaque";
 
 const CONFIG_PATH = "wrangler.browser-preview.jsonc";
@@ -26,23 +28,28 @@ function addMask(value) {
   }
 }
 
-function putSecret(name, value) {
-  const result = spawnSync(
-    "npx",
-    ["wrangler", "secret", "put", name, "--config", CONFIG_PATH],
-    {
-      input: `${value}\n`,
-      encoding: "utf8",
-      env: { ...process.env, CI: "true" },
-      maxBuffer: 1024 * 1024,
-    },
-  );
+function putSecrets(secrets) {
+  const tempFile = join(tmpdir(), `sky-preview-secrets-${process.pid}.json`);
+  writeFileSync(tempFile, JSON.stringify(secrets), { encoding: "utf8", mode: 0o600, flag: "wx" });
 
-  if (result.error || result.status !== 0) {
-    const details = String(result.stderr || result.stdout || result.error?.message || "")
-      .trim()
-      .slice(-800);
-    throw new Error(`Could not provision isolated Preview secret ${name}. ${details}`);
+  try {
+    const result = spawnSync(
+      "npx",
+      ["wrangler", "secret", "bulk", tempFile, "--config", CONFIG_PATH],
+      {
+        encoding: "utf8",
+        env: { ...process.env, CI: "true" },
+        maxBuffer: 1024 * 1024,
+      },
+    );
+    if (result.error || result.status !== 0) {
+      const details = String(result.stderr || result.stdout || result.error?.message || "")
+        .trim()
+        .slice(-800);
+      throw new Error(`Could not provision isolated Preview secrets. ${details}`);
+    }
+  } finally {
+    rmSync(tempFile, { force: true });
   }
 }
 
@@ -122,8 +129,8 @@ if (present.length === 0) {
 
   for (const [name, value] of Object.entries(secrets)) {
     if (name !== "OWNER_BOOTSTRAP_TOKEN") addMask(value);
-    putSecret(name, value);
   }
+  putSecrets(secrets);
 
   writeConfig(config, publicKey);
   writeOutput("persist_pin", "true");
