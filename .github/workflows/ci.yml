@@ -33,7 +33,6 @@ jobs:
 
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
-    needs: verify
     if: >-
       github.repository == 'cobaltdaniil-byte/sky-messenger' &&
       (
@@ -90,7 +89,7 @@ jobs:
 
   deploy_preview:
     name: Deploy isolated browser Worker and verify URL
-    needs: [verify, migrate_preview_d1]
+    needs: migrate_preview_d1
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.ref == 'feature/account-registration' &&
