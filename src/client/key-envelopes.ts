@@ -25,7 +25,8 @@ type EnvelopePurpose =
   | "mls-client-state"
   | "mls-transport-queue"
   | "mls-invitation-operation"
-  | "mls-history-backup";
+  | "mls-history-backup"
+  | "account-key-store-verifier";
 
 export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation" | "mls-history-backup";
 
@@ -123,7 +124,7 @@ async function deriveAesKeyFromBytes(
 async function deriveAesKeyFromMaster(
   masterKey: CryptoKey,
   salt: Uint8Array,
-  purpose: "private-profile" | "device-signing-key" | MlsEnvelopePurpose,
+  purpose: "private-profile" | "device-signing-key" | "account-key-store-verifier" | MlsEnvelopePurpose,
   binding?: MlsEnvelopeBinding,
 ): Promise<CryptoKey> {
   return crypto.subtle.deriveKey(
@@ -397,6 +398,61 @@ export async function restoreMasterKeyFromRecovery(
   } finally {
     seed.fill(0);
     masterKeyBytes?.fill(0);
+  }
+}
+
+
+const ACCOUNT_KEY_STORE_PROOF_RECORD_ID = "account-master-key-v1";
+
+function accountKeyStoreProofBinding(accountPublicId: string): MlsEnvelopeBinding {
+  const binding = {
+    accountPublicId,
+    recordId: ACCOUNT_KEY_STORE_PROOF_RECORD_ID,
+  };
+  validateMlsBinding(binding);
+  return binding;
+}
+
+/** Creates an account-bound self-check for a remembered, non-extractable master key. */
+export async function createAccountKeyStoreProof(
+  masterKey: CryptoKey,
+  accountPublicId: string,
+): Promise<EncryptedEnvelope> {
+  const binding = accountKeyStoreProofBinding(accountPublicId);
+  const marker = textEncoder.encode("SKY-MESSENGER|ACCOUNT-KEY-STORE|v1|" + accountPublicId);
+  try {
+    return await encryptWithMasterKey(masterKey, marker, "account-key-store-verifier", binding);
+  } finally {
+    marker.fill(0);
+  }
+}
+
+/** Returns false for a key or account mismatch; no key bytes are exported. */
+export async function verifyAccountKeyStoreProof(
+  masterKey: CryptoKey,
+  accountPublicId: string,
+  proof: EncryptedEnvelope,
+): Promise<boolean> {
+  let opened: Uint8Array | null = null;
+  const expected = textEncoder.encode("SKY-MESSENGER|ACCOUNT-KEY-STORE|v1|" + accountPublicId);
+  try {
+    opened = await decryptWithMasterKey(
+      masterKey,
+      proof,
+      "account-key-store-verifier",
+      accountKeyStoreProofBinding(accountPublicId),
+    );
+    if (opened.byteLength !== expected.byteLength) return false;
+    let difference = 0;
+    for (let index = 0; index < expected.byteLength; index += 1) {
+      difference |= opened[index]! ^ expected[index]!;
+    }
+    return difference === 0;
+  } catch {
+    return false;
+  } finally {
+    opened?.fill(0);
+    expected.fill(0);
   }
 }
 
