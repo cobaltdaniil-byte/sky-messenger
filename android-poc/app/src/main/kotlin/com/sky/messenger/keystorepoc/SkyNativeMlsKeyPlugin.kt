@@ -1,10 +1,15 @@
 package com.sky.messenger.keystorepoc
 
+import android.os.Build
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.Signature
 import java.util.Base64
 
 /**
@@ -16,6 +21,56 @@ import java.util.Base64
 class SkyNativeMlsKeyPlugin : Plugin() {
     private val keyStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         SkyDeviceSigningKeyStore()
+    }
+
+    /**
+     * Read-only diagnostics used by POC 54 before any key operation.
+     * This does not generate, export, replace or delete any key material.
+     */
+    @PluginMethod
+    fun getDiagnostics(call: PluginCall) {
+        runNative(call) {
+            JSObject().apply {
+                put("pluginName", "SkyNativeMlsKey")
+                put("pluginClass", javaClass.name)
+                put("applicationId", context.packageName)
+                put("androidRelease", Build.VERSION.RELEASE ?: "unknown")
+                put("androidSdkInt", Build.VERSION.SDK_INT)
+                put("manufacturer", Build.MANUFACTURER ?: "unknown")
+                put("model", Build.MODEL ?: "unknown")
+                put("androidKeyStoreLoad", probe("AndroidKeyStore load") {
+                    KeyStore.getInstance("AndroidKeyStore").apply { load(null, null) }
+                    "provider check passed"
+                })
+                put("ecKeyPairGenerator", probe("EC KeyPairGenerator / AndroidKeyStore") {
+                    KeyPairGenerator.getInstance("EC", "AndroidKeyStore").provider.name
+                })
+                put("ed25519Signature", probe("Ed25519 Signature") {
+                    Signature.getInstance("Ed25519").provider.name
+                })
+                put("ecKeyFactory", probe("EC KeyFactory / AndroidKeyStore") {
+                    KeyFactory.getInstance("EC", "AndroidKeyStore").provider.name
+                })
+                put("ed25519KeyFactory", probe("Ed25519 KeyFactory / AndroidKeyStore") {
+                    KeyFactory.getInstance("Ed25519", "AndroidKeyStore").provider.name
+                })
+                put("pluginMethods", javaClass.methods
+                    .filter { it.name in setOf("getDiagnostics", "generateKeyPair", "sign", "inspect", "delete") }
+                    .map { it.name }
+                    .distinct()
+                    .sorted()
+                    .joinToString(","))
+            }
+        }
+    }
+
+    private fun probe(label: String, operation: () -> String): String {
+        return try {
+            label + ": OK (" + operation() + ")"
+        } catch (error: Throwable) {
+            label + ": FAILED\n" + error.javaClass.name + ": " +
+                (error.message ?: "(no message)") + "\n" + error.stackTraceToString()
+        }
     }
 
     @PluginMethod
