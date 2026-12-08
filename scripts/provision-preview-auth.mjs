@@ -175,6 +175,11 @@ if (present.length === 0) {
   if (process.env.ROTATE_OWNER_BOOTSTRAP_TOKEN === "true") {
     bootstrapToken = randomBytes(32).toString("base64url");
     putSecrets({ OWNER_BOOTSTRAP_TOKEN: bootstrapToken });
+    if (process.env.RUNNER_TEMP) {
+      const codeFile = join(process.env.RUNNER_TEMP, "sky-preview-owner-bootstrap-code.txt");
+      writeFileSync(codeFile, `${bootstrapToken}\\n`, { encoding: "utf8", mode: 0o600 });
+      writeOutput("owner_code_generated", "true");
+    }
     if (process.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
