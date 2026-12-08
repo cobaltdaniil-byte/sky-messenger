@@ -678,3 +678,8 @@
 
 - Fixed credential handler request-body handling: clone the untouched request before `readJsonObject` consumes the original body. The JSON reader enforces the 32 KiB limit first; only the validated historical-request branch reads the clone to calculate the exact Ed25519 body digest.
 - This keeps the signed-body proof verifiable without re-reading an already-consumed Request or allocating an unbounded body before the request-size guard.
+
+### MLS credential-route fake D1 fixture — 2026-12-08
+
+- CI #666 на HEAD `15bb544` запустил новые historical-credential tests успешно, но один существующий Worker route test получил `credential_rejected`: его fake D1 возвращал только `device_uuid`, без `revoked_at: null`, хотя реальный D1 возвращает это поле для активного устройства.
+- Обновлена только тестовая заглушка, чтобы соответствовать расширенному запросу `REGISTERED_DEVICE_QUERY`. Production-поведение и правила credential validation не ослаблялись.

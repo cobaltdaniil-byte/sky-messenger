@@ -52,7 +52,7 @@ function createAuthenticatedDb(registryRecords = [], authenticated = true) {
                   record.signingKeyFingerprint === fingerprint &&
                   record.signingPublicKey === signingPublicKey
                 );
-                return found ? { device_uuid: deviceId } : null;
+                return found ? { device_uuid: deviceId, revoked_at: null } : null;
               }
               return null;
             },
