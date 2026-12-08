@@ -14,5 +14,6 @@
   },
   "build": {
     "command": "npm run build"
-  }
+  },
+  "previews": {}
 }
