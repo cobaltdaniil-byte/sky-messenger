@@ -1,7 +1,7 @@
 # Android MLS device-key POC contract
 
-**Status:** TypeScript handle persistence and device-registration integration tests are in the feature branch. This is not yet a real Android Keystore implementation.  
-**Date:** 7 December 2026.
+**Status:** The standalone native AndroidKeyStore POC is implemented and has passed generate/sign plus force-stop/relaunch restore checks on a physical Samsung Galaxy S24 FE. Product Capacitor integration, device-reboot validation and full Android/MLS interoperability remain incomplete.  
+**Date:** 8 December 2026.
 
 ## Scope of the first Android native-key integration
 
@@ -52,7 +52,7 @@ Inside that envelope:
 
 1. Implement a local Kotlin Android Keystore plugin for Ed25519 key generation, signing, inspection, deletion and durable handle mapping.
 2. On representative physical devices, record the actual KeyMint security level/attestation. Never describe a software-backed key as hardware-backed. Devices without the agreed protection level must show an explicit reduced-protection state or fail closed.
-3. Prove persistence across process death, application restart and device reboot; test missing handle, revoked handle, wrong account/device scope, logout and re-registration. No silent identity replacement.
+3. Physical Samsung Galaxy S24 FE force-stop/relaunch persistence has passed: after force-stopping the POC in Android Settings and reopening it, Restore returned SUCCESS, re-verified the saved public-key match and a new local registration-payload signature, reported `trusted-environment` / hardware-backed, and rejected a different account scope. Device reboot persistence, missing/revoked handle, logout and re-registration cases remain to be tested. No silent identity replacement.
 4. Build the Capacitor local-asset shell only in the isolated POC after the web client has completed its own test journey.
 5. Run full Android-to-web and web-to-Android MLS interoperability with the existing ciphersuite and standard HPKE provider.
 6. Confirm that encrypted device-key record v1 continues to restore on browsers and that v2 is accepted only by the native provider.
@@ -78,3 +78,11 @@ A standalone, non-product Android test app has been added under android-poc/. It
 - `.github/workflows/android-keystore-poc.yml` is manually dispatched (`workflow_dispatch` only). It uses JDK 17, Android SDK 36, Gradle 9.6.0 and AGP 9.5.0 to run `assembleDebug`, then uploads the isolated debug APK as a 14-day Actions artifact. Pull-request updates do not trigger this Android build automatically; it does not publish a product APK.
 
 **Verification status:** source and workflow are committed; the build result is pending the new Actions run. This environment has Java 21 but no Gradle or Android SDK, so no local Android build was performed. No physical device is attached; real KeyMint security level, alias persistence across device reboot, and Android 13–17 compatibility remain unverified. Do not mark the native-key gate as passed until a real device test is recorded.
+
+
+## Physical Samsung test evidence — 8 December 2026
+
+- Fresh POC APK was built from feature commit `ad7d72a528008972b3dba256e3240c1e16d4f381`, Actions run #48 (`48034666170`), with Gradle compile and artifact upload successful.
+- On Samsung Galaxy S24 FE (user-reported Android 17), Generate test identity returned SUCCESS, including alias reload and local device-registration payload signature verification. KeyInfo reported `trusted-environment`, `hardwareBacked=true`; the screen reported private-key bytes exported: NO.
+- Restore was repeated after Force stop from Android Settings (not merely backgrounding). It returned the same SUCCESS result. The harness compares restored public key to the saved public key, performs a new local sign/verify operation, calls inspect for KeyInfo and confirms that a different account scope is rejected.
+- This proves POC key/handle restoration after app process termination on this device. It does not prove persistence after a full device reboot, actual Worker network registration, or production app integration. Those remain open.
