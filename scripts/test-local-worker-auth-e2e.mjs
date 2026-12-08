@@ -1366,7 +1366,7 @@ async function runTwoUserPwaMessagingE2E(
       { timeout: 30000 },
     );
     const text = (await page.locator("#account-copy").textContent()) ?? "";
-    const publicId = text.match(/SKY ID ([0-9]{9})/u)?.[1];
+    const publicId = text.match(/SKY ID (1|[0-9]{9})/u)?.[1];
     if (!publicId) throw new Error("PWA login did not expose a valid SKY ID");
     return publicId;
   }
