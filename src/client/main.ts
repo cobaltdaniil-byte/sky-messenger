@@ -1674,7 +1674,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         cancelButton.disabled = groupMemberAddBusy;
         cancelButton.addEventListener("click", async () => {
           if (groupMemberAddBusy || !window.confirm(
-            "Отменить приглашение? Это можно сделать только до публикации ключа устройства и создания MLS Welcome.",
+            "Отменить приглашение? Это возможно, пока создатель ещё не отправил MLS Commit и Welcome.",
           )) return;
           groupMemberAddBusy = true;
           cancelButton.disabled = true;
@@ -1730,7 +1730,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
 
     if (result.pendingInvite) {
       const waiting = result.pendingInvite.stage === "waiting_for_key_package"
-        ? " ещё не опубликовал одноразовый ключ устройства."
+        ? " ожидает, пока создатель подготовит адресованный ему MLS Welcome."
         : " должен принять адресованный ему MLS Welcome.";
       groupMembersStatus.textContent =
         "Следующее приглашение пока заблокировано: " + result.pendingInvite.displayName +
