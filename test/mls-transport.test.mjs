@@ -307,6 +307,38 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("FROM mls_deliveries d") && sql.includes("client_message_id IN (")) {
+          const [conversation, senderUuid, now, ...clientMessageIds] = values;
+          const wantedIds = new Set(clientMessageIds);
+          const results = [];
+          for (const delivery of db.deliveries.values()) {
+            if (delivery.conversationId !== conversation || delivery.senderUuid !== senderUuid ||
+                delivery.packetType !== "application" || delivery.expiresAt <= now ||
+                !wantedIds.has(delivery.clientMessageId)) continue;
+            const recipientAccounts = new Set([...db.members]
+              .filter((entry) => entry.startsWith(conversation + ":"))
+              .map((entry) => entry.slice(conversation.length + 1))
+              .filter((id) => id !== delivery.senderUuid));
+            const deliveredAccounts = new Set();
+            const readAccounts = new Set();
+            for (const receipt of db.receipts.values()) {
+              if (receipt.deliveryId !== delivery.deliveryId ||
+                  receipt.accountUuid === delivery.senderUuid ||
+                  !recipientAccounts.has(receipt.accountUuid)) continue;
+              const device = db.devices.get(receipt.deviceId);
+              if (!device || !device.active) continue;
+              if (receipt.deliveredAt !== null) deliveredAccounts.add(receipt.accountUuid);
+              if (receipt.readAt !== null) readAccounts.add(receipt.accountUuid);
+            }
+            results.push({
+              client_message_id: delivery.clientMessageId,
+              recipient_count: recipientAccounts.size,
+              delivered_count: deliveredAccounts.size,
+              read_count: readAccounts.size,
+            });
+          }
+          return { results };
+        }
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
           const [conversation, requester, now, limit] = values;
@@ -589,13 +621,31 @@ class MemoryTransportDb {
                 (excludedDeviceId === null || device.deviceId !== excludedDeviceId) &&
                 excludedDeviceId === excludedDeviceIdAgain) {
               db.receipts.set(deliveryId + ":" + device.deviceId, {
+                deliveryId,
                 accountUuid: device.accountUuid,
                 deviceId: device.deviceId,
                 deliveredAt: null,
+                readAt: null,
               });
             }
           }
           return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_delivery_receipts SET read_at")) {
+          const [readAt, accountUuid, deviceId, conversation, senderUuid, expiresAt] = values;
+          let changes = 0;
+          for (const receipt of db.receipts.values()) {
+            const delivery = db.deliveries.get(receipt.deliveryId);
+            if (receipt.accountUuid === accountUuid && receipt.deviceId === deviceId &&
+                receipt.deliveredAt !== null && receipt.readAt === null &&
+                delivery && delivery.conversationId === conversation &&
+                delivery.senderUuid !== senderUuid && delivery.packetType === "application" &&
+                delivery.expiresAt > expiresAt) {
+              receipt.readAt = readAt;
+              changes += 1;
+            }
+          }
+          return { success: true, meta: { changes } };
         }
         if (sql.startsWith("UPDATE mls_device_delivery_receipts SET delivered_at")) {
           const [now, deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
@@ -1209,6 +1259,89 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   assert.equal(repeated.status, 200);
 });
 
+
+test("MLS read receipts are per-device and sender aggregates count recipient accounts", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const groupAccount = { accountUuid: "other-recipient-uuid", publicId: "777777777", displayName: "Group member" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174110");
+  const sibling = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174111");
+  const groupMember = await makeRegisteredTestDevice(groupAccount, "123e4567-e89b-42d3-a456-426614174112");
+  for (const [accountData, record] of [
+    [account, sender], [recipientAccount, recipient], [recipientAccount, sibling], [groupAccount, groupMember],
+  ]) activateTestDevice(db, accountData, record);
+  db.members.add(conversationId + ":" + groupAccount.accountUuid);
+  db.publicIds.set(groupAccount.publicId, groupAccount.accountUuid);
+  const now = Date.now();
+  const appId = "223e4567-e89b-42d3-a456-426614174110";
+  const clientId = "323e4567-e89b-42d3-a456-426614174110";
+  const commitId = "423e4567-e89b-42d3-a456-426614174110";
+  db.deliveries.set(appId, {
+    deliveryId: appId, conversationId, senderUuid: account.accountUuid,
+    clientMessageId: clientId, packetType: "application",
+    createdAt: now - 2000, expiresAt: now + 60000, payload: Uint8Array.from([1, 2, 3]),
+  });
+  db.deliveries.set(commitId, {
+    deliveryId: commitId, conversationId, senderUuid: account.accountUuid,
+    clientMessageId: "523e4567-e89b-42d3-a456-426614174110", packetType: "commit",
+    createdAt: now - 1000, expiresAt: now + 60000, payload: Uint8Array.from([4, 5, 6]),
+  });
+  db.receipts.set(appId + ":" + recipient.device.deviceId, {
+    deliveryId: appId, accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId, deliveredAt: now - 1000, readAt: null,
+  });
+  db.receipts.set(appId + ":" + sibling.device.deviceId, {
+    deliveryId: appId, accountUuid: recipientAccount.accountUuid,
+    deviceId: sibling.device.deviceId, deliveredAt: null, readAt: null,
+  });
+  db.receipts.set(appId + ":" + groupMember.device.deviceId, {
+    deliveryId: appId, accountUuid: groupAccount.accountUuid,
+    deviceId: groupMember.device.deviceId, deliveredAt: now - 500, readAt: null,
+  });
+  db.receipts.set(commitId + ":" + recipient.device.deviceId, {
+    deliveryId: commitId, accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId, deliveredAt: now - 500, readAt: null,
+  });
+  try {
+    activateTestDevice(db, recipientAccount, recipient);
+    const readPath = CONVERSATION_PREFIX + conversationId + "/mls/read";
+    const markRequest = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
+    const marked = await handleMlsTransportRequest(markRequest, new URL(markRequest.url), { DB: db });
+    assert.equal(marked.status, 200);
+    const markBody = await marked.json();
+    assert.equal(markBody.marked, 1);
+    assert.equal(typeof markBody.readAt, "number");
+    assert.equal(db.receipts.get(appId + ":" + recipient.device.deviceId).readAt, markBody.readAt);
+    assert.equal(db.receipts.get(appId + ":" + sibling.device.deviceId).readAt, null);
+    assert.equal(db.receipts.get(appId + ":" + groupMember.device.deviceId).readAt, null);
+    assert.equal(db.receipts.get(commitId + ":" + recipient.device.deviceId).readAt, null);
+    const repeated = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
+    const repeatedResponse = await handleMlsTransportRequest(repeated, new URL(repeated.url), { DB: db });
+    assert.equal((await repeatedResponse.json()).marked, 0);
+
+    activateTestDevice(db, account, sender);
+    const receiptsPath = CONVERSATION_PREFIX + conversationId +
+      "/mls/message-receipts?ids=" + encodeURIComponent(clientId);
+    const query = await makeSignedDeviceRequest(receiptsPath, sender.session);
+    const response = await handleMlsTransportRequest(query, new URL(query.url), { DB: db });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).receipts, [{
+      clientMessageId: clientId, recipientCount: 2, deliveredCount: 2, readCount: 1,
+    }]);
+
+    const commitPath = CONVERSATION_PREFIX + conversationId +
+      "/mls/message-receipts?ids=523e4567-e89b-42d3-a456-426614174110";
+    const commitQuery = await makeSignedDeviceRequest(commitPath, sender.session);
+    const commitResponse = await handleMlsTransportRequest(commitQuery, new URL(commitQuery.url), { DB: db });
+    assert.deepEqual((await commitResponse.json()).receipts, []);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+    sibling.session.dispose();
+    groupMember.session.dispose();
+  }
+});
 
 test("two authenticated device sessions publish, discover and claim a real MLS KeyPackage through the Worker HTTP handler", async () => {
   const db = new MemoryTransportDb();

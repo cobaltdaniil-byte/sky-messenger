@@ -9,6 +9,7 @@ const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
 const KEY_PACKAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_PAGE_SIZE = 50;
+const MAX_RECEIPT_MESSAGE_IDS = 100;
 const PACKAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
 const PACKET_TYPES = new Set(["proposal", "commit", "welcome", "application"]);
@@ -1126,6 +1127,111 @@ async function acknowledgeDelivery(
   return json({ ok: true, deliveredAt: receipt.delivered_at });
 }
 
+async function markConversationMessagesRead(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requestingDevice) return requestingDevice.response;
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-read", 120, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+  const updated = await db.prepare([
+    "UPDATE mls_device_delivery_receipts",
+    "SET read_at = COALESCE(read_at, ?)",
+    "WHERE account_uuid = ? AND device_uuid = ?",
+    "AND delivered_at IS NOT NULL AND read_at IS NULL",
+    "AND EXISTS (SELECT 1 FROM mls_deliveries d",
+    " WHERE d.delivery_uuid = mls_device_delivery_receipts.delivery_uuid",
+    " AND d.conversation_uuid = ? AND d.sender_uuid <> ?",
+    " AND d.packet_type = 'application' AND d.expires_at > ?)"
+  ].join("\n")).bind(
+    now, account.accountUuid, requestingDevice.deviceId,
+    conversationId, account.accountUuid, now,
+  ).run();
+  return json({
+    ok: true,
+    readAt: now,
+    marked: typeof updated.meta?.changes === "number" ? updated.meta.changes : 0,
+  });
+}
+
+async function listMessageReceiptSummaries(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+  const rawIds = url.searchParams.get("ids");
+  const ids = rawIds?.split(",") ?? [];
+  if (!rawIds || ids.length < 1 || ids.length > MAX_RECEIPT_MESSAGE_IDS ||
+      ids.some((id) => !isUuid(id)) || new Set(ids).size !== ids.length) {
+    return json({ error: "invalid_message_receipt_ids" }, 400);
+  }
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requestingDevice) return requestingDevice.response;
+  const now = Date.now();
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-receipts", 120, 60_000, now))) {
+    return json({ error: "rate_limited" }, 429);
+  }
+  const placeholders = ids.map(() => "?").join(", ");
+  const query = [
+    "SELECT d.client_message_id,",
+    " (SELECT COUNT(*) FROM conversation_members recipient",
+    "  WHERE recipient.conversation_uuid = d.conversation_uuid",
+    "  AND recipient.account_uuid <> d.sender_uuid) AS recipient_count,",
+    " (SELECT COUNT(DISTINCT receipt.account_uuid)",
+    "  FROM mls_device_delivery_receipts receipt",
+    "  INNER JOIN account_devices device ON device.device_uuid = receipt.device_uuid",
+    "    AND device.revoked_at IS NULL",
+    "  WHERE receipt.delivery_uuid = d.delivery_uuid",
+    "  AND receipt.account_uuid <> d.sender_uuid AND receipt.delivered_at IS NOT NULL",
+    "  AND EXISTS (SELECT 1 FROM conversation_members member",
+    "    WHERE member.conversation_uuid = d.conversation_uuid",
+    "    AND member.account_uuid = receipt.account_uuid)) AS delivered_count,",
+    " (SELECT COUNT(DISTINCT receipt.account_uuid)",
+    "  FROM mls_device_delivery_receipts receipt",
+    "  INNER JOIN account_devices device ON device.device_uuid = receipt.device_uuid",
+    "    AND device.revoked_at IS NULL",
+    "  WHERE receipt.delivery_uuid = d.delivery_uuid",
+    "  AND receipt.account_uuid <> d.sender_uuid AND receipt.read_at IS NOT NULL",
+    "  AND EXISTS (SELECT 1 FROM conversation_members member",
+    "    WHERE member.conversation_uuid = d.conversation_uuid",
+    "    AND member.account_uuid = receipt.account_uuid)) AS read_count",
+    "FROM mls_deliveries d",
+    "WHERE d.conversation_uuid = ? AND d.sender_uuid = ?",
+    "AND d.packet_type = 'application' AND d.expires_at > ?",
+    "AND d.client_message_id IN (" + placeholders + ")",
+    "ORDER BY d.created_at ASC, d.client_message_id ASC"
+  ].join("\n");
+  const rows = await db.prepare(query)
+    .bind(conversationId, account.accountUuid, now, ...ids)
+    .all<OpaqueRow>();
+  return json({
+    receipts: rows.results.map((row) => ({
+      clientMessageId: String(row.client_message_id),
+      recipientCount: Number(row.recipient_count),
+      deliveredCount: Number(row.delivered_count),
+      readCount: Number(row.read_count),
+    })),
+  });
+}
+
 export async function handleMlsTransportRequest(
   request: Request,
   url: URL,
@@ -1138,9 +1244,11 @@ export async function handleMlsTransportRequest(
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
   const acknowledgement = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries\/([0-9a-f-]{36})\/ack$/i);
+  const conversationRead = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/read$/i);
+  const messageReceipts = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/message-receipts$/i);
 
   if (!isPublish && !listPackages && !claimPackage && !deliveries &&
-      !revocationClaim && !acknowledgement) return null;
+      !revocationClaim && !acknowledgement && !conversationRead && !messageReceipts) return null;
 
   const authenticated = await requireAccount(request, env);
   if ("response" in authenticated) return authenticated.response;
@@ -1164,6 +1272,12 @@ export async function handleMlsTransportRequest(
   }
   if (acknowledgement && isUuid(acknowledgement[1]) && isUuid(acknowledgement[2])) {
     return acknowledgeDelivery(request, url, acknowledgement[1], acknowledgement[2], account, db);
+  }
+  if (conversationRead && isUuid(conversationRead[1])) {
+    return markConversationMessagesRead(request, url, conversationRead[1], account, db);
+  }
+  if (messageReceipts && isUuid(messageReceipts[1])) {
+    return listMessageReceiptSummaries(request, url, messageReceipts[1], account, db);
   }
   return json({ error: "not_found" }, 404);
 }

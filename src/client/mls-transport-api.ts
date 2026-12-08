@@ -26,6 +26,13 @@ export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
   publicPackage: KeyPackage;
 }
 
+export interface MlsMessageReceiptSummary {
+  clientMessageId: string;
+  recipientCount: number;
+  deliveredCount: number;
+  readCount: number;
+}
+
 export interface MlsDeviceRevocationClaim {
   status: "claimed" | "owned_elsewhere" | "committed";
   claimGeneration: number;
@@ -74,6 +81,8 @@ export interface MlsTransportApi {
     limit?: number,
   ): Promise<{ deliveries: PolledMlsDelivery[]; nextCursor: string | null }>;
   acknowledgeDelivery(conversationId: string, deliveryId: string): Promise<void>;
+  markConversationRead(conversationId: string): Promise<{ readAt: number; marked: number }>;
+  getMessageReceiptSummaries(conversationId: string, clientMessageIds: string[]): Promise<MlsMessageReceiptSummary[]>;
 }
 
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
@@ -562,6 +571,64 @@ export function createMlsTransportApi(
         },
       );
       await readJson(response);
+    },
+
+    async markConversationRead(conversationId) {
+      const readPath = conversationPath(conversationId, "read");
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", readPath, emptyBodyDigest);
+      const response = await fetcher(readPath, {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if (payload.ok !== true ||
+          typeof payload.readAt !== "number" || !Number.isSafeInteger(payload.readAt) ||
+          typeof payload.marked !== "number" || !Number.isSafeInteger(payload.marked) ||
+          payload.marked < 0) throw new Error("MLS read receipt response is malformed");
+      return { readAt: payload.readAt, marked: payload.marked };
+    },
+
+    async getMessageReceiptSummaries(conversationId, clientMessageIds) {
+      if (!Array.isArray(clientMessageIds) || clientMessageIds.length > 100 ||
+          clientMessageIds.some((id) => !UUID_PATTERN.test(id)) ||
+          new Set(clientMessageIds).size !== clientMessageIds.length) {
+        throw new Error("Invalid MLS message receipt ID list");
+      }
+      if (clientMessageIds.length === 0) return [];
+      const receiptsPath = conversationPath(
+        conversationId,
+        "message-receipts?ids=" + encodeURIComponent(clientMessageIds.join(",")),
+      );
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("GET", receiptsPath, emptyBodyDigest);
+      const response = await fetcher(receiptsPath, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if (!Array.isArray(payload.receipts)) throw new Error("MLS message receipt response is malformed");
+      return payload.receipts.map((value) => {
+        if (!isRecord(value) ||
+            typeof value.clientMessageId !== "string" || !UUID_PATTERN.test(value.clientMessageId) ||
+            typeof value.recipientCount !== "number" || !Number.isSafeInteger(value.recipientCount) || value.recipientCount < 1 ||
+            typeof value.deliveredCount !== "number" || !Number.isSafeInteger(value.deliveredCount) ||
+            value.deliveredCount < 0 || value.deliveredCount > value.recipientCount ||
+            typeof value.readCount !== "number" || !Number.isSafeInteger(value.readCount) ||
+            value.readCount < 0 || value.readCount > value.deliveredCount) {
+          throw new Error("MLS message receipt item is malformed");
+        }
+        return {
+          clientMessageId: value.clientMessageId,
+          recipientCount: value.recipientCount,
+          deliveredCount: value.deliveredCount,
+          readCount: value.readCount,
+        };
+      });
     },
   };
 }

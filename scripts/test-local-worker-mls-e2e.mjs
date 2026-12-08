@@ -586,7 +586,28 @@ async function main() {
       item.direction === "inbound" && decoder.decode(item.message) === "Local Worker + D1 MLS message A to B")) {
       throw new Error("Recipient did not decrypt the local D1-delivered MLS message");
     }
-    for (const item of receivedB.messages) {
+    const readReceipt = await transportB.markConversationRead(conversationId);
+    if (readReceipt.marked !== 1) {
+      throw new Error("Local D1 failed to mark the delivered application message as read on device B");
+    }
+    const senderStateAfterRead = await syncMlsConversation(managerA, conversationId);
+    const sentA = senderStateAfterRead.messages.find((item) =>
+      item.direction === "outbound" &&
+      decoder.decode(item.message) === "Local Worker + D1 MLS message A to B"
+    );
+    if (!sentA) throw new Error("Sender local history lost the message receipt identity");
+    const senderReceipts = await transportA.getMessageReceiptSummaries(conversationId, [sentA.deliveryId]);
+    if (senderReceipts.length !== 1 ||
+        senderReceipts[0].recipientCount !== 1 ||
+        senderReceipts[0].deliveredCount !== 1 ||
+        senderReceipts[0].readCount !== 1) {
+      throw new Error("Local Worker + D1 failed to return the recipient delivered/read receipt");
+    }
+    const repeatedReadReceipt = await transportB.markConversationRead(conversationId);
+    if (repeatedReadReceipt.marked !== 0) {
+      throw new Error("Local D1 read receipt update was not idempotent");
+    }
+    for (const item of [...receivedB.messages, ...senderStateAfterRead.messages]) {
       item.message.fill(0);
       item.authenticatedData.fill(0);
     }
