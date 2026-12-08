@@ -1292,6 +1292,272 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
   }
 }
 
+async function runTwoUserPwaMessagingE2E(
+  baseUrl,
+  accountALogin,
+  accountAPassword,
+  accountBLogin,
+  accountBPassword,
+) {
+  const browser = await chromium.launch({ headless: true });
+  const contextA = await browser.newContext({ serviceWorkers: "block" });
+  const contextB = await browser.newContext({ serviceWorkers: "block" });
+  const pageA = await contextA.newPage();
+  const pageB = await contextB.newPage();
+  const pageErrors = [];
+  const apiFailures = [];
+  const requestBodies = [];
+  const forbiddenPlaintext = [
+    accountAPassword,
+    accountBPassword,
+    "PWA UI message A to B after MLS Welcome",
+    "PWA UI reply B to A after MLS Welcome",
+    "PWA UI message queued during simulated offline delivery",
+    "PWA UI message after browser reload and MLS restore",
+  ];
+
+  for (const page of [pageA, pageB]) {
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        if (url.pathname.startsWith("/api/v1/") && response.status() >= 400) {
+          const payload = await response.json().catch(() => null);
+          apiFailures.push({
+            path: url.pathname,
+            status: response.status(),
+            code: payload && typeof payload.error === "string" ? payload.error : "",
+          });
+        }
+      } catch {
+        // Only sanitized route/status metadata is collected.
+      }
+    });
+    page.on("request", (request) => {
+      try {
+        const url = new URL(request.url());
+        if (request.method() !== "POST" || !url.pathname.startsWith("/api/v1/")) return;
+        const body = request.postDataBuffer();
+        if (body) requestBodies.push(Buffer.from(body));
+      } catch {
+        // Ignore non-API and non-URL requests.
+      }
+    });
+  }
+
+  async function login(page, loginName, password) {
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await page.waitForFunction(
+      () => {
+        const button = document.querySelector("#login-submit");
+        return button !== null && !button.disabled;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.locator("#login-identifier").fill(loginName);
+    await page.locator("#login-password").fill(password);
+    await page.locator("#login-submit").click();
+    await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    await page.waitForFunction(
+      () => document.querySelector("#server-status")?.textContent
+        ?.toLowerCase().includes("криптографическое устройство подтверждено") === true,
+      null,
+      { timeout: 30000 },
+    );
+    const text = (await page.locator("#account-copy").textContent()) ?? "";
+    const publicId = text.match(/SKY ID ([0-9]{9})/u)?.[1];
+    if (!publicId) throw new Error("PWA login did not expose a valid SKY ID");
+    return publicId;
+  }
+
+  async function openConversation(page, peerName) {
+    const conversation = page.locator("#conversation-list button")
+      .filter({ hasText: peerName }).first();
+    await conversation.waitFor({ state: "visible", timeout: 20000 });
+    await conversation.click();
+    await page.locator("#conversation-preview").waitFor({ state: "visible", timeout: 10000 });
+  }
+
+  async function waitForComposer(page) {
+    await page.waitForFunction(
+      () => {
+        const form = document.querySelector("#mls-message-form");
+        const input = document.querySelector("#mls-message-input");
+        const send = document.querySelector("#mls-message-send");
+        return form !== null && !form.hidden &&
+          input !== null && !input.disabled &&
+          send !== null && !send.disabled;
+      },
+      null,
+      { timeout: 30000 },
+    );
+  }
+
+  async function sendAndReceive(sender, receiver, text) {
+    await sender.locator("#mls-message-input").fill(text);
+    await sender.locator("#mls-message-send").click();
+    await sender.locator("#message-history article").filter({ hasText: text })
+      .waitFor({ state: "visible", timeout: 20000 });
+    await receiver.locator("#message-history article").filter({ hasText: text })
+      .waitFor({ state: "visible", timeout: 25000 });
+  }
+
+  try {
+    const accountAId = await login(pageA, accountALogin, accountAPassword);
+    const accountBId = await login(pageB, accountBLogin, accountBPassword);
+    if (accountAId === accountBId) {
+      throw new Error("The two browser PWA contexts unexpectedly share one SKY account");
+    }
+
+    // Contact request is created by the first PWA UI, then surfaced and accepted
+    // through the second independent PWA UI after it performs a fresh login.
+    await pageA.locator("#contact-sky-id").fill(accountBId);
+    await pageA.locator("#contact-add-form button[type='submit']").click();
+    await page.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Запрос отправлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
+
+    const restoredBId = await login(pageB, accountBLogin, accountBPassword);
+    if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
+    const incomingContact = pageB.locator("#contact-list .messenger-item")
+      .filter({ hasText: "SKY ID " + accountAId });
+    await incomingContact.waitFor({ state: "visible", timeout: 15000 });
+    await incomingContact.getByRole("button", { name: "Принять" }).click();
+    await page.waitForFunction(
+      () => document.querySelector("#contact-message")?.textContent
+        ?.includes("Контакт добавлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
+
+    // Refresh the requester's own PWA state after acceptance; this verifies
+    // the real UI reload/login path instead of seeding a conversation row.
+    const restoredAId = await login(pageA, accountALogin, accountAPassword);
+    if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
+    await openConversation(pageA, "SKY Local User");
+    await openConversation(pageB, "SKY Local Owner");
+
+    if (!await pageA.locator("#mls-publish-key-package").isVisible() ||
+        await pageA.locator("#mls-refresh-key-packages").isVisible()) {
+      throw new Error("Requester PWA did not enter the recipient role for the direct conversation");
+    }
+    if (!await pageB.locator("#mls-refresh-key-packages").isVisible() ||
+        await pageB.locator("#mls-publish-key-package").isVisible()) {
+      throw new Error("Contact-accepting PWA did not enter the MLS initiator role");
+    }
+
+    await pageA.locator("#mls-publish-key-package").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#mls-setup-status")?.textContent
+        ?.includes("Ключ этого устройства опубликован.") === true,
+      null,
+      { timeout: 15000 },
+    );
+
+    await pageB.locator("#mls-refresh-key-packages").click();
+    const inviteButton = pageB.locator("#mls-key-package-list button")
+      .filter({ hasText: "Пригласить устройство" }).first();
+    await inviteButton.waitFor({ state: "visible", timeout: 20000 });
+    await inviteButton.click();
+    await waitForComposer(pageB);
+    await waitForComposer(pageA);
+
+    await sendAndReceive(
+      pageA,
+      pageB,
+      "PWA UI message A to B after MLS Welcome",
+    );
+    await sendAndReceive(
+      pageB,
+      pageA,
+      "PWA UI reply B to A after MLS Welcome",
+    );
+
+    // Simulate one failed application-packet POST. The UI must keep the
+    // encrypted outbox entry and expose its explicit retry control.
+    let blockedApplicationDelivery = false;
+    const deliveryPattern = "**/api/v1/conversations/*/mls/deliveries";
+    await pageA.route(deliveryPattern, async (route) => {
+      const request = route.request();
+      const headers = await request.allHeaders();
+      if (!blockedApplicationDelivery &&
+          request.method() === "POST" &&
+          headers["x-sky-mls-type"] === "application") {
+        blockedApplicationDelivery = true;
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+    await pageA.locator("#mls-message-input")
+      .fill("PWA UI message queued during simulated offline delivery");
+    await pageA.locator("#mls-message-send").click();
+    await pageA.locator("#mls-outbox-retry").waitFor({ state: "visible", timeout: 15000 });
+    if (!blockedApplicationDelivery) {
+      throw new Error("The simulated offline test did not block an application delivery request");
+    }
+    await pageA.unroute(deliveryPattern);
+    await pageA.locator("#mls-outbox-retry").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#mls-message-status")?.textContent
+        ?.includes("Сервер принял сохранённые зашифрованные пакеты.") === true,
+      null,
+      { timeout: 20000 },
+    );
+    await pageB.locator("#message-history article")
+      .filter({ hasText: "PWA UI message queued during simulated offline delivery" })
+      .waitFor({ state: "visible", timeout: 25000 });
+
+    // Reload the sender PWA. Its in-memory account key is intentionally gone;
+    // password login must restore the same encrypted browser device + MLS state.
+    const afterReloadId = await login(pageA, accountALogin, accountAPassword);
+    if (afterReloadId !== accountAId) throw new Error("PWA reload restored a different account");
+    await openConversation(pageA, "SKY Local User");
+    await waitForComposer(pageA);
+    await pageA.locator("#message-history article")
+      .filter({ hasText: "PWA UI message queued during simulated offline delivery" })
+      .waitFor({ state: "visible", timeout: 20000 });
+    await sendAndReceive(
+      pageA,
+      pageB,
+      "PWA UI message after browser reload and MLS restore",
+    );
+
+    for (const plaintext of forbiddenPlaintext) {
+      const needle = Buffer.from(plaintext, "utf8");
+      for (const body of requestBodies) {
+        if (body.includes(needle)) {
+          throw new Error("Plaintext credential or MLS message appeared in a browser API request body");
+        }
+      }
+    }
+    assert.equal(apiFailures.length, 0,
+      "Two-user PWA messaging produced API failures: " + JSON.stringify(apiFailures));
+    assert.equal(pageErrors.length, 0,
+      "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
+
+    console.log(
+      "Two-user Chromium PWA E2E passed: independent account login, contact request/accept UI, targeted MLS Welcome, bidirectional live messages, offline outbox retry, browser reload/MLS restore and no plaintext in API request bodies.",
+    );
+  } catch (error) {
+    const details = [
+      error instanceof Error ? error.message : String(error),
+      "API failures: " + JSON.stringify(apiFailures),
+      "Browser errors: " + JSON.stringify(pageErrors),
+    ].join("\n");
+    throw new Error("Two-user Chromium PWA messaging E2E failed:\n" + details);
+  } finally {
+    for (const body of requestBodies) body.fill(0);
+    await contextA.close().catch(() => {});
+    await contextB.close().catch(() => {});
+    await browser.close().catch(() => {});
+  }
+}
+
 async function main() {
   const wranglerRoot = join(root, ".wrangler");
   await mkdir(wranglerRoot, { recursive: true });
@@ -1541,6 +1807,14 @@ async function main() {
 
     await loginClient.api.logout();
     await secondClient.api.logout();
+
+    await runTwoUserPwaMessagingE2E(
+      baseUrl,
+      ownerLogin,
+      ownerPassword,
+      secondLogin,
+      secondPassword,
+    );
 
     const browserLogin = "sky-browser-" + randomBytes(4).toString("hex");
     const browserPassword = "SKY-browser-password-for-local-e2e-2026!";
