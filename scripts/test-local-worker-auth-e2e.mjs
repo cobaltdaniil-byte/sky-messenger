@@ -1332,6 +1332,24 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
     assert.equal(invitation.deviceId, peerSession.deviceId);
     assert.equal(invitation.queuedPacketCount, 2);
+
+    // Advance the new MLS epoch and queue an application packet before the
+    // invitation is finalized. Finalization must backfill a receipt for the
+    // exact pending Welcome device without opening delivery to other devices.
+    const preFinalizationGroupMessage = encoder.encode("SKY group message before finalization");
+    const preFinalizationAssociatedData = encoder.encode("SKY named MLS group E2E");
+    try {
+      await queueMlsConversationMessage(
+        accountGroupManager,
+        groupCreationInput.conversationId,
+        preFinalizationGroupMessage,
+        preFinalizationAssociatedData,
+      );
+    } finally {
+      preFinalizationGroupMessage.fill(0);
+      preFinalizationAssociatedData.fill(0);
+    }
+
     await assert.rejects(
       () => flushMlsConversationOutbox(accountGroupManager, groupCreationInput.conversationId),
       /simulated lost Worker group invitation finalization response/u,
@@ -1386,6 +1404,10 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         item.direction === "inbound" &&
         decoder.decode(item.message) === "SKY group message before Welcome ACK",
       ), "The exact Welcome-accepted device must decrypt queued new-epoch application data");
+      assert.ok(acceptedGroupInvite.messages.some((item) =>
+        item.direction === "inbound" &&
+        decoder.decode(item.message) === "SKY group message before finalization",
+      ), "Finalization must backfill a receipt for application data sent before the Commit/Welcome pair was finalized");
     } finally {
       for (const item of acceptedGroupInvite.messages) {
         item.message.fill(0);
