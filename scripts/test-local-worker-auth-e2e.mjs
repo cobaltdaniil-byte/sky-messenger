@@ -1780,6 +1780,8 @@ async function runThreeUserPwaMessagingE2E(
     "PWA UI message after browser reload and MLS restore",
     "PWA group message B to A after targeted Welcome",
     "PWA group reply A to B after targeted Welcome",
+    "PWA group message B to C after sequential Welcome",
+    "PWA group message C to A after sequential Welcome",
   ];
 
   for (const page of [pageA, pageB, pageC]) {
@@ -2446,7 +2448,7 @@ async function runThreeUserPwaMessagingE2E(
       "API failures: " + JSON.stringify(apiFailures),
       "Browser errors: " + JSON.stringify(pageErrors),
     ].join("\n");
-    throw new Error("Two-user Chromium PWA messaging E2E failed:\n" + details);
+    throw new Error("Three-user Chromium PWA messaging E2E failed:\n" + details);
   } finally {
     for (const body of requestBodies) body.fill(0);
     await contextA.close().catch(() => {});
