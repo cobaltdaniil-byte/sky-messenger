@@ -1068,3 +1068,12 @@
 - PR CI #843 (`48156387309`) completed **SUCCESS** on exact branch/PR HEAD `af6b11bbe9a642dd3f6545a2b64dc528a3b1076c`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/sequential-invite/authorization E2E passed.
 - The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
 - PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Creator sibling MLS delivery isolation — 2026-12-09
+
+- Extended the same-account sibling-device regression in the three-account Chromium E2E to poll the named group's MLS delivery queue using the creator account's second registered device, after the original creator device and first invitee had already exchanged encrypted group messages.
+- The sibling device must receive **zero group MLS deliveries** without its own targeted Welcome, in addition to reporting `isCreatorDevice: false`, `canInvite: false`, and receiving `403 group_creator_device_required` on member-add.
+- PR CI #845 (`48157601549`) completed **SUCCESS** on exact branch/PR HEAD `dc0f12d9703dc84554830d41e5f078f437584c02`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/sequential-invite/sibling-device authorization and MLS delivery isolation E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
+- PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
