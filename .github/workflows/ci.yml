@@ -55,11 +55,18 @@ jobs:
 
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
-    # Preview D1 is already migrated. Keep schema changes behind an explicit manual workflow run.
+    # Keep the isolated Preview D1 schema current before deploying its Worker.
+    # Wrangler applies only migrations not yet recorded in this dedicated database.
     if: >-
       github.repository == 'cobaltdaniil-byte/sky-messenger' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/feature/account-registration'
+      (
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.ref == 'feature/account-registration' &&
+         github.event.pull_request.head.repo.full_name == github.repository)
+        ||
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/feature/account-registration')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -108,9 +115,9 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
 
   deploy_preview:
-    needs: [purge_public_bootstrap_artifacts]
+    needs: [purge_public_bootstrap_artifacts, migrate_preview_d1]
     name: Deploy isolated browser Worker and verify URL
-    # Deploy independently: the separate Preview D1 is already migrated and needs no write access.
+    # Never deploy Worker code until its matching schema migrations have succeeded.
     permissions:
       contents: write
     # The target is the separately named sky-messenger-pr-1 Worker.
@@ -131,8 +138,11 @@ jobs:
       group: sky-messenger-feature-preview
       cancel-in-progress: false
     steps:
-      - name: Checkout feature branch
+      - name: Checkout exact Preview source revision
         uses: actions/checkout@v4
+        with:
+          # Deploy the PR head rather than a potentially stale synthetic merge ref.
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
