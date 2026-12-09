@@ -69,7 +69,13 @@ WHEN NOT EXISTS (
     AND NOT EXISTS (
       SELECT 1 FROM mls_group_member_removal_coordinators pending_removal
       WHERE pending_removal.conversation_uuid = conversation.conversation_uuid
+        AND pending_removal.removed_account_uuid <> NEW.removed_account_uuid
         AND pending_removal.delivery_uuid IS NULL
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM mls_device_revocation_coordinators pending_device_removal
+      WHERE pending_device_removal.conversation_uuid = conversation.conversation_uuid
+        AND pending_device_removal.delivery_uuid IS NULL
     )
 )
 BEGIN
@@ -144,6 +150,32 @@ WHEN EXISTS (
   WHERE removal.conversation_uuid = NEW.conversation_uuid
     AND removal.delivery_uuid IS NULL
 )
+OR EXISTS (
+  SELECT 1 FROM mls_device_revocation_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
 BEGIN
-  SELECT RAISE(ABORT, 'MLS group member removal is already coordinating this group epoch');
+  SELECT RAISE(ABORT, 'An MLS group epoch change is already coordinating this group');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mls_device_revocation_coordinators_block_group_epoch_conflicts
+BEFORE INSERT ON mls_device_revocation_coordinators
+WHEN EXISTS (
+  SELECT 1 FROM conversation_group_pending_invites pending
+  WHERE pending.conversation_uuid = NEW.conversation_uuid
+)
+OR EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
+OR EXISTS (
+  SELECT 1 FROM mls_device_revocation_coordinators existing
+  WHERE existing.conversation_uuid = NEW.conversation_uuid
+    AND existing.revoked_device_uuid <> NEW.revoked_device_uuid
+    AND existing.delivery_uuid IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Another MLS group epoch change is already pending');
 END;
