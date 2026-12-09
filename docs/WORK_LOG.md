@@ -1245,3 +1245,11 @@
 - Cloudflare Workers Builds check for code SHA `97788fc56e2c9f65f660b5c58959f5046e327a9c` completed with `success`; the GitHub Actions typecheck/test and isolated deploy jobs did not execute, so this is not a substitute for application test verification.
 - No paid usage, billing settings, public repository, external runner, `main`, production Worker/D1, remote Preview D1 migration, DNS, PR merge, or APK was changed.
 
+### Cursor-preserving per-Welcome acceptance — 2026-12-09
+
+- Fixed a page-boundary inconsistency in the targeted MLS Welcome flow. `listPendingWelcomes` queried deliveries using the current inbox cursor, but `acceptWelcomeDelivery` restarted its payload lookup from the beginning of the conversation. With enough older unacknowledged deliveries, the metadata page could contain a Welcome while the second lookup could miss that same delivery outside its first page.
+- `MlsGroupManager.acceptWelcomeDelivery` now accepts an optional cursor and uses it for the payload poll. `acceptPendingMlsWelcomes` forwards the exact cursor used for the metadata lookup to each acceptance attempt. Existing callers without a cursor remain compatible.
+- Added a regression test asserting that the metadata lookup and Welcome payload lookup receive the same cursor.
+- Implementation commits: `6a37bda7bf19cef8050018a4f8c840918cd78a45` (manager), `d3d25d477db5cdef1d442ae6ae5ebdd5cd9e8dcc` (service), `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` (regression test).
+- Verification status: the test has been added but has not yet been executed. The last observed GitHub Actions failures were hosted-runner allocation failures before any step began; they are not application test results. An actual executable CI run is still required before this fix can be called verified.
+- Current stage remains **8/23 — full group chats**. Third-device Welcome acceptance/ACK and three-way encrypted group messaging remain release gates. PR #1 remains Draft/open/unmerged; no `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
