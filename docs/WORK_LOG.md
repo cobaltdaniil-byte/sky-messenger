@@ -1424,3 +1424,14 @@
 - Added a regression to the existing manager lifecycle test: a different valid conversation UUID without an invitation-ledger payload is rejected, and the sender's MLS epoch remains unchanged.
 - Implementation commit: `c43aae7e3497df68ec91219f9e361cb45afa11ce`. Regression-test commit: `33332af01496e56f2ef0161415344daf37ac057b`.
 - Verification boundary: the regression is committed but **not executed**. GitHub Actions remains blocked by the known billing/runner limitation; no workflow retry, Preview/production deployment, PR merge, APK, or Android build was started. Stage 8 remains in progress.
+
+
+### Group descriptions in the web/PWA client — 2026-12-09
+
+- Implemented the next visible group-profile feature from stage 8: a group now has a persistent description (up to 280 characters), displayed to every joined participant in the group panel. The original active creator device is the only device allowed to edit it, matching the existing group-name authority boundary.
+- Added migration `0017_group_description.sql`; existing groups receive an empty description by default and keep their current name/creator metadata.
+- Added authenticated `PATCH /api/v1/conversations/{conversationId}/description`. The Worker checks group membership, requires a registered device, enforces the 280-character limit, and updates the row only when the exact original active creator device is joined. It sends a metadata-only `conversation.changed` Live event to the other group members; no message body or MLS key is involved.
+- Extended the group-members response and browser API with the description. The PWA shows it to all members and renders an edit field only on the creator device. Save/clear works without reloading the page; the Live invalidation makes other open clients refresh their group details.
+- Added migration-script assertions that old groups receive an empty default, updating a description preserves the group name, and a 281-character value is rejected.
+- Commits: migration `37f466d802228071cac1286a1af235e8c557c40e`; Worker route and response `2521e1e3cae278b1894949cd53d28b7a302d397b`; browser API `551d13fe284b159552dc314fd37718355ccc0d05`; PWA UI `111ce904fd8f5a945fae504b14bf386718165a92`; styles `c57478c49d92873587b76c3815d6356d7e4a6c3d`; migration assertions `99bf8da588e710bd976df96ddbf93516b23e5ef1`.
+- Verification boundary: no tests, typecheck, Preview deployment or browser E2E were run because the GitHub Actions included-compute limit is exhausted. This is committed implementation, not a confirmed live deployment. No `main`, production Worker/D1, PR merge, APK or Android build was changed. Stage 8 remains in progress.
