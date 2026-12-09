@@ -1048,6 +1048,18 @@ let groupRenameDirty = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 
+function updateGroupMemberAddSubmitState(): void {
+  if (!groupMemberAddSubmit) return;
+  const hasSelectedContact = Boolean(groupMemberAddSelect?.value);
+  const state = activeGroupMembersResult;
+  const canInvite = Boolean(
+    state?.canInvite && state.isCreatorDevice && mlsGroupManager && activeDeviceSession,
+  );
+  groupMemberAddSubmit.disabled = !canInvite || groupMemberAddBusy || !hasSelectedContact;
+}
+
+groupMemberAddSelect?.addEventListener("change", updateGroupMemberAddSubmitState);
+
 interface PendingGroupCreation {
   conversationId: string;
   groupName: string;
@@ -1781,10 +1793,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         groupMemberAddSelect.value = selectedMemberPublicId;
       }
       groupMemberAddSelect.disabled = !canInvite || availableContacts.length === 0 || groupMemberAddBusy;
-      if (groupMemberAddSubmit) {
-        groupMemberAddSubmit.disabled =
-          !canInvite || availableContacts.length === 0 || groupMemberAddBusy;
-      }
+      updateGroupMemberAddSubmitState();
     }
 
     if (result.pendingInvite) {

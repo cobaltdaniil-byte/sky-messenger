@@ -2515,6 +2515,8 @@ async function runThreeUserPwaMessagingE2E(
     assert.match((await firstJoinedMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
 
     const addThirdMember = pageB.locator("#group-member-add-select");
+    assert.equal(await pageB.locator("#group-member-add-submit").isEnabled(), false,
+      "The add-member action must stay disabled until a valid contact is selected");
     await addThirdMember.selectOption(accountCId);
     // A roster refresh may complete between selecting the contact and
     // submitting. It must preserve the selection instead of resetting the
@@ -2524,10 +2526,13 @@ async function runThreeUserPwaMessagingE2E(
       (expected) => {
         const select = document.querySelector("#group-member-add-select");
         const refresh = document.querySelector("#group-members-refresh");
+        const submit = document.querySelector("#group-member-add-submit");
         return select instanceof HTMLSelectElement &&
           select.value === expected &&
           refresh instanceof HTMLButtonElement &&
-          !refresh.disabled;
+          !refresh.disabled &&
+          submit instanceof HTMLButtonElement &&
+          !submit.disabled;
       },
       accountCId,
       { timeout: 10000 },

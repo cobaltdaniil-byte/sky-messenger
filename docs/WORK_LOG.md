@@ -1130,3 +1130,11 @@
 - Updated PR CI so changes limited to `docs/**` or Markdown files are ignored by the full pull-request workflow. Changes that include code, tests, migrations, or workflow configuration continue to trigger the full CI. This follows the Stage 1 requirement and avoids consuming the full browser test allowance for log/roadmap-only commits.
 - Current active stage remains **8 of 23 — full group chats**. Group creation, rename, exact creator-device authorization, serialized invitations, invite cancellation before MLS advancement, and the group-member UI exist. Completion is not claimed until the three-user E2E proves the third exact device receives and acknowledges its targeted Welcome and all three members exchange encrypted group messages in both directions.
 - No production Worker/D1, remote Preview D1 migration, `main`, PR merge, DNS, paid infrastructure, or APK was changed.
+
+
+### Explicit group member form readiness — 2026-12-09
+
+- The member-add submit button now stays disabled until the roster grants creator-device invitation rights and a valid contact is selected. Changing the select recomputes readiness; the roster refresh recomputes it again after rebuilding the options.
+- The three-account PWA E2E now asserts that the action is disabled with the empty placeholder and becomes enabled only after selecting the third contact, completing a real roster refresh, and confirming the exact SKY ID remains selected.
+- This prevents native required-field validation from silently swallowing an attempted click when the selector is empty, while retaining the server's independent creator-device and pending-invite authorization.
+- Code is saved on the feature branch; the next real CI runner must execute the full test before this change is considered verified. No `main`, production service, remote Preview D1 migration, or APK was changed.
