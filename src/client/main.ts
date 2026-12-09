@@ -523,6 +523,7 @@ function openLiveEventsSocket(): void {
     liveSocket = null;
     clearLiveSocketTimers();
     if (liveStopped || !liveAccountPublicId) return;
+    startActiveConversationFallbackPolling();
     const delay = liveRetryDelay;
     liveRetryDelay = Math.min(liveRetryDelay * 2, 30_000);
     liveReconnectTimer = window.setTimeout(() => {
@@ -1810,6 +1811,32 @@ let conversationPoll: ReturnType<typeof setInterval> | null = null;
 let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
 
+function startActiveConversationFallbackPolling(): void {
+  if (!activeConversation ||
+      (activeMlsJoined && liveSocket?.readyState === WebSocket.OPEN) ||
+      conversationPoll !== null) return;
+
+  conversationPoll = window.setInterval(() => {
+    const current = activeConversation;
+    if (!current || document.visibilityState !== "visible" || !navigator.onLine) return;
+    if (activeMlsJoined && liveSocket?.readyState === WebSocket.OPEN) {
+      if (conversationPoll !== null) window.clearInterval(conversationPoll);
+      conversationPoll = null;
+      return;
+    }
+
+    void syncActiveMlsConversation();
+    if (!activeMlsJoined) {
+      if (current.kind === "group") void refreshGroupMembers(current.conversation_uuid);
+      if (activeInvitationRole === "initiator") {
+        void refreshAvailableMlsKeyPackages();
+      } else if (activeInvitationRole === "recipient") {
+        void publishActiveMlsKeyPackage();
+      }
+    }
+  }, 5000);
+}
+
 async function refreshGroupMembers(conversationId: string): Promise<void> {
   if (!groupMembersPanel || !groupMembersList || !groupMembersStatus ||
       activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
@@ -2271,7 +2298,8 @@ async function syncActiveMlsConversation(): Promise<void> {
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
       updateMlsComposerAvailability(synced.joined);
-      if (synced.joined && conversationPoll !== null) {
+      if (synced.joined && liveSocket?.readyState === WebSocket.OPEN &&
+          conversationPoll !== null) {
         clearInterval(conversationPoll);
         conversationPoll = null;
       }
@@ -2585,21 +2613,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       await refreshAvailableMlsKeyPackages();
     }
   }
-  if (!activeMlsJoined && conversationPoll === null) {
-    conversationPoll = setInterval(() => {
-      if (activeMlsJoined) {
-        if (conversationPoll !== null) clearInterval(conversationPoll);
-        conversationPoll = null;
-        return;
-      }
-      void syncActiveMlsConversation();
-      if (activeInvitationRole === "initiator") {
-        void refreshAvailableMlsKeyPackages();
-      } else if (activeInvitationRole === "recipient") {
-        void publishActiveMlsKeyPackage();
-      }
-    }, 5000);
-  }
+  startActiveConversationFallbackPolling();
 }
 
 document.addEventListener("visibilitychange", () => {
