@@ -2261,6 +2261,14 @@ mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackag
 mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
 mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
 
+mlsMessageInput?.addEventListener("input", () => {
+  if (pendingMlsDraftSendConversationId !== activeConversationId ||
+      mlsMessageInput.value.trim().length > 0) return;
+  pendingMlsDraftSendConversationId = null;
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  updateMlsComposerAvailability(activeMlsJoined);
+});
+
 mlsMessageForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const manager = mlsGroupManager;
@@ -2364,6 +2372,11 @@ mlsOutboxRetry?.addEventListener("click", async () => {
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
+  if (activeConversationId !== conversation.conversation_uuid) {
+    if (mlsMessageInput) mlsMessageInput.value = "";
+    if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+    if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
+  }
   activeConversationId = conversation.conversation_uuid;
   pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
