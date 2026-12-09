@@ -2,6 +2,7 @@ import type { Env, D1Database } from "../env.js";
 import { constantTimeEqual, toBase64Url } from "../auth/encoding.js";
 import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "../auth/handlers.js";
+import { publishLiveEvent } from "../live-events.js";
 
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
@@ -702,6 +703,7 @@ async function sendDelivery(
   conversationId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -1059,6 +1061,18 @@ async function sendDelivery(
           ));
     }
     await db.batch(statements);
+    const recipients = await db.prepare(
+      "SELECT DISTINCT account_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
+    ).bind(deliveryId, account.accountUuid).all<{ account_uuid: string }>();
+    await publishLiveEvent(
+      env,
+      recipients.results.map((row) => row.account_uuid),
+      {
+        type: packetType === "application" ? "message.created" : "conversation.changed",
+        conversationId,
+        createdAt: now,
+      },
+    );
     if (revocationTargetDeviceId !== null) {
       const committed = await db.prepare(`
         SELECT delivery_uuid
@@ -1745,8 +1759,7 @@ async function listUnreadConversationCounts(
     "AND EXISTS (SELECT 1 FROM mls_device_delivery_receipts delivered",
     "  INNER JOIN account_devices delivered_device",
     "    ON delivered_device.device_uuid = delivered.device_uuid AND delivered_device.revoked_at IS NULL",
-    "  WHERE delivered.delivery_uuid = d.delivery_uuid AND delivered.account_uuid = ?",
-    "    AND delivered.delivered_at IS NOT NULL)",
+    "  WHERE delivered.delivery_uuid = d.delivery_uuid AND delivered.account_uuid = ?)",
     "AND NOT EXISTS (SELECT 1 FROM mls_device_delivery_receipts read_receipt",
     "  INNER JOIN account_devices read_device",
     "    ON read_device.device_uuid = read_receipt.device_uuid AND read_device.revoked_at IS NULL",
@@ -1807,7 +1820,7 @@ export async function handleMlsTransportRequest(
   }
   if (deliveries && isUuid(deliveries[1])) {
     return request.method === "POST"
-      ? sendDelivery(request, url, deliveries[1], account, db)
+      ? sendDelivery(request, url, deliveries[1], account, db, env)
       : pollDeliveries(request, deliveries[1], account, db, url);
   }
   if (groupInvitationFinalize && isUuid(groupInvitationFinalize[1])) {
