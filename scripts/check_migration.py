@@ -2771,6 +2771,17 @@ assert connection.execute(
     "group-conversation", invite_token_digest, 0, 100, None
 ), "A group invite link stores a digest and starts unused/active"
 
+try:
+    connection.execute(
+        "UPDATE conversation_group_invite_links SET token_digest = ? WHERE invite_link_uuid = ?",
+        ("A" * 43, invite_link_id),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An issued group invite token digest must be immutable")
+
+
 # A sibling owner device cannot create a link even if it belongs to the owner account.
 try:
     connection.execute(
@@ -2903,6 +2914,20 @@ connection.execute(
     """,
     (invite_created_at + 3, join_request_id),
 )
+try:
+    connection.execute(
+        """
+        UPDATE conversation_group_join_requests
+        SET status = 'pending', updated_at = ?
+        WHERE request_uuid = ?
+        """,
+        (invite_created_at + 4, join_request_id),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A declined group join request cannot be reopened")
+
 connection.execute(
     """
     INSERT INTO conversation_group_join_requests (
@@ -2932,6 +2957,21 @@ assert connection.execute(
     (invite_link_id,),
 ).fetchone() == (1, 100)
 
+try:
+    connection.execute(
+        """
+        UPDATE conversation_group_invite_links
+        SET uses_count = uses_count + 2
+        WHERE invite_link_uuid = ?
+        """,
+        (invite_link_id,),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Invite link usage must advance only once per accepted join request")
+
+
 connection.execute(
     """
     UPDATE conversation_group_invite_links
@@ -2944,6 +2984,16 @@ assert connection.execute(
     "SELECT revoked_at IS NOT NULL FROM conversation_group_invite_links WHERE invite_link_uuid = ?",
     (invite_link_id,),
 ).fetchone() == (1,), "A group owner must be able to revoke the active invite link"
+
+try:
+    connection.execute(
+        "UPDATE conversation_group_invite_links SET revoked_at = NULL WHERE invite_link_uuid = ?",
+        (invite_link_id,),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A revoked group invite link cannot be reactivated")
 
 print("SKY expiring group invite link and join request schema checks passed.")
 
