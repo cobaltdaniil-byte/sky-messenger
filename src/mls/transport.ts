@@ -734,6 +734,157 @@ async function claimDeviceRevocation(
   return json({ error: "device_revocation_claim_raced" }, 409);
 }
 
+async function claimGroupMemberRemoval(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  targetPublicId: string,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!isPublicAccountId(targetPublicId)) return json({ error: "invalid_group_member_id" }, 400);
+  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requester = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requester) return requester.response;
+
+  const group = await db.prepare(`
+    SELECT conversation.created_by, group_info.created_by_device_uuid,
+      EXISTS (
+        SELECT 1 FROM account_devices creator
+        WHERE creator.device_uuid = group_info.created_by_device_uuid
+          AND creator.account_uuid = conversation.created_by
+          AND creator.revoked_at IS NULL
+      ) AS creator_device_active,
+      EXISTS (
+        SELECT 1 FROM conversation_group_devices joined
+        WHERE joined.conversation_uuid = conversation.conversation_uuid
+          AND joined.account_uuid = conversation.created_by
+          AND joined.device_uuid = group_info.created_by_device_uuid
+      ) AS creator_device_joined
+    FROM conversations conversation
+    INNER JOIN conversation_groups group_info
+      ON group_info.conversation_uuid = conversation.conversation_uuid
+    WHERE conversation.conversation_uuid = ? AND conversation.kind = 'group'
+  `).bind(conversationId).first<{
+    created_by: string;
+    created_by_device_uuid: string;
+    creator_device_active: number;
+    creator_device_joined: number;
+  }>();
+  if (!group) return json({ error: "group_not_found" }, 404);
+  if (group.created_by !== account.accountUuid ||
+      group.created_by_device_uuid !== requester.deviceId ||
+      group.creator_device_active !== 1 ||
+      group.creator_device_joined !== 1) {
+    return json({
+      error: "group_creator_device_required",
+      message: "Исключать участников может только исходное активное устройство создателя группы.",
+    }, 403);
+  }
+
+  const target = await db.prepare(
+    "SELECT account_uuid FROM accounts WHERE public_id = ?",
+  ).bind(targetPublicId).first<{ account_uuid: string }>();
+  if (!target) return json({ error: "group_member_not_found" }, 404);
+  if (target.account_uuid === account.accountUuid) {
+    return json({ error: "group_creator_cannot_remove_self" }, 409);
+  }
+
+  // Recover a committed result after the target's live membership rows have
+  // been retired. The coordinator is durable and never expires.
+  const readState = () => db.prepare(`
+    SELECT removed_device_uuid, coordinator_account_uuid, coordinator_device_uuid,
+      delivery_uuid, claim_generation
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+  `).bind(conversationId, target.account_uuid).first<{
+    removed_device_uuid: string;
+    coordinator_account_uuid: string;
+    coordinator_device_uuid: string;
+    delivery_uuid: string | null;
+    claim_generation: number;
+  }>();
+
+  const respondWithState = (state: {
+    removed_device_uuid: string;
+    coordinator_account_uuid: string;
+    coordinator_device_uuid: string;
+    delivery_uuid: string | null;
+    claim_generation: number;
+  }) => json({
+    status: state.delivery_uuid === null ? "claimed" : "committed",
+    conversationId,
+    memberPublicId: targetPublicId,
+    targetDeviceId: state.removed_device_uuid,
+    ...(state.delivery_uuid === null ? {} : { deliveryId: state.delivery_uuid }),
+    claimGeneration: state.claim_generation,
+  });
+
+  let existing = await readState();
+  if (existing) {
+    if (existing.coordinator_account_uuid !== account.accountUuid ||
+        existing.coordinator_device_uuid !== requester.deviceId) {
+      return json({ error: "group_member_removal_owned_elsewhere" }, 409);
+    }
+    return respondWithState(existing);
+  }
+
+  const targetDevice = await db.prepare(`
+    SELECT joined.device_uuid
+    FROM conversation_group_devices joined
+    INNER JOIN conversation_members member
+      ON member.conversation_uuid = joined.conversation_uuid
+     AND member.account_uuid = joined.account_uuid
+    INNER JOIN account_devices device
+      ON device.device_uuid = joined.device_uuid
+     AND device.account_uuid = joined.account_uuid
+     AND device.revoked_at IS NULL
+    WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
+  `).bind(conversationId, target.account_uuid).first<{ device_uuid: string }>();
+  if (!targetDevice) return json({ error: "group_member_not_joined" }, 409);
+
+  const pendingInvite = await db.prepare(
+    "SELECT 1 AS pending FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ pending: number }>();
+  if (pendingInvite) {
+    return json({
+      error: "group_operation_pending",
+      message: "Сначала заверши текущее приглашение в группу.",
+    }, 409);
+  }
+
+  try {
+    await db.prepare(`
+      INSERT OR IGNORE INTO mls_group_member_removal_coordinators (
+        conversation_uuid, removed_account_uuid, removed_device_uuid,
+        coordinator_account_uuid, coordinator_device_uuid, claim_generation, created_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?)
+    `).bind(
+      conversationId,
+      target.account_uuid,
+      targetDevice.device_uuid,
+      account.accountUuid,
+      requester.deviceId,
+      Date.now(),
+    ).run();
+  } catch {
+    return json({ error: "group_member_removal_unavailable" }, 503);
+  }
+
+  existing = await readState();
+  if (!existing || existing.coordinator_account_uuid !== account.accountUuid ||
+      existing.coordinator_device_uuid !== requester.deviceId ||
+      existing.removed_device_uuid !== targetDevice.device_uuid) {
+    return json({ error: "group_member_removal_claim_raced" }, 409);
+  }
+  return respondWithState(existing);
+}
+
 async function sendDelivery(
   request: Request,
   url: URL,
@@ -1902,13 +2053,14 @@ export async function handleMlsTransportRequest(
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
   const groupInvitationFinalize = path.match(new RegExp("^/api/v1/conversations/([0-9a-f-]{36})/mls/group-invitations/finalize$", "i"));
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
+  const groupMemberRemovalClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/group-member-removals\/([0-9]{9}|1)\/claim$/i);
   const acknowledgement = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries\/([0-9a-f-]{36})\/ack$/i);
   const conversationRead = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/read$/i);
   const messageReceipts = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/message-receipts$/i);
   const unreadCounts = path === "/api/v1/mls/unread-counts";
 
   if (!isPublish && !listPackages && !claimPackage && !deliveries &&
-      !revocationClaim && !groupInvitationFinalize && !acknowledgement &&
+      !revocationClaim && !groupMemberRemovalClaim && !groupInvitationFinalize && !acknowledgement &&
       !conversationRead && !messageReceipts && !unreadCounts) return null;
 
   const authenticated = await requireAccount(request, env);
@@ -1925,6 +2077,9 @@ export async function handleMlsTransportRequest(
   }
   if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
     return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);
+  }
+  if (groupMemberRemovalClaim && isUuid(groupMemberRemovalClaim[1]) && isPublicAccountId(groupMemberRemovalClaim[2])) {
+    return claimGroupMemberRemoval(request, url, groupMemberRemovalClaim[1], groupMemberRemovalClaim[2], account, db);
   }
   if (deliveries && isUuid(deliveries[1])) {
     return request.method === "POST"
