@@ -1958,18 +1958,21 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
           roleButton.disabled = true;
           if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
           groupMembersStatus.textContent = "Сохраняем права участника…";
+          let roleUpdateMessage: string;
           try {
             await messagingApi.setGroupAdmin(conversationId, member.public_id, nextRole);
-            await refreshGroupMembers(conversationId);
-            groupMembersStatus.textContent = nextRole === "admin"
+            roleUpdateMessage = nextRole === "admin"
               ? "Права администратора назначены. Он сможет менять название и описание группы."
               : "Права администратора сняты.";
           } catch (error) {
-            groupMembersStatus.textContent = publicError(error);
+            roleUpdateMessage = publicError(error);
           } finally {
             groupMemberAddBusy = false;
             if (groupMemberAddSubmit) updateGroupMemberAddSubmitState();
             if (activeConversationId === conversationId) await refreshGroupMembers(conversationId);
+          }
+          if (activeConversationId === conversationId && groupMembersStatus) {
+            groupMembersStatus.textContent = roleUpdateMessage;
           }
         });
         item.append(roleButton);
