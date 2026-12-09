@@ -1169,6 +1169,7 @@ let groupRenameBusy = false;
 let groupRenameDirty = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
+let activeGroupPendingRejoin = false;
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -1860,6 +1861,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     activeGroupMembersResult = result;
+    activeGroupPendingRejoin = Boolean(
+      activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
+    );
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
@@ -2030,6 +2034,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (requestId === groupMembersRequestSequence &&
         activeConversationId === conversationId) {
       activeGroupMembersResult = null;
+      activeGroupPendingRejoin = false;
       groupMembersList.replaceChildren();
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
       groupMembersStatus.textContent = "Не удалось загрузить участников: " + publicError(error);
@@ -2351,8 +2356,17 @@ async function syncActiveMlsConversation(): Promise<void> {
         activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
-      updateMlsComposerAvailability(synced.joined);
-      if (synced.joined && liveSocket?.readyState === WebSocket.OPEN &&
+      if (synced.acceptedWelcomes.length > 0) activeGroupPendingRejoin = false;
+      // The server roster is authoritative when this same device has been
+      // removed and is now waiting for a fresh targeted Welcome. Its old local
+      // ClientState remains useful for history but must not unlock the composer.
+      const joined = joined && !(
+        conversation.kind === "group" &&
+        activeInvitationRole === "recipient" &&
+        activeGroupPendingRejoin
+      );
+      updateMlsComposerAvailability(joined);
+      if (joined && liveSocket?.readyState === WebSocket.OPEN &&
           conversationPoll !== null) {
         clearInterval(conversationPoll);
         conversationPoll = null;
@@ -2385,7 +2399,7 @@ async function syncActiveMlsConversation(): Promise<void> {
           if (receiptSummary) message.receiptSummary = receiptSummary;
         }
       }
-      if (displayMessages.length > 0 || synced.joined) {
+      if (displayMessages.length > 0 || joined) {
         renderMlsMessages(displayMessages);
       } else if (messageHistory) {
         messageHistory.replaceChildren();
@@ -2411,20 +2425,24 @@ async function syncActiveMlsConversation(): Promise<void> {
       } else if (synced.skippedWelcomes.length > 0) {
         mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
           synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
-      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
         mlsSetupStatus.textContent = "Выбери участника группы. Его устройство подключится автоматически, когда он откроет приглашение.";
-      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "recipient") {
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "recipient" &&
+          activeGroupPendingRejoin &&
+          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()) {
+        mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем новое защищённое приглашение…";
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "recipient") {
         mlsSetupStatus.textContent = "Подключаем тебя к группе автоматически…";
-      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === null) {
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === null) {
         mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
-      } else if (!synced.joined && activeInvitationRole === "initiator") {
+      } else if (!joined && activeInvitationRole === "initiator") {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
-      } else if (!synced.joined && activeInvitationRole === "recipient" &&
+      } else if (!joined && activeInvitationRole === "recipient" &&
           (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()) {
         mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
-      } else if (!synced.joined && activeInvitationRole === "recipient") {
+      } else if (!joined && activeInvitationRole === "recipient") {
         mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
-      } else if (!synced.joined) {
+      } else if (!joined) {
         mlsSetupStatus.textContent = "Защищённое подключение пока недоступно для этого устройства.";
       } else if (synced.processed > 0 || synced.acknowledged > 0) {
         mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
@@ -2603,6 +2621,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   activeMlsReadReceiptFingerprint = "";
   activeConversation = conversation;
   activeGroupMembersResult = null;
+  activeGroupPendingRejoin = false;
   groupMembersRequestSequence += 1;
   if (groupMembersPanel) groupMembersPanel.hidden = conversation.kind !== "group";
   activeMlsInboxCursor = undefined;
