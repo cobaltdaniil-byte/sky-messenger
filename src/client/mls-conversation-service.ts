@@ -377,7 +377,7 @@ export async function syncMlsConversation(
     // ClientState exists from a previous membership. Keep its local history
     // readable but do not grant the composer/send permission until a fresh
     // Welcome is accepted.
-    const joined = skippedWelcomes.length === 0;
+    const joined = acceptedWelcomes.length > 0 || skippedWelcomes.length === 0;
     return { joined, acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();
