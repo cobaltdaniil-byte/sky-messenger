@@ -58,6 +58,14 @@ export async function prepareMlsConversationInvitation(
   recipientPublicId: string,
   packageId: string,
   operationId: string = crypto.randomUUID(),
+  onProgress?: (stage:
+    | "loading-operation"
+    | "saving-operation"
+    | "claiming-key-package"
+    | "opening-group"
+    | "creating-commit-welcome"
+    | "closing-group"
+  ) => void,
 ): Promise<PreparedMlsConversationInvitation> {
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
   if (!SKY_ID_PATTERN.test(recipientPublicId)) throw new Error("Invalid recipient SKY ID");
@@ -65,6 +73,7 @@ export async function prepareMlsConversationInvitation(
   const recordId = mlsInvitationOperationRecordId(operationId);
   const groupRecordId = mlsConversationGroupRecordId(conversationId);
   let operation: MlsInvitationOperation;
+  onProgress?.("loading-operation");
   const existing = await manager.loadInvitationOperation(recordId);
   if (existing) {
     try {
@@ -107,6 +116,7 @@ export async function prepareMlsConversationInvitation(
       commitQueueRecordId: null,
       welcomeQueueRecordId: null,
     };
+    onProgress?.("saving-operation");
     const initialPayload = encodeMlsInvitationOperation(operation);
     try {
       await manager.saveInvitationOperation(recordId, initialPayload);
@@ -116,6 +126,7 @@ export async function prepareMlsConversationInvitation(
   }
 
   // Retrying the exact same KeyPackage ID is safe after an uncertain claim response.
+  onProgress?.("claiming-key-package");
   const claimed = await manager.claimKeyPackage(conversationId, packageId);
   if (claimed.packageId !== packageId || claimed.ownerPublicId !== recipientPublicId ||
       !claimed.deviceId) {
@@ -125,10 +136,12 @@ export async function prepareMlsConversationInvitation(
   // The claimed device ID is carried only in the in-memory payload passed to addMember.
   operation = { ...operation, deviceId: claimed.deviceId, updatedAt: Date.now() };
 
+  onProgress?.("opening-group");
   const group = await loadMlsConversationGroup(manager, conversationId) ??
     await createMlsConversationGroup(manager, conversationId);
   const operationPayload = encodeMlsInvitationOperation(operation);
   try {
+    onProgress?.("creating-commit-welcome");
     const addition = await group.addMember(claimed.publicPackage, {
       conversationId,
       recipientPublicId,
@@ -172,6 +185,7 @@ export async function prepareMlsConversationInvitation(
     throw error;
   } finally {
     operationPayload.fill(0);
+    onProgress?.("closing-group");
     await group.close();
   }
 }

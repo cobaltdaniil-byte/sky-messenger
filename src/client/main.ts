@@ -2735,6 +2735,19 @@ async function inviteMlsKeyPackage(
       conversationId,
       available.ownerPublicId,
       available.packageId,
+      crypto.randomUUID(),
+      (stage) => {
+        if (activeConversationId !== conversationId || !mlsSetupStatus) return;
+        const progressMessages = {
+          "loading-operation": "Проверяем сохранённое приглашение…",
+          "saving-operation": "Сохраняем защищённую запись приглашения…",
+          "claiming-key-package": "Подтверждаем одноразовый ключ устройства участника…",
+          "opening-group": "Открываем защищённое состояние группы…",
+          "creating-commit-welcome": "Формируем MLS Commit и Welcome…",
+          "closing-group": "Сохраняем новое состояние группы…",
+        } satisfies Record<typeof stage, string>;
+        mlsSetupStatus.textContent = progressMessages[stage];
+      },
     );
     mlsSetupStatus.textContent = "Передаём зашифрованные Commit и Welcome серверу…";
     const delivered = await flushMlsConversationOutbox(currentManager, conversationId);

@@ -1610,3 +1610,10 @@
 - The invitation UI now distinguishes waiting for background MLS sync, generating Commit/Welcome, sending the encrypted packets, and persisting the invitation ledger. This makes a stalled stage visible instead of showing one generic spinner.
 - Waiting for an in-flight MLS sync/send is now bounded to 15 seconds with an actionable error containing the busy flags. The exclusive Web Lock and fail-closed MLS state access remain intact; no concurrent group-state mutation was enabled.
 - This is a focused diagnostic/product UX correction. The next Chromium run must confirm that the invitation reaches `waiting_for_welcome_ack` and all three devices can send after Welcome.
+
+
+### 2026-12-09 — pinpoint the stalled MLS invitation preparation stage
+
+- CI #1122 on `0081ab2dc9173877bd521289657b841b2c0d5032` confirmed the creator passed the background-sync wait; the live UI status at the 20-second E2E failure was `Создаём защищённые Commit и Welcome…`. The server still reported `waiting_for_key_package`, with no browser JS errors and no recorded API failures.
+- Added progress callbacks inside the invitation preparation service for ledger read/save, server KeyPackage claim, opening the group's encrypted MLS state, generating/persisting Commit+Welcome, and closing the group session. The creator UI now shows the exact substage instead of one generic creation label.
+- The next focused Chromium E2E will expose which internal operation is stalled. No lock semantics or MLS membership checks were relaxed.
