@@ -870,24 +870,20 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     );
     assert.equal(
       await recoveryPage.locator("#mls-message-form").isVisible(),
+      true,
+      "A new device may prepare a draft immediately while the encrypted group connection is established",
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-message-send").isEnabled(),
       false,
-      "Restoring history must not unlock live MLS messaging before this device accepts a fresh Welcome",
+      "Draft sending must remain locked until this device accepts its fresh Welcome",
     );
 
     assert.equal(seededHistory.accountPublicId, accountId,
       "The peer invitation must target the recovered PWA account");
     await recoveryPage.waitForFunction(
-      () => {
-        const button = document.querySelector("#mls-publish-key-package");
-        return button !== null && !button.hidden && !button.disabled;
-      },
-      null,
-      { timeout: 15000 },
-    );
-    await recoveryPage.locator("#mls-publish-key-package").click();
-    await recoveryPage.waitForFunction(
       () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Ключ этого устройства опубликован.") === true,
+        ?.includes("Устройство подготовлено.") === true,
       null,
       { timeout: 15000 },
     );
@@ -2194,28 +2190,14 @@ async function runThreeUserPwaMessagingE2E(
     await openConversation(pageA, "SKY Local User");
     await openConversation(pageB, "SKY Local Owner");
 
-    if (!await pageA.locator("#mls-publish-key-package").isVisible() ||
-        await pageA.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Requester PWA did not enter the recipient role for the direct conversation");
+    if (await pageA.locator("#mls-publish-key-package").isVisible() ||
+        await pageA.locator("#mls-refresh-key-packages").isVisible() ||
+        await pageB.locator("#mls-publish-key-package").isVisible() ||
+        await pageB.locator("#mls-refresh-key-packages").isVisible()) {
+      throw new Error("Direct chats must not expose manual MLS KeyPackage or invite controls");
     }
-    if (!await pageB.locator("#mls-refresh-key-packages").isVisible() ||
-        await pageB.locator("#mls-publish-key-package").isVisible()) {
-      throw new Error("Contact-accepting PWA did not enter the MLS initiator role");
-    }
-
-    await pageA.locator("#mls-publish-key-package").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Ключ этого устройства опубликован.") === true,
-      null,
-      { timeout: 15000 },
-    );
-
-    await pageB.locator("#mls-refresh-key-packages").click();
-    const inviteButton = pageB.locator("#mls-key-package-list button")
-      .filter({ hasText: "Пригласить устройство" }).first();
-    await inviteButton.waitFor({ state: "visible", timeout: 20000 });
-    await inviteButton.click();
+    // Opening the recipient chat automatically publishes its device package.
+    // Opening the initiator chat automatically discovers it and sends Commit+Welcome.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
 
@@ -2408,14 +2390,13 @@ async function runThreeUserPwaMessagingE2E(
     }, { conversationId: firstGroupConversationId, groupName: "Recipient must not rename this group" });
     assert.equal(unauthorizedRecipientRename.status, 403);
     assert.equal(unauthorizedRecipientRename.payload.error, "group_creator_device_required");
-    if (!await pageA.locator("#mls-publish-key-package").isVisible() ||
+    if (await pageA.locator("#mls-publish-key-package").isVisible() ||
         await pageA.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Invitee PWA did not enter the device-scoped group recipient role");
+      throw new Error("Group invitees must prepare their own device KeyPackage automatically");
     }
-    await pageA.locator("#mls-publish-key-package").click();
     await pageA.waitForFunction(
       () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Ключ этого устройства опубликован.") === true,
+        ?.includes("Устройство подготовлено.") === true,
       null,
       { timeout: 15000 },
     );
