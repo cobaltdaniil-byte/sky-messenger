@@ -1810,7 +1810,6 @@ groupLinkJoinForm?.addEventListener("submit", async (event) => {
   try {
     const result = await messagingApi.redeemGroupInviteLink(token);
     pendingGroupInviteToken = null;
-    groupLinkJoinForm.hidden = true;
     history.replaceState(null, "", window.location.pathname + window.location.search);
     if (groupLinkJoinStatus) {
       groupLinkJoinStatus.textContent = result.duplicate
@@ -1823,7 +1822,7 @@ groupLinkJoinForm?.addEventListener("submit", async (event) => {
   } finally {
     if (groupLinkJoinSubmit) {
       groupLinkJoinSubmit.disabled = !pendingGroupInviteToken;
-      groupLinkJoinSubmit.textContent = "Запросить вступление";
+      groupLinkJoinSubmit.textContent = pendingGroupInviteToken ? "Запросить вступление" : "Запрос отправлен";
     }
   }
 });
@@ -2118,7 +2117,7 @@ async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
       item.append(actions);
       groupJoinRequestsList.append(item);
     }
-  } catch (error) {
+  } catch {
     groupJoinRequestsList.replaceChildren();
     groupJoinRequestsStatus.textContent =
       "Запросы по ссылке пока недоступны на этом сервере. Обновление схемы приглашений ещё не применено.";
