@@ -2029,18 +2029,45 @@ async function runThreeUserPwaMessagingE2E(
   }
 
   async function waitForComposer(page) {
-    await page.waitForFunction(
-      () => {
+    try {
+      await page.waitForFunction(
+        () => {
+          const form = document.querySelector("#mls-message-form");
+          const input = document.querySelector("#mls-message-input");
+          const send = document.querySelector("#mls-message-send");
+          return form !== null && !form.hidden &&
+            input !== null && !input.disabled &&
+            send !== null && !send.disabled;
+        },
+        null,
+        { timeout: 30000 },
+      );
+    } catch (error) {
+      const uiState = await page.evaluate(() => {
+        const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
         const form = document.querySelector("#mls-message-form");
         const input = document.querySelector("#mls-message-input");
         const send = document.querySelector("#mls-message-send");
-        return form !== null && !form.hidden &&
-          input !== null && !input.disabled &&
-          send !== null && !send.disabled;
-      },
-      null,
-      { timeout: 30000 },
-    );
+        return {
+          conversationTitle: text("#conversation-title"),
+          mlsSetupStatus: text("#mls-setup-status"),
+          mlsMessageStatus: text("#mls-message-status"),
+          groupMembersStatus: text("#group-members-status"),
+          groupMembers: [...document.querySelectorAll("#group-members-list .group-member-item")]
+            .map((item) => item.textContent?.trim() ?? ""),
+          composer: {
+            formHidden: form instanceof HTMLElement ? form.hidden : null,
+            inputDisabled: input instanceof HTMLInputElement ? input.disabled : null,
+            sendDisabled: send instanceof HTMLButtonElement ? send.disabled : null,
+          },
+        };
+      }).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
+      throw new Error(
+        "MLS composer was not enabled within 30 seconds; UI state: " +
+          JSON.stringify(uiState) + "; cause: " +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
   }
 
   async function sendAndReceive(sender, receiver, text) {
@@ -2738,8 +2765,31 @@ async function runThreeUserPwaMessagingE2E(
       "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, server-enforced single pending Welcome, idempotent completed invite retry, bidirectional encrypted group messages among all three accounts, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
     );
   } catch (error) {
+    const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
+      page.evaluate(() => {
+        const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
+        return {
+          page: index,
+          conversationTitle: text("#conversation-title"),
+          mlsSetupStatus: text("#mls-setup-status"),
+          mlsMessageStatus: text("#mls-message-status"),
+          groupMembersStatus: text("#group-members-status"),
+          groupMembers: [...document.querySelectorAll("#group-members-list .group-member-item")]
+            .map((item) => item.textContent?.trim() ?? ""),
+          composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
+            !document.querySelector("#mls-message-form").hidden,
+        };
+      }).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
+    ));
+    const groupSnapshot = await pageB.evaluate(async (conversationId) => {
+      if (!conversationId) return null;
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+      return { status: response.status, payload: await response.json() };
+    }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
     const details = [
       error instanceof Error ? error.message : String(error),
+      "Group server snapshot: " + JSON.stringify(groupSnapshot),
+      "Browser UI states: " + JSON.stringify(browserStates),
       "API failures: " + JSON.stringify(apiFailures),
       "Browser errors: " + JSON.stringify(pageErrors),
     ].join("\n");
