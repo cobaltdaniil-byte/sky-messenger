@@ -81,6 +81,12 @@ export interface MlsAddMemberDelivery {
   recipientPublicId: string;
   keyPackageId: string;
   invitationOperation?: { recordId: string; payload: Uint8Array };
+  onProgress?: (stage:
+    | "validating-key-package"
+    | "creating-commit"
+    | "persisting-state"
+    | "state-persisted"
+  ) => void;
 }
 
 export interface MlsDeviceRemovalResult {
@@ -555,11 +561,13 @@ function createGroupSession(
         const welcomeQueueRecordId = `outbox:${recordId}:${crypto.randomUUID()}`;
         const commitClientMessageId = crypto.randomUUID();
         const welcomeClientMessageId = crypto.randomUUID();
+        delivery.onProgress?.("validating-key-package");
         const proposal = await processKeyPackage({
           context,
           state: stateLease.value,
           keyPackage,
         });
+        delivery.onProgress?.("creating-commit");
         const result = await createCommit({
           context,
           state: stateLease.value,
@@ -628,6 +636,7 @@ function createGroupSession(
             { recordId: welcomeQueueRecordId, kind: "transport-outbox", payload: welcomeQueuePayload },
           ];
           if (delivery.invitationOperation && invitationOperation) {
+            delivery.onProgress?.("persisting-state");
             const committedAt = Date.now();
             const committed: MlsInvitationOperation = {
               ...invitationOperation,
@@ -648,8 +657,10 @@ function createGroupSession(
               committedPayload.fill(0);
             }
           } else {
+            delivery.onProgress?.("persisting-state");
             await persistAndReplaceWithQueueRecords(result.newState, queueRecords);
           }
+          delivery.onProgress?.("state-persisted");
           return {
             commit: commitMessage,
             welcome: welcomeMessage,

@@ -64,6 +64,10 @@ export async function prepareMlsConversationInvitation(
     | "claiming-key-package"
     | "opening-group"
     | "creating-commit-welcome"
+    | "validating-key-package"
+    | "creating-commit"
+    | "persisting-state"
+    | "state-persisted"
     | "closing-group"
   ) => void,
 ): Promise<PreparedMlsConversationInvitation> {
@@ -147,6 +151,7 @@ export async function prepareMlsConversationInvitation(
       recipientPublicId,
       keyPackageId: claimed.packageId,
       invitationOperation: { recordId, payload: operationPayload },
+      onProgress: (stage) => onProgress?.(stage),
     });
     if (!addition.welcome) throw new Error("MLS member addition did not produce a targeted Welcome");
     return {

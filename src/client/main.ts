@@ -2744,6 +2744,10 @@ async function inviteMlsKeyPackage(
           "claiming-key-package": "Подтверждаем одноразовый ключ устройства участника…",
           "opening-group": "Открываем защищённое состояние группы…",
           "creating-commit-welcome": "Формируем MLS Commit и Welcome…",
+          "validating-key-package": "Проверяем криптографическую подпись KeyPackage…",
+          "creating-commit": "Создаём MLS Commit и адресованный Welcome…",
+          "persisting-state": "Надёжно сохраняем новую эпоху MLS…",
+          "state-persisted": "Защищённое приглашение подготовлено…",
           "closing-group": "Сохраняем новое состояние группы…",
         } satisfies Record<typeof stage, string>;
         mlsSetupStatus.textContent = progressMessages[stage];

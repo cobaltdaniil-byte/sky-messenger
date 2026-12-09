@@ -1617,3 +1617,11 @@
 - CI #1122 on `0081ab2dc9173877bd521289657b841b2c0d5032` confirmed the creator passed the background-sync wait; the live UI status at the 20-second E2E failure was `Создаём защищённые Commit и Welcome…`. The server still reported `waiting_for_key_package`, with no browser JS errors and no recorded API failures.
 - Added progress callbacks inside the invitation preparation service for ledger read/save, server KeyPackage claim, opening the group's encrypted MLS state, generating/persisting Commit+Welcome, and closing the group session. The creator UI now shows the exact substage instead of one generic creation label.
 - The next focused Chromium E2E will expose which internal operation is stalled. No lock semantics or MLS membership checks were relaxed.
+
+
+### 2026-12-09 — split the internal MLS member-add operation into diagnostic stages
+
+- CI #1123 on `6c1b57eb3a3af1cf9ed912729f9bd976e5f56761` still failed in the same-device re-invite. The UI was specifically at `Формируем MLS Commit и Welcome…`; server pending state remained `waiting_for_key_package`, with no browser JS errors and no recorded API failures.
+- Added opt-in progress callbacks within `MlsGroupSession.addMember` to distinguish KeyPackage cryptographic validation, MLS Commit/Welcome creation, durable MLS epoch/outbox/ledger persistence and successful persistence.
+- The invitation UI now exposes these internal sub-stages. This does not change cryptographic operations, packet contents, membership authorization, or lock behavior; it only reports progress while awaiting existing operations.
+- The next focused Chromium E2E should identify whether the wait is in credential/KeyPackage validation, Commit construction or IndexedDB state persistence.
