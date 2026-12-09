@@ -1653,12 +1653,17 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       accountPublicId: accountLogin.account.id,
       async inviteFreshDevice(targetPublicId) {
         if (!peerManager || !peerSession) throw new Error("Peer MLS device is already disposed");
-        const packages = await peerManager.listKeyPackages(conversationId, 20);
-        const targetPackage = packages.find((item) =>
-          item.ownerPublicId === targetPublicId && item.deviceId !== peerSession.deviceId
-        );
+        const packageDeadline = Date.now() + 15000;
+        let targetPackage = undefined;
+        while (!targetPackage && Date.now() < packageDeadline) {
+          const packages = await peerManager.listKeyPackages(conversationId, 20);
+          targetPackage = packages.find((item) =>
+            item.ownerPublicId === targetPublicId && item.deviceId !== peerSession.deviceId
+          );
+          if (!targetPackage) await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
+        }
         if (!targetPackage) {
-          throw new Error("Peer could not find the fresh PWA device's published KeyPackage");
+          throw new Error("Peer could not find the fresh PWA device's automatically published KeyPackage");
         }
         await prepareMlsConversationInvitation(
           peerManager,
@@ -2188,6 +2193,14 @@ async function runThreeUserPwaMessagingE2E(
     if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
     await verifyMessengerSearch(pageA, accountBId);
     await openConversation(pageA, "SKY Local User");
+
+    const earlyDraft = "PWA draft typed before the peer opens the chat";
+    await pageA.locator("#mls-message-input").fill(earlyDraft);
+    assert.equal(
+      await pageA.locator("#mls-message-send").isEnabled(),
+      false,
+      "The user may type immediately, but the message must not send before MLS is ready",
+    );
     await openConversation(pageB, "SKY Local Owner");
 
     if (await pageA.locator("#mls-publish-key-package").isVisible() ||
@@ -2196,10 +2209,16 @@ async function runThreeUserPwaMessagingE2E(
         await pageB.locator("#mls-refresh-key-packages").isVisible()) {
       throw new Error("Direct chats must not expose manual MLS KeyPackage or invite controls");
     }
-    // Opening the recipient chat automatically publishes its device package.
-    // Opening the initiator chat automatically discovers it and sends Commit+Welcome.
+    // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
+    assert.equal(await pageA.locator("#mls-message-input").inputValue(), earlyDraft,
+      "A draft typed while automatic MLS setup was pending must remain in the composer");
+    await pageA.locator("#mls-message-send").click();
+    await pageA.locator("#message-history article").filter({ hasText: earlyDraft })
+      .waitFor({ state: "visible", timeout: 20000 });
+    await pageB.locator("#message-history article").filter({ hasText: earlyDraft })
+      .waitFor({ state: "visible", timeout: 25000 });
 
     await sendAndReceive(
       pageA,
