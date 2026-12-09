@@ -888,6 +888,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             WHERE conversation_uuid = ?
           )
           AND NOT EXISTS (
+            SELECT 1 FROM mls_group_member_removal_coordinators
+            WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+          )
+          AND NOT EXISTS (
             SELECT 1 FROM conversation_members
             WHERE conversation_uuid = ? AND account_uuid = ?
           )
@@ -896,7 +900,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           conversationId, account.accountUuid, account.deviceId,
           account.accountUuid, invitee.account_uuid,
           invitee.account_uuid, account.accountUuid,
-          conversationId, conversationId, invitee.account_uuid,
+          conversationId, conversationId, conversationId, invitee.account_uuid,
         ),
         env.DB.prepare(`
           INSERT INTO conversation_group_pending_invites
@@ -918,12 +922,16 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             SELECT 1 FROM conversation_group_pending_invites
             WHERE conversation_uuid = ?
           )
+          AND NOT EXISTS (
+            SELECT 1 FROM mls_group_member_removal_coordinators
+            WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+          )
         `).bind(
           conversationId, invitee.account_uuid, now,
           conversationId, invitee.account_uuid,
           conversationId, account.accountUuid, account.deviceId,
           conversationId, invitee.account_uuid,
-          conversationId,
+          conversationId, conversationId,
         ),
       ]);
       invitationBatchCreated = batchResults[0]?.meta.changes === 1 &&
