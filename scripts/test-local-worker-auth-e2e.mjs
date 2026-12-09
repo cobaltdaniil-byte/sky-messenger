@@ -2415,7 +2415,7 @@ async function runThreeUserPwaMessagingE2E(
     }
     await pageB.locator("#mls-refresh-key-packages").click();
     const groupInviteButton = pageB.locator("#mls-key-package-list button")
-      .filter({ hasText: "Пригласить устройство" }).first();
+      .filter({ hasText: "Пригласить участника" }).first();
     await groupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await groupInviteButton.click();
     await waitForComposer(pageB);
@@ -2716,7 +2716,7 @@ async function runThreeUserPwaMessagingE2E(
     const currentInviteePackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
       .filter({ hasText: "Устройство " + inviteeCurrentDevice.id.slice(0, 8) });
     const thirdGroupInviteButton = currentInviteePackage
-      .getByRole("button", { name: "Пригласить устройство", exact: true }).first();
+      .getByRole("button", { name: "Пригласить участника", exact: true }).first();
     await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await thirdGroupInviteButton.click();
     await pageB.waitForFunction(
