@@ -2736,6 +2736,217 @@ connection.execute(
 
 print("SKY group admin role schema checks passed.")
 
+# Group invite links store only a token digest, expire within 30 days,
+# can be revoked, and create requests without granting group membership.
+group_invite_links_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0019_group_invite_links.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_invite_links_sql)
+
+invite_link_id = "80000000-0000-4000-8000-000000000001"
+invite_token_digest = "Z" * 43
+invite_created_at = backup_now + 30
+invite_expires_at = invite_created_at + 7 * 24 * 60 * 60 * 1000
+connection.execute(
+    """
+    INSERT INTO conversation_group_invite_links (
+      invite_link_uuid, conversation_uuid, token_digest,
+      created_by_account_uuid, created_by_device_uuid,
+      created_at, expires_at, max_uses
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        invite_link_id, "group-conversation", invite_token_digest,
+        "owner-account", "group-owner-device",
+        invite_created_at, invite_expires_at, 100,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT conversation_uuid, token_digest, uses_count, max_uses, revoked_at
+    FROM conversation_group_invite_links WHERE invite_link_uuid = ?
+    """,
+    (invite_link_id,),
+).fetchone() == (
+    "group-conversation", invite_token_digest, 0, 100, None
+), "A group invite link stores a digest and starts unused/active"
+
+# A sibling owner device cannot create a link even if it belongs to the owner account.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_invite_links (
+          invite_link_uuid, conversation_uuid, token_digest,
+          created_by_account_uuid, created_by_device_uuid,
+          created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "80000000-0000-4000-8000-000000000002",
+            "group-conversation", "Y" * 43,
+            "owner-account", "group-owner-sibling-device",
+            invite_created_at, invite_expires_at,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Only the exact original creator device may issue a group invite link")
+
+# Invite links cannot live longer than 30 days or have an invalid expiry.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_invite_links (
+          invite_link_uuid, conversation_uuid, token_digest,
+          created_by_account_uuid, created_by_device_uuid,
+          created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "80000000-0000-4000-8000-000000000003",
+            "group-conversation", "X" * 43,
+            "owner-account", "group-owner-device",
+            invite_created_at, invite_created_at + 30 * 24 * 60 * 60 * 1000 + 1,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A group invite link must expire within 30 days")
+
+# A link creates a join request for an account outside the group; it does not
+# insert a conversation member or an MLS joined-device row.
+insert_account("fourth-account", "444444444", "fourth-login-hmac")
+join_request_id = "80000000-0000-4000-8000-000000000004"
+connection.execute(
+    """
+    INSERT INTO conversation_group_join_requests (
+      request_uuid, conversation_uuid, account_uuid, invite_link_uuid,
+      status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+    """,
+    (
+        join_request_id, "group-conversation", "fourth-account",
+        invite_link_id, invite_created_at, invite_created_at,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT status FROM conversation_group_join_requests
+    WHERE request_uuid = ?
+    """,
+    (join_request_id,),
+).fetchone() == ("pending",)
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM conversation_members
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "fourth-account"),
+).fetchone() == (0,), "Requesting membership must not grant conversation membership"
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM conversation_group_devices
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "fourth-account"),
+).fetchone() == (0,), "Requesting membership must not grant MLS device membership"
+
+# One account may have only one pending request per group.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_join_requests (
+          request_uuid, conversation_uuid, account_uuid, invite_link_uuid,
+          status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        (
+            "80000000-0000-4000-8000-000000000005",
+            "group-conversation", "fourth-account",
+            invite_link_id, invite_created_at + 1, invite_created_at + 1,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A user cannot create duplicate pending requests for one group")
+
+# Existing members cannot request to join through an invite link.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_join_requests (
+          request_uuid, conversation_uuid, account_uuid, invite_link_uuid,
+          status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        (
+            "80000000-0000-4000-8000-000000000006",
+            "group-conversation", "third-account",
+            invite_link_id, invite_created_at + 2, invite_created_at + 2,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A current group member cannot create a join request")
+
+# Declining closes the pending request without membership; the person can
+# submit a fresh request later using an active link.
+connection.execute(
+    """
+    UPDATE conversation_group_join_requests
+    SET status = 'declined', updated_at = ?
+    WHERE request_uuid = ? AND status = 'pending'
+    """,
+    (invite_created_at + 3, join_request_id),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_join_requests (
+      request_uuid, conversation_uuid, account_uuid, invite_link_uuid,
+      status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+    """,
+    (
+        "80000000-0000-4000-8000-000000000007",
+        "group-conversation", "fourth-account",
+        invite_link_id, invite_created_at + 4, invite_created_at + 4,
+    ),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_invite_links
+    SET uses_count = uses_count + 1
+    WHERE invite_link_uuid = ?
+    """,
+    (invite_link_id,),
+)
+assert connection.execute(
+    """
+    SELECT uses_count, max_uses FROM conversation_group_invite_links
+    WHERE invite_link_uuid = ?
+    """,
+    (invite_link_id,),
+).fetchone() == (1, 100)
+
+connection.execute(
+    """
+    UPDATE conversation_group_invite_links
+    SET revoked_at = ?
+    WHERE invite_link_uuid = ? AND revoked_at IS NULL
+    """,
+    (invite_created_at + 5, invite_link_id),
+)
+assert connection.execute(
+    "SELECT revoked_at IS NOT NULL FROM conversation_group_invite_links WHERE invite_link_uuid = ?",
+    (invite_link_id,),
+).fetchone() == (1,), "A group owner must be able to revoke the active invite link"
+
+print("SKY expiring group invite link and join request schema checks passed.")
+
 removal_created_at = backup_now + 31
 try:
     connection.execute(
