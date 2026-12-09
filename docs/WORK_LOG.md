@@ -1271,3 +1271,9 @@
 - The new manager-level regression test was committed at `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. GitHub created CI run `48261050901` (run #891), but both executable jobs again completed with `steps: null` and no log URLs; the Preview D1 migration job was skipped. No TypeScript, unit, Worker, or Chromium step ran.
 - This is the same hosted-runner allocation failure, not a result of the code or the new test. The next valid verification signal remains an actual run with executable steps. Preserve run `48261050901`, verify job `148154744285`, and Preview deploy job `148154744996` for the open GitHub Support case.
 - Current stage remains 8/23. No main, PR merge, Preview D1 migration, production deployment, secrets, DNS, paid resources, or APK was changed.
+
+### One controlled CI retry after Support escalation — 2026-12-09
+
+- Requested one rerun of failed jobs for workflow run `48261050901` after the repository owner reported submitting the GitHub Support ticket. GitHub accepted the rerun (`success: true`).
+- At the latest status read, verify job `148155637460` and isolated Preview deploy job `148155637818` were both `queued`; Preview D1 migration job `148155639661` remained `skipped`. No test step had started at that point, so no verification result is claimed.
+- Do not launch repeated retries if this attempt again fails before its first step. Continue only after a real job result is available. Production, `main`, and remote Preview D1 migrations remain untouched.
