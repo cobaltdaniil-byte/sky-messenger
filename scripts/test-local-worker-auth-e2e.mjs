@@ -2568,6 +2568,58 @@ async function runThreeUserPwaMessagingE2E(
     await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
     await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
 
+    // Verify that an active conversation becomes a true edge-to-edge phone
+    // screen, then returns to the side-by-side Telegram Web workspace on desktop.
+    await pageA.setViewportSize({ width: 390, height: 844 });
+    const mobileConversation = await pageA.evaluate(() => {
+      const preview = document.querySelector("#conversation-preview");
+      const back = document.querySelector("#conversation-back-button");
+      const sidebar = document.querySelector(".chat-sidebar");
+      const bottomNav = document.querySelector(".messenger-bottom-nav");
+      const rect = preview?.getBoundingClientRect();
+      return {
+        position: preview ? getComputedStyle(preview).position : "missing",
+        top: rect ? Math.round(rect.top) : -1,
+        width: rect ? Math.round(rect.width) : 0,
+        height: rect ? Math.round(rect.height) : 0,
+        backVisible: Boolean(back && getComputedStyle(back).display !== "none"),
+        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
+        bottomNavDisplay: bottomNav ? getComputedStyle(bottomNav).display : "missing",
+      };
+    });
+    assert.equal(mobileConversation.position, "fixed",
+      "An open phone conversation must occupy its own full-screen view");
+    assert.equal(mobileConversation.top, 0,
+      "The mobile conversation must start at the top safe-area boundary");
+    assert.equal(mobileConversation.width, 390,
+      "The mobile conversation must span the full device width");
+    assert.ok(mobileConversation.height >= 844,
+      "The mobile conversation must use the visible device height");
+    assert.equal(mobileConversation.backVisible, true,
+      "The mobile conversation header must expose an interactive Back control");
+    assert.equal(mobileConversation.sidebarDisplay, "none",
+      "The chat list must be hidden behind the active mobile conversation");
+    assert.equal(mobileConversation.bottomNavDisplay, "none",
+      "The bottom navigation must stay out of the way inside an open conversation");
+
+    await pageA.setViewportSize({ width: 1440, height: 900 });
+    const desktopConversation = await pageA.evaluate(() => {
+      const preview = document.querySelector("#conversation-preview");
+      const sidebar = document.querySelector(".chat-sidebar");
+      const workspace = document.querySelector(".chat-workspace");
+      return {
+        previewPosition: preview ? getComputedStyle(preview).position : "missing",
+        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
+        columns: workspace ? getComputedStyle(workspace).gridTemplateColumns : "missing",
+      };
+    });
+    assert.equal(desktopConversation.previewPosition, "static",
+      "Desktop conversations must remain inside the right workspace column");
+    assert.equal(desktopConversation.sidebarDisplay, "flex",
+      "Desktop must keep the chat list visible beside the conversation");
+    assert.equal(desktopConversation.columns.trim().split(/\\s+/u).length, 2,
+      "The active desktop chat must use two side-by-side workspace columns");
+
     // A second device belonging to the creator's same account may read the
     // roster, but must not inherit the original device's invitation authority.
     const siblingCreatorClient = createAuthClient(baseUrl, serverPublicKey);
