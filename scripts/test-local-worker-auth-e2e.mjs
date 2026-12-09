@@ -874,9 +874,27 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "A new device may prepare a draft immediately while the encrypted group connection is established",
     );
     assert.equal(
-      await recoveryPage.locator("#mls-message-send").isEnabled(),
+      await recoveryPage.locator("#mls-setup-panel").isVisible(),
       false,
-      "Draft sending must remain locked until this device accepts its fresh Welcome",
+      "A direct chat must not expose the internal device/key setup panel",
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-message-send").isEnabled(),
+      true,
+      "A direct chat must let the user queue Send while the app completes its automatic secure setup",
+    );
+    const queuedPwaMessage = "PWA message queued before the peer opens the chat";
+    await recoveryPage.locator("#mls-message-input").fill(queuedPwaMessage);
+    await recoveryPage.locator("#mls-message-send").click();
+    await recoveryPage.waitForFunction(
+      () => document.querySelector("#mls-message-send")?.disabled === true,
+      null,
+      { timeout: 5000 },
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-message-input").inputValue(),
+      queuedPwaMessage,
+      "A message clicked before Welcome acceptance must remain in the composer until automatic send",
     );
 
     assert.equal(seededHistory.accountPublicId, accountId,
@@ -894,6 +912,19 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "The Welcome must target the published KeyPackage and its registered device");
 
     // The PWA polls the active conversation automatically after Welcome delivery.
+    const queuedArticle = recoveryPage.locator("#message-history article")
+      .filter({ hasText: queuedPwaMessage });
+    await queuedArticle.waitFor({ state: "visible", timeout: 30000 });
+    assert.equal(
+      await recoveryPage.locator("#mls-message-input").inputValue(),
+      "",
+      "The queued composer text must clear only after the joined MLS session accepts the message locally",
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-setup-panel").isVisible(),
+      false,
+      "Direct-chat key setup must stay invisible after Welcome acceptance",
+    );
     await recoveryPage.waitForFunction(
       () => {
         const form = document.querySelector("#mls-message-form");
