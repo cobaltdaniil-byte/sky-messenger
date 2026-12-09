@@ -2560,6 +2560,7 @@ groupRenameForm?.addEventListener("submit", async (event) => {
     groupRenameDirty = false;
     conversation.group_name = updated.groupName;
     if (conversationTitle) conversationTitle.textContent = updated.groupName;
+    if (conversationAvatar) conversationAvatar.textContent = conversationInitials(updated.groupName);
     const listedGroup = loadedConversations.find(
       (item) => item.conversation_uuid === conversation.conversation_uuid,
     );
@@ -3015,7 +3016,7 @@ async function syncActiveMlsConversation(): Promise<void> {
 }
 
 function conversationInitials(value: string): string {
-  const parts = value.trim().split(/\\s+/u).filter(Boolean);
+  const parts = value.trim().split(/\s+/u).filter(Boolean);
   const initials = parts.slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
   return initials.toLocaleUpperCase() || "SK";
 }
@@ -3597,6 +3598,8 @@ logoutButton?.addEventListener("click", async () => {
     if (conversationPoll !== null) clearInterval(conversationPoll);
     conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
+    if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+    messengerApp?.classList.remove("has-open-conversation");
     if (contactList) contactList.replaceChildren();
     if (conversationList) conversationList.replaceChildren();
     if (invitationRecoveryList) invitationRecoveryList.replaceChildren();
