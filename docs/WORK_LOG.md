@@ -1791,3 +1791,11 @@
 - Because the Preview identity already has all required secrets, the deploy workflow now reuses the existing one-time bootstrap secret instead of rotating it on each redeploy. This avoids unnecessary secret mutation and keeps the OPAQUE identity stable. The isolated Preview Worker deploy still needs a fresh workflow run and smoke test.
 - No changes were made to `main`, the production Worker, or the production database. PR #1 remains Draft.
 - The same workflow's browser E2E validation also failed in the three-user group-invitation scenario: after clicking the invite action, the invite remained at `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`. API failures and browser console errors were empty; this is a separate remaining group-invitation test failure, not proof that ordinary direct-message delivery is failing.
+
+
+## 2026-12-10 — Persistent sign-in until explicit logout
+
+- Removed the optional “Запомнить это устройство” checkbox. Successful registration, password login, and recovery now always persist only the existing non-extractable HKDF account key plus its encrypted self-check in IndexedDB; passwords and recovery words are never stored.
+- The HttpOnly session cookie and D1 session now use a 400-day lifetime instead of 14 days. When the application is reopened, `GET /api/v1/auth/me` extends the valid session and refreshes the cookie. Explicit logout still revokes the D1 session and deletes the locally remembered key.
+- Updated the browser E2E to verify there is no opt-in checkbox, registration and password login automatically remember the device, reload restores the account, logout removes the key/cookie, and the session cookie lasts at least a year.
+- Changes are confined to `feature/account-registration`; no main/production changes and no PR merge.

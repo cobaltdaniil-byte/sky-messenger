@@ -23,7 +23,8 @@ import {
 const AUTH_PREFIX = "/api/v1/auth/";
 const SESSION_COOKIE = "__Host-sky_session";
 const DUMMY_USER_IDENTIFIER = "sky-opaque-dummy-login-v1";
-const SESSION_LIFETIME_SECONDS = 14 * 24 * 60 * 60;
+// Long-lived sign-in: the persistent HttpOnly cookie is kept for 400 days.
+const SESSION_LIFETIME_SECONDS = 400 * 24 * 60 * 60;
 const REGISTRATION_TTL_MS = 10 * 60 * 1000;
 const LOGIN_TTL_MS = 2 * 60 * 1000;
 const RECOVERY_TTL_MS = 5 * 60 * 1000;
@@ -800,6 +801,23 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
   if (!token) return errorResponse(401, "not_authenticated", "Войди в свой аккаунт.");
 
   const tokenHash = await sha256Base64Url(token);
+  const now = Date.now();
+  // Refresh the persistent session when an existing user returns to SKY.
+  // Never extend an expired/revoked session or one bound to a revoked device.
+  await configured.db.prepare(`
+    UPDATE sessions
+    SET expires_at = ?
+    WHERE token_hash = ? AND expires_at > ?
+      AND (
+        device_uuid IS NULL OR EXISTS (
+          SELECT 1 FROM account_devices device
+          WHERE device.device_uuid = sessions.device_uuid
+            AND device.account_uuid = sessions.account_uuid
+            AND device.revoked_at IS NULL
+        )
+      )
+  `).bind(now + SESSION_LIFETIME_SECONDS * 1000, tokenHash, now).run();
+
   const account = await configured.db.prepare(`
     SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
     FROM sessions s
@@ -813,10 +831,14 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
             AND device.revoked_at IS NULL
         )
       )
-  `).bind(tokenHash, Date.now()).first<AccountRow>();
+  `).bind(tokenHash, now).first<AccountRow>();
 
   if (!account) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
-  return jsonResponse({ account: publicAccount(account) });
+  return jsonResponse(
+    { account: publicAccount(account) },
+    200,
+    { "Set-Cookie": sessionCookie(token) },
+  );
 }
 
 async function logout(request: Request, env: Env): Promise<Response> {

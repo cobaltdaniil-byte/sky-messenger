@@ -373,8 +373,9 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
   let seededHistory = null;
   try {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
+    assert.equal(await page.locator("#remember-device").count(), 0,
+      "SKY must not ask the user to opt into persistent login");
     await page.locator("#tab-register").click();
-    await page.locator("#remember-device").check();
     await page.locator("#register-submit").waitFor({ state: "visible" });
     await page.waitForFunction(
       () => {
@@ -443,7 +444,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
     const rememberedRecords = await inspectRememberedAccountKeyRecords(page);
     assert.equal(rememberedRecords.length, 1,
-      "Opting in must persist exactly one remembered account key");
+      "Registration must automatically persist exactly one account key");
     assert.equal(rememberedRecords[0]?.accountPublicId, accountId);
     assert.deepEqual(rememberedRecords[0]?.fields,
       ["accountPublicId", "masterKey", "proof", "savedAt"],
@@ -469,6 +470,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(registrationCookie.httpOnly, true);
     assert.equal(registrationCookie.secure, true);
     assert.equal(registrationCookie.sameSite, "Strict");
+    assert.ok(
+      registrationCookie.expires - Date.now() / 1000 > 360 * 24 * 60 * 60,
+      "The persistent session cookie must remain valid for at least one year",
+    );
 
     // A trusted browser reload must restore the server cookie and the same
     // non-extractable account master key from IndexedDB without a password prompt.
@@ -515,10 +520,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       { timeout: 15000 },
     );
     assert.equal(await page.locator("#account-panel").isVisible(), false);
-    await page.locator("#remember-device").uncheck();
-
-    // Correct password must restore the account without opting this browser
-    // back into persistent account-key storage.
+    // Correct password login also remembers this device automatically.
     await page.locator("#login-password").fill(password);
     await page.locator("#login-submit").click();
     await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').waitFor({
@@ -555,8 +557,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     const loggedInText = await page.locator("#account-copy").textContent();
     assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
-    assert.deepEqual(await inspectRememberedAccountKeyRecords(page), [],
-      "A password login with the remember option unchecked must not persist the account key");
+    const passwordLoginRecords = await inspectRememberedAccountKeyRecords(page);
+    assert.equal(passwordLoginRecords.length, 1,
+      "A successful password login must automatically persist exactly one account key");
+    assert.equal(passwordLoginRecords[0]?.accountPublicId, accountId);
     await page.waitForFunction(
       () => document.querySelector("#server-status")?.textContent
         ?.toLowerCase().includes("прежний код восстановления подтверждён") === true,
@@ -1986,7 +1990,6 @@ async function runThreeUserPwaMessagingE2E(
         null,
         { timeout: 15000 },
       );
-      await page.locator("#remember-device").check();
       await page.locator("#login-identifier").fill(loginName);
       await page.locator("#login-password").fill(password);
       await page.locator("#login-submit").click();

@@ -65,16 +65,6 @@ app.innerHTML = `
         <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
       </div>
 
-      <div class="remember-device-option" id="remember-device-option">
-        <label for="remember-device">
-          <input id="remember-device" type="checkbox" />
-          <span>
-            <strong>Запомнить это устройство</strong>
-            <small>После обновления страницы вход восстановится автоматически. Сохраняется только неэкспортируемый ключ — пароль и 12 слов не сохраняются.</small>
-          </span>
-        </label>
-      </div>
-
       <section id="panel-login" class="form-panel" role="tabpanel" aria-labelledby="tab-login">
         <h2>С возвращением</h2>
         <p class="section-copy">Войди в свой аккаунт SKY.</p>
@@ -532,9 +522,6 @@ const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#
 const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
 const historyBackupArchiveStore = createIndexedDbMlsHistoryArchiveStore();
 const accountKeyStore = createIndexedDbAccountKeyStore();
-const rememberDeviceOption = document.querySelector<HTMLElement>("#remember-device-option");
-const rememberDeviceCheckbox = document.querySelector<HTMLInputElement>("#remember-device");
-
 let canLogin = false;
 let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
@@ -772,7 +759,6 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
   if (tabList) tabList.hidden = false;
-  if (rememberDeviceOption) rememberDeviceOption.hidden = false;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
 
@@ -855,7 +841,6 @@ function setAvailability(registration: boolean, authentication: boolean): void {
 
 function showAccount(name: string, id: string, message: string): void {
   if (tabList) tabList.hidden = true;
-  if (rememberDeviceOption) rememberDeviceOption.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
@@ -1132,19 +1117,10 @@ function publicError(error: unknown): string {
 }
 
 
-async function persistAccountKeyForTrustedDevice(
+async function persistAccountKeyForDevice(
   accountPublicId: string,
   masterKey: CryptoKey,
 ): Promise<string> {
-  if (rememberDeviceCheckbox?.checked !== true) {
-    try {
-      await accountKeyStore.remove(accountPublicId);
-      return "Автоматическое восстановление на этом устройстве выключено.";
-    } catch {
-      return "Не удалось удалить прежний локальный ключ. Проверь хранилище браузера.";
-    }
-  }
-
   try {
     const proof = await createAccountKeyStoreProof(masterKey, accountPublicId);
     await accountKeyStore.put({
@@ -1153,14 +1129,14 @@ async function persistAccountKeyForTrustedDevice(
       proof,
       savedAt: Date.now(),
     });
-    return "Это устройство запомнено: после обновления страницы доступ восстановится автоматически.";
+    return "Это устройство запомнено автоматически. При следующем запуске SKY вход восстановится без повторного ввода пароля.";
   } catch (error) {
     try {
       await accountKeyStore.remove(accountPublicId);
     } catch {
       // Do not hide the original storage failure.
     }
-    return "Вход работает, но браузер не смог сохранить ключ для автоматического входа: " + publicError(error);
+    return "Вход работает, но браузер не смог сохранить защищённый ключ для автоматического входа: " + publicError(error);
   }
 }
 
@@ -3731,7 +3707,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
     recoveryProofAllowsLocalDrafts = true;
     recoveryPhrase = "";
     if (recoveryPhraseInput) recoveryPhraseInput.value = "";
-    const rememberMessage = await persistAccountKeyForTrustedDevice(recovered.account.id, recovered.masterKey);
+    const rememberMessage = await persistAccountKeyForDevice(recovered.account.id, recovered.masterKey);
     accountMasterKey = recovered.masterKey;
     activeAccountPublicId = recovered.account.id;
     showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен");
@@ -3774,7 +3750,7 @@ loginForm?.addEventListener("submit", async (event) => {
   try {
     recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
-    const rememberMessage = await persistAccountKeyForTrustedDevice(result.account.id, result.masterKey);
+    const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
     if (passwordInput) passwordInput.value = "";
@@ -3860,7 +3836,7 @@ registerForm?.addEventListener("submit", async (event) => {
       container: recoveryRoot,
       onComplete: async (phrase) => {
         const completed = await pending.complete(phrase);
-        const rememberMessage = await persistAccountKeyForTrustedDevice(completed.account.id, completed.masterKey);
+        const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
         accountMasterKey = completed.masterKey;
         activeAccountPublicId = completed.account.id;
         disposePendingRegistration = null;

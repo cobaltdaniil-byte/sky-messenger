@@ -230,42 +230,6 @@ input::placeholder { color: #a4b5c1; }
 
 .form-message { min-height: 1.25em; margin: 4px 0 0; color: #b94a48; font-size: .8rem; line-height: 1.5; }
 .field-help { margin: -3px 0 3px; color: #8299a8; font-size: .74rem; line-height: 1.45; }
-.remember-device-option {
-  margin: -13px 0 22px;
-  padding: 12px 13px;
-  border: 1px solid #e3eff7;
-  border-radius: 12px;
-  background: #f8fcff;
-}
-.remember-device-option label {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 0;
-  color: #486477;
-  cursor: pointer;
-}
-.remember-device-option input {
-  flex: 0 0 17px;
-  width: 17px;
-  min-height: 17px;
-  height: 17px;
-  margin: 2px 0 0;
-  padding: 0;
-  accent-color: var(--sky);
-}
-.remember-device-option strong {
-  display: block;
-  font-size: .81rem;
-}
-.remember-device-option small {
-  display: block;
-  margin-top: 3px;
-  color: #8299a8;
-  font-size: .72rem;
-  font-weight: 450;
-  line-height: 1.45;
-}
 .server-status[data-state="locked"] .status-indicator { background: #d29a51; }
 
 
@@ -1443,8 +1407,7 @@ input::placeholder { color: #a4b5c1; }
 
 .auth-card:has(#account-panel:not([hidden])) > .brand-header,
 .auth-card:has(#account-panel:not([hidden])) > .install-panel,
-.auth-card:has(#account-panel:not([hidden])) > .tab-list,
-.auth-card:has(#account-panel:not([hidden])) > .remember-device-option {
+.auth-card:has(#account-panel:not([hidden])) > .tab-list {
   display: none !important;
 }
 
