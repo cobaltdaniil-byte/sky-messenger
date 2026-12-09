@@ -775,9 +775,21 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
 type MainViewName = "chats" | "contacts" | "calls" | "profile";
 
 function showMainView(name: MainViewName): void {
+  const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
   for (const panel of mainViewPanels) {
-    panel.hidden = panel.dataset.mainView !== name;
+    panel.hidden = panel !== activePanel;
   }
+
+  // Keep the search/account header available while browsing Chats or Contacts.
+  // The same element is moved rather than cloned, so its listeners and ID remain unique.
+  if (messengerTopbar) {
+    if (name === "chats" && chatSidebarRoot) {
+      chatSidebarRoot.prepend(messengerTopbar);
+    } else if (activePanel) {
+      activePanel.prepend(messengerTopbar);
+    }
+  }
+
   for (const button of mainNavButtons) {
     const active = button.dataset.mainNav === name;
     button.classList.toggle("is-active", active);
