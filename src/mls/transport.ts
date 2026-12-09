@@ -1085,7 +1085,7 @@ async function sendDelivery(
     }
     const retryRecipients = await db.prepare(
       "SELECT DISTINCT account_uuid, device_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
-    ).bind(existing.delivery_uuid, account.accountUuid).all<{
+    ).bind(String(existing.delivery_uuid), account.accountUuid).all<{
       account_uuid: string;
       device_uuid: string;
     }>();
