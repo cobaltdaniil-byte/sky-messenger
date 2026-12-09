@@ -1095,6 +1095,10 @@ function createGroupSession(
 
     syncInbox(conversationId, after, limit = 25) {
       return runExclusive(async () => {
+        if (!CONVERSATION_ID_PATTERN.test(conversationId) ||
+            mlsConversationGroupRecordId(conversationId) !== recordId) {
+          throw new Error("MLS inbox conversation does not match the stored group");
+        }
         const batch = await transport.pollDeliveries(conversationId, after, limit);
         let processed = 0;
         let acknowledged = 0;
@@ -1202,6 +1206,10 @@ function createGroupSession(
     },
     flushOutbox(conversationId, deviceRemovalTargetId, groupMemberRemovalTargetPublicId) {
       return runExclusive(async () => {
+        if (!CONVERSATION_ID_PATTERN.test(conversationId) ||
+            mlsConversationGroupRecordId(conversationId) !== recordId) {
+          throw new Error("MLS outbox conversation does not match the stored group");
+        }
         if (deviceRemovalTargetId !== undefined &&
             (!DEVICE_ID_PATTERN.test(deviceRemovalTargetId) ||
              deviceRemovalTargetId !== deviceRemovalTargetId.toLowerCase())) {
