@@ -115,6 +115,8 @@ test("publishLiveEvent deduplicates account IDs and routes events to each accoun
     DB: {
       prepare(query) {
         assert.match(query, /FROM account_devices/);
+        assert.match(query, /INNER JOIN sessions/);
+        assert.match(query, /session\.expires_at > \?/);
         return {
           bind(accountUuid) {
             return {
