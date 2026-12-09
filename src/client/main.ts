@@ -10,7 +10,7 @@ import { deviceManagementApi, type ManagedDevice } from "./device-management-api
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
-import { createMlsGroupManager, type MlsGroupManager } from "./mls-group-manager.js";
+import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
@@ -1926,6 +1926,52 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
           }
         });
         item.append(cancelButton);
+      }
+      if (member.status === "joined" && member.public_id !== activeAccountPublicId &&
+          result.isCreatorDevice && mlsGroupManager && activeDeviceSession) {
+        const removeButton = document.createElement("button");
+        removeButton.type = "button";
+        removeButton.className = "small-action group-member-remove-button";
+        removeButton.textContent = "Удалить из группы";
+        removeButton.disabled = groupMemberAddBusy;
+        removeButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || !window.confirm(
+            "Удалить " + (member.display_name || "этого участника") +
+            " из группы? Он потеряет доступ к новым сообщениям этой группы, но его аккаунт и остальные чаты останутся без изменений.",
+          )) return;
+
+          const manager = mlsGroupManager;
+          if (!manager || activeConversationId !== conversationId) return;
+          groupMemberAddBusy = true;
+          removeButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          groupMembersStatus.textContent = "Обновляем защищённый состав группы…";
+          let removalError: string | null = null;
+          let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
+          try {
+            groupSession = await loadMlsConversationGroup(manager, conversationId);
+            if (!groupSession) throw new Error("Защищённое состояние группы на этом устройстве не найдено.");
+            await groupSession.removeMember(member.public_id, conversationId);
+            await groupSession.flushOutbox(conversationId, undefined, member.public_id);
+          } catch (error) {
+            removalError = publicError(error);
+          } finally {
+            try {
+              await groupSession?.close();
+            } catch {
+              // The durable outbox remains the source of truth if the session closes unexpectedly.
+            }
+            groupMemberAddBusy = false;
+            await refreshGroupMembers(conversationId);
+            await refreshMessenger();
+            if (removalError && groupMembersStatus) {
+              groupMembersStatus.textContent =
+                "Не удалось подтвердить удаление: " + removalError +
+                ". Операция сохранена на устройстве; повторное нажатие продолжит её без создания второго Commit.";
+            }
+          }
+        });
+        item.append(removeButton);
       }
       groupMembersList.append(item);
     }
