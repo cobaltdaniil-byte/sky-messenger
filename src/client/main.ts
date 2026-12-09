@@ -510,6 +510,7 @@ function openLiveEventsSocket(): void {
     if (typeof value.conversationId === "string" &&
         activeConversationId === value.conversationId) {
       void syncActiveMlsConversation();
+      if (activeInvitationRole === "initiator") void refreshAvailableMlsKeyPackages();
     }
   });
 
