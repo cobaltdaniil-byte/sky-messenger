@@ -1146,6 +1146,7 @@ const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-
 const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
 const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
 const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
+const mlsSetupActions = document.querySelector<HTMLElement>(".mls-setup-actions");
 const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
 const mlsRefreshPackagesButton = document.querySelector<HTMLButtonElement>("#mls-refresh-key-packages");
 const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox");
@@ -2348,6 +2349,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   }
   if (mlsSyncButton) mlsSyncButton.hidden = conversation.kind !== "group";
   if (mlsKeyPackageList) mlsKeyPackageList.hidden = conversation.kind !== "group";
+  if (mlsSetupActions) mlsSetupActions.hidden = conversation.kind !== "group";
   conversationPreview.hidden = false;
   conversationTitle.textContent = conversation.kind === "group"
     ? conversation.group_name || "Группа"
