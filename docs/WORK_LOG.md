@@ -1311,3 +1311,8 @@
 - Expanded the Worker transport regression test by seeding 20 older unclaimed packages for the same recipient before listing. It verifies the 20-row page still puts the newly published package first, for both legacy and group-aware query paths. The test mock follows the actual SQL ORDER BY direction so reverting the Worker query to ASC makes the regression fail.
 - Implementation commit: `dbd52b43d5e98f35dc9a484ef992618a07b38111`. Test fixture/contract commit: `d24b82524d1273ba175d728389a4f95c28e1bbf3`. SQL-aware mock commit: `2980a49075c6809d99f515e63932258c8b076754`.
 - Verification is pending: the earlier Actions runner allocation failures remain the last observed execution state. No application test result is inferred from empty runner jobs. No production Worker/D1, remote Preview D1, `main`, secrets, DNS, paid resource, PR merge, or APK was changed.
+
+### Newest-first KeyPackage query — CI runner result — 2026-12-09
+
+- CI run `48264274392` (run #918) was created for the newest-first KeyPackage query and regression test. It again completed before any executable step: verify job `148165596537` and isolated Preview deploy job `148165597270` both had empty step arrays; Preview D1 migration job `148165599181` was skipped.
+- No TypeScript, unit, Worker, Chromium or Preview deploy command ran. This is the known hosted-runner allocation failure and must not be interpreted as a failing or passing result for the new sorting change. Do not retry empty-step jobs repeatedly.
