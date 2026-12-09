@@ -2104,12 +2104,12 @@ async function runThreeUserPwaMessagingE2E(
         workspaceColumns: workspace ? getComputedStyle(workspace).gridTemplateColumns : "missing",
       };
     });
-    assert.equal(desktopShell.navDisplay, "grid",
-      "Desktop navigation must remain available");
-    assert.equal(desktopShell.navPosition, "fixed",
-      "Desktop navigation must move to the fixed left rail");
-    assert.equal(desktopShell.navWidth, "66px",
-      "Desktop navigation rail must keep its compact Telegram-Web width");
+    assert.equal(desktopShell.navDisplay, "flex",
+      "Desktop navigation must remain available as a vertical rail");
+    assert.equal(desktopShell.navPosition, "relative",
+      "Desktop navigation rail must participate in the app grid");
+    assert.equal(desktopShell.navWidth, "72px",
+      "Desktop navigation rail must keep its 72px workspace column");
     assert.equal(desktopShell.workspaceColumns.trim().split(/\s+/u).length, 2,
       "Desktop chat workspace must keep the list and conversation side by side");
 

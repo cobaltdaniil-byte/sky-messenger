@@ -1659,3 +1659,11 @@
 - The failing assertion expected the Stories strip to be visible on the Chats home screen and during Chats navigation. The Telegram-Web workspace deliberately hides the non-functional Stories strip until publishing/viewing exists; category tabs remain visible only in the Chats view.
 - Updated both stale assertions to verify Stories is hidden in all views and category tabs are visible only for Chats. No Stories functionality has been fabricated or enabled; implementation remains a later feature.
 - This remains a focused `[pwa-messaging-e2e]` CI retry. The asynchronous KeyPackage DOM waits from commit `743b96b2b16e734785024f70679622680377add5` are preserved.
+
+
+### 2026-12-09 — align desktop navigation E2E with the new workspace rail
+
+- CI #1132 passed the earlier auth/PWA home-navigation checks after the Stories assertions were updated. The three-user Chromium run then stopped at its desktop-shell assertion: it expected the previous fixed 66px grid navigation, while the new workspace CSS deliberately places a 72px vertical `flex` rail inside the application grid (`position: relative`).
+- Updated the browser assertion to verify the current contract: a visible 72px flex rail, relative to the app grid, with two side-by-side chat workspace columns. Mobile still uses its four-column bottom grid and remains separately asserted.
+- This is a test expectation update for the new desktop/mobile workspace; no layout behavior was removed or weakened.
+- CI #1132 run `48346278493` passed TypeScript, unit/protocol, Worker dry-run and local MLS E2E; it reached the three-user PWA scenario after Stories checks and failed only at this stale desktop navigation expectation.
