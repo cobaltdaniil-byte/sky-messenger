@@ -2632,6 +2632,7 @@ window.addEventListener("pageshow", () => {
 
 window.addEventListener("offline", () => {
   pauseLiveEvents();
+  startActiveConversationFallbackPolling();
 });
 
 window.addEventListener("online", () => {
