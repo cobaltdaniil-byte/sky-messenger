@@ -2614,6 +2614,41 @@ group_removal_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(group_removal_sql)
 
+# Group descriptions are bounded display metadata and default to an empty value
+# for groups created before this migration.
+group_description_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0017_group_description.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_description_sql)
+description_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(conversation_groups)").fetchall()
+}
+assert "description" in description_columns
+assert connection.execute(
+    "SELECT description FROM conversation_groups WHERE conversation_uuid = ?",
+    ("group-conversation",),
+).fetchone() == ("",), "Existing groups must receive an empty description without losing metadata"
+
+group_description = "Обсуждаем планы и делимся новостями."
+connection.execute(
+    "UPDATE conversation_groups SET description = ? WHERE conversation_uuid = ?",
+    (group_description, "group-conversation"),
+)
+assert connection.execute(
+    "SELECT group_name, description FROM conversation_groups WHERE conversation_uuid = ?",
+    ("group-conversation",),
+).fetchone() == ("SKY test group", group_description), "Saving a description must preserve the group name"
+
+try:
+    connection.execute(
+        "UPDATE conversation_groups SET description = ? WHERE conversation_uuid = ?",
+        ("x" * 281, "group-conversation"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Group descriptions must be limited to 280 characters")
+
 removal_created_at = backup_now + 31
 try:
     connection.execute(
