@@ -2731,6 +2731,9 @@ async function runThreeUserPwaMessagingE2E(
     await firstJoinedMember.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await firstJoinedMember.textContent()) ?? "", /В группе/u);
 
+    // Keep the third invitee offline while the test exercises cancellation
+    // of a pending slot before its device has published a KeyPackage.
+    await contextC.setOffline(true);
     const addThirdMember = pageB.locator("#group-member-add-select");
     assert.equal(await pageB.locator("#group-member-add-submit").isEnabled(), false,
       "The add-member action must stay disabled until a valid contact is selected");
@@ -2856,9 +2859,9 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
 
-    // The third account already has an accepted contact relationship with the
-    // creator. Refresh its PWA after the membership row is created, then publish
-    // this device's own KeyPackage and accept its exact targeted Welcome.
+    // Bring the invitee back online only after the new pending invitation exists.
+    // Its app must discover the exact invite and join the group automatically.
+    await contextC.setOffline(false);
     const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
     if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
     await pageC.locator('[data-chat-category="groups"]').click();
