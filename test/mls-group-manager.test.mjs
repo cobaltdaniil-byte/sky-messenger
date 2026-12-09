@@ -194,6 +194,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   const deliveryPollCursors = [];
   let polledDelivery = null;
   let deliveryAcknowledged = false;
+  let memberRemovalStatus = "claimed";
+  let memberRemovalDeliveryId = "923e4567-e89b-42d3-a456-426614174099";
   let ackAttempt = 0;
   const testTransport = {
     async pollDeliveries(_conversationId, after) {
@@ -258,15 +260,35 @@ test("application MLS group manager prepares one-time packages, joins, persists 
         publicPackage: structuredClone(item.publicPackage),
       };
     },
+    async claimGroupMemberRemoval(requestedConversationId, memberPublicId) {
+      assert.equal(requestedConversationId, "523e4567-e89b-42d3-a456-426614174004");
+      assert.equal(memberPublicId, accountB);
+      return {
+        status: memberRemovalStatus,
+        conversationId: requestedConversationId,
+        memberPublicId,
+        targetDeviceId: sessionB.deviceId,
+        claimGeneration: 1,
+        ...(memberRemovalStatus === "committed" ? { deliveryId: memberRemovalDeliveryId } : {}),
+      };
+    },
     async sendDelivery(
       conversationId, type, bytes, clientMessageId,
       recipientPublicId, keyPackageId, excludedRecipientPublicId,
+      deviceRevocationTargetId, groupMemberRemovalTargetPublicId,
     ) {
       transportAttempts.push({
         conversationId, type, bytes: bytes.slice(), clientMessageId,
         recipientPublicId, keyPackageId, excludedRecipientPublicId,
+        deviceRevocationTargetId, groupMemberRemovalTargetPublicId,
       });
       transportAttempt += 1;
+      if (groupMemberRemovalTargetPublicId !== undefined) {
+        assert.equal(type, "commit");
+        assert.equal(groupMemberRemovalTargetPublicId, accountB);
+        memberRemovalStatus = "committed";
+        throw new Error("simulated lost group member removal response after server commit");
+      }
       if (transportAttempt === 1) throw new Error("simulated lost transport response");
       return {
         deliveryId: "423e4567-e89b-42d3-a456-426614174003",
@@ -925,6 +947,74 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     reloadedA = await managerA.loadGroup(mlsRecordId(groupId));
     assert.ok(reloadedA);
     assert.equal(reloadedA.epoch, 1n);
+
+    // Remove the joined member locally. The Remove Commit advances the
+    // creator's epoch and is durably queued before transport is attempted.
+    const memberRemoval = await reloadedA.removeMember(accountB, conversationId);
+    assert.deepEqual(memberRemoval.removedLeafIndices.length, 1);
+    assert.equal(memberRemoval.epoch, 2n);
+    const removalOutbox = (await vault.listQueueRecords(
+      masterA.masterKey, accountA, "transport-outbox",
+    )).filter((record) => record.recordId.startsWith("outbox:" + reloadedA.recordId + ":"));
+    assert.equal(removalOutbox.length, 1,
+      "the advanced MLS state and exact group-member Remove Commit must be persisted in the encrypted outbox");
+    const removalPayloadBytes = await decryptMlsQueueBytes(
+      masterA.masterKey,
+      { accountPublicId: accountA, recordId: removalOutbox[0].recordId },
+      removalOutbox[0].envelope,
+    );
+    let removalPayload;
+    try {
+      removalPayload = JSON.parse(decoder.decode(removalPayloadBytes));
+      assert.equal(removalPayload.packetType, "commit");
+      assert.equal(removalPayload.groupMemberRemovalTargetPublicId, accountB);
+      assert.equal(removalPayload.groupMemberRemovalTargetDeviceId, sessionB.deviceId);
+      assert.equal(removalPayload.conversationId, conversationId);
+      assert.ok(decodeMlsWireMessage(Buffer.from(removalPayload.wireBytes, "base64url")));
+    } finally {
+      removalPayloadBytes.fill(0);
+    }
+
+    const firstRemovalClientMessageId = removalPayload.clientMessageId;
+    const firstRemovalWireBytes = Buffer.from(removalPayload.wireBytes, "base64url");
+    await assert.rejects(
+      () => reloadedA.flushOutbox(conversationId, undefined, accountB),
+      /simulated lost group member removal response after server commit/u,
+    );
+    assert.equal(memberRemovalStatus, "committed",
+      "the fake server commits the first Remove Commit before its HTTP response is lost");
+    assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, removalOutbox[0].recordId),
+      "a lost response leaves the exact Remove Commit encrypted and retryable");
+
+    // Recovery must observe the server's committed marker and remove the saved
+    // packet without constructing or sending a second Remove Commit.
+    const recoveredRemoval = await reloadedA.removeMember(accountB, conversationId);
+    assert.equal(recoveredRemoval.coordinatorStatus, "committed");
+    assert.equal(recoveredRemoval.epoch, 2n,
+      "recovery must not advance the MLS epoch a second time");
+    assert.equal(await reloadedA.flushOutbox(conversationId, undefined, accountB), 1);
+    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, removalOutbox[0].recordId), null);
+    const removalAttempts = transportAttempts.filter((attempt) =>
+      attempt.groupMemberRemovalTargetPublicId === accountB
+    );
+    assert.equal(removalAttempts.length, 1,
+      "a committed removal retry must not send a second Commit");
+    assert.equal(removalAttempts[0].clientMessageId, firstRemovalClientMessageId);
+    assert.deepEqual(removalAttempts[0].bytes, firstRemovalWireBytes);
+    firstRemovalWireBytes.fill(0);
+
+    // The removed member still has its old local epoch, so it cannot decrypt
+    // application messages created after the creator committed the removal.
+    const afterRemoval = await reloadedA.send(
+      encoder.encode("message after member removal"),
+      undefined,
+      conversationId,
+    );
+    await assert.rejects(
+      () => reloadedB.processIncoming(afterRemoval),
+      undefined,
+      "a removed member's stale MLS epoch must not accept post-removal messages",
+    );
 
     await assert.rejects(
       () => managerBWithWrongMasterKey.loadGroup(mlsRecordId(groupId)),
