@@ -1578,3 +1578,12 @@
 - Added service regression coverage for both sides: sibling Welcome does not block a verified existing member, and a confirmed rejoin stays locked even when no Welcome is currently queued.
 - First implementation commit: `1b4fa0326d9c8cc65814f4c4c6a28f8a417a857e`; this follow-up tightens roster verification. GitHub Actions run `48337378825` for the first commit was in progress when this note was prepared. Do not mark the behavior verified until the current follow-up CI completes.
 - PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.
+
+
+### 2026-12-09 — correct third-invitee Chromium E2E interaction
+
+- CI run `48337378825` on commit `1b4fa0326d9c8cc65814f4c4c6a28f8a417a857e` completed TypeScript, unit tests (241/241), migration checks, Wrangler Worker dry-run and local MLS Worker/D1 E2E successfully. The recovery/browser PWA E2E also passed.
+- The three-account PWA E2E reached group creation and returned the expected server roster/pending invite (HTTP 200); there were zero API failures and zero browser errors. It failed because the test waited for the third invitee's group-details panel to be visible without clicking `#group-info-toggle`. The panel is intentionally collapsed by default.
+- Added the same explicit user interaction already used elsewhere in the test: open the group details control, then wait for the roster panel. This corrects the test expectation; no product access control was relaxed by this test-only change.
+- Latest implementation head before this test correction: `44a9938e3150b2f263630d75ac3354eeb2e028b1`. The next CI run must verify the combined composer fix and this corrected three-user flow before Preview can be considered current.
+- PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.

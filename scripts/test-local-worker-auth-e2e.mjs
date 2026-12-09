@@ -2849,6 +2849,9 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-id"), firstGroupConversationId,
       "The third invitee must select the exact newly invited group, not a similarly named direct chat");
     await thirdInviteeGroup.click();
+    const thirdInviteeGroupInfo = pageC.locator("#group-info-toggle");
+    await thirdInviteeGroupInfo.waitFor({ state: "visible", timeout: 10000 });
+    await thirdInviteeGroupInfo.click();
     await pageC.waitForFunction(
       (expectedGroupName) =>
         document.querySelector("#conversation-title")?.textContent?.trim() === expectedGroupName &&
