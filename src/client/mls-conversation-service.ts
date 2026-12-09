@@ -372,7 +372,13 @@ export async function syncMlsConversation(
   try {
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
-    return { joined: true, acceptedWelcomes, skippedWelcomes, ...sync, messages };
+    // A targeted Welcome without this device's matching private KeyPackage means
+    // this device is not in the current group epoch, even if an old local
+    // ClientState exists from a previous membership. Keep its local history
+    // readable but do not grant the composer/send permission until a fresh
+    // Welcome is accepted.
+    const joined = skippedWelcomes.length === 0;
+    return { joined, acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();
   }
