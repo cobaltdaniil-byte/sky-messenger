@@ -1279,7 +1279,8 @@ function createGroupSession(
               queuedGroupMemberRemovalTargetDeviceId === queuedGroupMemberRemovalTargetDeviceId.toLowerCase() &&
               queuedDeviceRemovalTargetId === undefined &&
               recipientPublicId === undefined && keyPackageId === undefined &&
-              excludedRecipientPublicId === undefined;
+              excludedRecipientPublicId === undefined &&
+              !hasInvitationMetadata;
             const validBroadcastRouting = packetType !== "welcome" &&
               !(packetType === "commit" && excludedRecipientPublicId !== undefined) &&
               recipientPublicId === undefined && keyPackageId === undefined &&
@@ -1435,7 +1436,8 @@ function createGroupSession(
             await transport.sendDelivery(
               conversationId, item.packetType, item.wireBytes, item.clientMessageId,
               item.recipientPublicId, item.keyPackageId, item.excludedRecipientPublicId,
-              item.deviceRemovalTargetId,\n              item.groupMemberRemovalTargetPublicId,
+              item.deviceRemovalTargetId,
+              item.groupMemberRemovalTargetPublicId,
             );
 
             // Keep both invitation packets durable until the server confirms the
