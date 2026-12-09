@@ -3177,11 +3177,6 @@ assert connection.execute(
     ("group-conversation", "third-account"),
 ).fetchone() == (0,), "A fresh invite must clear the prior committed removal coordinator"
 
-connection.execute(
-    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
-    ("group-conversation",),
-)
-
 # Complete a fresh targeted Welcome for the re-invited account. Its new
 # membership must be able to claim another removal in the later MLS epoch.
 rejoin_package_id = "70000000-0000-4000-8000-000000000017"
