@@ -992,6 +992,86 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
   }
 });
 
+test("group member removal claim is restricted to the original creator device and serializes epoch changes", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  db.groupConversations.add(conversationId);
+
+  const ownerDevice = await makeRegisteredTestDevice(account, deviceId);
+  const siblingCreatorDevice = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174010",
+  );
+  const targetAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Target",
+  };
+  const targetDevice = await makeRegisteredTestDevice(
+    targetAccount,
+    "123e4567-e89b-42d3-a456-426614174011",
+  );
+  const secondTargetAccount = {
+    accountUuid: "third-account-uuid",
+    publicId: "222222222",
+    displayName: "Second target",
+  };
+  const secondTargetDevice = await makeRegisteredTestDevice(
+    secondTargetAccount,
+    "123e4567-e89b-42d3-a456-426614174012",
+  );
+
+  db.groupCreators.set(conversationId, account.accountUuid);
+  db.groupCreatorDevices.set(conversationId, ownerDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + account.accountUuid + ":" + ownerDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + targetAccount.accountUuid + ":" + targetDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + secondTargetAccount.accountUuid + ":" + secondTargetDevice.device.deviceId);
+  db.members.add(conversationId + ":" + secondTargetAccount.accountUuid);
+  db.publicIds.set(secondTargetAccount.publicId, secondTargetAccount.accountUuid);
+  db.devices.set(siblingCreatorDevice.device.deviceId, siblingCreatorDevice.device);
+  db.devices.set(targetDevice.device.deviceId, targetDevice.device);
+  db.devices.set(secondTargetDevice.device.deviceId, secondTargetDevice.device);
+
+  const claimPath = (publicId) =>
+    `${CONVERSATION_PREFIX}${conversationId}/mls/group-member-removals/${publicId}/claim`;
+  const claim = async (record, publicId) => {
+    activateTestDevice(db, account, record);
+    const request = await makeSignedDeviceRequest(claimPath(publicId), record.session, {
+      method: "POST",
+    });
+    return handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+  };
+
+  try {
+    const siblingAttempt = await claim(siblingCreatorDevice, targetAccount.publicId);
+    assert.equal(siblingAttempt.status, 403);
+    assert.equal((await siblingAttempt.json()).error, "group_creator_device_required");
+    assert.equal(db.groupMemberRemovalCoordinators.size, 0);
+
+    const creatorClaim = await claim(ownerDevice, targetAccount.publicId);
+    assert.equal(creatorClaim.status, 200);
+    const creatorBody = await creatorClaim.json();
+    assert.equal(creatorBody.status, "claimed");
+    assert.equal(creatorBody.memberPublicId, targetAccount.publicId);
+    assert.equal(creatorBody.targetDeviceId, targetDevice.device.deviceId);
+
+    const duplicateClaim = await claim(ownerDevice, targetAccount.publicId);
+    assert.equal(duplicateClaim.status, 200);
+    assert.equal((await duplicateClaim.json()).status, "claimed");
+    assert.equal(db.groupMemberRemovalCoordinators.size, 1);
+
+    const competingMemberClaim = await claim(ownerDevice, secondTargetAccount.publicId);
+    assert.equal(competingMemberClaim.status, 409);
+    assert.equal((await competingMemberClaim.json()).error, "group_operation_pending");
+    assert.equal(db.groupMemberRemovalCoordinators.size, 1);
+  } finally {
+    ownerDevice.session.signatureKeyPair.signKey.fill(0);
+    siblingCreatorDevice.session.signatureKeyPair.signKey.fill(0);
+    targetDevice.session.signatureKeyPair.signKey.fill(0);
+    secondTargetDevice.session.signatureKeyPair.signKey.fill(0);
+  }
+});
+
 test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {
   const db = new MemoryTransportDb();
   const signing = await makeDevice();
