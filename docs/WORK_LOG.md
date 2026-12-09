@@ -1399,3 +1399,7 @@
 
 
 - Follow-up E2E assertion: the post-rejoin message from the creator to the re-invited account must also appear in the still-joined third browser session. This checks delivery to both the returning member and an existing member in the new epoch (`d21dd5c5584fc8985bfc3d1fa3e6b0fbaaa2ba25`).
+
+
+- Follow-up hardening: live `conversation.changed` events now await the conversation/roster refresh before running MLS sync for an open group. This closes the window where an old local group state could transiently make the composer appear joined before the pending re-invite roster state arrived. Ordinary `message.created` events retain the fast sync path and do not wait for a full list refresh (commit 54be819e0f233e1a7f43be0d4fd8884db672df34, refined by 26a41ac2f05a75641c56200bcc36e89697a262ec).
+- The same-device re-invite Chromium E2E now also asserts that the Send control remains disabled while the device is waiting for its fresh Welcome, then waits for it to unlock after acceptance (commit d222a2238ff201ecc64175ada24db62510b0b58b).
