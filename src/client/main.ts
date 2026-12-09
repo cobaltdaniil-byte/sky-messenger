@@ -2102,10 +2102,16 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
 
 function updateMlsComposerAvailability(joined: boolean): void {
   activeMlsJoined = joined;
-  const canPrepareMessage = Boolean(mlsGroupManager && activeConversation && activeInvitationRole !== null);
-  if (mlsMessageForm) mlsMessageForm.hidden = !joined && !canPrepareMessage;
+  // A device with an existing group state may legitimately have no invitation
+  // role (for example, a sibling device of the creator). Joined membership,
+  // not the invitation role, grants the right to compose/send.
+  const canTypeDraft = Boolean(
+    mlsGroupManager && activeConversation &&
+    (joined || activeInvitationRole !== null),
+  );
+  if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
   if (mlsMessageInput) {
-    mlsMessageInput.disabled = !canPrepareMessage;
+    mlsMessageInput.disabled = !canTypeDraft;
     mlsMessageInput.placeholder = joined
       ? "Напиши сообщение…"
       : "Подключаем защиту — можешь набрать текст заранее…";
