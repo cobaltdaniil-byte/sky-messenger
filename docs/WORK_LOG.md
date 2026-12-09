@@ -1633,3 +1633,13 @@
 - Changes are limited to user-facing copy and CSS; MLS membership authorization, cryptographic operations, invite delivery and server behavior were not changed.
 - Commits: `f39d12d4e1565fb5cfa760058290091be3dc03dc` (copy) and `ac514c1fab3e60aaa819e4b484754a6c9a07c552` (group UI styles).
 - Validation: files were committed to `feature/account-registration`; no CI or browser E2E result is claimed for these UI-only changes. Stage 8 remains in progress pending the full three-account MLS group E2E.
+
+### 2026-12-09 — rebuild the messenger interface as a Telegram-Web-style workspace
+
+- Reworked the authenticated application shell from a wide top-header layout into a full-viewport messenger workspace.
+- Moved the existing brand/search/account header into the chat-list sidebar. Desktop now uses a compact left navigation rail, searchable chat list with the existing Общие / Группы / Боты categories, and a full-height conversation pane with its own header, message history and composer.
+- Removed the empty, disabled Stories strip from the active workspace until story publishing/viewing is implemented; no fake story controls are presented in the primary chat layout.
+- Reworked the responsive layout so mobile keeps the search and chat list at the top, navigation at the bottom, and opens a conversation as a full-screen view.
+- Kept the existing data flow, chat selection, unread indicators, MLS composer, group controls and navigation handlers; this change is layout/presentation only and does not change security or message protocol behavior.
+- Commits: `0d8468d620123f6d195212a39931e003668546e5` (move search/header into chat sidebar) and `aee428ea87cebf5c1dee14324563401321101d76` (full desktop/mobile workspace styles).
+- Validation: source changes are saved on `feature/account-registration`. Build/CI for the new layout must pass before it is called verified; no Preview deployment is claimed here.
