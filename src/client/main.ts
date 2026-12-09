@@ -702,12 +702,17 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
     // WebSocket events are the fast path, not the only delivery path.
     if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
     if (activeConversation && isActiveConversationViewVisible()) {
-      void syncActiveMlsConversation();
-      if (activeConversation.kind === "group" && activeInvitationRole === "initiator") {
-        const conversationId = activeConversation.conversation_uuid;
-        void refreshGroupMembers(conversationId)
-          .then(() => refreshAvailableMlsKeyPackages());
-      }
+      const currentConversationId = activeConversation.conversation_uuid;
+      void syncActiveMlsConversation().then(async () => {
+        if (activeConversationId !== currentConversationId) return;
+        if (activeConversation?.kind !== "group") return;
+        if (activeInvitationRole === "recipient" && !activeMlsJoined) {
+          await publishActiveMlsKeyPackage();
+        } else if (activeInvitationRole === "initiator") {
+          await refreshGroupMembers(currentConversationId);
+          await refreshAvailableMlsKeyPackages();
+        }
+      });
     }
     if (Date.now() - lastBackgroundInboxPollAt >= 15_000) {
       lastBackgroundInboxPollAt = Date.now();
