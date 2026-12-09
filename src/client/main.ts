@@ -253,7 +253,7 @@ app.innerHTML = `
                 </section>
                 <div id="message-history" class="message-history"></div>
                 <section class="mls-setup-panel" id="mls-setup-panel" aria-label="Защищённое подключение устройств">
-                  <h4>Защищённое подключение</h4>
+                  <h4>Защита переписки</h4>
                   <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
                   <div class="mls-setup-actions">
                     <button class="small-action" id="mls-publish-key-package" type="button">Опубликовать ключ моего устройства</button>
@@ -2324,8 +2324,14 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     activeInvitationRole = direction === "incoming" ? "initiator"
       : direction === "outgoing" ? "recipient" : null;
   }
-  if (mlsPublishButton) mlsPublishButton.hidden = activeInvitationRole !== "recipient";
-  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.hidden = activeInvitationRole !== "initiator";
+  // MLS KeyPackage publication is an internal device task, never a user action.
+  if (mlsPublishButton) mlsPublishButton.hidden = true;
+  if (mlsRefreshPackagesButton) {
+    mlsRefreshPackagesButton.hidden =
+      conversation.kind !== "group" || activeInvitationRole !== "initiator";
+  }
+  if (mlsSyncButton) mlsSyncButton.hidden = conversation.kind !== "group";
+  if (mlsKeyPackageList) mlsKeyPackageList.hidden = conversation.kind !== "group";
   conversationPreview.hidden = false;
   conversationTitle.textContent = conversation.kind === "group"
     ? conversation.group_name || "Группа"
@@ -2342,16 +2348,16 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       "Это исходное устройство создателя группы. Найди ключ приглашённого участника, чтобы создать MLS-группу и отправить адресованные ему Commit и Welcome.";
   } else if (conversation.kind === "group" && activeInvitationRole === "recipient") {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
-      "Тебя пригласили в группу. Опубликуй одноразовый ключ этого устройства и проверь входящие Welcome.";
+      "Подключаем это устройство к группе автоматически…";
   } else if (conversation.kind === "group") {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Группа создана на другом устройстве этого аккаунта. Текущее устройство не получает MLS-доступ автоматически.";
   } else if (activeInvitationRole === "initiator") {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
-      "Ты принял запрос контакта и инициируешь защищённую переписку. Собеседник должен опубликовать одноразовый ключ своего устройства.";
+      "Автоматически подключаем защищённую переписку. Собеседнику достаточно открыть этот чат.";
   } else if (activeInvitationRole === "recipient") {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
-      "Ты отправлял запрос контакта. Опубликуй ключ этого устройства и ожидай приглашение. Начальную MLS-группу создаёт только тот, кто принял запрос.";
+      "Подготавливаем защищённую переписку автоматически…";
   } else {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Не удалось определить роль участников. Защищённое подключение остановлено, чтобы не создать конфликтующие MLS-группы.";
@@ -2364,15 +2370,30 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
   }
   await Promise.all([
-    activeInvitationRole === "initiator" ? refreshAvailableMlsKeyPackages() : Promise.resolve(),
     conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
-    syncActiveMlsConversation(),
   ]);
+  // Restore/sync the group state first. Only devices that have not joined need
+  // a KeyPackage publication or a new direct-chat invitation.
+  await syncActiveMlsConversation();
+  if (activeConversationId !== conversation.conversation_uuid) return;
+  if (!activeMlsJoined) {
+    if (activeInvitationRole === "recipient") {
+      await publishActiveMlsKeyPackage();
+    } else if (activeInvitationRole === "initiator") {
+      await refreshAvailableMlsKeyPackages();
+    }
+  }
   if (conversationPoll === null) {
     conversationPoll = setInterval(() => {
       void syncActiveMlsConversation();
-      if (activeConversation?.kind === "group") {
-        void refreshGroupMembers(activeConversation.conversation_uuid);
+      const current = activeConversation;
+      if (current?.kind === "group") {
+        void refreshGroupMembers(current.conversation_uuid);
+      }
+      if (!activeMlsJoined && activeInvitationRole === "initiator") {
+        void refreshAvailableMlsKeyPackages();
+      } else if (!activeMlsJoined && activeInvitationRole === "recipient") {
+        void publishActiveMlsKeyPackage();
       }
     }, 5000);
   }
