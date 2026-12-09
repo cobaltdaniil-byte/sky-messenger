@@ -2369,8 +2369,8 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI reply B to A after MLS Welcome",
     );
 
-    // Simulate one failed application-packet POST. The UI must keep the
-    // encrypted outbox entry and expose its explicit retry control.
+    // Simulate one failed application-packet POST. The encrypted outbox must
+    // retry automatically; no manual retry button is part of the chat UI.
     let blockedApplicationDelivery = false;
     const deliveryPattern = "**/api/v1/conversations/*/mls/deliveries";
     await pageA.route(deliveryPattern, async (route) => {
@@ -2385,27 +2385,30 @@ async function runThreeUserPwaMessagingE2E(
       }
       await route.continue();
     });
-    await pageA.locator("#mls-message-input")
-      .fill("PWA UI message queued during simulated offline delivery");
+    const retryMessage = "PWA UI message queued during simulated offline delivery";
+    await pageA.locator("#mls-message-input").fill(retryMessage);
     await pageA.locator("#mls-message-send").click();
-    await pageA.locator("#mls-outbox-retry").waitFor({ state: "visible", timeout: 15000 });
-    if (!blockedApplicationDelivery) {
-      throw new Error("The simulated offline test did not block an application delivery request");
-    }
-    await pageA.unroute(deliveryPattern);
-    await pageA.locator("#mls-outbox-retry").click();
-    // This is a direct conversation: successful retry uses the direct-chat
-    // status, not the group-only "accepted encrypted packets" wording.
     await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent?.trim() ===
-          "Сообщение отправлено." &&
-        document.querySelector("#mls-outbox-retry")?.hidden === true,
+      () => document.querySelector("#mls-message-status")?.textContent
+        ?.includes("SKY повторит отправку автоматически.") === true,
       null,
-      { timeout: 20000 },
+      { timeout: 15000 },
     );
+    assert.equal(blockedApplicationDelivery, true,
+      "The simulated offline test must block the first application delivery request");
+    await pageA.unroute(deliveryPattern);
+    // The active conversation reconciler retries the exact encrypted packet
+    // with its original idempotency key. Prove the peer decrypts it without
+    // another user action.
     await pageB.locator("#message-history article")
-      .filter({ hasText: "PWA UI message queued during simulated offline delivery" })
-      .waitFor({ state: "visible", timeout: 25000 });
+      .filter({ hasText: retryMessage })
+      .waitFor({ state: "visible", timeout: 30000 });
+    await pageA.waitForFunction(
+      () => document.querySelector("#mls-message-status")?.textContent
+        ?.includes("Сообщение отправлено. Ждём подтверждения собеседника.") === true,
+      null,
+      { timeout: 30000 },
+    );
 
     // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
     // restore the same encrypted browser device + MLS state without a password.
@@ -3085,14 +3088,21 @@ async function runThreeUserPwaMessagingE2E(
     }, firstGroupConversationId);
     assert.equal(removedRosterAccess.status, 404);
     assert.equal(removedRosterAccess.payload.error, "conversation_not_found");
-    await pageC.locator("#mls-message-input").fill(
-      "PWA group message attempt from removed third member",
-    );
+    const removedMemberMessage = "PWA group message attempt from removed third member";
+    await pageC.locator("#mls-message-input").fill(removedMemberMessage);
     await pageC.locator("#mls-message-send").click();
-    await pageC.locator("#mls-outbox-retry").waitFor({ state: "visible", timeout: 20000 });
+    await pageC.waitForFunction(
+      () => {
+        const status = document.querySelector("#mls-message-status")?.textContent ?? "";
+        return status.includes("сервер отклонил отправку") &&
+          status.includes("mls_http_404_conversation_not_found");
+      },
+      null,
+      { timeout: 20000 },
+    );
     assert.equal(
       await pageA.locator("#message-history article")
-        .filter({ hasText: "PWA group message attempt from removed third member" }).count(),
+        .filter({ hasText: removedMemberMessage }).count(),
       0,
       "An excluded account must not deliver a new application message to the remaining members",
     );
