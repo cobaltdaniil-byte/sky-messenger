@@ -317,7 +317,7 @@ class MemoryTransportDb {
           const delivery = db.deliveries.get(deliveryId);
           if (!receipt || receipt.accountUuid !== accountUuid || !delivery ||
               delivery.conversationId !== conversation || delivery.expiresAt <= expiresAt) return null;
-          return receipt.deliveredAt === null ? null : { delivered_at: receipt.deliveredAt };
+          return { delivered_at: receipt.deliveredAt };
         }
         return null;
       },
@@ -725,8 +725,19 @@ class MemoryTransportDb {
           const [now, deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
           const delivery = db.deliveries.get(deliveryId);
           const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          const groupWelcomeGuard = sql.includes("pending.welcome_delivery_uuid = d.delivery_uuid");
           if (delivery && receipt && receipt.accountUuid === accountUuid &&
               delivery.conversationId === conversation && delivery.expiresAt > expiresAt) {
+            if (groupWelcomeGuard && delivery.packetType === "welcome") {
+              const pending = [...db.groupPendingInvites.values()].some((item) =>
+                item.conversationId === conversation &&
+                item.accountUuid === accountUuid &&
+                item.deviceId === deviceId &&
+                item.welcomeDeliveryId === deliveryId
+              );
+              const alreadyJoined = db.groupDevices.has(conversation + ":" + accountUuid + ":" + deviceId);
+              if (!pending && !alreadyJoined) return { success: true, meta: { changes: 0 } };
+            }
             receipt.deliveredAt ??= now;
             return { success: true, meta: { changes: 1 } };
           }
@@ -1138,6 +1149,53 @@ test("group Welcome receipt and device membership commit atomically and remain r
   const deliveryPath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const ackPath = deliveryPath + "/" + deliveryId + "/ack";
   try {
+
+    const orphanAccount = {
+      accountUuid: "orphan-recipient-uuid",
+      publicId: "112233445",
+      displayName: "Uninvited recipient",
+    };
+    const orphanDevice = await makeRegisteredTestDevice(
+      orphanAccount, "123e4567-e89b-42d3-a456-426614174097",
+    );
+    db.devices.set(orphanDevice.device.deviceId, orphanDevice.device);
+    db.members.add(conversationId + ":" + orphanAccount.accountUuid);
+    const orphanDeliveryId = "323e4567-e89b-42d3-a456-426614174098";
+    db.deliveries.set(orphanDeliveryId, {
+      deliveryId: orphanDeliveryId,
+      conversationId,
+      senderUuid: account.accountUuid,
+      recipientUuid: orphanAccount.accountUuid,
+      keyPackageUuid: packageId,
+      clientMessageId: "group-welcome-without-pending-invite",
+      packetType: "welcome",
+      payload: Uint8Array.from([0x71, 0x22, 0x33]),
+      digest: "A".repeat(43),
+      createdAt: now,
+      expiresAt: now + 60_000,
+    });
+    db.receipts.set(orphanDeliveryId + ":" + orphanDevice.device.deviceId, {
+      deliveryId: orphanDeliveryId,
+      accountUuid: orphanAccount.accountUuid,
+      deviceId: orphanDevice.device.deviceId,
+      deliveredAt: null,
+      readAt: null,
+    });
+    activateTestDevice(db, orphanAccount, orphanDevice);
+    const orphanAckPath = deliveryPath + "/" + orphanDeliveryId + "/ack";
+    const orphanAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(orphanAckPath, orphanDevice.session, { method: "POST" }),
+      new URL("https://sky.test" + orphanAckPath),
+      { DB: db },
+    );
+    assert.equal(orphanAck.status, 409);
+    assert.equal((await orphanAck.json()).error, "group_welcome_not_pending_or_joined");
+    assert.equal(db.receipts.get(orphanDeliveryId + ":" + orphanDevice.device.deviceId).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + orphanAccount.accountUuid + ":" + orphanDevice.device.deviceId,
+    ), false);
+    orphanDevice.session.dispose();
+
     activateTestDevice(db, recipientAccount, recipient);
     const firstPoll = await handleMlsTransportRequest(
       await makeSignedDeviceRequest(deliveryPath + "?limit=10", recipient.session),

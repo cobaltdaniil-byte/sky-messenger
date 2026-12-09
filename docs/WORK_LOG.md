@@ -1211,3 +1211,11 @@
 - CI run `48257566015` for exact HEAD `5c80daa` completed with empty step arrays for both executable jobs and unavailable log artifacts. No TypeScript, unit, Worker, or Chromium step ran; this is not a code-level failure and does not verify the fixes.
 - PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
 
+### Reject orphaned group Welcome ACKs — 2026-12-09
+
+- Tightened the Worker receipt UPDATE: a group Welcome can be marked delivered only when its delivery ID is still bound to the exact pending account/device invitation, or that exact device is already a joined group member.
+- If the receipt row exists but the Welcome no longer has a matching pending invite and the device is not joined, the ACK returns HTTP 409 `group_welcome_not_pending_or_joined`; the receipt remains undelivered and the client can still investigate/recover the invitation rather than silently accepting an orphan.
+- The check is inside the same atomic D1 batch as membership insertion and pending-invite retirement. Non-Welcome group packet receipts and direct-conversation ACK semantics are unchanged.
+- Extended the transport regression test with a separately registered but uninvited device, proving it cannot ACK a group Welcome or become a member without the exact invitation binding. Updated the in-memory D1 model to preserve SQL NULL receipt rows.
+- CI runner allocation is still blocking executable verification; this code and regression test remain pending an actual run. No production service, remote D1, `main`, PR merge, APK, DNS, or paid resource was changed.
+

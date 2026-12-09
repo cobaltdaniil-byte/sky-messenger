@@ -1493,6 +1493,29 @@ async function acknowledgeDelivery(
   ).bind(conversationId).first<{ kind: string }>();
   const isGroup = conversation?.kind === "group";
 
+  // A group Welcome may be ACKed only by the exact device recorded in
+  // the still-pending invitation, or by a device already joined to this group.
+  // This guard is inside the receipt UPDATE so an orphaned Welcome cannot
+  // become permanently hidden from the delivery poll.
+  const groupWelcomeTargetGuard = isGroup ? `
+          AND (
+            d.packet_type <> 'welcome'
+            OR EXISTS (
+              SELECT 1 FROM conversation_group_pending_invites pending
+              WHERE pending.conversation_uuid = d.conversation_uuid
+                AND pending.account_uuid = mls_device_delivery_receipts.account_uuid
+                AND pending.device_uuid = mls_device_delivery_receipts.device_uuid
+                AND pending.welcome_delivery_uuid = d.delivery_uuid
+            )
+            OR EXISTS (
+              SELECT 1 FROM conversation_group_devices joined
+              WHERE joined.conversation_uuid = d.conversation_uuid
+                AND joined.account_uuid = mls_device_delivery_receipts.account_uuid
+                AND joined.device_uuid = mls_device_delivery_receipts.device_uuid
+            )
+          )
+  ` : "";
+
   const markDelivered = db.prepare(`
     UPDATE mls_device_delivery_receipts
     SET delivered_at = COALESCE(delivered_at, ?)
@@ -1504,6 +1527,7 @@ async function acknowledgeDelivery(
         WHERE d.delivery_uuid = mls_device_delivery_receipts.delivery_uuid
           AND d.conversation_uuid = ?
           AND d.expires_at > ?
+          ${groupWelcomeTargetGuard}
       )
   `).bind(
     now, deliveryId, account.accountUuid, requestingDevice.deviceId, conversationId, now,
@@ -1571,6 +1595,9 @@ async function acknowledgeDelivery(
     deliveryId, account.accountUuid, requestingDevice.deviceId, conversationId, now,
   ).first<{ delivered_at: number }>();
   if (!receipt) return json({ error: "delivery_not_found" }, 404);
+  if (isGroup && receipt.delivered_at === null) {
+    return json({ error: "group_welcome_not_pending_or_joined" }, 409);
+  }
 
   let groupJoined = false;
   if (isGroup) {
