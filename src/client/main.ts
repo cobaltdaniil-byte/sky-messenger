@@ -1662,7 +1662,10 @@ let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
 let mlsInvitationBusy = false;
+let mlsKeyPackagePublishBusy = false;
 let activeMlsJoined = false;
+const publishedMlsKeyPackages = new Map<string, number>();
+const directMlsInvitationsStarted = new Set<string>();
 
 function setMlsInvitationBusy(busy: boolean): void {
   mlsInvitationBusy = busy;
@@ -1945,23 +1948,95 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
   }
 });
 
+async function inviteMlsKeyPackage(
+  available: Awaited<ReturnType<MlsGroupManager["listKeyPackages"]>>[number],
+): Promise<boolean> {
+  const currentManager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!currentManager || !conversation || !mlsSetupStatus || mlsInvitationBusy) return false;
+  const conversationId = conversation.conversation_uuid;
+  setMlsInvitationBusy(true);
+  let invitationFlushed = false;
+  try {
+    // A background sync may hold the group's exclusive Web Lock. Reserve the
+    // invitation first so no new sync/send starts, then wait for the lease.
+    mlsSetupStatus.textContent = "Подключаем защищённую переписку…";
+    await waitForMlsGroupOperationIdle();
+    if (activeConversationId !== conversationId ||
+        activeConversation?.conversation_uuid !== conversationId) {
+      throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
+    }
+    await prepareMlsConversationInvitation(
+      currentManager,
+      conversationId,
+      available.ownerPublicId,
+      available.packageId,
+    );
+    const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
+    if (activeConversationId === conversationId) {
+      mlsSetupStatus.textContent = conversation.kind === "group"
+        ? "Защищённое приглашение отправлено. Ожидаем принятия участником."
+        : "Защищённое подключение отправлено. Завершаем настройку переписки…";
+      if (delivered === 0) {
+        mlsSetupStatus.textContent = "Проверяем сохранённое приглашение и завершаем подключение…";
+      }
+    }
+    await refreshInvitationRecovery();
+    invitationFlushed = true;
+  } catch (error) {
+    if (activeConversationId === conversationId && mlsSetupStatus) {
+      mlsSetupStatus.textContent = "Не удалось подключить защищённую переписку: " + publicError(error);
+    }
+  } finally {
+    setMlsInvitationBusy(false);
+  }
+
+  if (invitationFlushed && activeConversationId === conversationId) {
+    // Group administrators still choose each participant explicitly. A direct
+    // chat has exactly one peer, so its MLS handshake is completely automatic.
+    if (conversation.kind === "group") await refreshAvailableMlsKeyPackages();
+    await syncActiveMlsConversation();
+  }
+  return invitationFlushed;
+}
+
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   if (!manager || !conversation || activeInvitationRole !== "initiator" ||
-      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy || mlsInvitationBusy) return;
+      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy || mlsInvitationBusy ||
+      (conversation.kind !== "group" && activeMlsJoined)) return;
   mlsPackageListBusy = true;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
   mlsKeyPackageList.replaceChildren();
-  mlsSetupStatus.textContent = "Ищем опубликованные устройства собеседника…";
+  if (conversation.kind === "group") {
+    mlsSetupStatus.textContent = "Обновляем список устройств приглашённых участников…";
+  } else {
+    mlsSetupStatus.textContent = "Автоматически подключаем защищённую переписку…";
+  }
   try {
     const packages = await manager.listKeyPackages(conversation.conversation_uuid, 20);
     if (activeConversationId !== conversation.conversation_uuid) return;
-    if (!packages.length) {
-      mlsSetupStatus.textContent = "Свободных устройств пока нет. Попроси собеседника опубликовать ключ своего устройства.";
+
+    if (conversation.kind !== "group") {
+      const peerPackage = packages.find((item) =>
+        item.ownerPublicId === conversation.other_public_id);
+      if (!peerPackage) {
+        mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+        return;
+      }
+      if (directMlsInvitationsStarted.has(conversation.conversation_uuid)) return;
+      directMlsInvitationsStarted.add(conversation.conversation_uuid);
+      const invited = await inviteMlsKeyPackage(peerPackage);
+      if (!invited) directMlsInvitationsStarted.delete(conversation.conversation_uuid);
       return;
     }
-    mlsSetupStatus.textContent = "Найдено устройств: " + packages.length + ". Выбери устройство, которое нужно пригласить в защищённую переписку.";
+
+    if (!packages.length) {
+      mlsSetupStatus.textContent = "Пока нет доступных устройств. Участник автоматически подготовит своё устройство, когда откроет приглашение.";
+      return;
+    }
+    mlsSetupStatus.textContent = "Доступно устройств: " + packages.length + ". Выбери устройство участника группы.";
     for (const available of packages) {
       const item = document.createElement("div");
       item.className = "mls-key-package-option";
@@ -1971,64 +2046,24 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
         " · ключ опубликован " + new Date(available.createdAt).toLocaleString(), "item-meta");
       appendText(details, "span", "Действует до " + new Date(available.expiresAt).toLocaleString(), "item-meta");
       item.append(details);
-      const invite = appendText(item, "button", "Пригласить устройство", "small-action") as HTMLButtonElement;
+      const invite = appendText(item, "button", "Пригласить участника", "small-action") as HTMLButtonElement;
       invite.type = "button";
       invite.addEventListener("click", async () => {
-        const currentManager = mlsGroupManager;
-        if (!currentManager || activeConversationId !== conversation.conversation_uuid ||
-            invite.disabled || mlsInvitationBusy) return;
+        if (invite.disabled || mlsInvitationBusy) return;
         invite.disabled = true;
-        invite.textContent = "Создаём приглашение…";
-        setMlsInvitationBusy(true);
-        let invitationFlushed = false;
-        try {
-          // A background sync may already hold this group's exclusive Web Lock.
-          // Reserve the operation first so no new sync/send starts, then wait
-          // for the active operation to release its decrypted MLS state.
-          if (mlsSetupStatus) {
-            mlsSetupStatus.textContent = "Ожидаем освобождения MLS-состояния для приглашения…";
-          }
-          await waitForMlsGroupOperationIdle();
-          if (activeConversationId !== conversation.conversation_uuid ||
-              activeConversation?.conversation_uuid !== conversation.conversation_uuid) {
-            throw new Error("Открой эту переписку заново, чтобы безопасно продолжить приглашение.");
-          }
-          if (mlsSetupStatus) {
-            mlsSetupStatus.textContent = "Получаем одноразовый ключ устройства и готовим Commit + Welcome…";
-          }
-          await prepareMlsConversationInvitation(
-            currentManager,
-            conversation.conversation_uuid,
-            available.ownerPublicId,
-            available.packageId,
-          );
-          if (mlsSetupStatus) {
-            mlsSetupStatus.textContent = "Commit + Welcome подготовлены и сохранены. Отправляем их серверу…";
-          }
-          const delivered = await flushMlsConversationOutbox(currentManager, conversation.conversation_uuid);
-          if (mlsSetupStatus) {
-            mlsSetupStatus.textContent = "Сервер подтвердил приглашение. Commit и Welcome отправлены (" + delivered + ").";
-          }
-          await refreshInvitationRecovery();
-          invitationFlushed = true;
-        } catch (error) {
+        invite.textContent = "Подключаем…";
+        const invited = await inviteMlsKeyPackage(available);
+        if (!invited) {
           invite.disabled = false;
           invite.textContent = "Повторить приглашение";
-          if (mlsSetupStatus) mlsSetupStatus.textContent = "Не удалось завершить приглашение: " + publicError(error);
-        } finally {
-          setMlsInvitationBusy(false);
-        }
-        // Listing KeyPackages does not touch the MLS ratchet. Resume inbox sync
-        // only after the invitation's Commit/Welcome pair has been finalized.
-        if (invitationFlushed && activeConversationId === conversation.conversation_uuid) {
-          await refreshAvailableMlsKeyPackages();
-          await syncActiveMlsConversation();
         }
       });
       mlsKeyPackageList.append(item);
     }
   } catch (error) {
-    if (mlsSetupStatus) mlsSetupStatus.textContent = "Не удалось получить список устройств: " + publicError(error);
+    if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
+      mlsSetupStatus.textContent = "Не удалось подготовить защищённое подключение: " + publicError(error);
+    }
   } finally {
     mlsPackageListBusy = false;
     if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = false;
@@ -2037,29 +2072,46 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 
 async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
-  if (!manager || !activeConversation || activeInvitationRole !== "recipient" ||
-      !mlsSetupStatus || !mlsPublishButton || mlsPublishButton.disabled) return;
   const conversation = activeConversation;
-  mlsPublishButton.disabled = true;
-  mlsSetupStatus.textContent = "Создаём и шифрованно сохраняем одноразовый ключ устройства…";
+  if (!manager || !conversation || activeInvitationRole !== "recipient" ||
+      !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
+  const publishedUntil = publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0;
+  if (publishedUntil > Date.now()) return;
+
+  mlsKeyPackagePublishBusy = true;
+  if (mlsPublishButton) mlsPublishButton.disabled = true;
+  mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
   try {
     const packageId = crypto.randomUUID();
     const published = await manager.publishKeyPackage(packageId);
-    if (activeConversationId !== conversation.conversation_uuid) return;
-    mlsSetupStatus.textContent = "Ключ этого устройства опубликован. Его смогут получить собеседники, с которыми у тебя есть общая переписка. Срок действия: " +
-      new Date(published.expiresAt).toLocaleString() + ".";
-    mlsPublishButton.textContent = "Опубликовать ещё один ключ";
+    publishedMlsKeyPackages.set(conversation.conversation_uuid, published.expiresAt);
+    if (activeConversationId === conversation.conversation_uuid) {
+      mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
+    }
   } catch (error) {
-    mlsSetupStatus.textContent = "Не удалось опубликовать ключ устройства: " + publicError(error);
+    if (activeConversationId === conversation.conversation_uuid) {
+      mlsSetupStatus.textContent = "Не удалось автоматически подключить устройство: " + publicError(error);
+    }
   } finally {
-    mlsPublishButton.disabled = false;
+    mlsKeyPackagePublishBusy = false;
+    if (mlsPublishButton) mlsPublishButton.disabled = false;
   }
 }
 
+
 function updateMlsComposerAvailability(joined: boolean): void {
   activeMlsJoined = joined;
-  if (mlsMessageForm) mlsMessageForm.hidden = !joined;
-  if (mlsMessageSend) mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy;
+  const canPrepareMessage = Boolean(mlsGroupManager && activeConversation && activeInvitationRole !== null);
+  if (mlsMessageForm) mlsMessageForm.hidden = !joined && !canPrepareMessage;
+  if (mlsMessageInput) {
+    mlsMessageInput.disabled = !canPrepareMessage || mlsSendBusy;
+    mlsMessageInput.placeholder = joined
+      ? "Напиши сообщение…"
+      : "Подключаем защиту. Можешь набрать сообщение заранее…";
+  }
+  if (mlsMessageSend) {
+    mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy;
+  }
 }
 
 function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
