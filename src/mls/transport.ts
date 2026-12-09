@@ -451,7 +451,7 @@ async function listKeyPackages(
                 AND pending.device_uuid IS NULL
             )
           )
-        ORDER BY kp.created_at ASC, kp.package_uuid ASC
+        ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
         conversationId, account.accountUuid, now, conversationId, conversationId, limit,
@@ -468,7 +468,7 @@ async function listKeyPackages(
           AND kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
-        ORDER BY kp.created_at ASC, kp.package_uuid ASC
+        ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
 
