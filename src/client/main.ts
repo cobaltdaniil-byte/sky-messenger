@@ -570,7 +570,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshUnreadConversationBadges();
+    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
   }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
