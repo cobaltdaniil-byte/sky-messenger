@@ -237,7 +237,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     const findExistingGroup = () => env.DB!.prepare(`
-      SELECT c.created_by, g.group_name, g.description, g.created_by_device_uuid,
+      SELECT c.created_by, g.group_name, g.created_by_device_uuid,
         (SELECT 1 FROM conversation_members invited
           WHERE invited.conversation_uuid = c.conversation_uuid
             AND invited.account_uuid = ?) AS has_invited_member,
@@ -523,7 +523,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, groupName });
   }
 
-  const groupDescriptionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/description$/i);
+  const groupDescriptionMatch = path.match(/^conversations\/([0-9a-f-]+)\/description$/i);
   if (groupDescriptionMatch && validUuid(groupDescriptionMatch[1])) {
     const conversationId = groupDescriptionMatch[1].toLowerCase();
     if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
@@ -616,7 +616,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       creator_device_joined: number;
     };
     const loadGroup = () => env.DB!.prepare(`
-      SELECT c.created_by, g.group_name, g.created_by_device_uuid,
+      SELECT c.created_by, g.group_name, g.description, g.created_by_device_uuid,
         EXISTS (
           SELECT 1 FROM account_devices device
           WHERE device.device_uuid = g.created_by_device_uuid
