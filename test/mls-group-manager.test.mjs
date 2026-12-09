@@ -1011,7 +1011,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(recoveredRemoval.epoch, 2n,
       "recovery must not advance the MLS epoch a second time");
     assert.equal(await reloadedA.flushOutbox(conversationId, undefined, accountB), 1);
-    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, removalOutbox[0].recordId), null);
+    assert.equal(await vault.loadQueueRecord(masterA.masterKey, accountA, removalQueueRecordId), null);
     const removalAttempts = transportAttempts.filter((attempt) =>
       attempt.groupMemberRemovalTargetPublicId === accountB
     );
