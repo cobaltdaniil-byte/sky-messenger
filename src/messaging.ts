@@ -475,7 +475,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           ON device.device_uuid = group_info.created_by_device_uuid
          AND device.account_uuid = c.created_by
          AND device.revoked_at IS NULL
-        WHERE c.conversation_uuid = ? AND c.kind = "group"
+        WHERE c.conversation_uuid = ? AND c.kind = 'group'
           AND c.created_by = ? AND group_info.created_by_device_uuid = ?
       `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
     } catch {
@@ -781,9 +781,14 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
     if (request.method === "GET") {
       try {
-        const [memberRows, pendingInvite] = await Promise.all([
+        const [memberRows, pendingInvite, adminDevice] = await Promise.all([
           env.DB.prepare(`
             SELECT account.public_id, account.display_name,
+              CASE
+                WHEN account.account_uuid = ? THEN 'owner'
+                WHEN admin.account_uuid IS NOT NULL THEN 'admin'
+                ELSE 'member'
+              END AS role,
               CASE
                 WHEN joined.account_uuid IS NOT NULL THEN 'joined'
                 WHEN pending.account_uuid IS NOT NULL THEN 'pending'
@@ -791,6 +796,9 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
               END AS status
             FROM conversation_members member
             INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+            LEFT JOIN conversation_group_admins admin
+              ON admin.conversation_uuid = member.conversation_uuid
+             AND admin.account_uuid = member.account_uuid
             LEFT JOIN conversation_group_devices joined
               ON joined.conversation_uuid = member.conversation_uuid
              AND joined.account_uuid = member.account_uuid
@@ -799,9 +807,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
              AND pending.account_uuid = member.account_uuid
             WHERE member.conversation_uuid = ?
             ORDER BY member.joined_at, account.public_id
-          `).bind(conversationId).all<{
+          `).bind(account.accountUuid, conversationId).all<{
             public_id: string;
             display_name: string;
+            role: "owner" | "admin" | "member";
             status: "joined" | "pending" | "not_joined";
           }>(),
           env.DB.prepare(`
@@ -818,6 +827,20 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             display_name: string;
             stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
           }>(),
+          env.DB.prepare(`
+            SELECT 1 AS ok
+            FROM conversation_group_admins admin
+            INNER JOIN conversation_group_devices joined
+              ON joined.conversation_uuid = admin.conversation_uuid
+             AND joined.account_uuid = admin.account_uuid
+            INNER JOIN account_devices device
+              ON device.device_uuid = joined.device_uuid
+             AND device.account_uuid = joined.account_uuid
+             AND device.revoked_at IS NULL
+            WHERE admin.conversation_uuid = ?
+              AND admin.account_uuid = ?
+              AND joined.device_uuid = ?
+          `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>(),
         ]);
         return json({
           ok: true,
@@ -832,6 +855,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           } : null,
           isCreatorDevice: creatorDevice,
           canInvite: creatorDevice && pendingInvite === null,
+          canManageAdmins: creatorDevice,
+          canEditDetails: creatorDevice || Boolean(adminDevice),
         });
       } catch {
         return json({ error: "group_members_unavailable", message: "Не удалось загрузить список участников группы." }, 503);
