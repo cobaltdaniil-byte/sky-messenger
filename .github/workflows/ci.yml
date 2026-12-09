@@ -88,6 +88,7 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
 
   deploy_preview:
+    needs: purge_public_bootstrap_artifacts
     name: Deploy isolated browser Worker and verify URL
     # Deploy independently: the separate Preview D1 is already migrated and needs no write access.
     permissions:
@@ -126,14 +127,6 @@ jobs:
           ROTATE_OWNER_BOOTSTRAP_TOKEN: "true"
           SUPPRESS_OWNER_BOOTSTRAP_OUTPUT: "true"
         run: node scripts/provision-preview-auth.mjs
-      - name: Upload one-time owner code as a short-lived private artifact
-        if: steps.preview-auth.outputs.owner_code_generated == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: preview-owner-bootstrap-code
-          path: ${{ runner.temp }}/sky-preview-owner-bootstrap-code.txt
-          retention-days: 1
-          if-no-files-found: error
       - name: Build browser assets with the pinned Preview OPAQUE key
         env:
           VITE_OPAQUE_SERVER_PUBLIC_KEY: ${{ steps.preview-auth.outputs.public_key }}
@@ -250,3 +243,48 @@ jobs:
               sha: file.sha,
               branch,
             });
+
+  purge_public_bootstrap_artifacts:
+    name: Remove exposed Preview bootstrap-code artifacts
+    if: >-
+      github.repository == 'cobaltdaniil-byte/sky-messenger' &&
+      (
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.ref == 'feature/account-registration' &&
+         github.event.pull_request.head.repo.full_name == github.repository)
+        ||
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/feature/account-registration')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete all prior one-time bootstrap-code artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            let deleted = 0;
+            while (true) {
+              const { data } = await github.rest.actions.listArtifactsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+                page: 1,
+              });
+              const targets = data.artifacts.filter(
+                (artifact) => artifact.name === "preview-owner-bootstrap-code"
+              );
+              if (targets.length === 0) break;
+              for (const artifact of targets) {
+                await github.rest.actions.deleteArtifact({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  artifact_id: artifact.id,
+                });
+                deleted += 1;
+              }
+            }
+            core.notice(`Deleted ${deleted} exposed Preview bootstrap-code artifact(s).`);
