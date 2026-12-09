@@ -2530,7 +2530,7 @@ async function runThreeUserPwaMessagingE2E(
     // the pending slot. The member row must disappear so the same contact can
     // be invited again without leaving a stale conversation member behind.
     const pendingThirdMemberRow = pageB.locator("#group-members-list .group-member-item")
-      .filter({ hasText: "SKY ID " + accountCId });
+      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
     const cancelPendingInviteButton = pendingThirdMemberRow.locator(".group-member-cancel-button");
     await cancelPendingInviteButton.waitFor({ state: "visible", timeout: 15000 });
     pageB.once("dialog", (dialog) => void dialog.accept());
@@ -2659,7 +2659,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000 },
     );
     const joinedThirdMember = pageB.locator("#group-members-list .group-member-item")
-      .filter({ hasText: "SKY ID " + accountCId });
+      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
     await joinedThirdMember.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await joinedThirdMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
 
