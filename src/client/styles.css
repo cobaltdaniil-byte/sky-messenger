@@ -1483,8 +1483,48 @@ input::placeholder { color: #a4b5c1; }
 }
 
 @media (min-width: 761px) {
+  /* Telegram-Web-style section rail. Keep desktop navigation reachable while
+     reserving the bottom bar exclusively for touch-sized mobile layouts. */
+  .page-shell:has(#account-panel:not([hidden])) {
+    padding-left: 104px;
+  }
+
   .messenger-bottom-nav {
-    display: none !important;
+    position: fixed;
+    z-index: 15;
+    top: 50%;
+    bottom: auto;
+    left: 20px;
+    display: grid;
+    width: 66px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(4, 68px);
+    gap: 7px;
+    margin: 0;
+    padding: 9px 7px;
+    border: 1px solid #e1edf5;
+    border-radius: 20px;
+    background: rgba(255,255,255,.98);
+    box-shadow: 0 12px 30px rgba(34, 111, 153, .09);
+    transform: translateY(-50%);
+  }
+
+  .bottom-nav-item {
+    min-height: 62px;
+    gap: 4px;
+    padding: 5px 2px;
+    font-size: .62rem;
+  }
+
+  .bottom-nav-icon,
+  .bottom-nav-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .nav-unread-badge {
+    top: 1px;
+    left: calc(50% + 5px);
   }
 
   .messenger-main-area {
