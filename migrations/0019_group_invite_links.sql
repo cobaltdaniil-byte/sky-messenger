@@ -86,5 +86,5 @@ BEGIN
   SELECT RAISE(ABORT, 'group_join_request_requires_non_member_and_link');
 END;
 
--- Only the link owner may change its lifecycle; requests are immutable history
--- except for the one-way pending -> approved/declined decision.
+-- Lifecycle changes are restricted by the authenticated Worker routes. Request
+-- history advances only from pending to approved or declined.
