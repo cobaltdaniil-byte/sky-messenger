@@ -688,6 +688,8 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   unreadConversationPoll = null;
   activeMlsReceiptTransport = null;
   activeMlsReadReceiptFingerprint = "";
+  activeMlsRenderedFingerprint = "";
+  activeMlsReceiptSummaryCache.clear();
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
@@ -1618,15 +1620,17 @@ function updateGroupCreationControls(): void {
   }
 }
 
+let messengerRefreshSequence = 0;
+
 async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
-  contactList.replaceChildren();
-  conversationList.replaceChildren();
+  const refreshSequence = ++messengerRefreshSequence;
   try {
     const [contacts, conversationResult] = await Promise.all([
       messagingApi.contacts(),
       messagingApi.conversations(),
     ]);
+    if (refreshSequence !== messengerRefreshSequence || !accountMasterKey) return;
     acceptedContacts = contacts.filter((contact) => contact.status === "accepted");
     acceptedContactDirections = new Map(
       acceptedContacts.map((contact) => [contact.other_public_id, contact.direction]),
@@ -1657,16 +1661,32 @@ async function refreshMessenger(): Promise<void> {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
   } catch (error) {
-    appendText(contactList, "p", publicError(error), "empty-state");
-    appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+    if (refreshSequence !== messengerRefreshSequence) return;
+    if (contactList.childElementCount === 0) {
+      appendText(contactList, "p", publicError(error), "empty-state");
+    }
+    if (conversationList.querySelectorAll("button.conversation-button").length === 0 &&
+        !conversationList.querySelector(".empty-state")) {
+      appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+    }
     groupConversationsAvailable = false;
     updateGroupCreationControls();
   }
 }
 
+let renderedContactsFingerprint: string | null = null;
+
 function renderContacts(contacts: ContactEntry[]): void {
   if (!contactList) return;
+  const fingerprint = JSON.stringify(contacts.map((contact) => [
+    contact.other_public_id,
+    contact.other_display_name ?? "",
+    contact.status,
+    contact.direction,
+  ]));
+  if (fingerprint === renderedContactsFingerprint && contactList.childElementCount > 0) return;
   contactList.replaceChildren();
+  renderedContactsFingerprint = fingerprint;
   if (!contacts.length) appendText(contactList, "p", "Пока нет контактов.", "empty-state");
   for (const contact of contacts) {
     const item = document.createElement("div");
@@ -1965,49 +1985,106 @@ groupInviteLinkRevoke?.addEventListener("click", async () => {
   }
 });
 
+let conversationListClickHandlerAttached = false;
+
 function renderConversations(conversations: ConversationEntry[]): void {
   if (!conversationList) return;
-  conversationList.replaceChildren();
+  if (!conversationListClickHandlerAttached) {
+    conversationList.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest<HTMLButtonElement>("button.conversation-button");
+      const conversationId = button?.dataset.conversationId;
+      if (!conversationId) return;
+      const conversation = loadedConversations.find(
+        (item) => item.conversation_uuid === conversationId,
+      );
+      if (conversation) void openConversation(conversation);
+    });
+    conversationListClickHandlerAttached = true;
+  }
+
   const visible = activeChatCategory === "groups"
     ? conversations.filter((conversation) => conversation.kind === "group")
     : conversations;
-  if (!visible.length) {
-    appendText(
-      conversationList,
-      "p",
-      activeChatCategory === "groups" ? "Групповых переписок пока нет." : "Переписок пока нет.",
-      "empty-state",
-    );
+  const existingButtons = Array.from(
+    conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
+  );
+  const existingById = new Map(
+    existingButtons.map((button) => [button.dataset.conversationId ?? "", button]),
+  );
+
+  if (visible.length === 0) {
+    for (const button of existingButtons) button.remove();
+    const emptyText = activeChatCategory === "groups"
+      ? "Групповых переписок пока нет."
+      : "Переписок пока нет.";
+    let empty = conversationList.querySelector<HTMLElement>(".empty-state");
+    if (!empty) {
+      conversationList.replaceChildren();
+      empty = document.createElement("p");
+      empty.className = "empty-state";
+      conversationList.append(empty);
+    }
+    empty.textContent = emptyText;
+    return;
   }
-  for (const conversation of visible) {
+
+  conversationList.querySelector(".empty-state")?.remove();
+  const retainedIds = new Set<string>();
+
+  visible.forEach((conversation, index) => {
     const isGroup = conversation.kind === "group";
     const title = isGroup
       ? conversation.group_name || "Группа"
       : conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "conversation-button";
+    const subtitle = isGroup
+      ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
+      : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
+
+    let button = existingById.get(conversation.conversation_uuid);
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-button";
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-list-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      const copy = document.createElement("span");
+      copy.className = "conversation-copy";
+      const name = document.createElement("strong");
+      const details = document.createElement("span");
+      details.className = "item-meta";
+      copy.append(name, details);
+      button.append(avatar, copy);
+    }
+
     button.dataset.conversationId = conversation.conversation_uuid;
     button.dataset.conversationKind = conversation.kind;
     button.classList.toggle("is-active", activeConversationId === conversation.conversation_uuid);
 
-    const avatar = document.createElement("span");
-    avatar.className = "conversation-list-avatar";
-    avatar.textContent = conversationInitials(title);
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.dataset.kind = conversation.kind;
+    const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
+    if (avatar) {
+      avatar.textContent = conversationInitials(title);
+      avatar.dataset.kind = conversation.kind;
+    }
+    const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
+    if (name && name.textContent !== title) name.textContent = title;
+    const details = button.querySelector<HTMLElement>(".conversation-copy > .item-meta");
+    if (details && details.textContent !== subtitle) details.textContent = subtitle;
 
-    const copy = document.createElement("span");
-    copy.className = "conversation-copy";
-    appendText(copy, "strong", title);
-    const subtitle = isGroup
-      ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
-      : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
-    appendText(copy, "span", subtitle, "item-meta");
-    button.append(avatar, copy);
-    button.addEventListener("click", () => void openConversation(conversation));
-    conversationList.append(button);
+    const currentAtIndex = conversationList.children.item(index);
+    if (currentAtIndex !== button) {
+      conversationList.insertBefore(button, currentAtIndex);
+    }
+    retainedIds.add(conversation.conversation_uuid);
+  });
+
+  for (const button of existingButtons) {
+    const id = button.dataset.conversationId ?? "";
+    if (!retainedIds.has(id)) button.remove();
   }
+  filterMessengerLists(mainSearchInput?.value ?? "");
 }
 
 
@@ -2043,6 +2120,20 @@ async function refreshUnreadConversationBadges(): Promise<void> {
 
 let activeConversationId: string | null = null;
 let activeConversation: ConversationEntry | null = null;
+let activeMlsRenderedFingerprint = "";
+const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
+
+function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
+  return messages.map((message) => [
+    message.deliveryId,
+    message.direction,
+    String(message.createdAt),
+    message.archived ? "archive" : "live",
+    String(message.receiptSummary?.recipientCount ?? 0),
+    String(message.receiptSummary?.deliveredCount ?? 0),
+    String(message.receiptSummary?.readCount ?? 0),
+  ].join(":")).join("|");
+}
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
@@ -2126,7 +2217,7 @@ function startActiveConversationFallbackPolling(): void {
         void publishActiveMlsKeyPackage();
       }
     }
-  }, 5000);
+  }, 15_000);
 }
 
 async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void> {
@@ -2927,6 +3018,7 @@ function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
     // already communicates who wrote each message.
     showAuthorLabels: activeConversation?.kind === "group",
   });
+  activeMlsRenderedFingerprint = mlsMessagesFingerprint(messages);
 }
 
 const mlsSyncRunner = createCoalescedAsyncRunner();
@@ -2992,6 +3084,17 @@ async function syncActiveMlsConversation(): Promise<void> {
         }
       }
       if (activeConversationId !== conversation.conversation_uuid) return;
+      for (const summary of receiptSummaries) {
+        activeMlsReceiptSummaryCache.set(
+          conversation.conversation_uuid + ":" + summary.clientMessageId,
+          summary,
+        );
+      }
+      while (activeMlsReceiptSummaryCache.size > 500) {
+        const oldestKey = activeMlsReceiptSummaryCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        activeMlsReceiptSummaryCache.delete(oldestKey);
+      }
       const receiptSummaryById = new Map<string, MlsMessageReceiptSummary>(
         receiptSummaries.map((summary) => [summary.clientMessageId, summary]),
       );
@@ -2999,15 +3102,21 @@ async function syncActiveMlsConversation(): Promise<void> {
       const displayMessages = mergeMlsConversationMessages(synced.messages, archivedMessages);
       for (const message of displayMessages) {
         if (!message.archived && message.direction === "outbound") {
-          const receiptSummary = receiptSummaryById.get(message.deliveryId);
+          const cacheKey = conversation.conversation_uuid + ":" + message.deliveryId;
+          const receiptSummary = receiptSummaryById.get(message.deliveryId) ??
+            activeMlsReceiptSummaryCache.get(cacheKey);
           if (receiptSummary) message.receiptSummary = receiptSummary;
         }
       }
       if (displayMessages.length > 0 || joined) {
-        renderMlsMessages(displayMessages);
-      } else if (messageHistory) {
+        const fingerprint = mlsMessagesFingerprint(displayMessages);
+        if (fingerprint !== activeMlsRenderedFingerprint || !messageHistory?.hasChildNodes()) {
+          renderMlsMessages(displayMessages);
+        }
+      } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
         messageHistory.replaceChildren();
         appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку. Если есть резервная копия, восстанови её из раздела выше.", "empty-state");
+        activeMlsRenderedFingerprint = "__not-joined__";
       }
       const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
         .slice(-100).map((message) => message.deliveryId).join(",");
@@ -3273,6 +3382,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   activeConversationId = conversation.conversation_uuid;
   pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
+  activeMlsRenderedFingerprint = "__loading__";
   activeConversation = conversation;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
@@ -3663,6 +3773,8 @@ logoutButton?.addEventListener("click", async () => {
     recoveryProofAllowsLocalDrafts = false;
     activeConversationId = null;
     activeConversation = null;
+    activeMlsRenderedFingerprint = "";
+    activeMlsReceiptSummaryCache.clear();
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();
     activeInvitationRole = null;

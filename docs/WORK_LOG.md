@@ -1713,3 +1713,11 @@
 - Changed message bubbles to show message text first and the compact timestamp/read-receipt row beneath it, aligned to the bottom-right.
 - In group chats, the optional sender label remains above the message text; personal chats remain label-free.
 - Removed the last stale Settings cleanup reference left after hiding the technical invitation-recovery panel.
+
+## 2026-12-09 — Stop chat-list and timeline flicker; stabilize receipts
+- The conversation sidebar no longer clears and rebuilds all rows on every refresh. Rows are reconciled by conversation ID, preserving existing DOM nodes, scroll position, and unread badges.
+- Contacts are not re-rendered when their visible data has not changed; overlapping messenger refreshes ignore stale responses.
+- Active message history is only repainted when a message or receipt status changes. Receipt summaries are retained in memory across transient status-fetch gaps so a successful delivery/read state does not fall back to one tick.
+- Reduced active-conversation fallback sync cadence from 5 seconds to 15 seconds; live WebSocket events remain the fast path.
+- Forced message bubble layout to place text first and the time/receipt footer directly below it.
+- Bumped the service-worker static cache to v2 so installed PWA/browser sessions replace older cached app assets after the next update check.

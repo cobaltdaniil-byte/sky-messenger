@@ -3397,7 +3397,9 @@ input::placeholder { color: #a4b5c1; }
   font-weight: 650;
 }
 .message-placeholder.message-bubble {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   justify-self: start;
   gap: 5px;
   width: fit-content;
@@ -3419,6 +3421,7 @@ input::placeholder { color: #a4b5c1; }
   background: #d9efff;
 }
 .message-meta-row {
+  order: 2;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -3430,6 +3433,8 @@ input::placeholder { color: #a4b5c1; }
   line-height: 1.1;
 }
 .message-author {
+  align-self: flex-start;
+  order: 0;
   color: #2388c0;
   font-size: .71rem;
   font-weight: 750;
@@ -3455,6 +3460,7 @@ input::placeholder { color: #a4b5c1; }
   font-size: .65rem;
 }
 .message-body {
+  order: 1;
   margin: 0;
   color: #142e49;
   font-size: 1rem;
