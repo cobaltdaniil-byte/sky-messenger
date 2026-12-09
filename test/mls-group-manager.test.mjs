@@ -940,8 +940,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       expiresAt: Date.now() + 60_000,
     };
     const freshSync = await reloadedB.syncInbox(conversationId);
-    assert.deepEqual(freshSync, { processed: 1, acknowledged: 1, nextCursor: null },
-      "syncInbox must persist a fresh delivery before acknowledging it");
+    assert.deepEqual(freshSync, {
+      processed: 1,
+      acknowledged: 1,
+      nextCursor: `${String(polledDelivery.createdAt)}:${secondDeliveryId}`,
+    }, "syncInbox must persist a fresh delivery before acknowledging it");
     assert.ok(store.records.has(`${accountB}:inbox:${groupA.recordId}:${secondDeliveryId}`),
       "fresh syncInbox processing must leave a durable inbox marker");
     const encryptedInboxRecord = store.records.get(
