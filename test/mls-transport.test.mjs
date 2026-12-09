@@ -1468,6 +1468,9 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     const joinedGroupMemberUuid = "joined-group-member-uuid";
     const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
     db.groupSchemaAvailable = true;
+    const directWithGroupSchema = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(directWithGroupSchema.length, 1,
+      "direct-message KeyPackage discovery must remain available after group migrations");
     db.members.add(conversationId + ":" + joinedGroupMemberUuid);
     db.groupConversations.add(conversationId);
     db.groupPendingInvites.set(conversationId, {
