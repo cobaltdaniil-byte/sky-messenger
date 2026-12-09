@@ -2630,13 +2630,20 @@ async function runThreeUserPwaMessagingE2E(
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
       return { status: response.status, payload: await response.json() };
     }, firstGroupConversationId);
+    const inviteeDevicesAfterWelcomeCreation = await pageC.evaluate(async () => {
+      const response = await fetch("/api/v1/devices");
+      return { status: response.status, payload: await response.json() };
+    });
     assert.equal(pendingAfterWelcomeCreation.status, 200);
     assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.publicId, accountCId,
       "The serialized pending slot must still belong to the exact third invitee: " +
         JSON.stringify(pendingAfterWelcomeCreation.payload));
     assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.stage, "waiting_for_welcome_ack",
       "After the targeted Commit/Welcome is stored, the invite is no longer cancellable: " +
-        JSON.stringify(pendingAfterWelcomeCreation.payload));
+        JSON.stringify({
+          group: pendingAfterWelcomeCreation.payload,
+          inviteeDevices: inviteeDevicesAfterWelcomeCreation,
+        }));
     const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
         method: "DELETE",
