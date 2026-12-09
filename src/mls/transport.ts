@@ -1438,7 +1438,11 @@ async function sendDelivery(
           )
       `).bind(conversationId, deliveryId, conversationId, deliveryId, conversationId));
     }
-    await db.batch(statements);
+    const batchResults = await db.batch(statements);
+    if (groupMemberRemovalTargetPublicId !== null &&
+        (batchResults[0]?.meta.changes !== 1 || batchResults[1]?.meta.changes !== 1)) {
+      return json({ error: "group_member_removal_commit_raced" }, 409);
+    }
     const recipients = await db.prepare(
       "SELECT DISTINCT account_uuid, device_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
     ).bind(deliveryId, account.accountUuid).all<{
