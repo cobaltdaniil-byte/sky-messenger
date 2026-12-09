@@ -155,7 +155,7 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 
-/** Renders the same conversation message projection used by the PWA. */
+/** Renders a chat-style timeline with date separators and compact message metadata. */
 export function renderMlsConversationMessages(
   container: HTMLElement,
   messages: MlsConversationDisplayMessage[],
@@ -163,55 +163,108 @@ export function renderMlsConversationMessages(
   container.replaceChildren();
   if (messages.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "empty-state";
-    empty.textContent = "Защищённая переписка готова. Напиши первое сообщение.";
+    empty.className = "empty-state conversation-empty-state";
+    empty.textContent = "Здесь пока нет сообщений. Напиши первым.";
     container.append(empty);
     return;
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  const now = new Date();
+  let previousDay = "";
+
   for (const message of messages) {
+    const createdAt = new Date(message.createdAt);
+    const dayKey = [
+      createdAt.getFullYear(),
+      String(createdAt.getMonth() + 1).padStart(2, "0"),
+      String(createdAt.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    if (dayKey !== previousDay) {
+      previousDay = dayKey;
+      const separator = document.createElement("div");
+      separator.className = "message-day-separator";
+      const label = document.createElement("span");
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const messageDay = new Date(
+        createdAt.getFullYear(),
+        createdAt.getMonth(),
+        createdAt.getDate(),
+      ).getTime();
+      const yesterday = today - 24 * 60 * 60 * 1000;
+      const dateLabel = createdAt.toLocaleDateString("ru-RU", {
+        day: "numeric",
+        month: "long",
+        ...(createdAt.getFullYear() !== now.getFullYear() ? { year: "numeric" as const } : {}),
+      });
+      label.textContent = messageDay === today
+        ? "Сегодня, " + dateLabel
+        : messageDay === yesterday
+          ? "Вчера, " + dateLabel
+          : dateLabel;
+      separator.append(label);
+      container.append(separator);
+    }
+
+    const outbound = message.direction === "outbound";
     const item = document.createElement("article");
-    item.className = message.direction === "outbound"
-      ? "message-placeholder is-mine"
-      : "message-placeholder";
+    item.className = outbound
+      ? "message-placeholder message-bubble is-mine"
+      : "message-placeholder message-bubble is-theirs";
 
+    const meta = document.createElement("div");
+    meta.className = "message-meta-row";
     const author = document.createElement("strong");
-    author.textContent = message.direction === "outbound" ? "Ты" : "Собеседник";
-    item.append(author);
+    author.className = "message-author";
+    author.textContent = outbound ? "Ты" : "Собеседник";
+    meta.append(author);
 
-    const timestamp = document.createElement("span");
-    timestamp.className = "item-meta";
-    timestamp.textContent = new Date(message.createdAt).toLocaleString();
-    item.append(timestamp);
+    const timestamp = document.createElement("time");
+    timestamp.className = "message-time";
+    timestamp.dateTime = createdAt.toISOString();
+    timestamp.textContent = createdAt.toLocaleTimeString("ru-RU", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    meta.append(timestamp);
 
-    if (!message.archived && message.direction === "outbound") {
+    if (outbound && !message.archived) {
       const receipt = document.createElement("span");
-      receipt.className = "item-meta";
+      receipt.className = "message-receipt";
       const summary = message.receiptSummary;
-      if (!summary) receipt.textContent = "Отправлено";
-      else if (summary.readCount >= summary.recipientCount) receipt.textContent = "Прочитано";
-      else if (summary.readCount > 0) receipt.textContent = "Прочитано: " + summary.readCount + "/" + summary.recipientCount;
-      else if (summary.deliveredCount > 0) receipt.textContent = "Доставлено: " + summary.deliveredCount + "/" + summary.recipientCount;
-      else receipt.textContent = "Отправлено";
-      item.append(receipt);
+      const allRead = Boolean(summary && summary.recipientCount > 0 &&
+        summary.readCount >= summary.recipientCount);
+      const delivered = Boolean(summary && summary.deliveredCount > 0);
+      receipt.textContent = allRead || delivered ? "✓✓" : "✓";
+      receipt.title = !summary
+        ? "Отправлено"
+        : allRead
+          ? "Прочитано"
+          : delivered
+            ? "Доставлено"
+            : "Отправлено";
+      receipt.setAttribute("aria-label", receipt.title);
+      meta.append(receipt);
     }
 
     if (message.archived) {
-      const label = document.createElement("span");
-      label.className = "item-meta";
-      label.textContent = "Архив · только чтение";
-      item.append(label);
+      const archive = document.createElement("span");
+      archive.className = "message-archive-label";
+      archive.textContent = "Архив";
+      meta.append(archive);
     }
 
     const body = document.createElement("p");
+    body.className = "message-body";
     try {
       body.textContent = decoder.decode(message.message);
     } catch {
-      body.className = "empty-state";
+      body.classList.add("message-body-error");
       body.textContent = "Не удалось отобразить содержимое этого сообщения.";
     }
-    item.append(body);
+
+    item.append(meta, body);
     container.append(item);
   }
   container.scrollTop = container.scrollHeight;
