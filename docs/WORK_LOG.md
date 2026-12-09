@@ -1178,3 +1178,10 @@
 - Updated the three-account Chromium group E2E to bring the third invitee page to the foreground before waiting for its targeted Welcome to be accepted and its group composer to become available.
 - This is a targeted fix for the background-resume gap, not proof that the three-user flow is complete. Stage 8 remains open until an executable CI run passes the full scenario. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
 
+### Foreground-resume fix CI allocation result — 2026-12-09
+
+- Saved code commit: `d884d49844e839ce5c1c53695a15a8ca0b711143`. The PWA now calls the existing active-conversation MLS sync immediately when the document becomes visible; the three-account Chromium E2E brings the third invitee page to the foreground before waiting for Welcome acceptance.
+- Exact PR CI run `48255801945` was created for this commit but both executable jobs completed with empty step arrays and unavailable log artifacts. The Preview D1 migration job was skipped. No TypeScript, unit, Worker, or Chromium step ran; therefore this run is **not** a code-level failure and does not verify the fix.
+- Do not repeatedly rerun empty runner-allocation failures. The next valid acceptance signal must be a CI run where the verify job actually executes, followed by the full three-account Welcome ACK and bidirectional-message assertions.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1 migration, secrets, DNS, paid resources, or APK were changed.
+
