@@ -479,6 +479,13 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     // non-extractable account master key from IndexedDB without a password prompt.
     await page.reload({ waitUntil: "networkidle" });
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    const refreshedCookies = await context.cookies(baseUrl);
+    const refreshedSessionCookie = refreshedCookies.find((cookie) => cookie.name === "__Host-sky_session");
+    assert.ok(refreshedSessionCookie, "Returning to SKY must retain the HttpOnly session cookie");
+    assert.ok(
+      refreshedSessionCookie.expires - Date.now() / 1000 > 360 * 24 * 60 * 60,
+      "Opening SKY again must renew the long-lived session cookie",
+    );
     assert.ok(
       (await page.locator("#account-copy").textContent())?.includes(accountId),
       "A trusted browser reload must restore the same account",
