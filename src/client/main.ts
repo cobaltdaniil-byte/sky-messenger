@@ -2287,7 +2287,10 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   if (!manager || !conversation || activeInvitationRole !== "recipient" ||
       !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
   const publishedUntil = publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0;
-  if (publishedUntil > Date.now()) return;
+  // A re-invited device's previous KeyPackage was consumed by its first
+  // Welcome. Its local expiry cache is not proof that the server still has an
+  // available package, so a fresh targeted Welcome always needs a new one.
+  if (!activeGroupPendingRejoin && publishedUntil > Date.now()) return;
 
   mlsKeyPackagePublishBusy = true;
   if (mlsPublishButton) mlsPublishButton.disabled = true;
