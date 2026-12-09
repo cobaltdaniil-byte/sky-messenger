@@ -1595,3 +1595,10 @@
 - Direct conversations now leave `requireFreshWelcome` undefined and retain the original strict behavior. This prevents a stale local direct-chat MLS state from becoming send-enabled merely because a Welcome is pending for a different device.
 - Existing service regression coverage keeps both paths explicit: default strict mode denies skipped Welcome membership, `requireFreshWelcome:true` requires a fresh targeted Welcome, and verified-group mode may skip a sibling Welcome.
 - `44eb608eef700f3bbd5bcbd572de7f1a1f2b301d` was the branch head before this safety narrowing. A CI run for that HEAD was active; it will be superseded by this final source commit and its follow-up run.
+
+
+### 2026-12-09 — TypeScript exact-optional property correction
+
+- The final-scope CI run `48339116192` passed Chromium installation and local Worker/D1 setup, then caught TS2379 at the new direct/group sync option because `exactOptionalPropertyTypes` forbids an explicit `undefined` value on an optional boolean property.
+- Changed the call to conditionally spread `requireFreshWelcome` only for group conversations. Direct chats now omit the option entirely and preserve strict default behavior; group roster/rejoin policy is unchanged.
+- No other test or build failure was reported before typecheck stopped the job. A fresh CI run on the next HEAD is required.
