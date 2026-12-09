@@ -43,7 +43,7 @@ export class LiveEventsDurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/connect") {
+    if (url.pathname === "/api/v1/live") {
       if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return new Response("Expected WebSocket upgrade", { status: 426 });
