@@ -1698,3 +1698,8 @@
 - The isolated `sky-messenger-pr-1` browser Worker already has its own provisioning, production build, deployment and HTTP/authentication smoke test. Its previous `needs: [verify, purge_public_bootstrap_artifacts]` dependency unnecessarily blocked visual review on unrelated full MLS/auth E2E scenarios.
 - Changed only the Preview job dependency to `needs: [purge_public_bootstrap_artifacts]`. Preview still must build and pass its Worker URL, `/health`, and configured registration/login smoke checks before the job succeeds. The full verify job remains mandatory CI validation and continues independently; this change does not merge the PR, touch `main`, change production, or weaken production gates.
 - Commit: `9229ca00ac1c907341d3d53076b529034225f8d4`.
+
+## 2026-12-09 — Settings scroll and compact conversation list
+- Fixed the authenticated settings view so its long content scrolls independently while desktop/mobile navigation stays in place.
+- Reduced conversation list rows from the enlarged 88px desktop / 72px mobile styling to a compact 44px row, with proportionally smaller avatars, metadata and unread badges.
+- Kept the row title, preview text and unread count visible; no authentication, messaging, MLS or production logic changed.

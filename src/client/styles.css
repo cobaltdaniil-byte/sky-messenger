@@ -3592,3 +3592,70 @@ input::placeholder { color: #a4b5c1; }
   .message-author { font-size: .65rem; }
 }
 
+
+
+/* Settings are long-form content: keep navigation fixed and scroll the page body. */
+@media (min-width: 761px) {
+  #main-view-profile {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 24px clamp(22px, 3vw, 44px) 36px;
+  }
+}
+
+/* Compact conversation rows: keep names, previews and unread badges readable. */
+@media (min-width: 761px) {
+  .chat-sidebar .conversation-list {
+    gap: 0;
+    padding: 3px 8px 10px;
+  }
+  .chat-sidebar .conversation-button {
+    min-height: 44px;
+    gap: 8px;
+    padding: 4px 10px;
+  }
+  .chat-sidebar .conversation-list-avatar {
+    width: 34px;
+    height: 34px;
+    font-size: .76rem;
+  }
+  .chat-sidebar .conversation-copy { gap: 2px; }
+  .chat-sidebar .conversation-copy strong { font-size: .82rem; }
+  .chat-sidebar .conversation-copy .item-meta { font-size: .68rem; }
+  .chat-sidebar .conversation-button .unread-count {
+    min-width: 20px;
+    padding: 3px 6px;
+    font-size: .64rem;
+  }
+}
+
+@media (max-width: 760px) {
+  #main-view-profile {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 18px 14px calc(22px + env(safe-area-inset-bottom));
+  }
+  .chat-sidebar .conversation-list { gap: 0; }
+  .chat-sidebar .conversation-button {
+    min-height: 44px;
+    gap: 8px;
+    padding: 4px 9px;
+  }
+  .chat-sidebar .conversation-list-avatar {
+    width: 34px;
+    height: 34px;
+    font-size: .76rem;
+  }
+  .chat-sidebar .conversation-copy { gap: 2px; }
+  .chat-sidebar .conversation-copy strong { font-size: .82rem; }
+  .chat-sidebar .conversation-copy .item-meta { font-size: .68rem; }
+  .chat-sidebar .conversation-button .unread-count {
+    min-width: 20px;
+    padding: 3px 6px;
+    font-size: .64rem;
+  }
+}
