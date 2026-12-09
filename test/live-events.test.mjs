@@ -112,6 +112,20 @@ test("Durable Object rejects malformed live events", async () => {
 test("publishLiveEvent deduplicates account IDs and routes events to each account room", async () => {
   const calls = [];
   const env = {
+    DB: {
+      prepare(query) {
+        assert.match(query, /FROM account_devices/);
+        return {
+          bind(accountUuid) {
+            return {
+              async all() {
+                return { results: [{ device_uuid: "device-" + accountUuid }] };
+              },
+            };
+          },
+        };
+      },
+    },
     LIVE_EVENTS: {
       idFromName(name) {
         return name;
@@ -133,6 +147,9 @@ test("publishLiveEvent deduplicates account IDs and routes events to each accoun
   };
 
   await publishLiveEvent(env, ["account-a", "account-a", "account-b"], event);
-  assert.deepEqual(calls.map((call) => call.id).sort(), ["account-a", "account-b"]);
+  assert.deepEqual(
+    calls.map((call) => call.id).sort(),
+    ["account-a:device-account-a", "account-b:device-account-b"],
+  );
   assert.deepEqual(calls[0].event, event);
 });
