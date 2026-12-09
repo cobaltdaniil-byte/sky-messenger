@@ -205,8 +205,9 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     },
     async acknowledgeDelivery() {
       ackAttempt += 1;
-      if (ackAttempt === 1) throw new Error("simulated lost ACK response");
+      // Model the Worker committing the receipt before the HTTP response is lost.
       deliveryAcknowledged = true;
+      if (ackAttempt === 1) throw new Error("simulated lost ACK response after server commit");
     },
     async publishKeyPackage(packageId, activeSession, publicPackage) {
       const bytes = encodeMlsWireMessage({
@@ -541,9 +542,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     );
     assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
       "the first Welcome payload lookup must reuse the metadata page cursor");
+    const pollsAfterCommittedAckResponseLoss = deliveryPollCursors.length;
     const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor);
-    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
-      "the idempotent ACK-recovery lookup must reuse the same cursor");
+    assert.equal(deliveryPollCursors.length, pollsAfterCommittedAckResponseLoss,
+      "recovery after a committed but lost ACK response must use the local commit marker without polling the now-empty server inbox");
     groupB = await loadMlsConversationGroup(managerB, conversationId);
     assert.ok(groupB);
     assert.equal(joinedRecordId, groupRecordId);
