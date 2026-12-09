@@ -406,6 +406,23 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.deepEqual(groupId, mlsConversationGroupId(conversationId));
     assert.equal(groupA.epoch, 0n);
 
+    const otherConversationId = "623e4567-e89b-42d3-a456-426614174006";
+    const pollCountBeforeMismatchedGroup = deliveryPollCursors.length;
+    await assert.rejects(
+      () => groupA.syncInbox(otherConversationId),
+      /MLS inbox conversation does not match the stored group/u,
+    );
+    assert.equal(deliveryPollCursors.length, pollCountBeforeMismatchedGroup,
+      "a session must reject a different conversation before polling its inbox");
+
+    const sendCountBeforeMismatchedGroup = transportAttempts.length;
+    await assert.rejects(
+      () => groupA.flushOutbox(otherConversationId),
+      /MLS outbox conversation does not match the stored group/u,
+    );
+    assert.equal(transportAttempts.length, sendCountBeforeMismatchedGroup,
+      "a session must reject a different conversation before sending its outbox");
+
     const parallelManagerA = createMlsGroupManager({
       session: sessionA,
       masterKey: masterA.masterKey,
