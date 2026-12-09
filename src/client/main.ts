@@ -2981,7 +2981,11 @@ function updateMlsComposerAvailability(joined: boolean): void {
 
 function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
   if (!messageHistory) return;
-  renderMlsConversationMessages(messageHistory, messages);
+  renderMlsConversationMessages(messageHistory, messages, {
+    // Sender labels add no value in a one-to-one conversation: bubble side
+    // already communicates who wrote each message.
+    showAuthorLabels: activeConversation?.kind === "group",
+  });
 }
 
 const mlsSyncRunner = createCoalescedAsyncRunner();

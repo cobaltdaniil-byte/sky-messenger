@@ -3444,12 +3444,15 @@ input::placeholder { color: #a4b5c1; }
   white-space: nowrap;
 }
 .message-receipt {
-  color: #168bd0;
+  color: #8ca2b4;
   font-size: .83rem;
   font-weight: 800;
   letter-spacing: -3px;
   white-space: nowrap;
 }
+.message-receipt.is-sent { color: #8ca2b4; }
+.message-receipt.is-delivered { color: #71899c; }
+.message-receipt.is-read { color: #168bd0; }
 .message-archive-label {
   color: #8a9eae;
   font-size: .65rem;

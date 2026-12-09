@@ -159,7 +159,9 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 export function renderMlsConversationMessages(
   container: HTMLElement,
   messages: MlsConversationDisplayMessage[],
+  options: { showAuthorLabels?: boolean } = {},
 ): void {
+  const showAuthorLabels = options.showAuthorLabels ?? true;
   container.replaceChildren();
   if (messages.length === 0) {
     const empty = document.createElement("p");
@@ -220,10 +222,12 @@ export function renderMlsConversationMessages(
 
     const meta = document.createElement("div");
     meta.className = "message-meta-row";
-    const author = document.createElement("strong");
-    author.className = "message-author";
-    author.textContent = outbound ? "Ты" : "Собеседник";
-    meta.append(author);
+    if (showAuthorLabels) {
+      const author = document.createElement("strong");
+      author.className = "message-author";
+      author.textContent = outbound ? "Ты" : "Собеседник";
+      meta.append(author);
+    }
 
     const timestamp = document.createElement("time");
     timestamp.className = "message-time item-meta";
@@ -241,14 +245,21 @@ export function renderMlsConversationMessages(
       const allRead = Boolean(summary && summary.recipientCount > 0 &&
         summary.readCount >= summary.recipientCount);
       const delivered = Boolean(summary && summary.deliveredCount > 0);
-      receipt.textContent = allRead || delivered ? "✓✓" : "✓";
-      receipt.title = !summary
-        ? "Отправлено"
-        : allRead
-          ? "Прочитано"
-          : delivered
-            ? "Доставлено"
-            : "Отправлено";
+      if (allRead) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-read");
+        receipt.title = "Прочитано";
+      } else if (delivered) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-delivered");
+        receipt.title = summary && summary.readCount > 0
+          ? "Прочитано " + summary.readCount + " из " + summary.recipientCount
+          : "Доставлено";
+      } else {
+        receipt.textContent = "✓";
+        receipt.classList.add("is-sent");
+        receipt.title = "Отправлено";
+      }
       receipt.setAttribute("aria-label", receipt.title);
       meta.append(receipt);
     }
