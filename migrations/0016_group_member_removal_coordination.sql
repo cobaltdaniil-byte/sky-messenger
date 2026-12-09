@@ -129,3 +129,16 @@ WHEN (
 BEGIN
   SELECT RAISE(ABORT, 'MLS group member removal may accept exactly one authorized Remove Commit');
 END;
+
+-- Do not start a new invite while a member removal has claimed the group epoch.
+-- Once the Remove Commit is accepted (delivery_uuid is set), normal invitations may resume.
+CREATE TRIGGER IF NOT EXISTS conversation_group_pending_invites_block_member_removal
+BEFORE INSERT ON conversation_group_pending_invites
+WHEN EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'MLS group member removal is already coordinating this group epoch');
+END;
