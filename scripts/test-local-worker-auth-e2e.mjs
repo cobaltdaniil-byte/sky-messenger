@@ -2901,6 +2901,13 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
     await pageB.locator("#mls-refresh-key-packages").click();
+    await pageB.waitForFunction(
+      (memberPublicId) =>
+        [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option strong")]
+          .some((node) => node.textContent?.trim() === "SKY ID " + memberPublicId),
+      accountCId,
+      { timeout: 10000 },
+    );
     const inviteeDeviceInventory = await pageC.evaluate(async () => {
       const response = await fetch("/api/v1/devices");
       return { status: response.status, payload: await response.json() };
@@ -3177,6 +3184,18 @@ async function runThreeUserPwaMessagingE2E(
     assert.ok(rejoinCurrentDevice?.id, "The same re-invited device must remain registered");
 
     await pageB.locator("#mls-refresh-key-packages").click();
+    await pageB.waitForFunction(
+      ({ memberPublicId, deviceIdPrefix }) => {
+        const options = [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option")];
+        return options.length === 1 &&
+          options.some((option) =>
+            option.querySelector("strong")?.textContent?.trim() === "SKY ID " + memberPublicId &&
+            option.textContent?.includes("Устройство " + deviceIdPrefix),
+          );
+      },
+      { memberPublicId: accountCId, deviceIdPrefix: rejoinCurrentDevice.id.slice(0, 8) },
+      { timeout: 10000 },
+    );
     const rejoinPackageOwners = await pageB.locator(
       "#mls-key-package-list .mls-key-package-option strong",
     ).allTextContents();

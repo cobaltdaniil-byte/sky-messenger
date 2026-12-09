@@ -1643,3 +1643,11 @@
 - Kept the existing data flow, chat selection, unread indicators, MLS composer, group controls and navigation handlers; this change is layout/presentation only and does not change security or message protocol behavior.
 - Commits: `0d8468d620123f6d195212a39931e003668546e5` (move search/header into chat sidebar) and `aee428ea87cebf5c1dee14324563401321101d76` (full desktop/mobile workspace styles).
 - Validation: source changes are saved on `feature/account-registration`. Build/CI for the new layout must pass before it is called verified; no Preview deployment is claimed here.
+
+
+### 2026-12-09 — wait for asynchronous KeyPackage list refresh in Chromium E2E
+
+- CI #1127 (`48344144630`) passed setup, TypeScript and local Worker/D1 preparation, then failed at the third invitee's KeyPackage assertion immediately after clicking the creator's Refresh button.
+- The failure snapshot showed the refresh had completed by diagnostic capture: creator UI reported one available device and rendered its Invite button; invitee UI reported its device prepared; the server had no API failures and Chromium recorded no browser errors. The test read the DOM before the fire-and-forget refresh promise had populated it.
+- The Chromium test now explicitly waits for a KeyPackage owned by the third account before reading the initial list, and for exactly one fresh package matching the current device ID before the same-device rejoin assertion. It still verifies ownership and device identity; no product behavior or authorization was relaxed.
+- The retry commit uses `[pwa-messaging-e2e]` so CI runs typecheck plus the focused local auth/three-user Chromium E2E instead of repeating already-passed unrelated suites.
