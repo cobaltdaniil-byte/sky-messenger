@@ -423,6 +423,14 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(transportAttempts.length, sendCountBeforeMismatchedGroup,
       "a session must reject a different conversation before sending its outbox");
 
+    const epochBeforeMismatchedSend = groupA.epoch;
+    await assert.rejects(
+      () => groupA.send(encoder.encode("wrong conversation"), undefined, otherConversationId),
+      /MLS send conversation does not match the stored group/u,
+    );
+    assert.equal(groupA.epoch, epochBeforeMismatchedSend,
+      "a mismatched conversation must be rejected before advancing the MLS epoch");
+
     const parallelManagerA = createMlsGroupManager({
       session: sessionA,
       masterKey: masterA.masterKey,
