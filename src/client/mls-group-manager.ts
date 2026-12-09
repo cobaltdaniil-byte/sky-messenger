@@ -108,6 +108,8 @@ export interface MlsGroupSession {
   readonly epoch: bigint;
   /** Creates a standard MLS Remove/Commit for every leaf bound to this account device. */
   removeDevice(deviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
+  /** Removes every MLS leaf bound to one joined member account without revoking that account device. */
+  removeMember(memberPublicId: string, targetDeviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
   addMember(keyPackage: KeyPackage, delivery: MlsAddMemberDelivery): Promise<{
     commit: MlsFramedMessage;
     welcome: MlsWelcomeMessage | undefined;
@@ -120,7 +122,7 @@ export interface MlsGroupSession {
   /** Processes a server delivery once; null means its durable marker already exists. */
   processIncomingDelivery(message: MlsFramedMessage, deliveryId: string): Promise<MlsIncomingResult | null>;
   /** Sends prepared outbox records in order; failed records remain queued for an idempotent retry. */
-  flushOutbox(conversationId: string, deviceRemovalTargetId?: string): Promise<number>;
+  flushOutbox(conversationId: string, deviceRemovalTargetId?: string, groupMemberRemovalTargetPublicId?: string): Promise<number>;
   /** Polls opaque deliveries, commits MLS state locally, then acknowledges each delivery. */
   syncInbox(conversationId: string, after?: string, limit?: number): Promise<{ processed: number; acknowledged: number; nextCursor: string | null }>;
   /** Returns locally decrypted application messages recovered from encrypted inbox records. */
@@ -799,6 +801,178 @@ function createGroupSession(
       });
     },
 
+    removeMember(memberPublicId, targetDeviceId, conversationId) {
+      return runExclusive(async () => {
+        if (!/^(?:1|[0-9]{9})$/u.test(memberPublicId) ||
+            !DEVICE_ID_PATTERN.test(targetDeviceId) ||
+            !CONVERSATION_ID_PATTERN.test(conversationId)) {
+          throw new Error("Invalid MLS group-member removal context");
+        }
+        if (memberPublicId === accountPublicId) {
+          throw new Error("The group creator cannot remove its own MLS identity");
+        }
+        const normalizedDeviceId = targetDeviceId.toLowerCase();
+        if (mlsConversationGroupRecordId(conversationId) !== recordId) {
+          throw new Error("MLS member-removal conversation does not match the stored group");
+        }
+
+        const state = stateLease.value;
+        const ownNodeIndex = state.privatePath.leafIndex * 2;
+        const ownNode = state.ratchetTree[ownNodeIndex];
+        if (ownNode?.nodeType !== nodeTypes.leaf) {
+          throw new Error("The current MLS device has no active leaf in this group");
+        }
+        const ownCredential = ownNode.leaf.credential;
+        if (ownCredential.credentialType !== defaultCredentialTypes.basic ||
+            !("identity" in ownCredential) || !(ownCredential.identity instanceof Uint8Array)) {
+          throw new Error("The current MLS device leaf has no supported device identity");
+        }
+        const ownIdentity = await parseMlsDeviceIdentity(
+          ownCredential.identity,
+          ownNode.leaf.signaturePublicKey,
+        );
+        if (!ownIdentity || ownIdentity.accountPublicId !== accountPublicId ||
+            ownIdentity.deviceId.toLowerCase() !== activeDeviceId.toLowerCase()) {
+          throw new Error("Stored MLS group state is not bound to the active registered device");
+        }
+
+        // If a previous attempt already advanced and persisted the creator's
+        // epoch, its immutable Remove Commit must be retried rather than rebuilt.
+        const existingOutbox = await vault.listQueueRecords(
+          masterKey, accountPublicId, "transport-outbox",
+        );
+        let alreadyQueued = false;
+        try {
+          for (const record of existingOutbox) {
+            if (!record.recordId.startsWith("outbox:" + recordId + ":")) continue;
+            try {
+              const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(record.payload)) as Record<string, unknown>;
+              if (payload.packetType === "commit" &&
+                  payload.groupMemberRemovalTargetPublicId === memberPublicId &&
+                  payload.groupMemberRemovalTargetDeviceId === normalizedDeviceId &&
+                  payload.conversationId === conversationId) {
+                alreadyQueued = true;
+                break;
+              }
+            } catch {
+              throw new Error("Malformed encrypted MLS group-member removal outbox record");
+            }
+          }
+        } finally {
+          for (const record of existingOutbox) record.payload.fill(0);
+        }
+        if (alreadyQueued) {
+          return { removedLeafIndices: [], epoch: state.groupContext.epoch };
+        }
+
+        const removedLeafIndices: number[] = [];
+        let matchedTargetDevice = false;
+        for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 1) {
+          const node = state.ratchetTree[nodeIndex];
+          if (node?.nodeType !== nodeTypes.leaf) continue;
+          if (nodeIndex % 2 !== 0) {
+            throw new Error("MLS ratchet tree contains a leaf at an invalid node index");
+          }
+          const credential = node.leaf.credential;
+          if (credential.credentialType !== defaultCredentialTypes.basic ||
+              !("identity" in credential) || !(credential.identity instanceof Uint8Array)) continue;
+
+          const identity = await parseMlsDeviceIdentity(
+            credential.identity,
+            node.leaf.signaturePublicKey,
+          );
+          if (!identity) {
+            let claimsTarget = false;
+            try {
+              const claimed: unknown = JSON.parse(
+                new TextDecoder("utf-8", { fatal: true }).decode(credential.identity),
+              );
+              if (claimed && typeof claimed === "object" && !Array.isArray(claimed)) {
+                const candidate = claimed as Record<string, unknown>;
+                claimsTarget = candidate.accountPublicId === memberPublicId;
+              }
+            } catch {
+              // An unrelated malformed/non-SKY credential is not an authenticated match.
+            }
+            if (claimsTarget) {
+              throw new Error("Target group member credential has an invalid signing-key fingerprint");
+            }
+            continue;
+          }
+          if (identity.accountPublicId !== memberPublicId) continue;
+          if (identity.deviceId.toLowerCase() !== normalizedDeviceId) {
+            throw new Error("The group contains another device identity for this member; refusing partial removal");
+          }
+          matchedTargetDevice = true;
+          removedLeafIndices.push(nodeIndex / 2);
+        }
+
+        if (removedLeafIndices.length === 0 || !matchedTargetDevice) {
+          throw new Error("The selected account has no matching joined MLS leaf in this group");
+        }
+        if (!transport.claimGroupMemberRemoval) {
+          throw new Error("MLS group-member removal coordinator is unavailable in this transport");
+        }
+        const coordinator = await transport.claimGroupMemberRemoval(conversationId, memberPublicId);
+        if (coordinator.targetDeviceId.toLowerCase() !== normalizedDeviceId) {
+          throw new Error("The selected group member device changed; refresh the member list and retry");
+        }
+        if (coordinator.status === "committed") {
+          return {
+            removedLeafIndices: [],
+            epoch: state.groupContext.epoch,
+            coordinatorStatus: "committed",
+          };
+        }
+
+        const extraProposals = removedLeafIndices.map((leafIndex) => ({
+          proposalType: defaultProposalTypes.remove,
+          remove: { removed: leafIndex },
+        }));
+        const result = await createCommit({ context, state, extraProposals });
+        const commitMessage = structuredClone(result.commit);
+        let commitWireBytes: Uint8Array | null = null;
+        let queuePayload: Uint8Array | null = null;
+        try {
+          if (result.welcome !== undefined) {
+            throw new Error("MLS group-member Remove/Commit must not create a Welcome");
+          }
+          commitWireBytes = encodeMlsWireMessage(commitMessage);
+          if (commitWireBytes.byteLength === 0 || commitWireBytes.byteLength > 256 * 1024) {
+            throw new Error("MLS group-member Remove Commit exceeds the transport size limit");
+          }
+          const queueRecordId = "outbox:" + recordId + ":" + crypto.randomUUID();
+          const clientMessageId = crypto.randomUUID();
+          const createdAt = Date.now();
+          queuePayload = new TextEncoder().encode(JSON.stringify({
+            version: 1,
+            direction: "outbound",
+            status: "prepared",
+            groupRecordId: recordId,
+            queueRecordId,
+            clientMessageId,
+            packetType: "commit",
+            createdAt,
+            conversationId,
+            groupMemberRemovalTargetPublicId: memberPublicId,
+            groupMemberRemovalTargetDeviceId: normalizedDeviceId,
+            wireBytes: toBase64Url(commitWireBytes),
+          }));
+          await persistAndReplaceWithQueueRecords(result.newState, [
+            { recordId: queueRecordId, kind: "transport-outbox", payload: queuePayload },
+          ]);
+          return {
+            removedLeafIndices,
+            epoch: stateLease.value.groupContext.epoch,
+          };
+        } finally {
+          commitWireBytes?.fill(0);
+          queuePayload?.fill(0);
+          clearConsumed(result.consumed);
+        }
+      });
+    },
+
     send(message, authenticatedData, conversationId) {
       return runExclusive(async () => {
         if (!(message instanceof Uint8Array) || message.byteLength === 0) {
@@ -1013,12 +1187,19 @@ function createGroupSession(
         }
       });
     },
-    flushOutbox(conversationId, deviceRemovalTargetId) {
+    flushOutbox(conversationId, deviceRemovalTargetId, groupMemberRemovalTargetPublicId) {
       return runExclusive(async () => {
         if (deviceRemovalTargetId !== undefined &&
             (!DEVICE_ID_PATTERN.test(deviceRemovalTargetId) ||
              deviceRemovalTargetId !== deviceRemovalTargetId.toLowerCase())) {
           throw new Error("Invalid MLS device-removal retry identity");
+        }
+        if (deviceRemovalTargetId !== undefined && groupMemberRemovalTargetPublicId !== undefined) {
+          throw new Error("MLS outbox flush cannot target device revocation and group-member removal together");
+        }
+        if (groupMemberRemovalTargetPublicId !== undefined &&
+            !/^(?:1|[0-9]{9})$/u.test(groupMemberRemovalTargetPublicId)) {
+          throw new Error("Invalid MLS group-member removal retry identity");
         }
         const records = await vault.listQueueRecords(masterKey, accountPublicId, "transport-outbox");
         const prefix = "outbox:" + recordId + ":";
@@ -1032,6 +1213,8 @@ function createGroupSession(
           keyPackageId?: string;
           excludedRecipientPublicId?: string;
           deviceRemovalTargetId?: string;
+          groupMemberRemovalTargetPublicId?: string;
+          groupMemberRemovalTargetDeviceId?: string;
           invitationOperationRecordId?: string;
           invitationOperationId?: string;
           invitationDeviceId?: string;
@@ -1045,6 +1228,8 @@ function createGroupSession(
             const keyPackageId = payload.keyPackageId;
             const excludedRecipientPublicId = payload.excludedRecipientPublicId;
             const queuedDeviceRemovalTargetId = payload.deviceRemovalTargetId;
+            const queuedGroupMemberRemovalTargetPublicId = payload.groupMemberRemovalTargetPublicId;
+            const queuedGroupMemberRemovalTargetDeviceId = payload.groupMemberRemovalTargetDeviceId;
             const invitationOperationRecordId = payload.invitationOperationRecordId;
             const invitationOperationId = payload.invitationOperationId;
             const invitationDeviceId = payload.invitationDeviceId;
@@ -1067,24 +1252,41 @@ function createGroupSession(
               /^(?:1|[0-9]{9})$/u.test(recipientPublicId) &&
               typeof keyPackageId === "string" && DELIVERY_ID_PATTERN.test(keyPackageId) &&
               excludedRecipientPublicId === undefined &&
-              queuedDeviceRemovalTargetId === undefined;
+              queuedDeviceRemovalTargetId === undefined &&
+              queuedGroupMemberRemovalTargetPublicId === undefined &&
+              queuedGroupMemberRemovalTargetDeviceId === undefined;
             const validCommitExclusion = packetType === "commit" &&
               recipientPublicId === undefined &&
               typeof excludedRecipientPublicId === "string" &&
               /^(?:1|[0-9]{9})$/u.test(excludedRecipientPublicId) &&
               typeof keyPackageId === "string" && DELIVERY_ID_PATTERN.test(keyPackageId) &&
-              queuedDeviceRemovalTargetId === undefined;
+              queuedDeviceRemovalTargetId === undefined &&
+              queuedGroupMemberRemovalTargetPublicId === undefined &&
+              queuedGroupMemberRemovalTargetDeviceId === undefined;
             const validDeviceRemovalRouting = packetType === "commit" &&
               typeof queuedDeviceRemovalTargetId === "string" &&
               DEVICE_ID_PATTERN.test(queuedDeviceRemovalTargetId) &&
               queuedDeviceRemovalTargetId === queuedDeviceRemovalTargetId.toLowerCase() &&
+              recipientPublicId === undefined && keyPackageId === undefined &&
+              excludedRecipientPublicId === undefined &&
+              queuedGroupMemberRemovalTargetPublicId === undefined &&
+              queuedGroupMemberRemovalTargetDeviceId === undefined;
+            const validGroupMemberRemovalRouting = packetType === "commit" &&
+              typeof queuedGroupMemberRemovalTargetPublicId === "string" &&
+              /^(?:1|[0-9]{9})$/u.test(queuedGroupMemberRemovalTargetPublicId) &&
+              typeof queuedGroupMemberRemovalTargetDeviceId === "string" &&
+              DEVICE_ID_PATTERN.test(queuedGroupMemberRemovalTargetDeviceId) &&
+              queuedGroupMemberRemovalTargetDeviceId === queuedGroupMemberRemovalTargetDeviceId.toLowerCase() &&
+              queuedDeviceRemovalTargetId === undefined &&
               recipientPublicId === undefined && keyPackageId === undefined &&
               excludedRecipientPublicId === undefined;
             const validBroadcastRouting = packetType !== "welcome" &&
               !(packetType === "commit" && excludedRecipientPublicId !== undefined) &&
               recipientPublicId === undefined && keyPackageId === undefined &&
               excludedRecipientPublicId === undefined &&
-              queuedDeviceRemovalTargetId === undefined;
+              queuedDeviceRemovalTargetId === undefined &&
+              queuedGroupMemberRemovalTargetPublicId === undefined &&
+              queuedGroupMemberRemovalTargetDeviceId === undefined;
             if (payload.version !== 1 || payload.direction !== "outbound" || payload.status !== "prepared" ||
                 payload.groupRecordId !== recordId || payload.queueRecordId !== record.recordId ||
                 (packetType !== "application" && packetType !== "commit" && packetType !== "welcome") ||
@@ -1097,7 +1299,7 @@ function createGroupSession(
                   (typeof payload.conversationId !== "string" ||
                    !CONVERSATION_ID_PATTERN.test(payload.conversationId) ||
                    payload.conversationId !== conversationId)) ||
-                !(validWelcomeRouting || validCommitExclusion || validDeviceRemovalRouting || validBroadcastRouting)) {
+                !(validWelcomeRouting || validCommitExclusion || validDeviceRemovalRouting || validGroupMemberRemovalRouting || validBroadcastRouting)) {
               throw new Error("Malformed encrypted MLS outbox record");
             }
             const wireBytes = decodeBase64Url(payload.wireBytes);
@@ -1107,6 +1309,11 @@ function createGroupSession(
             }
             if (deviceRemovalTargetId !== undefined &&
                 queuedDeviceRemovalTargetId !== deviceRemovalTargetId) {
+              wireBytes.fill(0);
+              continue;
+            }
+            if (groupMemberRemovalTargetPublicId !== undefined &&
+                queuedGroupMemberRemovalTargetPublicId !== groupMemberRemovalTargetPublicId) {
               wireBytes.fill(0);
               continue;
             }
@@ -1123,6 +1330,10 @@ function createGroupSession(
               }),
               ...(queuedDeviceRemovalTargetId === undefined ? {} : {
                 deviceRemovalTargetId: queuedDeviceRemovalTargetId as string,
+              }),
+              ...(queuedGroupMemberRemovalTargetPublicId === undefined ? {} : {
+                groupMemberRemovalTargetPublicId: queuedGroupMemberRemovalTargetPublicId as string,
+                groupMemberRemovalTargetDeviceId: queuedGroupMemberRemovalTargetDeviceId as string,
               }),
               ...(hasInvitationMetadata ? {
                 invitationOperationRecordId: invitationOperationRecordId as string,
@@ -1204,10 +1415,27 @@ function createGroupSession(
               }
             }
 
+            if (item.groupMemberRemovalTargetPublicId !== undefined) {
+              if (!transport.claimGroupMemberRemoval) {
+                throw new Error("MLS group-member removal coordinator is unavailable in this transport");
+              }
+              const coordinator = await transport.claimGroupMemberRemoval(
+                conversationId, item.groupMemberRemovalTargetPublicId,
+              );
+              if (coordinator.targetDeviceId.toLowerCase() !== item.groupMemberRemovalTargetDeviceId) {
+                throw new Error("MLS group-member removal target changed; refusing stale outbox delivery");
+              }
+              if (coordinator.status === "committed") {
+                await vault.remove(accountPublicId, item.queueRecordId);
+                sent += 1;
+                continue;
+              }
+            }
+
             await transport.sendDelivery(
               conversationId, item.packetType, item.wireBytes, item.clientMessageId,
               item.recipientPublicId, item.keyPackageId, item.excludedRecipientPublicId,
-              item.deviceRemovalTargetId,
+              item.deviceRemovalTargetId,\n              item.groupMemberRemovalTargetPublicId,
             );
 
             // Keep both invitation packets durable until the server confirms the
