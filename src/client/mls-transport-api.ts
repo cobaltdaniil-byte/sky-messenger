@@ -590,8 +590,13 @@ export function createMlsTransportApi(
             body: toArrayBuffer(bytes),
           },
         );
-      } catch {
-        throw new Error("mls_transport_unavailable");
+      } catch (error) {
+        // Preserve the actual fetch failure; retry reuses this exact encrypted
+        // outbox record and idempotency key rather than generating a new message.
+        if (error instanceof Error) {
+          throw new Error("mls_transport_unavailable: " + error.message, { cause: error });
+        }
+        throw new Error("mls_transport_unavailable", { cause: error });
       }
       const payload = await readJson(response);
       if (typeof payload.deliveryId !== "string" || !UUID_PATTERN.test(payload.deliveryId) ||
