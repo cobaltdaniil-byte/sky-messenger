@@ -117,16 +117,25 @@ export async function publishLiveEvent(
   event: SkyLiveEvent,
 ): Promise<void> {
   const namespace = env.LIVE_EVENTS;
-  if (!namespace || accountUuids.length === 0) return;
+  const db = env.DB;
+  if (!namespace || !db || accountUuids.length === 0) return;
 
   const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
   await Promise.all(uniqueAccounts.map(async (accountUuid) => {
     try {
-      const stub = namespace.get(namespace.idFromName(accountUuid));
-      await stub.fetch(new Request("https://sky-live.internal/publish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(event),
+      // Each device has its own live room. Querying the current active-device
+      // list before publishing prevents revoked devices from receiving further
+      // chat metadata through a WebSocket that was opened before revocation.
+      const devices = await db.prepare(
+        "SELECT device_uuid FROM account_devices WHERE account_uuid = ? AND revoked_at IS NULL",
+      ).bind(accountUuid).all<{ device_uuid: string }>();
+      await Promise.all(devices.results.map(async (device) => {
+        const stub = namespace.get(namespace.idFromName(accountUuid + ":" + device.device_uuid));
+        await stub.fetch(new Request("https://sky-live.internal/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(event),
+        }));
       }));
     } catch {
       // Live delivery is best-effort. The durable MLS inbox remains the source
