@@ -1930,6 +1930,82 @@ function startActiveConversationFallbackPolling(): void {
   }, 5000);
 }
 
+async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
+  if (!groupJoinRequestsPanel || !groupJoinRequestsList || !groupJoinRequestsStatus ||
+      activeConversationId !== conversationId || !activeGroupMembersResult?.isCreatorDevice ||
+      !activeDeviceSession) {
+    if (groupJoinRequestsPanel) groupJoinRequestsPanel.hidden = true;
+    return;
+  }
+  groupJoinRequestsPanel.hidden = false;
+  groupJoinRequestsStatus.textContent = "Проверяем запросы на вступление…";
+  try {
+    const result = await messagingApi.groupJoinRequests(conversationId);
+    if (activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+    groupJoinRequestsList.replaceChildren();
+    if (result.requests.length === 0) {
+      groupJoinRequestsStatus.textContent = "Запросов на вступление пока нет.";
+      return;
+    }
+    groupJoinRequestsStatus.textContent = "Запросы ожидают решения создателя группы.";
+    for (const joinRequest of result.requests) {
+      const item = document.createElement("div");
+      item.className = "messenger-item group-join-request-item";
+      appendText(item, "strong", joinRequest.display_name || "Пользователь SKY");
+      appendText(item, "span", "SKY ID " + joinRequest.public_id, "item-meta");
+      const actions = document.createElement("div");
+      actions.className = "group-create-actions";
+      const approve = document.createElement("button");
+      approve.type = "button";
+      approve.className = "install-button";
+      approve.textContent = "Одобрить";
+      const decline = document.createElement("button");
+      decline.type = "button";
+      decline.className = "small-action";
+      decline.textContent = "Отклонить";
+      const decide = async (decision: "approve" | "decline") => {
+        if (groupMemberAddBusy || activeConversationId !== conversationId) return;
+        const prompt = decision === "approve"
+          ? "Одобрить запрос? Пользователь попадёт в список ожидающих, а MLS Welcome всё равно потребуется отдельно."
+          : "Отклонить запрос на вступление?";
+        if (!window.confirm(prompt)) return;
+        groupMemberAddBusy = true;
+        approve.disabled = true;
+        decline.disabled = true;
+        groupJoinRequestsStatus.textContent = decision === "approve"
+          ? "Готовим адресованное защищённое приглашение…"
+          : "Отклоняем запрос…";
+        try {
+          await messagingApi.decideGroupJoinRequest(conversationId, joinRequest.request_uuid, decision);
+          await refreshGroupMembers(conversationId);
+          await refreshMessenger();
+          if (groupJoinRequestsStatus && activeConversationId === conversationId) {
+            groupJoinRequestsStatus.textContent = decision === "approve"
+              ? "Запрос одобрен. Участник добавлен в ожидающие и должен принять адресованный ему MLS Welcome."
+              : "Запрос отклонён.";
+          }
+        } catch (error) {
+          groupJoinRequestsStatus.textContent = publicError(error);
+          approve.disabled = false;
+          decline.disabled = false;
+        } finally {
+          groupMemberAddBusy = false;
+          if (groupMemberAddSubmit) updateGroupMemberAddSubmitState();
+        }
+      };
+      approve.addEventListener("click", () => void decide("approve"));
+      decline.addEventListener("click", () => void decide("decline"));
+      actions.append(approve, decline);
+      item.append(actions);
+      groupJoinRequestsList.append(item);
+    }
+  } catch (error) {
+    groupJoinRequestsList.replaceChildren();
+    groupJoinRequestsStatus.textContent =
+      "Запросы по ссылке пока недоступны на этом сервере. Обновление схемы приглашений ещё не применено.";
+  }
+}
+
 async function refreshGroupMembers(conversationId: string): Promise<void> {
   if (!groupMembersPanel || !groupMembersList || !groupMembersStatus ||
       activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
@@ -2120,6 +2196,16 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       }
       groupMembersList.append(item);
     }
+
+    if (activeGroupInviteLinkConversationId !== conversationId) {
+      activeGroupInviteLinkId = null;
+      activeGroupInviteLinkConversationId = null;
+      if (groupInviteLinkValue) { groupInviteLinkValue.value = ""; groupInviteLinkValue.hidden = true; }
+      if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+      if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "";
+    }
+    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    await refreshGroupJoinRequests(conversationId);
 
     const canInvite = result.canInvite && result.isCreatorDevice &&
       Boolean(mlsGroupManager && activeDeviceSession);
