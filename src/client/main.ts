@@ -2279,22 +2279,28 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     }
     return;
   }
+  const directConversation = activeConversation?.kind === "direct";
   const plaintext = new TextEncoder().encode(text);
   mlsSendBusy = true;
   mlsMessageSend.disabled = true;
-  if (mlsMessageStatus) mlsMessageStatus.textContent = "Сохраняем зашифрованное сообщение на этом устройстве…";
+  if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+    ? "Отправляем сообщение…"
+    : "Сохраняем зашифрованное сообщение на этом устройстве…";
   let queued = false;
   try {
     await queueMlsConversationMessage(manager, conversationId, plaintext);
     queued = true;
     mlsMessageInput.value = "";
-    if (mlsMessageStatus) mlsMessageStatus.textContent = "Сообщение надёжно сохранено локально. Отправляем зашифрованный пакет…";
+    if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+      ? "Сообщение отправляется…"
+      : "Сообщение надёжно сохранено локально. Отправляем зашифрованный пакет…";
     try {
       const delivered = await flushMlsConversationOutbox(manager, conversationId);
       if (activeConversationId === conversationId) {
         if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
-        if (mlsMessageStatus) mlsMessageStatus.textContent =
-          "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
+        if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+          ? "Сообщение отправлено. Ждём подтверждения собеседника."
+          : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
         mlsSendBusy = false;
         if (mlsMessageSend) mlsMessageSend.disabled = true;
         await syncActiveMlsConversation();
@@ -2302,16 +2308,20 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     } catch (deliveryError) {
       if (activeConversationId === conversationId) {
         if (mlsOutboxRetry) mlsOutboxRetry.hidden = false;
-        if (mlsMessageStatus) mlsMessageStatus.textContent =
-          "Сообщение сохранено в зашифрованной очереди, но сеть пока не подтвердила отправку: " +
-          publicError(deliveryError) + ". Нажми «Повторить доставку».";
+        if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+          ? "Не удалось отправить сообщение. Оно сохранено — попробуй повторить отправку."
+          : "Сообщение сохранено в зашифрованной очереди, но сеть пока не подтвердила отправку: " +
+            publicError(deliveryError) + ". Нажми «Повторить доставку».";
+        if (directConversation && mlsOutboxRetry) mlsOutboxRetry.textContent = "Повторить отправку";
       }
     }
   } catch (error) {
     if (activeConversationId === conversationId && mlsMessageStatus) {
-      mlsMessageStatus.textContent = queued
-        ? "Сообщение сохранено локально, но действие не завершилось: " + publicError(error)
-        : "Не удалось надёжно сохранить сообщение. Текст оставлен в поле: " + publicError(error);
+      mlsMessageStatus.textContent = directConversation
+        ? "Не удалось отправить сообщение: " + publicError(error)
+        : queued
+          ? "Сообщение сохранено локально, но действие не завершилось: " + publicError(error)
+          : "Не удалось надёжно сохранить сообщение. Текст оставлен в поле: " + publicError(error);
       if (queued && mlsOutboxRetry) mlsOutboxRetry.hidden = false;
     }
   } finally {
@@ -2332,8 +2342,9 @@ mlsOutboxRetry?.addEventListener("click", async () => {
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
     if (activeConversationId === conversationId) {
       mlsOutboxRetry.hidden = true;
-      if (mlsMessageStatus) mlsMessageStatus.textContent =
-        "Сервер принял сохранённые зашифрованные пакеты. Отправлено пакетов: " + delivered + ".";
+      if (mlsMessageStatus) mlsMessageStatus.textContent = activeConversation?.kind === "direct"
+        ? "Сообщение отправлено."
+        : "Сервер принял сохранённые зашифрованные пакеты. Отправлено пакетов: " + delivered + ".";
       await syncActiveMlsConversation();
     }
   } catch (error) {
@@ -2343,7 +2354,7 @@ mlsOutboxRetry?.addEventListener("click", async () => {
     }
   } finally {
     mlsOutboxRetry.disabled = false;
-    mlsOutboxRetry.textContent = "Повторить доставку";
+    mlsOutboxRetry.textContent = activeConversation?.kind === "direct" ? "Повторить отправку" : "Повторить доставку";
   }
 });
 
