@@ -26,5 +26,21 @@
   "vars": {
     "AUTH_ENABLED": "true",
     "OPAQUE_SERVER_PUBLIC_KEY": "vJYk807n_cNtRn3-5uD_LUzYBovaKJ_oNmRf1cSl0CM"
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_EVENTS",
+        "class_name": "LiveEventsDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-live-events",
+      "new_sqlite_classes": [
+        "LiveEventsDurableObject"
+      ]
+    }
+  ]
 }
