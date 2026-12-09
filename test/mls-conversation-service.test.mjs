@@ -323,6 +323,46 @@ test("conversation sync accepts pending Welcomes before opening its joined group
   ]);
 });
 
+test("an old local group state does not grant membership while this device awaits a fresh targeted Welcome", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  const pendingWelcome = {
+    deliveryId: "323e4567-e89b-42d3-a456-426614174111",
+    senderPublicId: "123456789",
+    keyPackageId: "823e4567-e89b-42d3-a456-426614174112",
+    createdAt: 20,
+    expiresAt: 30,
+  };
+  const result = await syncMlsConversation({
+    async listPendingWelcomes(id, limit, after) {
+      calls.push({ operation: "listPendingWelcomes", id, limit, after });
+      return [pendingWelcome];
+    },
+    async acceptWelcomeDelivery(id, deliveryId) {
+      calls.push({ operation: "acceptWelcomeDelivery", id, deliveryId });
+      throw new MlsWelcomeKeyPackageNotFoundError();
+    },
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return group;
+    },
+  }, conversationId);
+
+  assert.equal(result.joined, false,
+    "A previous local ClientState must not unlock sending while a fresh Welcome is waiting for this device's KeyPackage");
+  assert.deepEqual(result.skippedWelcomes, [pendingWelcome]);
+  assert.equal(result.messages.length, 1,
+    "The old encrypted history remains readable while current membership is pending");
+  assert.deepEqual(calls.map((item) => item.operation), [
+    "listPendingWelcomes",
+    "acceptWelcomeDelivery",
+    "loadGroup",
+    "syncInbox",
+    "listStoredMessages",
+    "close",
+  ]);
+});
+
 test("conversation sync reports that this device has not joined when no local group exists", async () => {
   const result = await syncMlsConversation({
     async listPendingWelcomes() { return []; },
