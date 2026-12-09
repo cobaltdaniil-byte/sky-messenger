@@ -1874,9 +1874,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     activeGroupPendingRejoin = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
     );
-    if (!activeGroupPendingRejoin) {
-      pendingRejoinKeyPackagesPublished.delete(conversationId);
-    }
+    // Keep an unclaimed rejoin KeyPackage cached if an invite is cancelled;
+    // it remains valid until expiry and can be reused by the next invite.
+    // Successful Welcome acceptance clears this marker in the MLS sync path.
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
