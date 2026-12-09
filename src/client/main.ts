@@ -3132,8 +3132,8 @@ async function retryMlsConversationOutboxAutomatically(
   try {
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
     mlsOutboxRetrySchedules.delete(conversationId);
-    if (delivered > 0 && activeConversationId === conversationId &&
-        (mlsMessageStatus?.textContent ?? "").startsWith("Сообщение сохранено")) {
+    if (delivered > 0 && activeConversationId === conversationId && mlsMessageStatus &&
+        mlsMessageStatus.textContent.startsWith("Сообщение сохранено")) {
       mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
       mlsMessageStatus.removeAttribute("title");
     }
