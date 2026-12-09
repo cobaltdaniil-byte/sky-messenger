@@ -63,7 +63,14 @@ async function handleLiveEventsRequest(request: Request, url: URL, env: Env): Pr
     return jsonResponse({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
   }
 
-  const objectId = env.LIVE_EVENTS.idFromName(account.accountUuid);
+  if (!account.deviceId) {
+    return jsonResponse({
+      error: "registered_device_required",
+      message: "Подключи это устройство к аккаунту.",
+    }, 409);
+  }
+
+  const objectId = env.LIVE_EVENTS.idFromName(account.accountUuid + ":" + account.deviceId);
   return env.LIVE_EVENTS.get(objectId).fetch(request);
 }
 
