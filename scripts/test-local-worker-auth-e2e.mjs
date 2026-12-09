@@ -3042,6 +3042,9 @@ async function runThreeUserPwaMessagingE2E(
       true,
       "A stale local MLS ClientState must not unlock Send while this device is waiting for its fresh Welcome",
     );
+    // Allow one five-second fallback poll to run. It must not publish the same
+    // pending-rejoin KeyPackage again while the first one is still valid.
+    await pageC.waitForTimeout(6000);
 
     const rejoinDeviceInventory = await pageC.evaluate(async () => {
       const response = await fetch("/api/v1/devices");
@@ -3056,8 +3059,8 @@ async function runThreeUserPwaMessagingE2E(
     const rejoinPackageOwners = await pageB.locator(
       "#mls-key-package-list .mls-key-package-option strong",
     ).allTextContents();
-    assert.ok(rejoinPackageOwners.length > 0,
-      "The removed account must publish a fresh one-time KeyPackage for the new invitation");
+    assert.equal(rejoinPackageOwners.length, 1,
+      "One fallback poll must not create duplicate KeyPackages for the pending re-invite");
     assert.ok(rejoinPackageOwners.every((owner) => owner.trim() === "SKY ID " + accountCId),
       "The re-invite must expose only the invited account's fresh KeyPackage");
     const sameDeviceRejoinPackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
