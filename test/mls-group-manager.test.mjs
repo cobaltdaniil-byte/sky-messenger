@@ -509,6 +509,18 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const decodedKeyPackage = decodeMlsWireMessage(keyPackageFrame);
     assert.equal(decodedKeyPackage.wireformat, wireformats.mls_key_package);
 
+    const epochBeforeMismatchedInvitation = groupA.epoch;
+    await assert.rejects(
+      () => groupA.addMember(decodedKeyPackage.keyPackage, {
+        ...memberDelivery,
+        conversationId: "623e4567-e89b-42d3-a456-426614174006",
+        invitationOperation: undefined,
+      }),
+      /MLS invitation conversation does not match the stored group/u,
+    );
+    assert.equal(groupA.epoch, epochBeforeMismatchedInvitation,
+      "a mismatched invitation must be rejected before advancing the MLS epoch");
+
     const registryKeyB = `${accountB}:${sessionB.deviceId}`;
     const registeredB = registry.get(registryKeyB);
     registry.delete(registryKeyB);
