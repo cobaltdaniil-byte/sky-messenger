@@ -1677,3 +1677,10 @@
 - Changes were saved to `feature/account-registration` in commits: `0453bf5648369195f048c658ee3b411f2555cd47` (navigation rail and send icon), `dd36a8f5cec7691af26b59afbace2501ea1b8a49` (message timeline), `52d9a093237c45276f79063b46064292b0f732c8` (approved visual styling), and `e0cd197d4654c33cd09e2a0cc6caeaa324f12870` (calendar-safe date grouping).
 - Earlier layout foundation commits: `0d8468d620123f6d195212a39931e003668546e5` and `aee428ea87cebf5c1dee14324563401321101d76`.
 - Validation: source files were re-fetched from GitHub after writes and checked for expected markup, renderer classes and desktop layout rules. A new complete CI/E2E result for this UI batch is not yet available; do not describe the redesign as browser-verified or deployed until that run and Preview smoke test succeed.
+
+
+### 2026-12-09 — align desktop rail-width E2E with the approved visual mockup
+
+- The approved Telegram-Web-style design superseded the earlier compact 72px rail: the final desktop CSS uses a 154px branded vertical rail beside the wide chat-list column and conversation workspace.
+- Updated the E2E width assertion from 72px to 154px while keeping the verified `flex` / `relative` rail and two-column chat workspace assertions. The mobile four-item bottom bar remains unchanged and is tested separately.
+- CI #1135 was cancelled before the main validation step when the approved styling commits arrived. CI #1136/#1137 are being superseded by the newest branch HEAD; run a focused validation on the next coherent UI/test batch.

@@ -2108,8 +2108,8 @@ async function runThreeUserPwaMessagingE2E(
       "Desktop navigation must remain available as a vertical rail");
     assert.equal(desktopShell.navPosition, "relative",
       "Desktop navigation rail must participate in the app grid");
-    assert.equal(desktopShell.navWidth, "72px",
-      "Desktop navigation rail must keep its 72px workspace column");
+    assert.equal(desktopShell.navWidth, "154px",
+      "The approved desktop navigation rail must keep its 154px branded column");
     assert.equal(desktopShell.workspaceColumns.trim().split(/\s+/u).length, 2,
       "Desktop chat workspace must keep the list and conversation side by side");
 
