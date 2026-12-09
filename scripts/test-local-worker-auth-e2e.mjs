@@ -2062,6 +2062,55 @@ async function runThreeUserPwaMessagingE2E(
         "The active navigation item must be exposed to assistive technology",
       );
     }
+
+    // Exercise the same signed-in shell at phone and desktop widths. The bottom
+    // bar belongs to touch-sized mobile, while desktop keeps a left navigation rail.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileShell = await page.evaluate(() => {
+      const shell = document.querySelector(".page-shell");
+      const nav = document.querySelector(".messenger-bottom-nav");
+      const sidebar = document.querySelector(".chat-sidebar");
+      return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        shellWidth: shell ? Math.round(shell.getBoundingClientRect().width) : 0,
+        shellHeight: shell ? Math.round(shell.getBoundingClientRect().height) : 0,
+        navDisplay: nav ? getComputedStyle(nav).display : "missing",
+        navPosition: nav ? getComputedStyle(nav).position : "missing",
+        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
+      };
+    });
+    assert.equal(mobileShell.shellWidth, mobileShell.viewportWidth,
+      "The installed phone shell must fill the device width");
+    assert.ok(mobileShell.shellHeight >= mobileShell.viewportHeight - 1,
+      "The installed phone shell must fill the visible device height");
+    assert.equal(mobileShell.navDisplay, "grid",
+      "Mobile navigation must be a visible bottom bar");
+    assert.equal(mobileShell.navPosition, "relative",
+      "Mobile navigation must remain in the app layout above the system safe area");
+    assert.equal(mobileShell.sidebarDisplay, "flex",
+      "The mobile Chats view must show the full-height conversation list");
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const desktopShell = await page.evaluate(() => {
+      const nav = document.querySelector(".messenger-bottom-nav");
+      const workspace = document.querySelector(".chat-workspace");
+      return {
+        navDisplay: nav ? getComputedStyle(nav).display : "missing",
+        navPosition: nav ? getComputedStyle(nav).position : "missing",
+        navWidth: nav ? getComputedStyle(nav).width : "missing",
+        workspaceColumns: workspace ? getComputedStyle(workspace).gridTemplateColumns : "missing",
+      };
+    });
+    assert.equal(desktopShell.navDisplay, "grid",
+      "Desktop navigation must remain available");
+    assert.equal(desktopShell.navPosition, "fixed",
+      "Desktop navigation must move to the fixed left rail");
+    assert.equal(desktopShell.navWidth, "66px",
+      "Desktop navigation rail must keep its compact Telegram-Web width");
+    assert.equal(desktopShell.workspaceColumns.trim().split(/\s+/u).length, 2,
+      "Desktop chat workspace must keep the list and conversation side by side");
+
     const unreadBadge = page.locator("#unread-chat-badge");
     assert.equal(await unreadBadge.count(), 1, "The aggregate unread badge must exist in the Chats navigation item");
     if (await unreadBadge.isVisible()) {
