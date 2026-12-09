@@ -50,6 +50,36 @@ export interface GroupPendingInvite {
   stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
 }
 
+export interface GroupInviteLinkResult {
+  ok: true;
+  inviteLinkId: string;
+  inviteUrl: string;
+  expiresAt: number;
+  maxUses: number;
+}
+
+export interface GroupJoinRequestEntry {
+  request_uuid: string;
+  public_id: string;
+  display_name: string;
+  created_at: number;
+}
+
+export interface GroupJoinRequestsResult {
+  ok: true;
+  conversationId: string;
+  requests: GroupJoinRequestEntry[];
+}
+
+export interface RedeemGroupInviteResult {
+  ok: true;
+  conversationId: string;
+  groupName: string;
+  requestId: string;
+  status: "pending";
+  duplicate: boolean;
+}
+
 export interface GroupMembersResult {
   ok: true;
   conversationId: string;
@@ -183,6 +213,45 @@ export const messagingApi = {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/admins`,
       { method: "PUT", body: JSON.stringify({ memberPublicId, role }) },
+    );
+  },
+  async createGroupInviteLink(
+    conversationId: string,
+    expiresInHours: 24 | 168 | 720,
+  ): Promise<GroupInviteLinkResult> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/invite-links`,
+      { method: "POST", body: JSON.stringify({ expiresInHours }) },
+    );
+  },
+  async revokeGroupInviteLink(
+    conversationId: string,
+    inviteLinkId: string,
+  ): Promise<{ ok: true; inviteLinkId: string; revoked: true }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/invite-links/${encodeURIComponent(inviteLinkId)}`,
+      { method: "DELETE" },
+    );
+  },
+  async redeemGroupInviteLink(token: string): Promise<RedeemGroupInviteResult> {
+    return request("/api/v1/conversations/invite-links/redeem", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  },
+  async groupJoinRequests(conversationId: string): Promise<GroupJoinRequestsResult> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/join-requests`,
+    );
+  },
+  async decideGroupJoinRequest(
+    conversationId: string,
+    requestId: string,
+    decision: "approve" | "decline",
+  ): Promise<{ ok: true; requestId: string; decision: "approved" | "declined" }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/join-requests/${encodeURIComponent(requestId)}`,
+      { method: "POST", body: JSON.stringify({ decision }) },
     );
   },
   async conversations(): Promise<ConversationListResult> {
