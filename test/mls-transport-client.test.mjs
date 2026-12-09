@@ -331,7 +331,7 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       assert.equal(headers.get("X-SKY-KeyPackage-ID"), null);
       assert.equal(headers.get("X-SKY-Exclude-Recipient-ID"), null);
       const binding = [
-        "commit", "device-revocation-commit-client-0001", "", "", "", revokedDeviceId,
+        "commit", "device-revocation-commit-client-0001", "", "", "", revokedDeviceId, "",
       ].join("\n");
       await verifyDeviceProof(url, init, binding);
       assert.deepEqual(new Uint8Array(init.body), commitBytes);
