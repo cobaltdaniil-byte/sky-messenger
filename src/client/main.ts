@@ -3097,6 +3097,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   }
 
   backgroundMlsSyncInFlight.add(conversationId);
+  let acknowledgedAny = false;
   try {
     let cursor = backgroundMlsInboxCursors.get(conversationId);
     // Drain in small pages so a burst of messages cannot leave older packets stranded.
@@ -3105,6 +3106,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
         ...(cursor === undefined ? {} : { after: cursor }),
         deliveryLimit: 25,
       });
+      acknowledgedAny ||= result.acknowledged > 0;
       if (result.nextCursor !== null) {
         cursor = result.nextCursor;
         backgroundMlsInboxCursors.set(conversationId, cursor);
@@ -3115,6 +3117,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
   } finally {
     backgroundMlsSyncInFlight.delete(conversationId);
+    if (acknowledgedAny) void refreshUnreadConversationBadges();
   }
 }
 

@@ -1743,3 +1743,6 @@
 - On reconnect and every 15 seconds, the app reconciles all conversations in the loaded list so a missed WebSocket event cannot strand a message.
 - The currently open conversation continues to use its full history renderer and read-receipt path. Background sync does not touch the visible message timeline.
 - Per-conversation cursors are retained for the session and shared with the active conversation when it is opened.
+
+## 2026-12-09 — Refresh unread badges after background delivery
+- After a background inbox receives and acknowledges packets, unread conversation badges are refreshed in place so the recipient sees the new count without opening the thread.
