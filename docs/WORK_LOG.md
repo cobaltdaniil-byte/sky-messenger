@@ -1154,3 +1154,10 @@
 - Added a narrowly scoped Playwright route observer around the third-member submission. The E2E now asserts that the exact request payload reaches the server and receives HTTP 200 with a pending status for the expected group and SKY ID. Failure reports include the request/response result, allowing a native form submission failure to be distinguished from an API rejection.
 - The production selector-preservation and submit-readiness fixes remain unchanged; their next acceptance is a real three-account CI run.
 - No `main`, production Worker/D1, remote Preview D1 migration, PR merge, or APK was changed.
+
+
+### First group-member invitation HTTP contract aligned — 2026-12-09
+
+- Inspected the authoritative `POST /api/v1/conversations/{id}/members` route. A newly inserted pending invitation returns **201 Created**; an idempotent retry for the same pending invitation returns **200 OK**.
+- Corrected the new third-member E2E assertion to expect 201 on the first add. The follow-up duplicate retry continues to assert 200 and `duplicate: true`.
+- This removes an incorrect test expectation without changing the API or group invitation behavior.

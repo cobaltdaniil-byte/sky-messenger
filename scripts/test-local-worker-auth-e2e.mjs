@@ -2566,7 +2566,9 @@ async function runThreeUserPwaMessagingE2E(
     );
     await pageB.unroute(thirdMemberAddRoute);
     assert.deepEqual(thirdGroupMemberAddOutcome, {
-      status: 200,
+      // The first successful insert creates a new pending invitation (201).
+      // A repeated request for that same pending target is the 200 idempotent path.
+      status: 201,
       requestPayload: { memberPublicId: accountCId },
       responsePayload: {
         ok: true,
