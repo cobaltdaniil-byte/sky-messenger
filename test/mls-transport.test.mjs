@@ -103,6 +103,7 @@ async function makeSignedDeviceRequest(path, session, options = {}) {
         requestHeaders["X-SKY-KeyPackage-ID"] ?? "",
         requestHeaders["X-SKY-Exclude-Recipient-ID"] ?? "",
         requestHeaders["X-SKY-MLS-Revocation-Target-ID"] ?? "",
+        requestHeaders["X-SKY-MLS-Group-Removal-Target-ID"] ?? "",
       ].join("\n")
     : "";
   const proofPayload = deviceRequestProofPayload(
