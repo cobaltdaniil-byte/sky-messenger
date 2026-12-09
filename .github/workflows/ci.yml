@@ -66,8 +66,11 @@ jobs:
       group: preview-d1-migrations
       cancel-in-progress: false
     steps:
-      - name: Checkout feature branch
+      - name: Checkout exact Preview source revision
         uses: actions/checkout@v4
+        with:
+          # Build the exact PR head, not a possibly lagging synthetic merge ref.
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
