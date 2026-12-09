@@ -955,7 +955,13 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       if (!heldSyncRequest && route.request().method() === "GET") {
         heldSyncRequest = true;
         markHeldSyncStarted();
+        // Fetch upstream once, then hold only the browser's response. This
+        // avoids continuing a Playwright Route after another navigation/cleanup
+        // path may already have resumed the intercepted request.
+        const response = await route.fetch();
         await heldSyncGate;
+        await route.fulfill({ response });
+        return;
       }
       await route.continue();
     });
