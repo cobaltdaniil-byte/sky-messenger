@@ -2,7 +2,7 @@ import type { Env } from "./env.js";
 
 export interface SkyLiveEvent {
   type: "message.created" | "conversation.changed";
-  conversationId: string;
+  conversationId: string | null;
   createdAt: number;
 }
 
@@ -22,8 +22,9 @@ function isLiveEvent(value: unknown): value is SkyLiveEvent {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const event = value as Record<string, unknown>;
   return (event.type === "message.created" || event.type === "conversation.changed") &&
-    typeof event.conversationId === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(event.conversationId) &&
+    (event.conversationId === null ||
+      (typeof event.conversationId === "string" &&
+       /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(event.conversationId))) &&
     typeof event.createdAt === "number" &&
     Number.isSafeInteger(event.createdAt) && event.createdAt > 0;
 }
