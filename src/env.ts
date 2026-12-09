@@ -16,9 +16,19 @@ export interface D1Database {
   >;
 }
 
+export interface DurableObjectStub {
+  fetch(request: Request): Promise<Response>;
+}
+
+export interface DurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStub;
+}
+
 export interface Env {
   ASSETS?: AssetsBinding;
   DB?: D1Database;
+  LIVE_EVENTS?: DurableObjectNamespace;
   OPAQUE_SERVER_SETUP?: string;
   OPAQUE_DUMMY_REGISTRATION_RECORD?: string;
   AUTH_INDEX_SECRET?: string;
