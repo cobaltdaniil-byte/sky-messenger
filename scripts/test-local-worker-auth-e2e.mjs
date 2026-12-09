@@ -881,11 +881,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
 
     assert.equal(seededHistory.accountPublicId, accountId,
       "The peer invitation must target the recovered PWA account");
-    await recoveryPage.waitForFunction(
-      () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Устройство подготовлено.") === true,
-      null,
-      { timeout: 15000 },
+    assert.equal(
+      await recoveryPage.locator("#mls-publish-key-package").isVisible(),
+      false,
+      "A recovered device must publish its MLS KeyPackage automatically without exposing a manual action",
     );
 
     const invitation = await seededHistory.inviteFreshDevice(accountId);
@@ -894,15 +893,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.ok(invitation.packageId && invitation.deviceId,
       "The Welcome must target the published KeyPackage and its registered device");
 
-    await recoveryPage.waitForFunction(
-      () => {
-        const button = document.querySelector("#mls-sync-inbox");
-        return button !== null && !button.disabled;
-      },
-      null,
-      { timeout: 15000 },
-    );
-    await recoveryPage.locator("#mls-sync-inbox").click();
+    // The PWA polls the active conversation automatically after Welcome delivery.
     await recoveryPage.waitForFunction(
       () => {
         const form = document.querySelector("#mls-message-form");
