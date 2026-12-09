@@ -1250,6 +1250,7 @@ let groupDescriptionDirty = false;
 let activeGroupInviteLinkId: string | null = null;
 let activeGroupInviteLinkConversationId: string | null = null;
 let activeGroupInviteLinkUrl: string | null = null;
+const groupInviteLinkMemory = new Map<string, { inviteLinkId: string; inviteUrl: string }>();
 let groupInviteLinkBusy = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
@@ -1850,6 +1851,10 @@ groupInviteLinkCreate?.addEventListener("click", async () => {
     activeGroupInviteLinkId = result.inviteLinkId;
     activeGroupInviteLinkConversationId = conversation.conversation_uuid;
     activeGroupInviteLinkUrl = result.inviteUrl;
+    groupInviteLinkMemory.set(conversation.conversation_uuid, {
+      inviteLinkId: result.inviteLinkId,
+      inviteUrl: result.inviteUrl,
+    });
     if (groupInviteLinkValue) {
       groupInviteLinkValue.value = result.inviteUrl;
       groupInviteLinkValue.hidden = false;
@@ -1899,6 +1904,7 @@ groupInviteLinkRevoke?.addEventListener("click", async () => {
     activeGroupInviteLinkId = null;
     activeGroupInviteLinkConversationId = null;
     activeGroupInviteLinkUrl = null;
+    groupInviteLinkMemory.delete(conversation.conversation_uuid);
     if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
     if (groupInviteLinkValue) {
       groupInviteLinkValue.value = "";
@@ -2067,6 +2073,7 @@ async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void>
       activeGroupInviteLinkId = null;
       activeGroupInviteLinkConversationId = conversationId;
       activeGroupInviteLinkUrl = null;
+      groupInviteLinkMemory.delete(conversationId);
       if (groupInviteLinkValue) {
         groupInviteLinkValue.value = "";
         groupInviteLinkValue.hidden = true;
@@ -2076,20 +2083,17 @@ async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void>
       return;
     }
 
-    const sameLocalLink = activeGroupInviteLinkId === result.link.invite_link_uuid &&
-      activeGroupInviteLinkConversationId === conversationId &&
-      Boolean(activeGroupInviteLinkUrl);
+    const cachedLink = groupInviteLinkMemory.get(conversationId);
+    const sameLocalLink = cachedLink?.inviteLinkId === result.link.invite_link_uuid;
+    if (!sameLocalLink) groupInviteLinkMemory.delete(conversationId);
     activeGroupInviteLinkId = result.link.invite_link_uuid;
     activeGroupInviteLinkConversationId = conversationId;
+    activeGroupInviteLinkUrl = sameLocalLink ? cachedLink.inviteUrl : null;
     if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
     if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = !sameLocalLink;
     if (groupInviteLinkValue) {
       groupInviteLinkValue.hidden = !sameLocalLink;
-      if (sameLocalLink && activeGroupInviteLinkUrl) {
-        groupInviteLinkValue.value = activeGroupInviteLinkUrl;
-      } else {
-        groupInviteLinkValue.value = "";
-      }
+      groupInviteLinkValue.value = sameLocalLink ? cachedLink.inviteUrl : "";
     }
     if (groupInviteLinkStatus) {
       groupInviteLinkStatus.textContent = "Активная ссылка действует до " +
