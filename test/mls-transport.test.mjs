@@ -390,7 +390,7 @@ class MemoryTransportDb {
                 db.members.has(conversation + ":" + item.accountUuid) &&
                 (!isGroupConversation ||
                   (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
-              .sort((a, b) => a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
+              .sort((a, b) => b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId))
               .slice(0, limit)
               .map((item) => ({
                 package_uuid: item.packageId,
@@ -1679,11 +1679,33 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.equal(published.packageId, packageId);
     assert.equal(db.packages.size, 1);
 
+    // Repeated visits can leave several still-valid, older one-time packages.
+    // The newest package must not be hidden behind the API's 20-row page limit.
+    for (let index = 0; index < 20; index += 1) {
+      const stalePackageId =
+        "623e4567-e89b-42d3-a456-426614174" + String(200 + index).padStart(3, "0");
+      db.packages.set(stalePackageId, {
+        packageId: stalePackageId,
+        accountUuid: recipientAccount.accountUuid,
+        deviceId: sessionB.deviceId,
+        digest: "b".repeat(43),
+        signingKeyFingerprint: sessionB.fingerprint,
+        signingPublicKey: Buffer.from(sessionB.signatureKeyPair.publicKey).toString("base64url"),
+        createdAt: published.createdAt - 20_000 + index,
+        expiresAt: published.expiresAt,
+        claimedBy: null,
+        claimedAt: null,
+        activeDevice: true,
+        ownerPublicId: recipientAccount.publicId,
+      });
+    }
+
     const available = await apiA.listKeyPackages(conversationId, 20);
-    assert.equal(available.length, 1);
+    assert.equal(available.length, 20);
     assert.equal(available[0].ownerPublicId, recipientAccount.publicId);
     assert.equal(available[0].deviceId, sessionB.deviceId);
-    assert.equal(available[0].packageId, packageId);
+    assert.equal(available[0].packageId, packageId,
+      "the latest unclaimed KeyPackage must be first, even when 20 older packages exist");
     assert.equal(available[0].digest, published.digest);
 
     // In a group, only the one serialized pending invitee may expose
@@ -1692,7 +1714,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
     db.groupSchemaAvailable = true;
     const directWithGroupSchema = await apiA.listKeyPackages(conversationId, 20);
-    assert.equal(directWithGroupSchema.length, 1,
+    assert.equal(directWithGroupSchema.length, 20,
       "direct-message KeyPackage discovery must remain available after group migrations");
     db.members.add(conversationId + ":" + joinedGroupMemberUuid);
     db.groupConversations.add(conversationId);
@@ -1714,9 +1736,10 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     });
     try {
       const groupAvailable = await apiA.listKeyPackages(conversationId, 20);
-      assert.equal(groupAvailable.length, 1);
+      assert.equal(groupAvailable.length, 20);
       assert.equal(groupAvailable[0].ownerPublicId, recipientAccount.publicId);
-      assert.equal(groupAvailable[0].packageId, packageId);
+      assert.equal(groupAvailable[0].packageId, packageId,
+        "the newest package remains first when the group invitation schema is installed");
 
       db.groupPendingInvites.set(conversationId, {
         accountUuid: recipientAccount.accountUuid,
@@ -1744,7 +1767,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     const repeatedClaim = await apiA.claimKeyPackage(conversationId, packageId);
     assert.equal(repeatedClaim.packageId, claimed.packageId);
     assert.deepEqual(repeatedClaim.publicPackage, claimed.publicPackage);
-    assert.equal(db.packages.size, 1);
+    assert.equal(db.packages.size, 21);
 
     const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
     await assert.rejects(
