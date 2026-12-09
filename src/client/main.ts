@@ -222,6 +222,9 @@ app.innerHTML = `
                     <h4 id="group-members-title">Участники группы</h4>
                     <button class="small-action" id="group-members-refresh" type="button">Обновить</button>
                   </div>
+                  <p class="group-description-text" id="group-description-text">
+                    Описание не добавлено.
+                  </p>
                   <form class="group-create-form group-rename-form" id="group-rename-form" hidden>
                     <label for="group-rename-name">
                       Название группы
@@ -233,6 +236,19 @@ app.innerHTML = `
                     <div class="group-create-actions">
                       <button class="install-button" id="group-rename-submit"
                         type="submit" disabled>Сохранить название</button>
+                    </div>
+                  </form>
+                  <form class="group-create-form group-description-form" id="group-description-form" hidden>
+                    <label for="group-description-input">
+                      Описание группы
+                      <textarea id="group-description-input" rows="3" maxlength="280"
+                        placeholder="Расскажи, для чего эта группа"></textarea>
+                    </label>
+                    <p class="form-message group-description-status" id="group-description-status"
+                      role="status" aria-live="polite"></p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-description-submit"
+                        type="submit" disabled>Сохранить описание</button>
                     </div>
                   </form>
                   <p class="form-message group-members-status" id="group-members-status"
@@ -1161,6 +1177,11 @@ const groupRenameForm = document.querySelector<HTMLFormElement>("#group-rename-f
 const groupRenameInput = document.querySelector<HTMLInputElement>("#group-rename-name");
 const groupRenameSubmit = document.querySelector<HTMLButtonElement>("#group-rename-submit");
 const groupRenameStatus = document.querySelector<HTMLElement>("#group-rename-status");
+const groupDescriptionText = document.querySelector<HTMLElement>("#group-description-text");
+const groupDescriptionForm = document.querySelector<HTMLFormElement>("#group-description-form");
+const groupDescriptionInput = document.querySelector<HTMLTextAreaElement>("#group-description-input");
+const groupDescriptionSubmit = document.querySelector<HTMLButtonElement>("#group-description-submit");
+const groupDescriptionStatus = document.querySelector<HTMLElement>("#group-description-status");
 const groupMembersRefresh = document.querySelector<HTMLButtonElement>("#group-members-refresh");
 const groupMembersStatus = document.querySelector<HTMLElement>("#group-members-status");
 const groupMembersList = document.querySelector<HTMLElement>("#group-members-list");
@@ -1176,6 +1197,8 @@ let groupCreationBusy = false;
 let groupMemberAddBusy = false;
 let groupRenameBusy = false;
 let groupRenameDirty = false;
+let groupDescriptionBusy = false;
+let groupDescriptionDirty = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 let activeGroupPendingRejoin = false;
@@ -1892,6 +1915,19 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       groupRenameSubmit.disabled = groupRenameBusy;
       groupRenameSubmit.textContent = groupRenameBusy ? "Сохраняем…" : "Сохранить название";
     }
+    if (groupDescriptionText) {
+      groupDescriptionText.textContent = result.description || "Описание не добавлено.";
+    }
+    if (groupDescriptionForm) {
+      groupDescriptionForm.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    }
+    if (groupDescriptionInput && !groupDescriptionDirty && !groupDescriptionBusy) {
+      groupDescriptionInput.value = result.description;
+    }
+    if (groupDescriptionSubmit) {
+      groupDescriptionSubmit.disabled = groupDescriptionBusy;
+      groupDescriptionSubmit.textContent = groupDescriptionBusy ? "Сохраняем…" : "Сохранить описание";
+    }
     groupMembersList.replaceChildren();
     const memberIds = new Set(result.members.map((item) => item.public_id));
     for (const member of result.members) {
@@ -2119,6 +2155,65 @@ groupRenameForm?.addEventListener("submit", async (event) => {
     if (groupRenameSubmit) {
       groupRenameSubmit.disabled = false;
       groupRenameSubmit.textContent = "Сохранить название";
+    }
+  }
+});
+
+groupDescriptionInput?.addEventListener("input", () => {
+  groupDescriptionDirty = true;
+  if (groupDescriptionStatus) groupDescriptionStatus.textContent = "";
+});
+
+groupDescriptionForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+      !activeDeviceSession || !groupDescriptionInput || groupDescriptionBusy) return;
+
+  const description = groupDescriptionInput.value.trim();
+  if (Array.from(description).length > 280) {
+    if (groupDescriptionStatus) {
+      groupDescriptionStatus.textContent = "Описание группы не должно превышать 280 символов.";
+    }
+    return;
+  }
+  if (description === state.description) {
+    groupDescriptionDirty = false;
+    groupDescriptionInput.value = state.description;
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Описание уже установлено.";
+    return;
+  }
+
+  groupDescriptionBusy = true;
+  groupDescriptionInput.disabled = true;
+  if (groupDescriptionSubmit) {
+    groupDescriptionSubmit.disabled = true;
+    groupDescriptionSubmit.textContent = "Сохраняем…";
+  }
+  if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Сохраняем описание группы…";
+  try {
+    const updated = await messagingApi.updateGroupDescription(
+      conversation.conversation_uuid,
+      description,
+    );
+    groupDescriptionDirty = false;
+    if (activeGroupMembersResult?.conversationId === conversation.conversation_uuid) {
+      activeGroupMembersResult = { ...activeGroupMembersResult, description: updated.description };
+    }
+    if (groupDescriptionText) {
+      groupDescriptionText.textContent = updated.description || "Описание не добавлено.";
+    }
+    await refreshMessenger();
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Описание группы сохранено.";
+  } catch (error) {
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = publicError(error);
+  } finally {
+    groupDescriptionBusy = false;
+    groupDescriptionInput.disabled = false;
+    if (groupDescriptionSubmit) {
+      groupDescriptionSubmit.disabled = false;
+      groupDescriptionSubmit.textContent = "Сохранить описание";
     }
   }
 });
