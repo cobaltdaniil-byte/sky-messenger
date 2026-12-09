@@ -1138,3 +1138,11 @@
 - The three-account PWA E2E now asserts that the action is disabled with the empty placeholder and becomes enabled only after selecting the third contact, completing a real roster refresh, and confirming the exact SKY ID remains selected.
 - This prevents native required-field validation from silently swallowing an attempted click when the selector is empty, while retaining the server's independent creator-device and pending-invite authorization.
 - Code is saved on the feature branch; the next real CI runner must execute the full test before this change is considered verified. No `main`, production service, remote Preview D1 migration, or APK was changed.
+
+
+### Latest explicit runner retry — 2026-12-09
+
+- The latest source/test checkpoint remains `f8a85d74b8960466054eb0f4f148b10dd672d21b`. It includes selection preservation during group roster refresh and explicit enable/disable state for the add-member action.
+- CI run `48254597473` retry attempt 2 again completed before any job step ran. Both executable jobs received `runner_id: 0`, blank runner names, empty step arrays, and no logs. This confirms the hosted-runner allocation blocker is still active; no CI success or code-level failure is inferred from this attempt.
+- The active roadmap checkpoint is corrected to point to `f8a85d7` (the previous text had a stale SHA and a Markdown punctuation typo). This documentation-only commit must not launch full CI due the configured docs path exclusions.
+- Resume by inspecting the next actual executable CI result, then continue the three-account MLS group E2E until the third device's Welcome ACK and bidirectional encrypted group messages pass.
