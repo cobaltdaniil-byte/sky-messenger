@@ -356,7 +356,6 @@ app.innerHTML = `
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7.5 18-3.8-7.7L2 9.5 21 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.7 13.3 21 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                       <span class="visually-hidden">Отправить</span>
                     </button>
-                    <button class="small-action" id="mls-outbox-retry" type="button" hidden>Повторить доставку</button>
                   </div>
                   <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
                 </form>
@@ -697,6 +696,10 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptSummaryCache.clear();
   backgroundMlsInboxCursors.clear();
   backgroundMlsSyncInFlight.clear();
+
+  mlsOutboxRetrySchedules.clear();
+
+  mlsOutboxRetryInFlight.clear();
   lastBackgroundInboxPollAt = 0;
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
@@ -1463,7 +1466,6 @@ const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox
 const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-form");
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
-const mlsOutboxRetry = document.querySelector<HTMLButtonElement>("#mls-outbox-retry");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
 
@@ -2198,7 +2200,6 @@ function setMlsInvitationBusy(busy: boolean): void {
       mlsSendBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
   }
-  if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
 }
 
 async function waitForMlsGroupOperationIdle(timeoutMs = 15_000): Promise<void> {
@@ -3099,6 +3100,54 @@ async function refreshActiveMlsMessageReceipts(): Promise<void> {
 
 const mlsSyncRunner = createCoalescedAsyncRunner();
 
+function isRetryableMlsOutboxError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  const match = message.match(/^mls_http_([0-9]{3})_/u);
+  if (!match) return true;
+  const status = Number(match[1]);
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+function scheduleMlsOutboxRetry(conversationId: string): void {
+  const attempt = (previous?.attempt ?? 0) + 1;
+  const delay = Math.min(1_000 * (2 ** Math.min(attempt - 1, 5)), 30_000);
+    attempt,
+    retryAt: Date.now() + delay,
+  });
+}
+
+async function retryMlsConversationOutboxAutomatically(
+  manager: MlsGroupManager,
+  conversationId: string,
+): Promise<void> {
+  if (scheduled && Date.now() < scheduled.retryAt) return;
+
+  try {
+    const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    if (delivered > 0 && activeConversationId === conversationId &&
+        (mlsMessageStatus?.textContent ?? "").startsWith("Сообщение сохранено")) {
+      mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
+      mlsMessageStatus.removeAttribute("title");
+    }
+  } catch (error) {
+    if (isRetryableMlsOutboxError(error)) {
+      scheduleMlsOutboxRetry(conversationId);
+      if (activeConversationId === conversationId && mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторяет отправку автоматически.";
+        mlsMessageStatus.title = publicError(error);
+      }
+    } else {
+      if (activeConversationId === conversationId && mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(error);
+        mlsMessageStatus.title = publicError(error);
+      }
+    }
+  } finally {
+  }
+}
+
 async function syncBackgroundMlsConversation(conversationId: string): Promise<void> {
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
@@ -3112,6 +3161,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
   try {
+    await retryMlsConversationOutboxAutomatically(manager, conversationId);
     let cursor = backgroundMlsInboxCursors.get(conversationId);
     // Drain in small pages so a burst of messages cannot leave older packets stranded.
     for (let page = 0; page < 4; page += 1) {
@@ -3154,6 +3204,7 @@ async function syncActiveMlsConversation(): Promise<void> {
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
+      await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
         ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
         // A pending Welcome for a sibling device must not interrupt this
@@ -3345,7 +3396,6 @@ function closeConversation(): void {
   if (messageHistory) messageHistory.replaceChildren();
   if (mlsMessageInput) mlsMessageInput.value = "";
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
-  if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
   for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
     button.classList.remove("is-active");
   }
@@ -3436,7 +3486,6 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     try {
       const delivered = await flushMlsConversationOutbox(manager, conversationId);
       if (activeConversationId === conversationId) {
-        if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
         if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
           ? "Сообщение отправлено. Ждём подтверждения собеседника."
           : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
@@ -3446,12 +3495,15 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       }
     } catch (deliveryError) {
       if (activeConversationId === conversationId) {
-        if (mlsOutboxRetry) mlsOutboxRetry.hidden = false;
-        if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
-          ? "Не удалось отправить сообщение. Оно сохранено — попробуй повторить отправку."
-          : "Сообщение сохранено в зашифрованной очереди, но сеть пока не подтвердила отправку: " +
-            publicError(deliveryError) + ". Нажми «Повторить доставку».";
-        if (directConversation && mlsOutboxRetry) mlsOutboxRetry.textContent = "Повторить отправку";
+        if (isRetryableMlsOutboxError(deliveryError)) {
+          scheduleMlsOutboxRetry(conversationId);
+        }
+        if (mlsMessageStatus) {
+          mlsMessageStatus.textContent = isRetryableMlsOutboxError(deliveryError)
+            ? "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторит отправку автоматически."
+            : "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(deliveryError);
+          mlsMessageStatus.title = publicError(deliveryError);
+        }
       }
     }
   } catch (error) {
@@ -3461,7 +3513,11 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
         : queued
           ? "Сообщение сохранено локально, но действие не завершилось: " + publicError(error)
           : "Не удалось надёжно сохранить сообщение. Текст оставлен в поле: " + publicError(error);
-      if (queued && mlsOutboxRetry) mlsOutboxRetry.hidden = false;
+      if (queued && isRetryableMlsOutboxError(error)) scheduleMlsOutboxRetry(conversationId);
+      if (queued && mlsMessageStatus) {
+        mlsMessageStatus.textContent = "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторит отправку автоматически.";
+        mlsMessageStatus.title = publicError(error);
+      }
     }
   } finally {
     plaintext.fill(0);
@@ -3470,39 +3526,11 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   }
 });
 
-mlsOutboxRetry?.addEventListener("click", async () => {
-  const manager = mlsGroupManager;
-  const conversationId = activeConversationId;
-  if (!manager || !conversationId || !activeMlsJoined || mlsOutboxRetry.disabled ||
-      mlsSendBusy || mlsSyncBusy || mlsInvitationBusy) return;
-  mlsOutboxRetry.disabled = true;
-  mlsOutboxRetry.textContent = "Повторяем…";
-  try {
-    const delivered = await flushMlsConversationOutbox(manager, conversationId);
-    if (activeConversationId === conversationId) {
-      mlsOutboxRetry.hidden = true;
-      if (mlsMessageStatus) mlsMessageStatus.textContent = activeConversation?.kind === "direct"
-        ? "Сообщение отправлено."
-        : "Сервер принял сохранённые зашифрованные пакеты. Отправлено пакетов: " + delivered + ".";
-      await syncActiveMlsConversation();
-    }
-  } catch (error) {
-    if (activeConversationId === conversationId && mlsMessageStatus) {
-      mlsMessageStatus.textContent =
-        "Очередь осталась зашифрованной на устройстве. Повтори доставку позже: " + publicError(error);
-    }
-  } finally {
-    mlsOutboxRetry.disabled = false;
-    mlsOutboxRetry.textContent = activeConversation?.kind === "direct" ? "Повторить отправку" : "Повторить доставку";
-  }
-});
-
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
     if (mlsMessageInput) mlsMessageInput.value = "";
     if (mlsMessageStatus) mlsMessageStatus.textContent = "";
-    if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
   }
   activeConversationId = conversation.conversation_uuid;
   pendingMlsDraftSendConversationId = null;
@@ -3573,7 +3601,6 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   messageHistory.replaceChildren();
   updateMlsComposerAvailability(false);
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
-  if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
   if (!mlsGroupManager) {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
@@ -3641,7 +3668,7 @@ window.addEventListener("offline", () => {
 
 window.addEventListener("online", () => {
   openLiveEventsSocket();
-  void refreshMessenger();
+  void refreshMessenger().then(() => syncBackgroundMlsConversations());
   if (activeConversation) void syncActiveMlsConversation();
 });
 
@@ -3904,6 +3931,10 @@ logoutButton?.addEventListener("click", async () => {
     activeMlsReceiptSummaryCache.clear();
     backgroundMlsInboxCursors.clear();
     backgroundMlsSyncInFlight.clear();
+
+    mlsOutboxRetrySchedules.clear();
+
+    mlsOutboxRetryInFlight.clear();
     lastBackgroundInboxPollAt = 0;
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();

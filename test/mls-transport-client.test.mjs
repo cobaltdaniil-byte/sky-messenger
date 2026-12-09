@@ -574,3 +574,32 @@ test("browser MLS transport signs exact group invitation finalization metadata",
     session.dispose();
   }
 });
+
+
+test("browser MLS transport preserves HTTP status and server error code", async () => {
+  const { session } = await makeSession();
+  try {
+    const generated = await createDeviceKeyPackage(session);
+    const api = createMlsTransportApi(async () => new Response(
+      JSON.stringify({ error: "rate_limited" }),
+      { status: 429, headers: { "Content-Type": "application/json" } },
+    ));
+    await assert.rejects(
+      () => api.publishKeyPackage(packageId, session, generated.publicPackage),
+      /mls_http_429_rate_limited/u,
+    );
+  } finally {
+    session.dispose();
+  }
+});
+
+test("browser MLS transport reports non-JSON HTTP failures with their status", async () => {
+  const api = createMlsTransportApi(async () => new Response(
+    "<html>temporarily unavailable</html>",
+    { status: 503, headers: { "Content-Type": "text/html" } },
+  ));
+  await assert.rejects(
+    () => api.listKeyPackages(conversationId),
+    /mls_http_503_non_json_response/u,
+  );
+});

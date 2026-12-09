@@ -155,12 +155,20 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
     payload = await response.json();
   } catch {
+    if (!response.ok) {
+      throw new Error("mls_http_" + response.status + "_non_json_response");
+    }
     throw new Error("Сервер вернул некорректный ответ MLS-транспорта.");
   }
-  if (!isRecord(payload)) throw new Error("Сервер вернул некорректный ответ MLS-транспорта.");
+  if (!isRecord(payload)) {
+    if (!response.ok) {
+      throw new Error("mls_http_" + response.status + "_invalid_response");
+    }
+    throw new Error("Сервер вернул некорректный ответ MLS-транспорта.");
+  }
   if (!response.ok) {
     const code = typeof payload.error === "string" ? payload.error : "mls_transport_failed";
-    throw new Error(code);
+    throw new Error("mls_http_" + response.status + "_" + code);
   }
   return payload;
 }
@@ -548,9 +556,11 @@ export function createMlsTransportApi(
       const deviceHeaders = await signedDeviceHeaders(
         "POST", deliveryPath, bodyDigest, requestBinding,
       );
-      const response = await fetcher(
-        deliveryPath,
-        {
+      let response: Response;
+      try {
+        response = await fetcher(
+          deliveryPath,
+          {
           method: "POST",
           cache: "no-store",
           credentials: "same-origin",
@@ -572,9 +582,12 @@ export function createMlsTransportApi(
               "X-SKY-MLS-Group-Removal-Target-ID": groupMemberRemovalTargetPublicId,
             }),
           },
-          body: toArrayBuffer(bytes),
-        },
-      );
+            body: toArrayBuffer(bytes),
+          },
+        );
+      } catch {
+        throw new Error("mls_transport_unavailable");
+      }
       const payload = await readJson(response);
       if (typeof payload.deliveryId !== "string" || !UUID_PATTERN.test(payload.deliveryId) ||
           typeof payload.digest !== "string" || typeof payload.createdAt !== "number") {
