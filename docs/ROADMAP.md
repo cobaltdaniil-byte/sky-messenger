@@ -465,3 +465,6 @@ The group-removal lifecycle now has a committed rejoin path. If an account is re
 When the Welcome is accepted, the fresh MLS state replaces the old epoch under the stable conversation record. Previous-epoch outbound queue records are cleared; encrypted local inbox/history records are retained. The same SKY account and its other direct conversations remain untouched.
 
 Regression coverage now includes service-level stale-state behavior, MLS manager removal/re-invite on the same device, preservation of old message history, and a three-account PWA E2E lifecycle that removes the third participant and invites that same account/device back. **These additions are committed but unexecuted** due to the existing GitHub Actions billing/runner block. No Preview was deployed. Stage 8 remains open until this E2E and real remaining/removed-client behavior are verified.
+
+
+Дополнительно расширен acceptance-сценарий: после повторного вступления сообщение создателя должно быть расшифровано как вернувшимся участником, так и третьим клиентом, который оставался в группе. Проверка добавлена в Chromium E2E, но ещё не выполнялась из-за блокировки GitHub Actions.
