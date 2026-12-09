@@ -997,14 +997,18 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         (SELECT envelope_json FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
-        (SELECT MAX(recent.created_at) FROM (
-          SELECT m.created_at FROM encrypted_messages m
-          WHERE m.conversation_uuid = c.conversation_uuid
-          UNION ALL
-          SELECT delivery.created_at FROM mls_deliveries delivery
-          WHERE delivery.conversation_uuid = c.conversation_uuid
-            AND delivery.packet_type = 'application'
-        ) recent) AS latest_message_at
+        CASE
+          WHEN COALESCE((SELECT MAX(delivery.created_at) FROM mls_deliveries delivery
+            WHERE delivery.conversation_uuid = c.conversation_uuid
+              AND delivery.packet_type = 'application'), 0) >
+               COALESCE((SELECT MAX(message.created_at) FROM encrypted_messages message
+            WHERE message.conversation_uuid = c.conversation_uuid), 0)
+          THEN (SELECT MAX(delivery.created_at) FROM mls_deliveries delivery
+            WHERE delivery.conversation_uuid = c.conversation_uuid
+              AND delivery.packet_type = 'application')
+          ELSE (SELECT MAX(message.created_at) FROM encrypted_messages message
+            WHERE message.conversation_uuid = c.conversation_uuid)
+        END AS latest_message_at
       FROM conversation_members mine
       JOIN conversations c ON c.conversation_uuid = mine.conversation_uuid
       LEFT JOIN conversation_members theirs
@@ -1028,9 +1032,18 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         (SELECT envelope_json FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
-        (SELECT created_at FROM encrypted_messages m
-          WHERE m.conversation_uuid = c.conversation_uuid
-          ORDER BY m.created_at DESC LIMIT 1) AS latest_message_at
+        CASE
+          WHEN COALESCE((SELECT MAX(delivery.created_at) FROM mls_deliveries delivery
+            WHERE delivery.conversation_uuid = c.conversation_uuid
+              AND delivery.packet_type = 'application'), 0) >
+               COALESCE((SELECT MAX(message.created_at) FROM encrypted_messages message
+            WHERE message.conversation_uuid = c.conversation_uuid), 0)
+          THEN (SELECT MAX(delivery.created_at) FROM mls_deliveries delivery
+            WHERE delivery.conversation_uuid = c.conversation_uuid
+              AND delivery.packet_type = 'application')
+          ELSE (SELECT MAX(message.created_at) FROM encrypted_messages message
+            WHERE message.conversation_uuid = c.conversation_uuid)
+        END AS latest_message_at
       FROM conversation_members mine
       JOIN conversations c ON c.conversation_uuid = mine.conversation_uuid
       LEFT JOIN conversation_members theirs
