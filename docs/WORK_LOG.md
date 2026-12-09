@@ -1170,3 +1170,11 @@
 - CI run `48255385048` on `a020869` again failed before execution: both executable jobs had `runner_id: 0`, blank runner names, empty steps and no logs. This confirms hosted runner allocation remains blocked; it is not a code-level test result.
 - Current stage remains **8/23 — full group chats**. The selector-preservation fix and form-readiness guard are committed but await a real test execution. Do not mark the third-device Welcome/ACK or three-way encrypted group messaging complete yet.
 - PR #1 remains open/Draft/unmerged, based on `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No `main), production Worker/D1, remote Preview D1 migration, DNS, paid infrastructure or APK was changed.
+
+### Resume MLS sync when the PWA returns to the foreground — 2026-12-09
+
+- The active MLS sync routine skips network work whenever `document.visibilityState` is not `visible`. Previously, the PWA relied on its five-second polling interval after a page became visible again and had no immediate foreground-resume trigger.
+- Added a `visibilitychange` listener that immediately synchronizes the currently open conversation when the page becomes visible. The hidden-page guard remains unchanged.
+- Updated the three-account Chromium group E2E to bring the third invitee page to the foreground before waiting for its targeted Welcome to be accepted and its group composer to become available.
+- This is a targeted fix for the background-resume gap, not proof that the three-user flow is complete. Stage 8 remains open until an executable CI run passes the full scenario. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
+

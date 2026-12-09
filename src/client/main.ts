@@ -2320,6 +2320,14 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   }
 }
 
+document.addEventListener("visibilitychange", () => {
+  // MLS network polling is paused while this PWA is in the background.
+  // Resume the currently open conversation as soon as the user returns.
+  if (document.visibilityState === "visible") {
+    void syncActiveMlsConversation();
+  }
+});
+
 contactForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!accountMasterKey || !contactInput || busy) return;
