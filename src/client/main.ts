@@ -466,6 +466,12 @@ app.innerHTML = `
   </main>
 `;
 
+// Place the global header inside the chat list so the desktop workspace follows
+// the familiar messenger layout: navigation rail, searchable chat list, conversation.
+const messengerTopbar = document.querySelector<HTMLElement>(".messenger-topbar");
+const chatSidebarRoot = document.querySelector<HTMLElement>("#chat-sidebar");
+if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar);
+
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
 const tabList = document.querySelector<HTMLElement>(".tab-list");
 const panels = {
