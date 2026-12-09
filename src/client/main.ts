@@ -2199,6 +2199,9 @@ async function syncActiveMlsConversation(): Promise<void> {
         mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
       } else if (!synced.joined && activeInvitationRole === "initiator") {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+      } else if (!synced.joined && activeInvitationRole === "recipient" &&
+          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()) {
+        mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
       } else if (!synced.joined && activeInvitationRole === "recipient") {
         mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
       } else if (!synced.joined) {
@@ -2237,9 +2240,16 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   const manager = mlsGroupManager;
   const conversationId = activeConversationId;
   const text = mlsMessageInput?.value ?? "";
-  if (!manager || !conversationId || !activeMlsJoined || !mlsMessageInput ||
+  if (!manager || !conversationId || !mlsMessageInput ||
       !mlsMessageSend || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
+  if (!activeMlsJoined) {
+    if (mlsMessageStatus) {
+      mlsMessageStatus.textContent =
+        "Защищённое подключение ещё завершается. Текст остался в поле — отправка включится автоматически.";
+    }
+    return;
+  }
   const plaintext = new TextEncoder().encode(text);
   mlsSendBusy = true;
   mlsMessageSend.disabled = true;
