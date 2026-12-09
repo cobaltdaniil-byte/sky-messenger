@@ -2029,7 +2029,7 @@ async function waitForMlsSyncIdle(): Promise<void> {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
-let conversationPoll: ReturnType<typeof setInterval> | null = null;
+let conversationPoll: number | null = null;
 let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
 
