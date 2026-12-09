@@ -583,8 +583,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!groupExists) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
 
     let renamed: { meta: { changes: number } } | null = null;
+    const adminRolesAvailable = await groupAdminRolesAvailable(env);
     try {
-      renamed = await env.DB.prepare(`
+      renamed = adminRolesAvailable
+        ? await env.DB.prepare(`
         UPDATE conversation_groups
         SET group_name = ?
         WHERE conversation_uuid = ?
@@ -628,7 +630,29 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
                 )
               )
           )
-      `).bind(groupName, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run();
+      `).bind(groupName, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run()
+        : await env.DB.prepare(`UPDATE conversation_groups
+SET group_name = ?
+WHERE conversation_uuid = ?
+  AND EXISTS (
+    SELECT 1
+    FROM conversations c
+    INNER JOIN conversation_members creator_member
+      ON creator_member.conversation_uuid = c.conversation_uuid
+     AND creator_member.account_uuid = c.created_by
+    INNER JOIN account_devices device
+      ON device.device_uuid = ?
+     AND device.account_uuid = c.created_by
+     AND device.revoked_at IS NULL
+    INNER JOIN conversation_group_devices joined
+      ON joined.conversation_uuid = c.conversation_uuid
+     AND joined.account_uuid = c.created_by
+     AND joined.device_uuid = device.device_uuid
+    WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+      AND c.kind = 'group'
+      AND c.created_by = ?
+      AND conversation_groups.created_by_device_uuid = device.device_uuid
+  )`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();;
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
     }
@@ -674,8 +698,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     let updated: { meta: { changes: number } } | null = null;
+    const adminRolesAvailable = await groupAdminRolesAvailable(env);
     try {
-      updated = await env.DB.prepare(`
+      updated = adminRolesAvailable
+        ? await env.DB.prepare(`
         UPDATE conversation_groups
         SET description = ?
         WHERE conversation_uuid = ?
@@ -719,7 +745,29 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
                 )
               )
           )
-      `).bind(description, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run();
+      `).bind(description, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run()
+        : await env.DB.prepare(`UPDATE conversation_groups
+SET description = ?
+WHERE conversation_uuid = ?
+  AND EXISTS (
+    SELECT 1
+    FROM conversations c
+    INNER JOIN conversation_members creator_member
+      ON creator_member.conversation_uuid = c.conversation_uuid
+     AND creator_member.account_uuid = c.created_by
+    INNER JOIN account_devices device
+      ON device.device_uuid = ?
+     AND device.account_uuid = c.created_by
+     AND device.revoked_at IS NULL
+    INNER JOIN conversation_group_devices joined
+      ON joined.conversation_uuid = c.conversation_uuid
+     AND joined.account_uuid = c.created_by
+     AND joined.device_uuid = device.device_uuid
+    WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+      AND c.kind = 'group'
+      AND c.created_by = ?
+      AND conversation_groups.created_by_device_uuid = device.device_uuid
+  )`).bind(description, conversationId, account.deviceId, account.accountUuid).run();;
     } catch {
       return json({
         error: "group_description_unavailable",
