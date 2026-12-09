@@ -1,4 +1,5 @@
 import type { Env } from "./env.js";
+export { LiveEventsDurableObject } from "./live-events.js";
 import { handleMessagingRequest } from "./messaging.js";
 import { handleDeviceRequest } from "./devices.js";
 import { handleMlsRequest } from "./mls/handlers.js";
