@@ -333,7 +333,6 @@ class MemoryTransportDb {
               receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === deliveredAccount &&
               db.devices.get(receipt.deviceId)?.active === true
             );
-            if (!receipts.some((receipt) => receipt.deliveredAt !== null)) continue;
             if ([...db.receipts.values()].some((receipt) =>
               receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === readAccount &&
               receipt.readAt !== null && db.devices.get(receipt.deviceId)?.active === true
@@ -2088,4 +2087,48 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
     sessionA.dispose();
     sessionB.dispose();
   }
+});
+
+test("queued MLS messages count as unread before a device polls their delivery", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = {
+    accountUuid: "queued-recipient-account",
+    publicId: "876543210",
+    displayName: "Queued recipient",
+  };
+  const recipient = await makeRegisteredTestDevice(
+    recipientAccount,
+    "123e4567-e89b-42d3-a456-426614174120",
+  );
+  activateTestDevice(db, recipientAccount, recipient);
+  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
+
+  const deliveryId = "223e4567-e89b-42d3-a456-426614174120";
+  db.deliveries.set(deliveryId, {
+    deliveryId,
+    conversationId,
+    senderUuid: account.accountUuid,
+    clientMessageId: "323e4567-e89b-42d3-a456-426614174120",
+    packetType: "application",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    payload: Uint8Array.from([9, 8, 7]),
+  });
+  db.receipts.set(deliveryId + ":" + recipient.device.deviceId, {
+    deliveryId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    deliveredAt: null,
+    readAt: null,
+  });
+
+  const unreadPath = "/api/v1/mls/unread-counts";
+  const request = await makeSignedDeviceRequest(unreadPath, recipient.session);
+  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).conversations, [{
+    conversationId,
+    unreadCount: 1,
+  }]);
 });
