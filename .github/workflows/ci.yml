@@ -124,6 +124,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
           ROTATE_OWNER_BOOTSTRAP_TOKEN: "true"
+          SUPPRESS_OWNER_BOOTSTRAP_OUTPUT: "true"
         run: node scripts/provision-preview-auth.mjs
       - name: Upload one-time owner code as a short-lived private artifact
         if: steps.preview-auth.outputs.owner_code_generated == 'true'
