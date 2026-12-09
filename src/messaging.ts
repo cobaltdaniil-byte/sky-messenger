@@ -576,30 +576,51 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           AND EXISTS (
             SELECT 1
             FROM conversations c
-            INNER JOIN conversation_members creator_member
-              ON creator_member.conversation_uuid = c.conversation_uuid
-             AND creator_member.account_uuid = c.created_by
-            INNER JOIN account_devices device
-              ON device.device_uuid = ?
-             AND device.account_uuid = c.created_by
-             AND device.revoked_at IS NULL
-            INNER JOIN conversation_group_devices joined
-              ON joined.conversation_uuid = c.conversation_uuid
-             AND joined.account_uuid = c.created_by
-             AND joined.device_uuid = device.device_uuid
             WHERE c.conversation_uuid = conversation_groups.conversation_uuid
               AND c.kind = 'group'
-              AND c.created_by = ?
-              AND conversation_groups.created_by_device_uuid = device.device_uuid
+              AND (
+                (
+                  c.created_by = ?
+                  AND EXISTS (
+                    SELECT 1
+                    FROM conversation_members owner_member
+                    INNER JOIN conversation_group_devices owner_joined
+                      ON owner_joined.conversation_uuid = c.conversation_uuid
+                     AND owner_joined.account_uuid = c.created_by
+                    INNER JOIN account_devices owner_device
+                      ON owner_device.device_uuid = owner_joined.device_uuid
+                     AND owner_device.account_uuid = owner_joined.account_uuid
+                     AND owner_device.revoked_at IS NULL
+                    WHERE owner_member.conversation_uuid = c.conversation_uuid
+                      AND owner_member.account_uuid = c.created_by
+                      AND owner_joined.device_uuid = ?
+                      AND conversation_groups.created_by_device_uuid = owner_device.device_uuid
+                  )
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM conversation_group_admins admin
+                  INNER JOIN conversation_group_devices admin_joined
+                    ON admin_joined.conversation_uuid = admin.conversation_uuid
+                   AND admin_joined.account_uuid = admin.account_uuid
+                  INNER JOIN account_devices admin_device
+                    ON admin_device.device_uuid = admin_joined.device_uuid
+                   AND admin_device.account_uuid = admin.account_uuid
+                   AND admin_device.revoked_at IS NULL
+                  WHERE admin.conversation_uuid = c.conversation_uuid
+                    AND admin.account_uuid = ?
+                    AND admin_joined.device_uuid = ?
+                )
+              )
           )
-      `).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
+      `).bind(groupName, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run();
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
     }
     if (!renamed || renamed.meta.changes !== 1) {
       return json({
         error: "group_creator_device_required",
-        message: "Менять название может только исходное активное устройство создателя группы.",
+        message: "Менять название может только создатель или назначенный администратор группы.",
       }, 403);
     }
     const groupRecipients = await env.DB.prepare(
@@ -646,23 +667,44 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           AND EXISTS (
             SELECT 1
             FROM conversations c
-            INNER JOIN conversation_members creator_member
-              ON creator_member.conversation_uuid = c.conversation_uuid
-             AND creator_member.account_uuid = c.created_by
-            INNER JOIN account_devices device
-              ON device.device_uuid = ?
-             AND device.account_uuid = c.created_by
-             AND device.revoked_at IS NULL
-            INNER JOIN conversation_group_devices joined
-              ON joined.conversation_uuid = c.conversation_uuid
-             AND joined.account_uuid = c.created_by
-             AND joined.device_uuid = device.device_uuid
             WHERE c.conversation_uuid = conversation_groups.conversation_uuid
               AND c.kind = 'group'
-              AND c.created_by = ?
-              AND conversation_groups.created_by_device_uuid = device.device_uuid
+              AND (
+                (
+                  c.created_by = ?
+                  AND EXISTS (
+                    SELECT 1
+                    FROM conversation_members owner_member
+                    INNER JOIN conversation_group_devices owner_joined
+                      ON owner_joined.conversation_uuid = c.conversation_uuid
+                     AND owner_joined.account_uuid = c.created_by
+                    INNER JOIN account_devices owner_device
+                      ON owner_device.device_uuid = owner_joined.device_uuid
+                     AND owner_device.account_uuid = owner_joined.account_uuid
+                     AND owner_device.revoked_at IS NULL
+                    WHERE owner_member.conversation_uuid = c.conversation_uuid
+                      AND owner_member.account_uuid = c.created_by
+                      AND owner_joined.device_uuid = ?
+                      AND conversation_groups.created_by_device_uuid = owner_device.device_uuid
+                  )
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM conversation_group_admins admin
+                  INNER JOIN conversation_group_devices admin_joined
+                    ON admin_joined.conversation_uuid = admin.conversation_uuid
+                   AND admin_joined.account_uuid = admin.account_uuid
+                  INNER JOIN account_devices admin_device
+                    ON admin_device.device_uuid = admin_joined.device_uuid
+                   AND admin_device.account_uuid = admin.account_uuid
+                   AND admin_device.revoked_at IS NULL
+                  WHERE admin.conversation_uuid = c.conversation_uuid
+                    AND admin.account_uuid = ?
+                    AND admin_joined.device_uuid = ?
+                )
+              )
           )
-      `).bind(description, conversationId, account.deviceId, account.accountUuid).run();
+      `).bind(description, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run();
     } catch {
       return json({
         error: "group_description_unavailable",
@@ -672,7 +714,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!updated || updated.meta.changes !== 1) {
       return json({
         error: "group_creator_device_required",
-        message: "Менять описание может только исходное активное устройство создателя группы.",
+        message: "Менять описание может только создатель или назначенный администратор группы.",
       }, 403);
     }
 
