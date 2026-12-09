@@ -116,22 +116,17 @@ export interface LiveEventDeviceTarget {
   deviceId: string;
 }
 
-export async function publishLiveEventToDevices(
-  env: Env,
+async function sendLiveEvents(
+  namespace: NonNullable<Env["LIVE_EVENTS"]>,
   targets: readonly LiveEventDeviceTarget[],
   event: SkyLiveEvent,
 ): Promise<void> {
-  const namespace = env.LIVE_EVENTS;
-  if (!namespace || targets.length === 0) return;
+  const uniqueTargets = new Set(
+    targets.filter((target) => target.accountUuid && target.deviceId)
+      .map((target) => target.accountUuid + ":" + target.deviceId),
+  );
 
-  const uniqueTargets = new Map<string, LiveEventDeviceTarget>();
-  for (const target of targets) {
-    if (target.accountUuid && target.deviceId) {
-      uniqueTargets.set(target.accountUuid + ":" + target.deviceId, target);
-    }
-  }
-
-  await Promise.all([...uniqueTargets.entries()].map(async ([name]) => {
+  await Promise.all([...uniqueTargets].map(async (name) => {
     try {
       const stub = namespace.get(namespace.idFromName(name));
       await stub.fetch(new Request("https://sky-live.internal/publish", {
@@ -146,13 +141,55 @@ export async function publishLiveEventToDevices(
   }));
 }
 
+export async function publishLiveEventToDevices(
+  env: Env,
+  targets: readonly LiveEventDeviceTarget[],
+  event: SkyLiveEvent,
+): Promise<void> {
+  const namespace = env.LIVE_EVENTS;
+  const db = env.DB;
+  if (!namespace || !db || targets.length === 0) return;
+
+  const uniqueTargets = new Map<string, LiveEventDeviceTarget>();
+  for (const target of targets) {
+    if (target.accountUuid && target.deviceId) {
+      uniqueTargets.set(target.accountUuid + ":" + target.deviceId, target);
+    }
+  }
+
+  const activeTargets = await Promise.all([...uniqueTargets.values()].map(async (target) => {
+    try {
+      const active = await db.prepare(`
+        SELECT 1 AS active
+        FROM account_devices device
+        INNER JOIN sessions session
+          ON session.device_uuid = device.device_uuid
+         AND session.account_uuid = device.account_uuid
+        WHERE device.account_uuid = ?
+          AND device.device_uuid = ?
+          AND device.revoked_at IS NULL
+          AND session.expires_at > ?
+        LIMIT 1
+      `).bind(target.accountUuid, target.deviceId, Date.now()).first<{ active: number }>();
+      return active ? target : null;
+    } catch {
+      return null;
+    }
+  }));
+
+  await sendLiveEvents(namespace, activeTargets.filter(
+    (target): target is LiveEventDeviceTarget => target !== null,
+  ), event);
+}
+
 export async function publishLiveEvent(
   env: Env,
   accountUuids: readonly string[],
   event: SkyLiveEvent,
 ): Promise<void> {
+  const namespace = env.LIVE_EVENTS;
   const db = env.DB;
-  if (!db || accountUuids.length === 0) return;
+  if (!namespace || !db || accountUuids.length === 0) return;
   const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
   const targets = await Promise.all(uniqueAccounts.map(async (accountUuid) => {
     try {
@@ -174,5 +211,5 @@ export async function publishLiveEvent(
       return [];
     }
   }));
-  await publishLiveEventToDevices(env, targets.flat(), event);
+  await sendLiveEvents(namespace, targets.flat(), event);
 }
