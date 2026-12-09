@@ -1667,3 +1667,13 @@
 - Updated the browser assertion to verify the current contract: a visible 72px flex rail, relative to the app grid, with two side-by-side chat workspace columns. Mobile still uses its four-column bottom grid and remains separately asserted.
 - This is a test expectation update for the new desktop/mobile workspace; no layout behavior was removed or weakened.
 - CI #1132 run `48346278493` passed TypeScript, unit/protocol, Worker dry-run and local MLS E2E; it reached the three-user PWA scenario after Stories checks and failed only at this stale desktop navigation expectation.
+
+### 2026-12-09 — implement the approved Telegram-Web-style SKY visual design
+
+- Implemented the approved three-column design in the authenticated app: a branded blue navigation rail, wide chat-list column with search and category tabs, and a full-height conversation area.
+- Added real navigation controls for Chats, Groups, Calls, Contacts and Settings. The Groups rail item uses the existing Groups category action and remains disabled whenever the server reports group features unavailable. Stories and Bots are shown as disabled future sections rather than fake working destinations.
+- Restyled the selected conversation header, avatar, controls, pale chat background, responsive message bubbles, composer and circular paper-plane send button. The send button still submits the existing MLS message form.
+- Updated the MLS message renderer to group messages by local calendar day, format time in Russian locale, and show compact delivery/read ticks while preserving archived read-only labels and secure message payload handling. Invalid timestamps are ignored safely; yesterday is calculated by local calendar date to remain correct across daylight-saving transitions.
+- Changes were saved to `feature/account-registration` in commits: `0453bf5648369195f048c658ee3b411f2555cd47` (navigation rail and send icon), `dd36a8f5cec7691af26b59afbace2501ea1b8a49` (message timeline), `52d9a093237c45276f79063b46064292b0f732c8` (approved visual styling), and `e0cd197d4654c33cd09e2a0cc6caeaa324f12870` (calendar-safe date grouping).
+- Earlier layout foundation commits: `0d8468d620123f6d195212a39931e003668546e5` and `aee428ea87cebf5c1dee14324563401321101d76`.
+- Validation: source files were re-fetched from GitHub after writes and checked for expected markup, renderer classes and desktop layout rules. A new complete CI/E2E result for this UI batch is not yet available; do not describe the redesign as browser-verified or deployed until that run and Preview smoke test succeed.
