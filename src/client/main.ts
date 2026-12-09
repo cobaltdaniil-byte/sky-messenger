@@ -2192,11 +2192,17 @@ async function syncActiveMlsConversation(): Promise<void> {
         mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
           synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
       } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
-        mlsSetupStatus.textContent = "Выбери опубликованный ключ участника. После подготовки приглашения исходное устройство создателя сохранит MLS-группу и отправит Commit + Welcome.";
+        mlsSetupStatus.textContent = "Выбери участника группы. Его устройство подключится автоматически, когда он откроет приглашение.";
+      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "recipient") {
+        mlsSetupStatus.textContent = "Подключаем тебя к группе автоматически…";
       } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === null) {
         mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
+      } else if (!synced.joined && activeInvitationRole === "initiator") {
+        mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+      } else if (!synced.joined && activeInvitationRole === "recipient") {
+        mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
       } else if (!synced.joined) {
-        mlsSetupStatus.textContent = "Это устройство ещё не вступило в MLS-группу. Отправка сообщений закрыта до приёма Welcome.";
+        mlsSetupStatus.textContent = "Защищённое подключение пока недоступно для этого устройства.";
       } else if (synced.processed > 0 || synced.acknowledged > 0) {
         mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
           synced.processed + ", подтверждено: " + synced.acknowledged + ".";
