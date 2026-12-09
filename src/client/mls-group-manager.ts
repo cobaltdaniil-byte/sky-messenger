@@ -995,6 +995,10 @@ function createGroupSession(
           throw new Error("Invalid MLS conversation ID");
         }
         if (conversationId !== undefined &&
+            mlsConversationGroupRecordId(conversationId) !== recordId) {
+          throw new Error("MLS send conversation does not match the stored group");
+        }
+        if (conversationId !== undefined &&
             message.byteLength + (authenticatedData?.byteLength ?? 0) > 220 * 1024) {
           throw new Error("MLS application message exceeds the local history size limit");
         }
