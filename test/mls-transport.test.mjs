@@ -158,6 +158,7 @@ class MemoryTransportDb {
     this.receipts = new Map();
     this.rates = new Map();
     this.groupSchemaAvailable = false;
+    this.groupMemberRemovalSchemaAvailable = true;
     this.groupConversations = new Set();
     this.groupPendingInvites = new Map();
     this.groupDevices = new Set();
@@ -178,6 +179,10 @@ class MemoryTransportDb {
         return this;
       },
       async first() {
+        if (!db.groupMemberRemovalSchemaAvailable &&
+            sql.includes("mls_group_member_removal_coordinators")) {
+          throw new Error("no such table: mls_group_member_removal_coordinators");
+        }
         if (sql.includes("FROM sqlite_master") && sql.includes("conversation_group_pending_invites")) {
           return { installed: db.groupSchemaAvailable ? 2 : 0 };
         }
@@ -1208,8 +1213,11 @@ test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", 
 
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
 
-test("MLS delivery send is idempotent and polling returns the exact opaque bytes until acknowledged", async () => {
+test("MLS delivery send is idempotent and polling works before group-removal migration 0016", async () => {
   const db = new MemoryTransportDb();
+  // Preview had migrations 0001-0013 applied while later group migrations
+  // were still pending. Ordinary direct messages must not query migration 0016.
+  db.groupMemberRemovalSchemaAvailable = false;
   const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
   const sender = await makeRegisteredTestDevice(account, deviceId);
   const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174005");
