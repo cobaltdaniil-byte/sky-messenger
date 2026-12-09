@@ -1750,3 +1750,18 @@
 ## 2026-12-09 — Keep read receipts tied to the visible conversation
 - Background sync now handles a previously selected conversation after navigating to Contacts or Settings instead of invoking the active-chat sync path.
 - The active-chat read-receipt path runs only while the Chats panel and conversation preview are actually visible; background delivery updates unread badges but does not mark messages read.
+
+
+
+### 2026-12-10 — расследование остановки доставки сообщений после обновления интерфейса
+
+- Получен пользовательский симптом: сообщения остаются в локальной зашифрованной очереди; пользователь сообщил, что регрессия проявилась после обновления дизайна. Production и `main` не трогать.
+- Сверены журнал и source: визуальная перестройка workspace и рендерера сохранена отдельными коммитами `0453bf5648369195f048c658ee3b411f2555cd47`, `dd36a8f5cec7691af26b59afbace2501ea1b8a49`, `52d9a093237c45276f79063b46064292b0f732c8`, `e0cd197d4654c33cd09e2a0cc6caeaa324f12870`. Позже независимо менялась логика автоматического retry и фоновой синхронизации входящих inbox-пакетов; её нельзя путать с CSS/layout.
+- Подтверждена существенная ошибка публикации: Worker delivery path использует `mls_device_delivery_receipts`, создаваемую migration `0011_mls_device_delivery_receipts.sql`, и более поздние per-device/group coordination tables. В более ранних записях CI отдельно зафиксировано, что Preview D1 migrations пропускались, тогда как Preview Worker обновлялся; такая рассинхронизация объясняет отказ записи/опроса пакетов при схеме БД старше кода.
+- Подтверждение текущего блокера: CI run `48371502796` / job `148592538862` дошёл до удалённого D1 target, но Wrangler получил Cloudflare code `7403` для account `34840354b98b0f4caf4017be274a15f2` / database `d751f63c-7e41-44ea-984e-986937988773`. Миграция не была применена; Preview deploy был skipped из-за зависимости от миграции.
+- Тот же run: все Node/unit assertions завершились с `# fail 0`; Local Worker + persistent D1 MLS E2E и Local Chromium auth/recovery PWA E2E прошли. Трёхпользовательский Chromium group-invitation сценарий остаётся отдельным открытым отказом: ожидался `waiting_for_welcome_ack`, фактическое состояние — `waiting_for_key_package`; не объявлять его исправленным.
+- Кодовый safeguard сохранён commit `02dd2629fe4bdda01a42f90d52b72a08cf95bf9a`: Preview Worker deployment требует успешного Preview D1 migration job.
+- Дополнительно изменён только `.github/workflows/ci.yml`: job миграций теперь предпочитает отдельный least-privilege GitHub Actions secret `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`, оставляя `CLOUDFLARE_API_TOKEN` как fallback. Это позволяет использовать выделенный Cloudflare токен D1, не меняя токен deploy/provisioning. Commit: `a6bdb48e98658242ca043f55c91073b16fb94817`.
+- Ограничение доступа: GitHub connector не предоставляет чтение/изменение секретов Actions; значения секретов не запрашивались и не выводились. Для применения выделенного токена его значение должно быть задано владельцем в Settings → Secrets and variables → Actions под именем `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`. До этого старый fallback может продолжить давать 7403.
+- На этом checkpoint `feature/account-registration` продвинута до `a6bdb48e98658242ca043f55c91073b16fb94817`; PR #1 остаётся open/Draft/unmerged. `main`, production Worker/D1 и APK не менялись.
+- Следующий шаг: получить подтверждение удалённой схемы через успешный D1 migrations job, проверить актуальный Preview URL, затем проверить доставку между двумя реальными Preview аккаунтами в обоих направлениях. Отдельно исправить и повторно пройти групповой Welcome E2E.
