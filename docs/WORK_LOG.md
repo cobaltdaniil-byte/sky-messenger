@@ -1259,3 +1259,9 @@
 - GitHub Actions run `48260755549` was created for implementation/test HEAD `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` and completed as failure before any job step. The verify and isolated Preview deploy jobs both had `steps: null` / no steps; the Preview D1 migration job was skipped. Both log downloads returned `BlobNotFound`.
 - This is the same hosted-runner/log-allocation signature already recorded above. It is not a TypeScript, unit-test, Worker, Chromium, or application failure. Do not churn workflow YAML or spend repeated retries on empty jobs; the new regression test remains unexecuted pending an actual runner allocation.
 - Run `48260755549`; jobs `148153729485` (verify) and `148153730120` (isolated Preview deploy). PR #1 remains Draft/open/unmerged. No Preview D1 migration, production deployment, `main`, secrets, DNS, paid resources, or APK was changed.
+
+### Manager-level Welcome cursor regression coverage — 2026-12-09
+
+- Extended the real MLS group-manager integration test to use a non-empty inbox cursor when listing the pending Welcome, then pass that same cursor to the first acceptance attempt and the idempotent ACK-recovery retry.
+- The test transport now records every `pollDeliveries` cursor and asserts that all three operations use the exact same value. This complements the service-level test and exercises the manager implementation that was changed.
+- Test commit: `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. This additional coverage is committed but still awaits execution on an actual runner.
