@@ -1213,6 +1213,7 @@ test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", 
 
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
 
+// Regression: ordinary direct delivery must stay usable before group-only migration 0016.
 test("MLS delivery send is idempotent and polling works before group-removal migration 0016", async () => {
   const db = new MemoryTransportDb();
   // Preview had migrations 0001-0013 applied while later group migrations
