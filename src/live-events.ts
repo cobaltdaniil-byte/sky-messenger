@@ -30,11 +30,11 @@ function isLiveEvent(value: unknown): value is SkyLiveEvent {
 }
 
 /**
- * One isolated live-event room per authenticated account.
+ * One isolated live-event room per authenticated, active device.
  *
  * The Durable Object stores no message contents and no long-lived account
- * secrets. It only forwards small invalidation events to that account's
- * currently connected browsers.
+ * secrets. It only forwards small invalidation events to that device's
+ * currently connected browser tabs.
  */
 export class LiveEventsDurableObject {
   constructor(
