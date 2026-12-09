@@ -175,6 +175,7 @@ export function renderMlsConversationMessages(
 
   for (const message of messages) {
     const createdAt = new Date(message.createdAt);
+    if (!Number.isFinite(createdAt.getTime())) continue;
     const dayKey = [
       createdAt.getFullYear(),
       String(createdAt.getMonth() + 1).padStart(2, "0"),
@@ -186,21 +187,25 @@ export function renderMlsConversationMessages(
       const separator = document.createElement("div");
       separator.className = "message-day-separator";
       const label = document.createElement("span");
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
       const messageDay = new Date(
         createdAt.getFullYear(),
         createdAt.getMonth(),
         createdAt.getDate(),
-      ).getTime();
-      const yesterday = today - 24 * 60 * 60 * 1000;
+      );
+      const sameLocalDay = (left: Date, right: Date): boolean =>
+        left.getFullYear() === right.getFullYear() &&
+        left.getMonth() === right.getMonth() &&
+        left.getDate() === right.getDate();
       const dateLabel = createdAt.toLocaleDateString("ru-RU", {
         day: "numeric",
         month: "long",
         ...(createdAt.getFullYear() !== now.getFullYear() ? { year: "numeric" as const } : {}),
       });
-      label.textContent = messageDay === today
+      label.textContent = sameLocalDay(messageDay, today)
         ? "Сегодня, " + dateLabel
-        : messageDay === yesterday
+        : sameLocalDay(messageDay, yesterday)
           ? "Вчера, " + dateLabel
           : dateLabel;
       separator.append(label);
