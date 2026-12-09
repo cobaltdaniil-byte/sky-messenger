@@ -518,6 +518,9 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
+// A just-verified recovery phrase may prepare a local draft beside archived history.
+// This is memory-only and never authorizes MLS delivery before a fresh Welcome.
+let recoveryProofAllowsLocalDrafts = false;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
 let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
@@ -2859,13 +2862,16 @@ function updateMlsComposerAvailability(joined: boolean): void {
     activeConversationId &&
     (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
+  const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
   const canQueueDirectMessage = Boolean(
     activeConversation?.kind === "direct" &&
     activeInvitationRole !== null &&
-    !hasReadOnlyArchivedHistory,
+    archiveAllowsDraft,
   );
   const canTypeDraft = Boolean(
-    mlsGroupManager && activeConversation && (joined || canQueueDirectMessage),
+    mlsGroupManager && activeConversation &&
+    (joined || activeInvitationRole !== null) &&
+    archiveAllowsDraft,
   );
   if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
   if (mlsMessageInput) {
@@ -3393,6 +3399,10 @@ recoveryForm?.addEventListener("submit", async (event) => {
 
   try {
     const recovered = await authFlow.recover({ login, recoveryPhrase });
+    // The full recovery phrase has just been verified locally and used to sign
+    // the server challenge. It allows a fresh device to prepare a local draft;
+    // actual MLS sending remains blocked until this device accepts its Welcome.
+    recoveryProofAllowsLocalDrafts = true;
     recoveryPhrase = "";
     if (recoveryPhraseInput) recoveryPhraseInput.value = "";
     const rememberMessage = await persistAccountKeyForTrustedDevice(recovered.account.id, recovered.masterKey);
@@ -3436,6 +3446,7 @@ loginForm?.addEventListener("submit", async (event) => {
   showFormError(loginMessage, "Выполняем защищённый вход…");
 
   try {
+    recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
     const rememberMessage = await persistAccountKeyForTrustedDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
@@ -3596,6 +3607,7 @@ logoutButton?.addEventListener("click", async () => {
     mlsGroupManager = null;
     accountMasterKey = null;
     activeAccountPublicId = null;
+    recoveryProofAllowsLocalDrafts = false;
     activeConversationId = null;
     activeConversation = null;
     pendingRejoinKeyPackagesPublished.clear();
