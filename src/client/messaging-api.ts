@@ -41,6 +41,7 @@ export interface GroupMemberEntry {
   public_id: string;
   display_name: string;
   status: "joined" | "pending" | "not_joined";
+  role: "owner" | "admin" | "member";
 }
 
 export interface GroupPendingInvite {
@@ -58,6 +59,8 @@ export interface GroupMembersResult {
   pendingInvite: GroupPendingInvite | null;
   isCreatorDevice: boolean;
   canInvite: boolean;
+  canManageAdmins: boolean;
+  canEditDetails: boolean;
 }
 
 export interface AddGroupMemberResult {
@@ -170,6 +173,16 @@ export const messagingApi = {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/description`,
       { method: "PATCH", body: JSON.stringify({ description }) },
+    );
+  },
+  async setGroupAdmin(
+    conversationId: string,
+    memberPublicId: string,
+    role: "admin" | "member",
+  ): Promise<{ ok: true; conversationId: string; memberPublicId: string; role: "admin" | "member" }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/admins`,
+      { method: "PUT", body: JSON.stringify({ memberPublicId, role }) },
     );
   },
   async conversations(): Promise<ConversationListResult> {
