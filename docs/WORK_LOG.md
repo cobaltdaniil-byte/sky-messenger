@@ -1094,3 +1094,12 @@
 - Fixed the guard to verify that the same conversation remains active by UUID, without restricting its kind. This keeps the concurrency protection for both direct and group MLS invitations.
 - The existing direct-chat Chromium flow is the regression test for this fix; the subsequent three-account/group flow can only proceed after it passes.
 - No APK build, remote Preview D1 migration, production deployment, or change to `main` was made. PR #1 remains Draft and unmerged.
+
+
+### Three-account MLS invitation progress visibility — 2026-12-09
+
+- CI run `48251175761` passed the isolated Preview Worker smoke test, local Worker+D1 MLS lifecycle E2E and the two-account Chromium PWA restore/revocation/targeted-Welcome/live-send scenario. The three-account scenario created the group and reached the third invitee's exact current device KeyPackage, but the pending invitation remained at `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`.
+- The failure snapshot showed no API failures or browser errors and did not reveal whether the invitation click handler was waiting for an active MLS operation, preparing the local Commit/Welcome pair, or flushing/finalizing the pair.
+- Added user-visible progress states for those three phases and expanded failure diagnostics with invitation-button state plus the local encrypted invitation recovery ledger. This is observability only; it does not weaken MLS checks or mark an invitation joined.
+- Next acceptance condition is unchanged: the exact server pending slot must advance to `waiting_for_welcome_ack`, then the third device must accept its targeted Welcome and exchange encrypted group messages with the other two members.
+- No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.

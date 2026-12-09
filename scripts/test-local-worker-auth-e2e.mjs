@@ -2790,6 +2790,16 @@ async function runThreeUserPwaMessagingE2E(
             .map((item) => item.textContent?.trim() ?? ""),
           groupMembersPanelHidden: document.querySelector("#group-members-panel") instanceof HTMLElement
             ? document.querySelector("#group-members-panel").hidden : null,
+          inviteButtons: [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option button")]
+            .map((button) => ({
+              text: button.textContent?.trim() ?? "",
+              disabled: button instanceof HTMLButtonElement ? button.disabled : null,
+            })),
+          invitationRecoveryHelp: text("#invitation-recovery-help"),
+          invitationRecoveryItems: [...document.querySelectorAll("#invitation-recovery-list .invitation-recovery-item")]
+            .map((item) => item.textContent?.trim() ?? ""),
+          keyPackageRefreshDisabled: document.querySelector("#mls-refresh-key-packages") instanceof HTMLButtonElement
+            ? document.querySelector("#mls-refresh-key-packages").disabled : null,
           composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
             !document.querySelector("#mls-message-form").hidden,
         };

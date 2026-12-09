@@ -1967,10 +1967,16 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
           // A background sync may already hold this group's exclusive Web Lock.
           // Reserve the operation first so no new sync/send starts, then wait
           // for the active operation to release its decrypted MLS state.
+          if (mlsSetupStatus) {
+            mlsSetupStatus.textContent = "Ожидаем освобождения MLS-состояния для приглашения…";
+          }
           await waitForMlsGroupOperationIdle();
           if (activeConversationId !== conversation.conversation_uuid ||
               activeConversation?.conversation_uuid !== conversation.conversation_uuid) {
             throw new Error("Открой эту переписку заново, чтобы безопасно продолжить приглашение.");
+          }
+          if (mlsSetupStatus) {
+            mlsSetupStatus.textContent = "Получаем одноразовый ключ устройства и готовим Commit + Welcome…";
           }
           await prepareMlsConversationInvitation(
             currentManager,
@@ -1978,9 +1984,12 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
             available.ownerPublicId,
             available.packageId,
           );
+          if (mlsSetupStatus) {
+            mlsSetupStatus.textContent = "Commit + Welcome подготовлены и сохранены. Отправляем их серверу…";
+          }
           const delivered = await flushMlsConversationOutbox(currentManager, conversation.conversation_uuid);
           if (mlsSetupStatus) {
-            mlsSetupStatus.textContent = "Приглашение создано. Commit и Welcome отправлены или оставлены в очереди для безопасного повтора (" + delivered + ").";
+            mlsSetupStatus.textContent = "Сервер подтвердил приглашение. Commit и Welcome отправлены (" + delivered + ").";
           }
           await refreshInvitationRecovery();
           invitationFlushed = true;
