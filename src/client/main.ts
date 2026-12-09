@@ -699,10 +699,11 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    if (liveSocket?.readyState !== WebSocket.OPEN) {
-      void refreshMessenger();
-      if (activeConversation) void syncActiveMlsConversation();
-    }
+    // WebSocket events are the fast path, not the only delivery path. A live
+    // connection can miss an invalidation without closing; reconcile the open
+    // MLS inbox periodically so a missed event cannot strand a message.
+    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
+    if (activeConversation) void syncActiveMlsConversation();
     void refreshActiveMlsMessageReceipts();
   }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });

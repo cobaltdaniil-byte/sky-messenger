@@ -1727,3 +1727,8 @@
 - It updates the existing tick element in place and never rebuilds or flashes the message timeline.
 - Message bubbles expose their opaque delivery ID only as a DOM data attribute so the matching receipt can be updated precisely; no plaintext or key material is added to the attribute.
 - The fallback account poll now also reconciles the active MLS inbox when the live socket is unavailable.
+
+## 2026-12-09 — Keep inbox delivery polling active alongside WebSocket
+- Fixed a delivery gap: a healthy-looking WebSocket could miss a live invalidation while the fallback inbox poll was disabled.
+- The active conversation now reconciles its MLS inbox every 15 seconds even while WebSocket is connected; WebSocket events still trigger immediate sync.
+- The poll updates only changed message/receipt state and does not clear or repaint the conversation list or unchanged history.
