@@ -1625,3 +1625,11 @@
 - Added opt-in progress callbacks within `MlsGroupSession.addMember` to distinguish KeyPackage cryptographic validation, MLS Commit/Welcome creation, durable MLS epoch/outbox/ledger persistence and successful persistence.
 - The invitation UI now exposes these internal sub-stages. This does not change cryptographic operations, packet contents, membership authorization, or lock behavior; it only reports progress while awaiting existing operations.
 - The next focused Chromium E2E should identify whether the wait is in credential/KeyPackage validation, Commit construction or IndexedDB state persistence.
+
+### 2026-12-09 — stage 8 group-chat interface refinement
+
+- Replaced the outdated creation-form note that claimed additional members would only be supported in a later stage. The interface now explains that the creator chooses the first participant and can invite other accepted contacts from the group’s Participants section after creation.
+- Refined the group workspace presentation: active/disabled category states, clearer group-creation card and fields, consistent action buttons, focused keyboard outlines, member/request cards, and touch-friendly mobile layout.
+- Changes are limited to user-facing copy and CSS; MLS membership authorization, cryptographic operations, invite delivery and server behavior were not changed.
+- Commits: `f39d12d4e1565fb5cfa760058290091be3dc03dc` (copy) and `ac514c1fab3e60aaa819e4b484754a6c9a07c552` (group UI styles).
+- Validation: files were committed to `feature/account-registration`; no CI or browser E2E result is claimed for these UI-only changes. Stage 8 remains in progress pending the full three-account MLS group E2E.
