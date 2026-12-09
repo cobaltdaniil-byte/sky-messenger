@@ -640,6 +640,27 @@ async function claimDeviceRevocation(
   `).bind(targetDeviceId, account.accountUuid).first<{ device_uuid: string }>();
   if (!target) return json({ error: "revoked_device_not_found" }, 404);
 
+  const groupOperationPending = await db.prepare(`
+    SELECT 1 AS pending
+    FROM conversation_group_pending_invites
+    WHERE conversation_uuid = ?
+    UNION ALL
+    SELECT 1 AS pending
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+    UNION ALL
+    SELECT 1 AS pending
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND revoked_device_uuid <> ? AND delivery_uuid IS NULL
+    LIMIT 1
+  `).bind(conversationId, conversationId, conversationId, targetDeviceId).first<{ pending: number }>();
+  if (groupOperationPending) {
+    return json({
+      error: "group_operation_pending",
+      message: "Сначала заверши уже начатое изменение состава этой группы.",
+    }, 409);
+  }
+
   const now = Date.now();
   try {
     await db.batch([
@@ -852,10 +873,20 @@ async function claimGroupMemberRemoval(
   const pendingInvite = await db.prepare(
     "SELECT 1 AS pending FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
   ).bind(conversationId).first<{ pending: number }>();
-  if (pendingInvite) {
+  const pendingEpochChange = await db.prepare(`
+    SELECT 1 AS pending
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+    UNION ALL
+    SELECT 1 AS pending
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid <> ? AND delivery_uuid IS NULL
+    LIMIT 1
+  `).bind(conversationId, conversationId, target.account_uuid).first<{ pending: number }>();
+  if (pendingInvite || pendingEpochChange) {
     return json({
       error: "group_operation_pending",
-      message: "Сначала заверши текущее приглашение в группу.",
+      message: "Сначала заверши уже начатое изменение состава этой группы.",
     }, 409);
   }
 
