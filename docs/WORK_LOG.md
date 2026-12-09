@@ -1736,3 +1736,10 @@
 ## 2026-12-09 — Faster invisible inbox fallback
 - Tightened the active conversation reconciliation interval to 5 seconds while keeping the WebSocket fast path.
 - The keyed sidebar renderer and message fingerprint ensure this fallback does not flash the chat list or repaint unchanged message bubbles.
+
+## 2026-12-09 — Receive and acknowledge messages in every chat
+- Added a background MLS inbox-only synchronization path for non-active conversations. It accepts targeted Welcomes and persists/ACKs incoming encrypted deliveries without returning plaintext history or marking the conversation as read.
+- New live events now trigger inbox sync for their conversation even when the recipient is viewing another chat, Contacts, or Settings.
+- On reconnect and every 15 seconds, the app reconciles all conversations in the loaded list so a missed WebSocket event cannot strand a message.
+- The currently open conversation continues to use its full history renderer and read-receipt path. Background sync does not touch the visible message timeline.
+- Per-conversation cursors are retained for the session and shared with the active conversation when it is opened.

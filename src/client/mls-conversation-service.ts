@@ -269,6 +269,59 @@ export async function acceptPendingMlsWelcomes(
 }
 
 /**
+ * Background delivery sync for a conversation that is not currently open.
+ * It accepts targeted Welcomes and persists/ACKs inbound MLS deliveries without
+ * returning plaintext history or marking the conversation as read.
+ */
+export interface SyncedMlsConversationInbox {
+  joined: boolean;
+  acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
+  processed: number;
+  acknowledged: number;
+  nextCursor: string | null;
+}
+
+export async function syncMlsConversationInbox(
+  manager: Pick<MlsGroupManager, "listPendingWelcomes" | "acceptWelcomeDelivery" | "loadGroup">,
+  conversationId: string,
+  options: { after?: string; deliveryLimit?: number } = {},
+): Promise<SyncedMlsConversationInbox> {
+  const deliveryLimit = options.deliveryLimit ?? 25;
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  if (!Number.isInteger(deliveryLimit) || deliveryLimit < 1 || deliveryLimit > 50) {
+    throw new Error("Invalid MLS delivery page size");
+  }
+
+  const welcomes = await acceptPendingMlsWelcomes(manager, conversationId, 50, options.after);
+  const group = await loadMlsConversationGroup(manager, conversationId);
+  if (!group) {
+    return {
+      joined: false,
+      acceptedWelcomes: welcomes.acceptedWelcomes,
+      skippedWelcomes: welcomes.skippedWelcomes,
+      processed: 0,
+      acknowledged: 0,
+      nextCursor: null,
+    };
+  }
+  try {
+    const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
+    const joined = welcomes.acceptedWelcomes.length > 0 || welcomes.skippedWelcomes.length === 0;
+    return {
+      joined,
+      acceptedWelcomes: welcomes.acceptedWelcomes,
+      skippedWelcomes: welcomes.skippedWelcomes,
+      ...sync,
+    };
+  } finally {
+    await group.close();
+  }
+}
+
+/**
  * Recovers one durable invitation operation. A committed record only flushes
  * its exact persisted outbox; a prepared record resumes with the same
  * operation ID and KeyPackage ID before flushing.

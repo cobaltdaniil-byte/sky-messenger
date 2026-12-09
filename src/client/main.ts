@@ -12,7 +12,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -603,8 +603,8 @@ function openLiveEventsSocket(): void {
       }
     }, 25_000);
 
-    // Reconcile events missed while this browser was offline or asleep.
-    void refreshMessenger();
+    // Reconcile active and background inboxes missed while this browser was offline or asleep.
+    void refreshMessenger().then(() => syncBackgroundMlsConversations());
     if (activeConversation) void syncActiveMlsConversation();
   });
 
@@ -628,15 +628,18 @@ function openLiveEventsSocket(): void {
     // ClientState can make the composer look joined. Ordinary message events
     // keep the fast path and do not wait for the full conversation-list refresh.
     const messengerRefresh = refreshMessenger();
-    if (typeof value.conversationId === "string" &&
-        activeConversationId === value.conversationId) {
-      void (async () => {
-        if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
-          await messengerRefresh;
-        }
-        await syncActiveMlsConversation();
-        if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
-      })();
+    if (typeof value.conversationId === "string") {
+      if (activeConversationId === value.conversationId && activeConversation) {
+        void (async () => {
+          if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
+            await messengerRefresh;
+          }
+          await syncActiveMlsConversation();
+          if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
+        })();
+      } else {
+        void messengerRefresh.then(() => syncBackgroundMlsConversation(value.conversationId as string));
+      }
     }
   });
 
@@ -691,6 +694,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsRenderedFingerprint = "";
   activeMlsOutboundMessageIds = [];
   activeMlsReceiptSummaryCache.clear();
+  backgroundMlsInboxCursors.clear();
+  backgroundMlsSyncInFlight.clear();
+  lastBackgroundInboxPollAt = 0;
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
@@ -699,11 +705,13 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    // WebSocket events are the fast path, not the only delivery path. A live
-    // connection can miss an invalidation without closing; reconcile the open
-    // MLS inbox periodically so a missed event cannot strand a message.
+    // WebSocket events are the fast path, not the only delivery path.
     if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
     if (activeConversation) void syncActiveMlsConversation();
+    if (Date.now() - lastBackgroundInboxPollAt >= 15_000) {
+      lastBackgroundInboxPollAt = Date.now();
+      syncBackgroundMlsConversations();
+    }
     void refreshActiveMlsMessageReceipts();
   }, 5_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
@@ -2129,6 +2137,9 @@ let activeConversation: ConversationEntry | null = null;
 let activeMlsRenderedFingerprint = "";
 let activeMlsOutboundMessageIds: string[] = [];
 const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
+const backgroundMlsInboxCursors = new Map<string, string>();
+const backgroundMlsSyncInFlight = new Set<string>();
+let lastBackgroundInboxPollAt = 0;
 
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
   return messages.map((message) => [
@@ -3076,6 +3087,46 @@ async function refreshActiveMlsMessageReceipts(): Promise<void> {
 
 const mlsSyncRunner = createCoalescedAsyncRunner();
 
+async function syncBackgroundMlsConversation(conversationId: string): Promise<void> {
+  const manager = mlsGroupManager;
+  if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
+      !navigator.onLine || backgroundMlsSyncInFlight.has(conversationId)) return;
+  if (activeConversationId === conversationId && activeConversation && !conversationPreview?.hidden) {
+    void syncActiveMlsConversation();
+    return;
+  }
+
+  backgroundMlsSyncInFlight.add(conversationId);
+  try {
+    let cursor = backgroundMlsInboxCursors.get(conversationId);
+    // Drain in small pages so a burst of messages cannot leave older packets stranded.
+    for (let page = 0; page < 4; page += 1) {
+      const result = await syncMlsConversationInbox(manager, conversationId, {
+        ...(cursor === undefined ? {} : { after: cursor }),
+        deliveryLimit: 25,
+      });
+      if (result.nextCursor !== null) {
+        cursor = result.nextCursor;
+        backgroundMlsInboxCursors.set(conversationId, cursor);
+      }
+      if (result.acknowledged < 25 || result.nextCursor === null) break;
+    }
+  } catch {
+    // Background delivery is best-effort; retain the cursor and retry on the next pass.
+  } finally {
+    backgroundMlsSyncInFlight.delete(conversationId);
+  }
+}
+
+function syncBackgroundMlsConversations(): void {
+  if (!mlsGroupManager || document.visibilityState !== "visible" || !navigator.onLine) return;
+  for (const conversation of loadedConversations) {
+    if (conversation.conversation_uuid !== activeConversationId) {
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
+    }
+  }
+}
+
 async function syncActiveMlsConversation(): Promise<void> {
   await mlsSyncRunner.run(async () => {  
     const manager = mlsGroupManager;
@@ -3098,7 +3149,10 @@ async function syncActiveMlsConversation(): Promise<void> {
           : {}),
       });
       if (activeConversationId !== conversation.conversation_uuid) return;
-      if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
+      if (synced.nextCursor !== null) {
+        activeMlsInboxCursor = synced.nextCursor;
+        backgroundMlsInboxCursors.set(conversation.conversation_uuid, synced.nextCursor);
+      }
       if (synced.acceptedWelcomes.length > 0) {
         activeGroupPendingRejoin = false;
         activeGroupRosterVerified = true;
@@ -3449,7 +3503,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     groupInfoToggle.hidden = conversation.kind !== "group";
     groupInfoToggle.setAttribute("aria-expanded", "false");
   }
-  activeMlsInboxCursor = undefined;
+  activeMlsInboxCursor = backgroundMlsInboxCursors.get(conversation.conversation_uuid);
   const direction = conversation.other_public_id
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
   if (conversation.kind === "group") {
@@ -3831,6 +3885,9 @@ logoutButton?.addEventListener("click", async () => {
     activeMlsRenderedFingerprint = "";
     activeMlsOutboundMessageIds = [];
     activeMlsReceiptSummaryCache.clear();
+    backgroundMlsInboxCursors.clear();
+    backgroundMlsSyncInFlight.clear();
+    lastBackgroundInboxPollAt = 0;
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();
     activeInvitationRole = null;
