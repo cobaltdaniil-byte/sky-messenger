@@ -390,7 +390,9 @@ class MemoryTransportDb {
                 db.members.has(conversation + ":" + item.accountUuid) &&
                 (!isGroupConversation ||
                   (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
-              .sort((a, b) => b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId))
+              .sort((a, b) => sql.includes("ORDER BY kp.created_at DESC")
+                ? b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId)
+                : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
               .slice(0, limit)
               .map((item) => ({
                 package_uuid: item.packageId,
