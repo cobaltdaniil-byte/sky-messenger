@@ -89,6 +89,12 @@ let publicKey;
 let bootstrapToken;
 
 if (present.length === 0) {
+  if (process.env.SUPPRESS_OWNER_BOOTSTRAP_OUTPUT === "true") {
+    throw new Error(
+      "Initial Preview owner bootstrap cannot be exposed by a public-repository workflow. " +
+      "Provision the first owner code while the repository is private.",
+    );
+  }
   if (typeof config.vars?.OPAQUE_SERVER_PUBLIC_KEY === "string" &&
       config.vars.OPAQUE_SERVER_PUBLIC_KEY.length > 0) {
     throw new Error(
@@ -175,6 +181,7 @@ if (present.length === 0) {
   if (process.env.ROTATE_OWNER_BOOTSTRAP_TOKEN === "true") {
     bootstrapToken = randomBytes(32).toString("base64url");
     putSecrets({ OWNER_BOOTSTRAP_TOKEN: bootstrapToken });
+    if (process.env.SUPPRESS_OWNER_BOOTSTRAP_OUTPUT !== "true") {
     if (process.env.RUNNER_TEMP) {
       const codeFile = join(process.env.RUNNER_TEMP, "sky-preview-owner-bootstrap-code.txt");
       writeFileSync(codeFile, `${bootstrapToken}\\n`, { encoding: "utf8", mode: 0o600 });
@@ -195,6 +202,10 @@ if (present.length === 0) {
         ].join("\n"),
         "utf8",
       );
+    }
+    } else {
+      // Rotate the secret without printing it or uploading it to Actions.
+      writeOutput("owner_code_generated", "false");
     }
     process.stdout.write("Rotated only the first-account bootstrap code on the isolated Preview Worker.\n");
   } else {
