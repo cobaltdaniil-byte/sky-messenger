@@ -509,12 +509,17 @@ function openLiveEventsSocket(): void {
     if ((value.type !== "message.created" && value.type !== "conversation.changed") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
-    void refreshMessenger();
-    if (typeof value.conversationId === "string" &&
-        activeConversationId === value.conversationId) {
-      void syncActiveMlsConversation();
-      if (activeInvitationRole === "initiator") void refreshAvailableMlsKeyPackages();
-    }
+    // Reconcile the server conversation roster before MLS sync. For a
+    // same-device re-invite, the roster's pendingInvite state must be known
+    // before an old local ClientState can make the composer look joined.
+    void (async () => {
+      await refreshMessenger();
+      if (typeof value.conversationId === "string" &&
+          activeConversationId === value.conversationId) {
+        await syncActiveMlsConversation();
+        if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
+      }
+    })();
   });
 
   socket.addEventListener("error", () => {
