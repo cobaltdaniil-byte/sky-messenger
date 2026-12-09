@@ -1305,7 +1305,7 @@ async function finalizeGroupInvitation(
       // Recover safely if the first finalize response was lost and the invitee
       // already ACKed Welcome and the pending row was retired.
       const accepted = await db.prepare([
-        "SELECT joined.device_uuid",
+        "SELECT joined.account_uuid, joined.device_uuid",
         "FROM conversation_group_devices joined",
         "INNER JOIN conversations conversation",
         " ON conversation.conversation_uuid = joined.conversation_uuid",
@@ -1344,8 +1344,13 @@ async function finalizeGroupInvitation(
         conversationId,
         account.accountUuid,
         senderDevice.deviceId,
-      ).first<{ device_uuid: string }>();
+      ).first<{ account_uuid: string; device_uuid: string }>();
       if (accepted) {
+        await publishLiveEvent(env, [accepted.account_uuid], {
+          type: "conversation.changed",
+          conversationId,
+          createdAt: now,
+        });
         return json({
           ok: true, group: true, finalized: true, duplicate: true, targetDeviceId: accepted.device_uuid,
         });
