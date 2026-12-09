@@ -466,6 +466,9 @@ function openLiveEventsSocket(): void {
   endpoint.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(endpoint);
   liveSocket = socket;
+  // Keep the active conversation responsive even if a network handshake stalls
+  // before the browser emits its WebSocket close event.
+  startActiveConversationFallbackPolling();
 
   socket.addEventListener("open", () => {
     if (liveSocket !== socket || liveStopped) {
