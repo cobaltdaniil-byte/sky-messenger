@@ -2798,5 +2798,113 @@ connection.execute(
     "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
     ("group-conversation",),
 )
+
+# Complete a fresh targeted Welcome for the re-invited account. Its new
+# membership must be able to claim another removal in the later MLS epoch.
+rejoin_package_id = "70000000-0000-4000-8000-000000000017"
+rejoin_commit_id = "70000000-0000-4000-8000-000000000018"
+rejoin_welcome_id = "70000000-0000-4000-8000-000000000019"
+rejoin_created_at = removal_created_at + 5
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        rejoin_package_id, "third-account", "group-third-device",
+        sqlite3.Binary(b"rejoin-key-package"), "A" * 43, "B" * 86,
+        rejoin_created_at, rejoin_created_at + 86_400_000,
+        "owner-account", rejoin_created_at + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        rejoin_commit_id, "group-conversation", "owner-account",
+        "group-rejoin-commit-0001", sqlite3.Binary(b"rejoin-commit"),
+        "C" * 43, rejoin_created_at + 1, rejoin_created_at + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'welcome', ?, ?, ?, ?)
+    """,
+    (
+        rejoin_welcome_id, "group-conversation", "owner-account", "third-account",
+        rejoin_package_id, "group-rejoin-welcome-0001",
+        sqlite3.Binary(b"rejoin-welcome"), "D" * 43,
+        rejoin_created_at + 1, rejoin_created_at + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_device_delivery_receipts (
+        delivery_uuid, account_uuid, device_uuid, delivered_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    (rejoin_welcome_id, "third-account", "group-third-device", rejoin_created_at + 2),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_pending_invites
+    SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?, welcome_delivery_uuid = ?
+    WHERE conversation_uuid = ?
+    """,
+    (
+        "group-third-device", rejoin_package_id, rejoin_commit_id,
+        rejoin_welcome_id, "group-conversation",
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_devices (
+        conversation_uuid, account_uuid, device_uuid, joined_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "third-account", "group-third-device", rejoin_created_at + 3),
+)
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+    ("group-conversation",),
+)
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM conversation_group_devices
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == (1,), "The removed account must be able to rejoin after a fresh targeted Welcome"
+
+connection.execute(
+    """
+    INSERT INTO mls_group_member_removal_coordinators (
+        conversation_uuid, removed_account_uuid, removed_device_uuid,
+        coordinator_account_uuid, coordinator_device_uuid, claim_generation, created_at
+    ) VALUES (?, ?, ?, ?, ?, 1, ?)
+    """,
+    (
+        "group-conversation", "third-account", "group-third-device",
+        "owner-account", "group-owner-device", rejoin_created_at + 4,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT claim_generation, delivery_uuid
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == (1, None), "A rejoined account must be removable again in the new group epoch"
+
 print("SKY MLS group member removal coordination and re-invite schema checks passed.")
 
