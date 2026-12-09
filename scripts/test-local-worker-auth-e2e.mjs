@@ -1846,6 +1846,7 @@ async function runThreeUserPwaMessagingE2E(
     "PWA group message C to A after sequential Welcome",
     "PWA group message B to A after removing third member",
     "PWA group message attempt from removed third member",
+    "PWA direct message C to B after group removal",
   ];
 
   for (const page of [pageA, pageB, pageC]) {
@@ -2981,6 +2982,18 @@ async function runThreeUserPwaMessagingE2E(
       "PWA group message B to A after removing third member",
     );
 
+    // Removing a user from one group must not affect their independent direct
+    // conversation with the same creator account.
+    await openConversation(pageC, "SKY Local User");
+    await openConversation(pageB, "SKY Browser User");
+    await waitForComposer(pageC);
+    await waitForComposer(pageB);
+    await sendAndReceive(
+      pageC,
+      pageB,
+      "PWA direct message C to B after group removal",
+    );
+
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
       for (const body of requestBodies) {
@@ -2995,7 +3008,7 @@ async function runThreeUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued bidirectional messaging between remaining members, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
+      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued group messaging between remaining members, continued direct messaging for the removed account, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
