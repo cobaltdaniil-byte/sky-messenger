@@ -1272,7 +1272,6 @@ async function sendDelivery(
         deliveryId, now, conversationId, groupMemberRemovalTargetPublicId,
         account.accountUuid, senderDeviceUuid, deliveryId, conversationId, account.accountUuid,
       ));
-    }
       // An INSERT..SELECT can create no delivery if its claim predicate no longer
       // holds. If the following coordinator UPDATE also affected no row, remove
       // only this uncoordinated packet before committing the D1 batch. This keeps
