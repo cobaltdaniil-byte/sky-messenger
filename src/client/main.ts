@@ -183,7 +183,9 @@ app.innerHTML = `
 
           <div class="messenger-main-area">
             <section class="main-view" id="main-view-chats" data-main-view="chats">
-              <div class="main-view-heading">
+              <div class="chat-workspace">
+                <aside class="chat-sidebar" id="chat-sidebar" aria-label="Список переписок">
+                  <div class="main-view-heading">
                 <div>
                   <h2>Переписки</h2>
                   <p>Личные и групповые переписки</p>
@@ -225,8 +227,43 @@ app.innerHTML = `
               <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
                 <p class="empty-state">Загружаем переписки…</p>
               </div>
-              <section class="conversation-preview" id="conversation-preview" hidden>
-                <h3 id="conversation-title">Переписка</h3>
+                </aside>
+                <section class="chat-empty-panel" id="chat-empty-panel">
+                  <div class="chat-empty-content">
+                    <span class="chat-empty-icon" aria-hidden="true">
+                      <svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/><path d="M16 17h16M16 23h10"/></svg>
+                    </span>
+                    <h3>Выбери переписку</h3>
+                    <p>Открой чат слева, чтобы продолжить общение.</p>
+                  </div>
+                </section>
+                <section class="conversation-preview" id="conversation-preview" hidden>
+                  <header class="conversation-header">
+                    <button class="chat-back-button" id="conversation-back-button" type="button"
+                      aria-label="Вернуться к списку переписок" title="Назад">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
+                    </button>
+                    <span class="conversation-avatar" id="conversation-avatar" aria-hidden="true">?</span>
+                    <div class="conversation-heading-copy">
+                      <h3 id="conversation-title">Переписка</h3>
+                      <p id="conversation-subtitle">Защищённый чат</p>
+                    </div>
+                    <div class="conversation-header-actions">
+                      <button class="chat-header-action" type="button" disabled
+                        aria-label="Голосовой звонок — скоро" title="Голосовые звонки появятся после подключения медиосвязи">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
+                      </button>
+                      <button class="chat-header-action" type="button" disabled
+                        aria-label="Видеозвонок — скоро" title="Видеозвонки появятся после подключения медиосвязи">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
+                      </button>
+                      <button class="chat-header-action group-info-toggle" id="group-info-toggle" type="button"
+                        aria-expanded="false" aria-controls="group-members-panel" hidden
+                        aria-label="Информация о группе" title="Информация о группе">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 4.3a3.5 3.5 0 0 1 0 6.7M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.3"/></svg>
+                      </button>
+                    </div>
+                  </header>
                 <section class="group-members-panel" id="group-members-panel" hidden
                   aria-labelledby="group-members-title">
                   <div class="group-members-heading">
@@ -314,15 +351,16 @@ app.innerHTML = `
                 </section>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label for="mls-message-input">Сообщение</label>
-                  <textarea id="mls-message-input" rows="3" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
+                  <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
                     <button class="small-action" id="mls-outbox-retry" type="button" hidden>Повторить доставку</button>
                   </div>
                   <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
                 </form>
-                <p class="privacy-note">Сообщения в SKY защищены.</p>
-              </section>
+                  <p class="privacy-note conversation-privacy-note">Сообщения в SKY защищены сквозным шифрованием.</p>
+                </section>
+              </div>
             </section>
 
             <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
@@ -1255,6 +1293,7 @@ let groupInviteLinkBusy = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 let activeGroupPendingRejoin = false;
+let groupDetailsExpanded = false;
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -1348,6 +1387,12 @@ mainSearchInput?.addEventListener("input", () => {
 });
 const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
+const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
+const conversationAvatar = document.querySelector<HTMLElement>("#conversation-avatar");
+const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
+const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
+const groupInfoToggle = document.querySelector<HTMLButtonElement>("#group-info-toggle");
+const messengerApp = document.querySelector<HTMLElement>(".messenger-app");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
 const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-recovery-help");
 const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
@@ -1944,15 +1989,22 @@ function renderConversations(conversations: ConversationEntry[]): void {
     button.className = "conversation-button";
     button.dataset.conversationId = conversation.conversation_uuid;
     button.dataset.conversationKind = conversation.kind;
-    appendText(button, "strong", title);
-    if (isGroup) {
-      const memberCount = Number.isSafeInteger(conversation.member_count)
-        ? conversation.member_count
-        : 0;
-      appendText(button, "span", `Группа · участников: ${memberCount}`, "item-meta");
-    } else if (conversation.other_public_id) {
-      appendText(button, "span", `SKY ID ${conversation.other_public_id}`, "item-meta");
-    }
+    button.classList.toggle("is-active", activeConversationId === conversation.conversation_uuid);
+
+    const avatar = document.createElement("span");
+    avatar.className = "conversation-list-avatar";
+    avatar.textContent = conversationInitials(title);
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.dataset.kind = conversation.kind;
+
+    const copy = document.createElement("span");
+    copy.className = "conversation-copy";
+    appendText(copy, "strong", title);
+    const subtitle = isGroup
+      ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
+      : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
+    appendText(copy, "span", subtitle, "item-meta");
+    button.append(avatar, copy);
     button.addEventListener("click", () => void openConversation(conversation));
     conversationList.append(button);
   }
@@ -2194,7 +2246,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
   const requestId = ++groupMembersRequestSequence;
-  groupMembersPanel.hidden = false;
+  groupMembersPanel.hidden = !groupDetailsExpanded;
   if (groupMembersRefresh) groupMembersRefresh.disabled = true;
   groupMembersStatus.textContent = "Обновляем список участников…";
   try {
@@ -2211,6 +2263,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     // Successful Welcome acceptance clears this marker in the MLS sync path.
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
+    if (conversationSubtitle) {
+      conversationSubtitle.textContent = `${result.members.length} участников · защищённая группа`;
+    }
+    if (conversationAvatar) conversationAvatar.textContent = conversationInitials(result.groupName);
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
     if (listedGroup && listedGroup.group_name !== result.groupName) {
       listedGroup.group_name = result.groupName;
@@ -2958,6 +3014,52 @@ async function syncActiveMlsConversation(): Promise<void> {
   });
 }
 
+function conversationInitials(value: string): string {
+  const parts = value.trim().split(/\\s+/u).filter(Boolean);
+  const initials = parts.slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
+  return initials.toLocaleUpperCase() || "SK";
+}
+
+function closeConversation(): void {
+  if (conversationPreview) conversationPreview.hidden = true;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+  messengerApp?.classList.remove("has-open-conversation");
+  if (conversationBackButton) conversationBackButton.blur();
+  if (groupInfoToggle) {
+    groupInfoToggle.hidden = true;
+    groupInfoToggle.setAttribute("aria-expanded", "false");
+  }
+  groupDetailsExpanded = false;
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
+  if (conversationPoll !== null) window.clearInterval(conversationPoll);
+  conversationPoll = null;
+  groupMembersRequestSequence += 1;
+  activeConversationId = null;
+  activeConversation = null;
+  activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
+  activeGroupMembersResult = null;
+  activeGroupPendingRejoin = false;
+  pendingMlsDraftSendConversationId = null;
+  updateMlsComposerAvailability(false);
+  if (messageHistory) messageHistory.replaceChildren();
+  if (mlsMessageInput) mlsMessageInput.value = "";
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
+    button.classList.remove("is-active");
+  }
+}
+
+conversationBackButton?.addEventListener("click", closeConversation);
+
+groupInfoToggle?.addEventListener("click", () => {
+  if (!groupMembersPanel || activeConversation?.kind !== "group") return;
+  groupDetailsExpanded = !groupDetailsExpanded;
+  groupMembersPanel.hidden = !groupDetailsExpanded;
+  groupInfoToggle.setAttribute("aria-expanded", String(groupDetailsExpanded));
+});
+
 mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
 mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
 mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
@@ -3107,8 +3209,13 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   activeConversation = conversation;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
+  groupDetailsExpanded = false;
   groupMembersRequestSequence += 1;
-  if (groupMembersPanel) groupMembersPanel.hidden = conversation.kind !== "group";
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
+  if (groupInfoToggle) {
+    groupInfoToggle.hidden = conversation.kind !== "group";
+    groupInfoToggle.setAttribute("aria-expanded", "false");
+  }
   activeMlsInboxCursor = undefined;
   const direction = conversation.other_public_id
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
@@ -3139,9 +3246,26 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (mlsKeyPackageList) mlsKeyPackageList.hidden = conversation.kind !== "group";
   if (mlsSetupActions) mlsSetupActions.hidden = conversation.kind !== "group";
   conversationPreview.hidden = false;
-  conversationTitle.textContent = conversation.kind === "group"
+  if (chatEmptyPanel) chatEmptyPanel.hidden = true;
+  messengerApp?.classList.add("has-open-conversation");
+  const title = conversation.kind === "group"
     ? conversation.group_name || "Группа"
     : conversation.other_display_name || "Переписка";
+  conversationTitle.textContent = title;
+  if (conversationAvatar) {
+    conversationAvatar.textContent = conversationInitials(title);
+    conversationAvatar.dataset.kind = conversation.kind;
+  }
+  if (conversationSubtitle) {
+    conversationSubtitle.textContent = conversation.kind === "group"
+      ? `${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0} участников · защищённая группа`
+      : conversation.other_public_id
+        ? `SKY ID ${conversation.other_public_id} · защищённая переписка`
+        : "Защищённая переписка";
+  }
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
+    button.classList.toggle("is-active", button.dataset.conversationId === conversation.conversation_uuid);
+  }
   messageHistory.replaceChildren();
   updateMlsComposerAvailability(false);
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
