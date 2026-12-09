@@ -108,3 +108,8 @@ test("cross-origin messaging requests are rejected before database access", asyn
   assert.equal((await response.json()).error, "origin_not_allowed");
 });
 
+test("live event endpoint requires a WebSocket upgrade", async () => {
+  const response = await worker.fetch(makeRequest("/api/v1/live"), {});
+  assert.equal(response.status, 426);
+  assert.deepEqual(await response.json(), { error: "websocket_upgrade_required" });
+});
