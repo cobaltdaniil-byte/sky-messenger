@@ -505,6 +505,9 @@ function createGroupSession(
             !DELIVERY_ID_PATTERN.test(delivery.keyPackageId)) {
           throw new Error("Invalid MLS member delivery context");
         }
+        if (mlsConversationGroupRecordId(delivery.conversationId) !== recordId) {
+          throw new Error("MLS invitation conversation does not match the stored group");
+        }
         if (delivery.invitationOperation &&
             (!/^invitation:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(delivery.invitationOperation.recordId) ||
              !(delivery.invitationOperation.payload instanceof Uint8Array))) {
