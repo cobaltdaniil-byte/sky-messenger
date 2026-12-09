@@ -1648,7 +1648,24 @@ let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
+let mlsInvitationBusy = false;
 let activeMlsJoined = false;
+
+function setMlsInvitationBusy(busy: boolean): void {
+  mlsInvitationBusy = busy;
+  if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
+  if (mlsMessageSend) {
+    mlsMessageSend.disabled = busy || !activeMlsJoined || mlsSyncBusy || mlsSendBusy;
+  }
+  if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
+}
+
+async function waitForMlsGroupOperationIdle(): Promise<void> {
+  while (mlsSyncBusy || mlsSendBusy) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+  }
+}
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
 let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
@@ -1914,7 +1931,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   if (!manager || !conversation || activeInvitationRole !== "initiator" ||
-      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy) return;
+      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy || mlsInvitationBusy) return;
   mlsPackageListBusy = true;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
   mlsKeyPackageList.replaceChildren();
@@ -1940,10 +1957,21 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       invite.type = "button";
       invite.addEventListener("click", async () => {
         const currentManager = mlsGroupManager;
-        if (!currentManager || activeConversationId !== conversation.conversation_uuid || invite.disabled) return;
+        if (!currentManager || activeConversationId !== conversation.conversation_uuid ||
+            invite.disabled || mlsInvitationBusy) return;
         invite.disabled = true;
         invite.textContent = "Создаём приглашение…";
+        setMlsInvitationBusy(true);
+        let invitationFlushed = false;
         try {
+          // A background sync may already hold this group's exclusive Web Lock.
+          // Reserve the operation first so no new sync/send starts, then wait
+          // for the active operation to release its decrypted MLS state.
+          await waitForMlsGroupOperationIdle();
+          if (activeConversationId !== conversation.conversation_uuid ||
+              activeConversation?.kind !== "group") {
+            throw new Error("Открой группу заново, чтобы безопасно продолжить приглашение.");
+          }
           await prepareMlsConversationInvitation(
             currentManager,
             conversation.conversation_uuid,
@@ -1955,12 +1983,19 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
             mlsSetupStatus.textContent = "Приглашение создано. Commit и Welcome отправлены или оставлены в очереди для безопасного повтора (" + delivered + ").";
           }
           await refreshInvitationRecovery();
-          await refreshAvailableMlsKeyPackages();
-          await syncActiveMlsConversation();
+          invitationFlushed = true;
         } catch (error) {
           invite.disabled = false;
           invite.textContent = "Повторить приглашение";
           if (mlsSetupStatus) mlsSetupStatus.textContent = "Не удалось завершить приглашение: " + publicError(error);
+        } finally {
+          setMlsInvitationBusy(false);
+        }
+        // Listing KeyPackages does not touch the MLS ratchet. Resume inbox sync
+        // only after the invitation's Commit/Welcome pair has been finalized.
+        if (invitationFlushed && activeConversationId === conversation.conversation_uuid) {
+          await refreshAvailableMlsKeyPackages();
+          await syncActiveMlsConversation();
         }
       });
       mlsKeyPackageList.append(item);
@@ -1997,7 +2032,7 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
 function updateMlsComposerAvailability(joined: boolean): void {
   activeMlsJoined = joined;
   if (mlsMessageForm) mlsMessageForm.hidden = !joined;
-  if (mlsMessageSend) mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy;
+  if (mlsMessageSend) mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy;
 }
 
 function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
@@ -2009,7 +2044,7 @@ async function syncActiveMlsConversation(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy || mlsSendBusy ||
-      document.visibilityState !== "visible") return;
+      mlsInvitationBusy || document.visibilityState !== "visible") return;
   mlsSyncBusy = true;
   if (mlsSyncButton) mlsSyncButton.disabled = true;
   if (mlsMessageSend) mlsMessageSend.disabled = true;
@@ -2096,8 +2131,10 @@ async function syncActiveMlsConversation(): Promise<void> {
       message.authenticatedData.fill(0);
     }
     mlsSyncBusy = false;
-    if (mlsSyncButton) mlsSyncButton.disabled = false;
-    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy;
+    if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
+    if (mlsMessageSend) {
+      mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy || mlsInvitationBusy;
+    }
   }
 }
 
@@ -2111,7 +2148,8 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   const conversationId = activeConversationId;
   const text = mlsMessageInput?.value ?? "";
   if (!manager || !conversationId || !activeMlsJoined || !mlsMessageInput ||
-      !mlsMessageSend || mlsSendBusy || mlsSyncBusy || text.trim().length === 0) return;
+      !mlsMessageSend || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
+      text.trim().length === 0) return;
   const plaintext = new TextEncoder().encode(text);
   mlsSendBusy = true;
   mlsMessageSend.disabled = true;
@@ -2150,14 +2188,15 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   } finally {
     plaintext.fill(0);
     mlsSendBusy = false;
-    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined;
+    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined || mlsInvitationBusy || mlsSyncBusy;
   }
 });
 
 mlsOutboxRetry?.addEventListener("click", async () => {
   const manager = mlsGroupManager;
   const conversationId = activeConversationId;
-  if (!manager || !conversationId || !activeMlsJoined || mlsOutboxRetry.disabled || mlsSendBusy || mlsSyncBusy) return;
+  if (!manager || !conversationId || !activeMlsJoined || mlsOutboxRetry.disabled ||
+      mlsSendBusy || mlsSyncBusy || mlsInvitationBusy) return;
   mlsOutboxRetry.disabled = true;
   mlsOutboxRetry.textContent = "Повторяем…";
   try {

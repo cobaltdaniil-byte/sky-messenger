@@ -153,6 +153,7 @@ class MemoryTransportDb {
     this.coordinators = new Map();
     this.receipts = new Map();
     this.rates = new Map();
+    this.groupSchemaAvailable = false;
     this.groupConversations = new Set();
     this.groupPendingInvites = new Map();
     this.publicIds = new Map([
@@ -171,6 +172,9 @@ class MemoryTransportDb {
         return this;
       },
       async first() {
+        if (sql.includes("FROM sqlite_master") && sql.includes("conversation_group_pending_invites")) {
+          return { installed: db.groupSchemaAvailable ? 2 : 0 };
+        }
         if (sql.includes("FROM sessions")) {
           return db.authenticated ? {
             account_uuid: db.currentAccount.accountUuid,
@@ -365,15 +369,18 @@ class MemoryTransportDb {
         }
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
-          const [conversation, requester, now, groupConversation, pendingConversation, limit] = values;
-          const isGroupConversation = db.groupConversations.has(groupConversation);
-          const pendingInvitee = db.groupPendingInvites.get(pendingConversation) ?? null;
+          const groupQuery = sql.includes("FROM conversation_group_pending_invites pending");
+          const [conversation, requester, now] = values;
+          const isGroupConversation = groupQuery && db.groupConversations.has(values[3]);
+          const pending = groupQuery ? db.groupPendingInvites.get(values[4]) ?? null : null;
+          const limit = values[groupQuery ? 5 : 3];
           return {
             results: [...db.packages.values()]
               .filter((item) => item.accountUuid !== requester &&
                 item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
                 db.members.has(conversation + ":" + item.accountUuid) &&
-                (!isGroupConversation || item.accountUuid === pendingInvitee))
+                (!isGroupConversation ||
+                  (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
               .sort((a, b) => a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
               .slice(0, limit)
               .map((item) => ({
@@ -1460,9 +1467,13 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     // KeyPackages. A package from an already joined account must stay hidden.
     const joinedGroupMemberUuid = "joined-group-member-uuid";
     const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
+    db.groupSchemaAvailable = true;
     db.members.add(conversationId + ":" + joinedGroupMemberUuid);
     db.groupConversations.add(conversationId);
-    db.groupPendingInvites.set(conversationId, recipientAccount.accountUuid);
+    db.groupPendingInvites.set(conversationId, {
+      accountUuid: recipientAccount.accountUuid,
+      deviceId: null,
+    });
     db.packages.set(joinedGroupPackageId, {
       packageId: joinedGroupPackageId,
       accountUuid: joinedGroupMemberUuid,
@@ -1480,10 +1491,19 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
       assert.equal(groupAvailable.length, 1);
       assert.equal(groupAvailable[0].ownerPublicId, recipientAccount.publicId);
       assert.equal(groupAvailable[0].packageId, packageId);
+
+      db.groupPendingInvites.set(conversationId, {
+        accountUuid: recipientAccount.accountUuid,
+        deviceId: sessionB.deviceId,
+      });
+      const advancedInvitePackages = await apiA.listKeyPackages(conversationId, 20);
+      assert.equal(advancedInvitePackages.length, 0,
+        "once the pending invite is bound to an exact device, sibling device KeyPackages must be hidden");
     } finally {
       db.packages.delete(joinedGroupPackageId);
       db.groupPendingInvites.delete(conversationId);
       db.groupConversations.delete(conversationId);
+      db.groupSchemaAvailable = false;
       db.members.delete(conversationId + ":" + joinedGroupMemberUuid);
     }
 

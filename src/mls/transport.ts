@@ -418,35 +418,57 @@ async function listKeyPackages(
     return json({ error: "invalid_limit" }, 400);
   }
 
-  const rows = await db.prepare(`
-    SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
-      d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
-    FROM mls_key_packages kp
-    INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
-    INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
-    INNER JOIN conversation_members owner
-      ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
-    WHERE kp.account_uuid <> ?
-      AND kp.claimed_at IS NULL
-      AND kp.expires_at > ?
-      AND d.revoked_at IS NULL
-      AND (
-        NOT EXISTS (
-          SELECT 1 FROM conversations group_conversation
-          WHERE group_conversation.conversation_uuid = ?
-            AND group_conversation.kind = 'group'
-        )
-        OR EXISTS (
-          SELECT 1 FROM conversation_group_pending_invites pending
-          WHERE pending.conversation_uuid = ?
-            AND pending.account_uuid = kp.account_uuid
-        )
-      )
-    ORDER BY kp.created_at ASC, kp.package_uuid ASC
-    LIMIT ?
-  `).bind(
-    conversationId, account.accountUuid, now, conversationId, conversationId, limit,
-  ).all<OpaqueRow>();
+  const groupSchema = await db.prepare(`
+    SELECT COUNT(*) AS installed
+    FROM sqlite_master
+    WHERE type = 'table'
+      AND name IN ('conversation_groups', 'conversation_group_pending_invites')
+  `).first<{ installed: number }>();
+  const hasGroupInvitationSchema = (groupSchema?.installed ?? 0) === 2;
+  const rows = hasGroupInvitationSchema
+    ? await db.prepare(`
+        SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+        FROM mls_key_packages kp
+        INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+        INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
+        INNER JOIN conversation_members owner
+          ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+        WHERE kp.account_uuid <> ?
+          AND kp.claimed_at IS NULL
+          AND kp.expires_at > ?
+          AND d.revoked_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM conversations group_conversation
+            WHERE group_conversation.conversation_uuid = ?
+              AND group_conversation.kind = 'group'
+          )
+          AND EXISTS (
+            SELECT 1 FROM conversation_group_pending_invites pending
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid IS NULL
+          )
+        ORDER BY kp.created_at ASC, kp.package_uuid ASC
+        LIMIT ?
+      `).bind(
+        conversationId, account.accountUuid, now, conversationId, conversationId, limit,
+      ).all<OpaqueRow>()
+    : await db.prepare(`
+        SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+        FROM mls_key_packages kp
+        INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+        INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
+        INNER JOIN conversation_members owner
+          ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+        WHERE kp.account_uuid <> ?
+          AND kp.claimed_at IS NULL
+          AND kp.expires_at > ?
+          AND d.revoked_at IS NULL
+        ORDER BY kp.created_at ASC, kp.package_uuid ASC
+        LIMIT ?
+      `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
 
   return json({
     keyPackages: rows.results.map((row) => ({

@@ -2659,11 +2659,13 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.publicId, accountCId,
       "The serialized pending slot must still belong to the exact third invitee: " +
         JSON.stringify(pendingAfterWelcomeCreation.payload));
+    const inviteUiStatus = await pageB.locator("#mls-setup-status").textContent();
     assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.stage, "waiting_for_welcome_ack",
       "After the targeted Commit/Welcome is stored, the invite is no longer cancellable: " +
         JSON.stringify({
           group: pendingAfterWelcomeCreation.payload,
           inviteeDevices: inviteeDevicesAfterWelcomeCreation,
+          inviteUiStatus,
         }));
     const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
