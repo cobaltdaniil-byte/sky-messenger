@@ -263,7 +263,7 @@ app.innerHTML = `
                   <div class="messenger-list" id="mls-key-package-list"></div>
                 </section>
                 <form class="mls-message-form" id="mls-message-form" hidden>
-                  <label for="mls-message-input">Защищённое сообщение</label>
+                  <label for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="3" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
@@ -2104,10 +2104,10 @@ function updateMlsComposerAvailability(joined: boolean): void {
   const canPrepareMessage = Boolean(mlsGroupManager && activeConversation && activeInvitationRole !== null);
   if (mlsMessageForm) mlsMessageForm.hidden = !joined && !canPrepareMessage;
   if (mlsMessageInput) {
-    mlsMessageInput.disabled = !canPrepareMessage || mlsSendBusy;
+    mlsMessageInput.disabled = !canPrepareMessage;
     mlsMessageInput.placeholder = joined
       ? "Напиши сообщение…"
-      : "Подключаем защиту. Можешь набрать сообщение заранее…";
+      : "Подключаем защиту — можешь набрать текст заранее…";
   }
   if (mlsMessageSend) {
     mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy;
