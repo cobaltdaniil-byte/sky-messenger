@@ -2605,3 +2605,198 @@ else:
     raise AssertionError("Direct conversations must not use the group-device membership table")
 
 print("SKY MLS group device membership and serialized invitation schema checks passed.")
+
+# Group member removal uses one durable creator claim for exactly one Remove Commit.
+# A later invitation of the removed account clears only its committed marker so
+# that the account can rejoin and be removed again in a subsequent MLS epoch.
+group_removal_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0016_group_member_removal_coordination.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_removal_sql)
+
+removal_created_at = backup_now + 31
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_group_member_removal_coordinators (
+            conversation_uuid, removed_account_uuid, removed_device_uuid,
+            coordinator_account_uuid, coordinator_device_uuid, claim_generation, created_at
+        ) VALUES (?, ?, ?, ?, ?, 1, ?)
+        """,
+        (
+            "group-conversation", "third-account", "group-third-device",
+            "owner-account", "group-owner-sibling-device", removal_created_at,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A sibling creator device must not claim group member removal")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_group_member_removal_coordinators (
+            conversation_uuid, removed_account_uuid, removed_device_uuid,
+            coordinator_account_uuid, coordinator_device_uuid, claim_generation, created_at
+        ) VALUES (?, ?, ?, ?, ?, 1, ?)
+        """,
+        (
+            "group-conversation", "owner-account", "group-owner-device",
+            "owner-account", "group-owner-device", removal_created_at,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("The group creator cannot remove its own MLS identity")
+
+connection.execute(
+    """
+    INSERT INTO mls_group_member_removal_coordinators (
+        conversation_uuid, removed_account_uuid, removed_device_uuid,
+        coordinator_account_uuid, coordinator_device_uuid, claim_generation, created_at
+    ) VALUES (?, ?, ?, ?, ?, 1, ?)
+    """,
+    (
+        "group-conversation", "third-account", "group-third-device",
+        "owner-account", "group-owner-device", removal_created_at,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT removed_device_uuid, coordinator_device_uuid, delivery_uuid, claim_generation
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == (
+    "group-third-device", "group-owner-device", None, 1
+), "The original creator device must own the pending removal claim"
+
+# No other membership-changing operation can start before this claim is committed.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_pending_invites (
+            conversation_uuid, account_uuid, created_at
+        ) VALUES (?, ?, ?)
+        """,
+        ("group-conversation", "regular-account", removal_created_at + 1),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A pending member removal must block a new invitation")
+
+removal_delivery_id = "70000000-0000-4000-8000-000000000016"
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        removal_delivery_id,
+        "group-conversation",
+        "owner-account",
+        "group-member-removal-commit-0001",
+        sqlite3.Binary(b"group-member-removal-commit"),
+        "Z" * 43,
+        removal_created_at + 2,
+        removal_created_at + 2 + 86_400_000,
+    ),
+)
+commit_update = connection.execute(
+    """
+    UPDATE mls_group_member_removal_coordinators
+    SET delivery_uuid = ?, committed_at = ?
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+      AND coordinator_account_uuid = ? AND coordinator_device_uuid = ?
+      AND delivery_uuid IS NULL
+      AND EXISTS (
+        SELECT 1 FROM mls_deliveries delivery
+        WHERE delivery.delivery_uuid = ?
+          AND delivery.conversation_uuid = ?
+          AND delivery.sender_uuid = ?
+          AND delivery.packet_type = 'commit'
+      )
+    """,
+    (
+        removal_delivery_id, removal_created_at + 2,
+        "group-conversation", "third-account",
+        "owner-account", "group-owner-device",
+        removal_delivery_id, "group-conversation", "owner-account",
+    ),
+)
+assert commit_update.rowcount == 1, "The claimed creator may commit exactly one Remove packet"
+assert connection.execute(
+    """
+    SELECT delivery_uuid, committed_at
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == (removal_delivery_id, removal_created_at + 2)
+
+try:
+    connection.execute(
+        """
+        UPDATE mls_group_member_removal_coordinators
+        SET delivery_uuid = ?, committed_at = ?
+        WHERE conversation_uuid = ? AND removed_account_uuid = ?
+        """,
+        ("70000000-0000-4000-8000-000000000099", removal_created_at + 3,
+         "group-conversation", "third-account"),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A committed group member removal must not be replaced by a second Commit")
+
+# Mirror the Worker's membership retirement after the Remove Commit is accepted.
+connection.execute(
+    "DELETE FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+connection.execute(
+    "DELETE FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+).fetchone() == (0,)
+
+# The user can later be invited back. Creating that invite clears the old
+# committed coordinator row, but does not permit an uncommitted claim to expire.
+connection.execute(
+    "INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at) VALUES (?, ?, ?)",
+    ("group-conversation", "third-account", removal_created_at + 4),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_pending_invites (conversation_uuid, account_uuid, created_at)
+    VALUES (?, ?, ?)
+    """,
+    ("group-conversation", "third-account", removal_created_at + 4),
+)
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND removed_account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == (0,), "A fresh invite must clear the prior committed removal coordinator"
+
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+    ("group-conversation",),
+)
+print("SKY MLS group member removal coordination and re-invite schema checks passed.")
+
