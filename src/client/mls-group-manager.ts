@@ -109,7 +109,7 @@ export interface MlsGroupSession {
   /** Creates a standard MLS Remove/Commit for every leaf bound to this account device. */
   removeDevice(deviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
   /** Removes every MLS leaf bound to one joined member account without revoking that account device. */
-  removeMember(memberPublicId: string, targetDeviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
+  removeMember(memberPublicId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
   addMember(keyPackage: KeyPackage, delivery: MlsAddMemberDelivery): Promise<{
     commit: MlsFramedMessage;
     welcome: MlsWelcomeMessage | undefined;
@@ -801,19 +801,20 @@ function createGroupSession(
       });
     },
 
-    removeMember(memberPublicId, targetDeviceId, conversationId) {
+    removeMember(memberPublicId, conversationId) {
       return runExclusive(async () => {
         if (!/^(?:1|[0-9]{9})$/u.test(memberPublicId) ||
-            !DEVICE_ID_PATTERN.test(targetDeviceId) ||
             !CONVERSATION_ID_PATTERN.test(conversationId)) {
           throw new Error("Invalid MLS group-member removal context");
         }
         if (memberPublicId === accountPublicId) {
           throw new Error("The group creator cannot remove its own MLS identity");
         }
-        const normalizedDeviceId = targetDeviceId.toLowerCase();
         if (mlsConversationGroupRecordId(conversationId) !== recordId) {
           throw new Error("MLS member-removal conversation does not match the stored group");
+        }
+        if (!transport.claimGroupMemberRemoval) {
+          throw new Error("MLS group-member removal coordinator is unavailable in this transport");
         }
 
         const state = stateLease.value;
@@ -836,37 +837,52 @@ function createGroupSession(
           throw new Error("Stored MLS group state is not bound to the active registered device");
         }
 
-        // If a previous attempt already advanced and persisted the creator's
-        // epoch, its immutable Remove Commit must be retried rather than rebuilt.
+        // If a prior attempt already persisted the epoch advance, retry the same
+        // immutable outbox packet instead of constructing a second Remove Commit.
         const existingOutbox = await vault.listQueueRecords(
           masterKey, accountPublicId, "transport-outbox",
         );
-        let alreadyQueued = false;
+        let queuedTargetDeviceId: string | null = null;
         try {
           for (const record of existingOutbox) {
             if (!record.recordId.startsWith("outbox:" + recordId + ":")) continue;
-            try {
-              const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(record.payload)) as Record<string, unknown>;
-              if (payload.packetType === "commit" &&
-                  payload.groupMemberRemovalTargetPublicId === memberPublicId &&
-                  payload.groupMemberRemovalTargetDeviceId === normalizedDeviceId &&
-                  payload.conversationId === conversationId) {
-                alreadyQueued = true;
-                break;
-              }
-            } catch {
-              throw new Error("Malformed encrypted MLS group-member removal outbox record");
+            const payload = JSON.parse(
+              new TextDecoder("utf-8", { fatal: true }).decode(record.payload),
+            ) as Record<string, unknown>;
+            if (payload.packetType !== "commit" ||
+                payload.groupMemberRemovalTargetPublicId !== memberPublicId ||
+                payload.conversationId !== conversationId) continue;
+            if (typeof payload.groupMemberRemovalTargetDeviceId !== "string" ||
+                !DEVICE_ID_PATTERN.test(payload.groupMemberRemovalTargetDeviceId) ||
+                payload.groupMemberRemovalTargetDeviceId !== payload.groupMemberRemovalTargetDeviceId.toLowerCase()) {
+              throw new Error("Malformed encrypted MLS group-member removal outbox target");
             }
+            if (queuedTargetDeviceId !== null &&
+                queuedTargetDeviceId !== payload.groupMemberRemovalTargetDeviceId) {
+              throw new Error("Multiple conflicting MLS member-removal commits are queued");
+            }
+            queuedTargetDeviceId = payload.groupMemberRemovalTargetDeviceId;
           }
+        } catch {
+          throw new Error("Malformed encrypted MLS group-member removal outbox record");
         } finally {
           for (const record of existingOutbox) record.payload.fill(0);
         }
-        if (alreadyQueued) {
-          return { removedLeafIndices: [], epoch: state.groupContext.epoch };
+
+        if (queuedTargetDeviceId !== null) {
+          const coordinator = await transport.claimGroupMemberRemoval(conversationId, memberPublicId);
+          if (coordinator.targetDeviceId.toLowerCase() !== queuedTargetDeviceId) {
+            throw new Error("The queued MLS member-removal target changed; refusing stale retry");
+          }
+          return {
+            removedLeafIndices: [],
+            epoch: state.groupContext.epoch,
+            ...(coordinator.status === "committed" ? { coordinatorStatus: "committed" as const } : {}),
+          };
         }
 
         const removedLeafIndices: number[] = [];
-        let matchedTargetDevice = false;
+        let normalizedDeviceId: string | null = null;
         for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 1) {
           const node = state.ratchetTree[nodeIndex];
           if (node?.nodeType !== nodeTypes.leaf) continue;
@@ -888,8 +904,7 @@ function createGroupSession(
                 new TextDecoder("utf-8", { fatal: true }).decode(credential.identity),
               );
               if (claimed && typeof claimed === "object" && !Array.isArray(claimed)) {
-                const candidate = claimed as Record<string, unknown>;
-                claimsTarget = candidate.accountPublicId === memberPublicId;
+                claimsTarget = (claimed as Record<string, unknown>).accountPublicId === memberPublicId;
               }
             } catch {
               // An unrelated malformed/non-SKY credential is not an authenticated match.
@@ -900,29 +915,27 @@ function createGroupSession(
             continue;
           }
           if (identity.accountPublicId !== memberPublicId) continue;
-          if (identity.deviceId.toLowerCase() !== normalizedDeviceId) {
-            throw new Error("The group contains another device identity for this member; refusing partial removal");
+          const candidateDeviceId = identity.deviceId.toLowerCase();
+          if (normalizedDeviceId !== null && normalizedDeviceId !== candidateDeviceId) {
+            throw new Error("The group contains multiple devices for this account; refusing partial removal");
           }
-          matchedTargetDevice = true;
+          normalizedDeviceId = candidateDeviceId;
           removedLeafIndices.push(nodeIndex / 2);
         }
 
-        if (removedLeafIndices.length === 0 || !matchedTargetDevice) {
-          throw new Error("The selected account has no matching joined MLS leaf in this group");
+        if (removedLeafIndices.length === 0 || normalizedDeviceId === null) {
+          throw new Error("The selected account has no joined MLS leaf in this group");
         }
-        if (!transport.claimGroupMemberRemoval) {
-          throw new Error("MLS group-member removal coordinator is unavailable in this transport");
+        if (normalizedDeviceId === activeDeviceId.toLowerCase()) {
+          throw new Error("The current MLS device cannot remove its own leaf");
         }
+
         const coordinator = await transport.claimGroupMemberRemoval(conversationId, memberPublicId);
         if (coordinator.targetDeviceId.toLowerCase() !== normalizedDeviceId) {
           throw new Error("The selected group member device changed; refresh the member list and retry");
         }
         if (coordinator.status === "committed") {
-          return {
-            removedLeafIndices: [],
-            epoch: state.groupContext.epoch,
-            coordinatorStatus: "committed",
-          };
+          throw new Error("The server already committed this removal; refresh the group before retrying");
         }
 
         const extraProposals = removedLeafIndices.map((leafIndex) => ({
