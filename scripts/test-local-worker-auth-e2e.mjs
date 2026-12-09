@@ -1847,6 +1847,7 @@ async function runThreeUserPwaMessagingE2E(
     "PWA group message B to A after removing third member",
     "PWA group message attempt from removed third member",
     "PWA direct message C to B after group removal",
+    "PWA group message B to C after same-device rejoin",
   ];
 
   for (const page of [pageA, pageB, pageC]) {
@@ -2994,6 +2995,97 @@ async function runThreeUserPwaMessagingE2E(
       "PWA direct message C to B after group removal",
     );
 
+    // Re-invite the same SKY account to the same group. The browser remains
+    // logged in on the same device and still has its previous encrypted MLS
+    // history, but its old KeyPackage was consumed by the first Welcome.
+    await pageB.locator('[data-chat-category="groups"]').click();
+    const creatorGroupForRejoin = pageB.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await creatorGroupForRejoin.waitFor({ state: "visible", timeout: 15000 });
+    await creatorGroupForRejoin.click();
+    await pageB.locator("#group-member-add-form").waitFor({ state: "visible", timeout: 15000 });
+    await pageB.locator("#group-member-add-select").selectOption(accountCId);
+    await pageB.locator("#group-member-add-submit").click();
+    await pageB.waitForFunction(
+      () => document.querySelector("#group-members-status")?.textContent
+        ?.includes("Следующее приглашение пока заблокировано") === true,
+      null,
+      { timeout: 15000 },
+    );
+
+    // A group-list refresh on the same browser context must detect the new
+    // pending invitation and publish a fresh KeyPackage rather than trusting
+    // the expiry timestamp cached from the first membership.
+    await pageC.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await pageC.locator('[data-chat-category="groups"]').click();
+    const rejoinGroupOnC = pageC.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await rejoinGroupOnC.waitFor({ state: "visible", timeout: 20000 });
+    assert.equal(await rejoinGroupOnC.getAttribute("data-conversation-id"), firstGroupConversationId);
+    await rejoinGroupOnC.click();
+    await pageC.waitForFunction(
+      () => document.querySelector("#group-members-status")?.textContent
+        ?.includes("Следующее приглашение пока заблокировано") === true ||
+        document.querySelector("#mls-setup-status")?.textContent
+          ?.includes("Устройство подготовлено.") === true,
+      null,
+      { timeout: 20000 },
+    );
+    await pageC.waitForFunction(
+      () => document.querySelector("#mls-setup-status")?.textContent
+        ?.includes("Устройство подготовлено.") === true,
+      null,
+      { timeout: 20000 },
+    );
+
+    const rejoinDeviceInventory = await pageC.evaluate(async () => {
+      const response = await fetch("/api/v1/devices");
+      return { status: response.status, payload: await response.json() };
+    });
+    assert.equal(rejoinDeviceInventory.status, 200);
+    const rejoinCurrentDevice = rejoinDeviceInventory.payload.devices
+      .find((device) => device.isCurrentDevice === true);
+    assert.ok(rejoinCurrentDevice?.id, "The same re-invited device must remain registered");
+
+    await pageB.locator("#mls-refresh-key-packages").click();
+    const rejoinPackageOwners = await pageB.locator(
+      "#mls-key-package-list .mls-key-package-option strong",
+    ).allTextContents();
+    assert.ok(rejoinPackageOwners.length > 0,
+      "The removed account must publish a fresh one-time KeyPackage for the new invitation");
+    assert.ok(rejoinPackageOwners.every((owner) => owner.trim() === "SKY ID " + accountCId),
+      "The re-invite must expose only the invited account's fresh KeyPackage");
+    const sameDeviceRejoinPackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
+      .filter({ hasText: "Устройство " + rejoinCurrentDevice.id.slice(0, 8) });
+    const sameDeviceRejoinButton = sameDeviceRejoinPackage.getByRole("button", {
+      name: "Пригласить участника", exact: true,
+    }).first();
+    await sameDeviceRejoinButton.waitFor({ state: "visible", timeout: 20000 });
+    await sameDeviceRejoinButton.click();
+    await pageB.waitForFunction(
+      async ({ conversationId, memberPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        if (!response.ok) return false;
+        const roster = await response.json();
+        return roster.pendingInvite?.publicId === memberPublicId &&
+          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
+      },
+      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
+      { timeout: 20000 },
+    );
+
+    await waitForComposer(pageB);
+    await waitForComposer(pageC);
+    await waitForComposer(pageA);
+    await pageC.locator("#message-history article")
+      .filter({ hasText: "PWA group message B to C after sequential Welcome" })
+      .waitFor({ state: "visible", timeout: 20000 });
+    await sendAndReceive(
+      pageB,
+      pageC,
+      "PWA group message B to C after same-device rejoin",
+    );
+
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
       for (const body of requestBodies) {
@@ -3008,7 +3100,7 @@ async function runThreeUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued group messaging between remaining members, continued direct messaging for the removed account, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
+      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued group messaging between remaining members, preserved direct chats, same-device group re-invite with a fresh KeyPackage and preserved local history, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
