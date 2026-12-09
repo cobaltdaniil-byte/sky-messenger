@@ -1032,37 +1032,48 @@ test("group member removal claim is restricted to the original creator device an
   db.devices.set(targetDevice.device.deviceId, targetDevice.device);
   db.devices.set(secondTargetDevice.device.deviceId, secondTargetDevice.device);
 
-  const claimPath = (publicId) =>
-    `${CONVERSATION_PREFIX}${conversationId}/mls/group-member-removals/${publicId}/claim`;
-  const claim = async (record, publicId) => {
+  const createApiFor = (record) => createMlsTransportApi(async (input, init = {}) => {
     activateTestDevice(db, account, record);
-    const request = await makeSignedDeviceRequest(claimPath(publicId), record.session, {
-      method: "POST",
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
     });
-    return handleMlsTransportRequest(request, new URL(request.url), { DB: db });
-  };
+    return handleMlsTransportRequest(request, url, { DB: db });
+  }, record.session);
 
   try {
-    const siblingAttempt = await claim(siblingCreatorDevice, targetAccount.publicId);
-    assert.equal(siblingAttempt.status, 403);
-    assert.equal((await siblingAttempt.json()).error, "group_creator_device_required");
+    const siblingApi = createApiFor(siblingCreatorDevice);
+    await assert.rejects(
+      () => siblingApi.claimGroupMemberRemoval(conversationId, targetAccount.publicId),
+      /group_creator_device_required/u,
+    );
     assert.equal(db.groupMemberRemovalCoordinators.size, 0);
 
-    const creatorClaim = await claim(ownerDevice, targetAccount.publicId);
-    assert.equal(creatorClaim.status, 200);
-    const creatorBody = await creatorClaim.json();
+    const ownerApi = createApiFor(ownerDevice);
+    const creatorBody = await ownerApi.claimGroupMemberRemoval(
+      conversationId, targetAccount.publicId,
+    );
     assert.equal(creatorBody.status, "claimed");
+    assert.equal(creatorBody.conversationId, conversationId);
     assert.equal(creatorBody.memberPublicId, targetAccount.publicId);
     assert.equal(creatorBody.targetDeviceId, targetDevice.device.deviceId);
 
-    const duplicateClaim = await claim(ownerDevice, targetAccount.publicId);
-    assert.equal(duplicateClaim.status, 200);
-    assert.equal((await duplicateClaim.json()).status, "claimed");
+    const duplicateClaim = await ownerApi.claimGroupMemberRemoval(
+      conversationId, targetAccount.publicId,
+    );
+    assert.equal(duplicateClaim.status, "claimed");
+    assert.equal(duplicateClaim.targetDeviceId, targetDevice.device.deviceId);
     assert.equal(db.groupMemberRemovalCoordinators.size, 1);
 
-    const competingMemberClaim = await claim(ownerDevice, secondTargetAccount.publicId);
-    assert.equal(competingMemberClaim.status, 409);
-    assert.equal((await competingMemberClaim.json()).error, "group_operation_pending");
+    await assert.rejects(
+      () => ownerApi.claimGroupMemberRemoval(conversationId, secondTargetAccount.publicId),
+      /group_operation_pending/u,
+    );
     assert.equal(db.groupMemberRemovalCoordinators.size, 1);
   } finally {
     ownerDevice.session.signatureKeyPair.signKey.fill(0);
