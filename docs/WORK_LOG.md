@@ -1277,3 +1277,8 @@
 - Requested one rerun of failed jobs for workflow run `48261050901` after the repository owner reported submitting the GitHub Support ticket. GitHub accepted the rerun (`success: true`).
 - At the latest status read, verify job `148155637460` and isolated Preview deploy job `148155637818` were both `queued`; Preview D1 migration job `148155639661` remained `skipped`. No test step had started at that point, so no verification result is claimed.
 - Do not launch repeated retries if this attempt again fails before its first step. Continue only after a real job result is available. Production, `main`, and remote Preview D1 migrations remain untouched.
+
+### Controlled CI retry still failed before steps — 2026-12-09
+
+- The controlled rerun of run `48261050901` was accepted but both jobs completed with failure and empty step arrays: verify job `148155637460`, isolated Preview deploy job `148155637818`. Preview D1 migration `148155639661` remained skipped.
+- This confirms the hosted-runner allocation blocker remains unresolved after the retry. No TypeScript, unit, Worker, Chromium or Preview deployment commands ran; this is not an application test failure. Do not retry this empty-step pattern again until GitHub Support responds or runner availability changes.
