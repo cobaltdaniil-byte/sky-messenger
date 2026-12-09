@@ -18,6 +18,7 @@ import {
 import { decodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record.js";
 import { createMlsAuthenticationService } from "../.test-build/src/client/mls-authentication.js";
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import { flushMlsConversationOutbox, prepareMlsConversationInvitation } from "../.test-build/src/client/mls-conversation-service.js";
 import { encodeMlsInvitationOperation, mlsInvitationOperationRecordId, decodeMlsInvitationOperation } from "../.test-build/src/client/mls-invitation-ledger.js";
 import {
   decodeMlsWireMessage,
@@ -1035,6 +1036,128 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       },
       "a removed member's stale MLS epoch must not accept post-removal messages",
     );
+
+    // The creator may invite the same account/device back after removal.
+    // The removed device still has its old local ClientState and encrypted
+    // history, but its old-epoch outbox must not cross the new Welcome.
+    await reloadedA.flushOutbox(conversationId);
+    const rejoinGroupRecordId = reloadedA.recordId;
+    await reloadedA.close();
+    reloadedA = null;
+    await reloadedB.close();
+    reloadedB = null;
+
+    const rejoinPackageId = "823e4567-e89b-42d3-a456-426614174103";
+    const publishedAgain = await managerB.publishKeyPackage(rejoinPackageId);
+    assert.equal(publishedAgain.packageId, rejoinPackageId);
+    const availableAgain = await managerA.listKeyPackages(conversationId, 20);
+    assert.ok(availableAgain.some((item) =>
+      item.packageId === rejoinPackageId && item.ownerPublicId === accountB
+    ), "The previously removed device must publish a fresh KeyPackage for re-invitation");
+
+    const rejoinInvitation = await prepareMlsConversationInvitation(
+      managerA, conversationId, accountB, rejoinPackageId,
+    );
+    assert.equal(rejoinInvitation.deviceId, sessionB.deviceId);
+    assert.ok(rejoinInvitation.epoch > 2n,
+      "The new Welcome must use a later group epoch than the old membership");
+
+    const creatorOutbox = await vault.listQueueRecords(
+      masterA.masterKey, accountA, "transport-outbox",
+    );
+    let rejoinWelcomePayload = null;
+    try {
+      for (const record of creatorOutbox) {
+        if (!record.recordId.startsWith("outbox:" + rejoinGroupRecordId + ":")) continue;
+        const queued = JSON.parse(decoder.decode(record.payload));
+        if (queued.packetType === "welcome" && queued.keyPackageId === rejoinPackageId) {
+          rejoinWelcomePayload = queued;
+          break;
+        }
+      }
+    } finally {
+      for (const record of creatorOutbox) record.payload.fill(0);
+    }
+    assert.ok(rejoinWelcomePayload,
+      "The creator must durably queue a fresh Welcome addressed to the re-invited device");
+    const rejoinWelcomeFrame = Buffer.from(rejoinWelcomePayload.wireBytes, "base64url");
+    const rejoinWelcomeMessage = decodeMlsWireMessage(rejoinWelcomeFrame);
+    assert.equal(rejoinWelcomeMessage.wireformat, wireformats.mls_welcome);
+    const rejoinWelcomeDeliveryId = "923e4567-e89b-42d3-a456-426614174104";
+    polledDelivery = {
+      deliveryId: rejoinWelcomeDeliveryId,
+      clientMessageId: rejoinWelcomePayload.clientMessageId,
+      type: "welcome",
+      senderPublicId: accountA,
+      keyPackageId: rejoinPackageId,
+      digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", rejoinWelcomeFrame))),
+      bytes: new Uint8Array(rejoinWelcomeFrame),
+      message: rejoinWelcomeMessage,
+      createdAt: rejoinWelcomePayload.createdAt,
+      expiresAt: Date.now() + 60_000,
+    };
+    deliveryAcknowledged = false;
+    ackAttempt = 1;
+    const queuedAgain = await flushMlsConversationOutbox(managerA, conversationId);
+    assert.ok(queuedAgain >= 2,
+      "The fresh Commit and targeted Welcome must be accepted before the recipient rejoins");
+
+    // The exact same registered device accepts the new Welcome. The old
+    // ClientState is replaced, its obsolete outbox is discarded, and the old
+    // encrypted inbox/history remains readable.
+    const rejoinedRecordId = await managerB.acceptWelcomeDelivery(
+      conversationId, rejoinWelcomeDeliveryId,
+    );
+    assert.equal(rejoinedRecordId, rejoinGroupRecordId);
+    reloadedB = await managerB.loadGroup(rejoinedRecordId);
+    assert.ok(reloadedB);
+    reloadedA = await managerA.loadGroup(rejoinGroupRecordId);
+    assert.ok(reloadedA);
+    assert.equal(reloadedB.epoch, reloadedA.epoch);
+    assert.equal(reloadedB.epoch, rejoinInvitation.epoch);
+
+    const restoredAfterRejoin = await reloadedB.listStoredMessages(conversationId);
+    assert.ok(restoredAfterRejoin.some((item) =>
+      item.direction === "inbound" &&
+      decoder.decode(item.message) === "different bytes with reused delivery ID"
+    ), "A fresh membership Welcome must preserve old encrypted inbound history");
+    assert.ok(restoredAfterRejoin.some((item) =>
+      item.direction === "outbound" &&
+      decoder.decode(item.message) === "reply after reload"
+    ), "A fresh membership Welcome must preserve old encrypted outbound history");
+    for (const item of restoredAfterRejoin) {
+      item.message.fill(0);
+      item.authenticatedData.fill(0);
+    }
+
+    const remainingRejoinOutbox = await vault.listQueueRecords(
+      masterB.masterKey, accountB, "transport-outbox",
+    );
+    try {
+      assert.equal(
+        remainingRejoinOutbox.some((record) =>
+          record.recordId.startsWith("outbox:" + rejoinGroupRecordId + ":")
+        ),
+        false,
+        "Old-epoch queued packets must be removed when the device rejoins with a fresh Welcome",
+      );
+    } finally {
+      for (const record of remainingRejoinOutbox) record.payload.fill(0);
+    }
+
+    const rejoinMessage = encoder.encode("message after same-device group rejoin");
+    const rejoinOutgoing = await reloadedB.send(rejoinMessage, undefined, conversationId);
+    rejoinMessage.fill(0);
+    const rejoinIncoming = await reloadedA.processIncoming(
+      decodeMlsWireMessage(encodeMlsWireMessage(rejoinOutgoing)),
+    );
+    assert.equal(rejoinIncoming.kind, "applicationMessage");
+    if (rejoinIncoming.kind === "applicationMessage") {
+      assert.equal(decoder.decode(rejoinIncoming.message), "message after same-device group rejoin");
+      rejoinIncoming.message.fill(0);
+      rejoinIncoming.authenticatedData.fill(0);
+    }
+    rejoinWelcomeFrame.fill(0);
 
     await assert.rejects(
       () => managerBWithWrongMasterKey.loadGroup(mlsRecordId(groupId)),
