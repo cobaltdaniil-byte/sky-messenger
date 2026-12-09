@@ -2,7 +2,7 @@ import type { Env, D1Database } from "../env.js";
 import { constantTimeEqual, toBase64Url } from "../auth/encoding.js";
 import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "../auth/handlers.js";
-import { publishLiveEvent } from "../live-events.js";
+import { publishLiveEvent, publishLiveEventToDevices } from "../live-events.js";
 
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
@@ -395,19 +395,30 @@ async function publishKeyPackage(
 
   try {
     const pendingGroups = await db.prepare(`
-      SELECT DISTINCT conversation.created_by AS account_uuid, pending.conversation_uuid
+      SELECT DISTINCT conversation.created_by AS account_uuid,
+        group_info.created_by_device_uuid AS device_uuid, pending.conversation_uuid
       FROM conversation_group_pending_invites pending
       INNER JOIN conversations conversation
         ON conversation.conversation_uuid = pending.conversation_uuid
+      INNER JOIN conversation_groups group_info
+        ON group_info.conversation_uuid = pending.conversation_uuid
+      INNER JOIN account_devices creator_device
+        ON creator_device.device_uuid = group_info.created_by_device_uuid
+       AND creator_device.account_uuid = conversation.created_by
+       AND creator_device.revoked_at IS NULL
       WHERE pending.account_uuid = ?
         AND pending.device_uuid IS NULL
         AND conversation.created_by <> ?
     `).bind(account.accountUuid, account.accountUuid).all<{
       account_uuid: string;
+      device_uuid: string;
       conversation_uuid: string;
     }>();
     await Promise.all(pendingGroups.results.map((pending) =>
-      publishLiveEvent(env, [pending.account_uuid], {
+      publishLiveEventToDevices(env, [{
+        accountUuid: pending.account_uuid,
+        deviceId: pending.device_uuid,
+      }], {
         type: "conversation.changed",
         conversationId: pending.conversation_uuid,
         createdAt: now,
@@ -870,11 +881,17 @@ async function sendDelivery(
       return json({ error: "idempotency_conflict" }, 409);
     }
     const retryRecipients = await db.prepare(
-      "SELECT DISTINCT account_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
-    ).bind(existing.delivery_uuid, account.accountUuid).all<{ account_uuid: string }>();
-    await publishLiveEvent(
+      "SELECT DISTINCT account_uuid, device_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
+    ).bind(existing.delivery_uuid, account.accountUuid).all<{
+      account_uuid: string;
+      device_uuid: string;
+    }>();
+    await publishLiveEventToDevices(
       env,
-      retryRecipients.results.map((row) => row.account_uuid),
+      retryRecipients.results.map((row) => ({
+        accountUuid: row.account_uuid,
+        deviceId: row.device_uuid,
+      })),
       {
         type: existing.packet_type === "application" ? "message.created" : "conversation.changed",
         conversationId,
@@ -1100,11 +1117,17 @@ async function sendDelivery(
     }
     await db.batch(statements);
     const recipients = await db.prepare(
-      "SELECT DISTINCT account_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
-    ).bind(deliveryId, account.accountUuid).all<{ account_uuid: string }>();
-    await publishLiveEvent(
+      "SELECT DISTINCT account_uuid, device_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
+    ).bind(deliveryId, account.accountUuid).all<{
+      account_uuid: string;
+      device_uuid: string;
+    }>();
+    await publishLiveEventToDevices(
       env,
-      recipients.results.map((row) => row.account_uuid),
+      recipients.results.map((row) => ({
+        accountUuid: row.account_uuid,
+        deviceId: row.device_uuid,
+      })),
       {
         type: packetType === "application" ? "message.created" : "conversation.changed",
         conversationId,
@@ -1346,7 +1369,10 @@ async function finalizeGroupInvitation(
         senderDevice.deviceId,
       ).first<{ account_uuid: string; device_uuid: string }>();
       if (accepted) {
-        await publishLiveEvent(env, [accepted.account_uuid], {
+        await publishLiveEventToDevices(env, [{
+          accountUuid: accepted.account_uuid,
+          deviceId: accepted.device_uuid,
+        }], {
           type: "conversation.changed",
           conversationId,
           createdAt: now,
@@ -1425,7 +1451,10 @@ async function finalizeGroupInvitation(
       "SELECT 1 AS ok FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?",
     ).bind(match.welcome_delivery_uuid, match.account_uuid, match.device_uuid).first<{ ok: number }>();
     if (!receipt) return json({ error: "group_invitation_finalize_incomplete" }, 503);
-    await publishLiveEvent(env, [match.account_uuid], {
+    await publishLiveEventToDevices(env, [{
+      accountUuid: match.account_uuid,
+      deviceId: match.device_uuid,
+    }], {
       type: "conversation.changed",
       conversationId,
       createdAt: now,
