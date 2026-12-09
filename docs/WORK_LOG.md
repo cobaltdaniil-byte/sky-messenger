@@ -1406,3 +1406,12 @@
 
 
 - Further rejoin hardening: a fresh KeyPackage published for a pending rejoin is tracked separately from the consumed package's old expiry cache. The five-second fallback poll now reuses the still-valid fresh package instead of publishing duplicates. An unclaimed rejoin package is retained across an invite cancellation until it expires or a Welcome is accepted. The PWA E2E now waits one fallback interval and asserts that exactly one KeyPackage remains available. Commits: `0173c4724ef133a53aa41e699b35f17b79ffe460`, `383f600307e67518bb02c60ec77fc39cb46139db`, `503d63bee9afaff05930faf86f114da4e2a2dc6a`.
+
+
+### Bind MLS inbox and outbox operations to the owning conversation — 2026-12-09
+
+- A focused review found that an already-open MLS group session accepted any syntactically valid conversation UUID in `syncInbox()` and `flushOutbox()`. The signed transport validated the UUID format, but the session itself did not verify that the requested conversation ID derived the same stable MLS group record as the open session. This left room for an application-level cross-conversation routing mistake.
+- Both operations now fail closed before network access unless `mlsConversationGroupRecordId(conversationId)` exactly matches the current session's `recordId`. This binds inbox polling and durable outbox delivery to the group whose MLS state generated or will process the ciphertext.
+- Added a regression case using a second valid UUID: a session must reject mismatched inbox polling before calling the delivery transport and reject mismatched outbox flushing before sending any packet.
+- Implementation commit: `2107c1fc0b50e10ada8cfa481730ce6b8ae3ed41`. Regression-test commit: `0c38807b992f7f6493bff165e0b55b2bf5ada3f9`.
+- Verification boundary: test source is committed but was **not executed**. GitHub Actions remains blocked by the previously documented billing/runner limitation; no workflow retry, Preview deployment, production change, PR merge, APK, or Android build was started. Stage 8 remains in progress.
