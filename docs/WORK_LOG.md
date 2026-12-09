@@ -1161,3 +1161,12 @@
 - Inspected the authoritative `POST /api/v1/conversations/{id}/members` route. A newly inserted pending invitation returns **201 Created**; an idempotent retry for the same pending invitation returns **200 OK**.
 - Corrected the new third-member E2E assertion to expect 201 on the first add. The follow-up duplicate retry continues to assert 200 and `duplicate: true`.
 - This removes an incorrect test expectation without changing the API or group invitation behavior.
+
+
+### Latest CI status and API response contract — 2026-12-09
+
+- The latest test checkpoint is `a020869ef35dedeee02a6e95d8799625ebdbe8e7`. The three-member E2E instruments the exact third-member POST and verifies the returned group ID, member SKY ID, pending status and non-duplicate creation.
+- The server's first successful add-member insert returns `201 Created`; same-target retry while the slot is pending returns `200 OK` with `duplicate: true`. The E2E now expects these distinct paths correctly.
+- CI run `48255385048` on `a020869` again failed before execution: both executable jobs had `runner_id: 0`, blank runner names, empty steps and no logs. This confirms hosted runner allocation remains blocked; it is not a code-level test result.
+- Current stage remains **8/23 — full group chats**. The selector-preservation fix and form-readiness guard are committed but await a real test execution. Do not mark the third-device Welcome/ACK or three-way encrypted group messaging complete yet.
+- PR #1 remains open/Draft/unmerged, based on `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No `main), production Worker/D1, remote Preview D1 migration, DNS, paid infrastructure or APK was changed.
