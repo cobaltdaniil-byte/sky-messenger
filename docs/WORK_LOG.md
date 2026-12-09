@@ -1086,3 +1086,11 @@
 - This commit improves failure output: on an MLS composer timeout the E2E captures the current UI MLS status, member roster, composer state on all three pages, and the server-side group roster/pending-invite snapshot. It does not weaken the assertion or treat the outstanding Welcome as accepted.
 - Commits in this slice: `58550c9` (pending-invite KeyPackage filtering), `53c4a45` (regression test/mock update), `4168c5f` (serialize invite creation with background sync and handle legacy Preview schema), and `e9ae1c0` (preserve direct-chat KeyPackage discovery with group schema).
 - PR #1 remains **open / Draft / not merged**, targeting `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. Remote Preview D1 group migrations remain skipped/unapplied. No `main`, production Worker/D1, production secrets/bindings, DNS, paid infrastructure, or Android product runtime was changed; no APK build was triggered.
+
+### Direct-chat invitation guard regression fixed — 2026-12-09
+
+- The three-user Chromium run on HEAD `86ceec0fbb3951539cf1e18057f02bad25d66684` passed **227/227 Node tests**, migration/schema checks, Worker bundle build, the two-user local Chromium PWA E2E, and the isolated Preview Worker smoke test, but failed in the earlier two-account direct-chat setup before the group flow began. The diagnostics confirmed `Group conversation ID: null`.
+- Root cause was in the new invitation serialization guard in `src/client/main.ts`: it required `activeConversation.kind === "group"` inside the shared KeyPackage invitation handler. That handler is also used for direct conversations, so every direct-chat invitation was rejected before Commit/Welcome creation.
+- Fixed the guard to verify that the same conversation remains active by UUID, without restricting its kind. This keeps the concurrency protection for both direct and group MLS invitations.
+- The existing direct-chat Chromium flow is the regression test for this fix; the subsequent three-account/group flow can only proceed after it passes.
+- No APK build, remote Preview D1 migration, production deployment, or change to `main` was made. PR #1 remains Draft and unmerged.

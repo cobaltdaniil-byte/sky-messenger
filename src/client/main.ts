@@ -1969,8 +1969,8 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
           // for the active operation to release its decrypted MLS state.
           await waitForMlsGroupOperationIdle();
           if (activeConversationId !== conversation.conversation_uuid ||
-              activeConversation?.kind !== "group") {
-            throw new Error("Открой группу заново, чтобы безопасно продолжить приглашение.");
+              activeConversation?.conversation_uuid !== conversation.conversation_uuid) {
+            throw new Error("Открой эту переписку заново, чтобы безопасно продолжить приглашение.");
           }
           await prepareMlsConversationInvitation(
             currentManager,
