@@ -509,17 +509,21 @@ function openLiveEventsSocket(): void {
     if ((value.type !== "message.created" && value.type !== "conversation.changed") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
-    // Reconcile the server conversation roster before MLS sync. For a
-    // same-device re-invite, the roster's pendingInvite state must be known
-    // before an old local ClientState can make the composer look joined.
-    void (async () => {
-      await refreshMessenger();
-      if (typeof value.conversationId === "string" &&
-          activeConversationId === value.conversationId) {
+    // Group membership changes must refresh the roster before MLS sync. For a
+    // same-device re-invite, pendingInvite must be known before an old local
+    // ClientState can make the composer look joined. Ordinary message events
+    // keep the fast path and do not wait for the full conversation-list refresh.
+    const messengerRefresh = refreshMessenger();
+    if (typeof value.conversationId === "string" &&
+        activeConversationId === value.conversationId) {
+      void (async () => {
+        if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
+          await messengerRefresh;
+        }
         await syncActiveMlsConversation();
         if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
-      }
-    })();
+      })();
+    }
   });
 
   socket.addEventListener("error", () => {
