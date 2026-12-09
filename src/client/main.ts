@@ -352,7 +352,10 @@ app.innerHTML = `
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
-                    <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
+                    <button class="install-button mls-send-button" id="mls-message-send" type="submit" disabled aria-label="Отправить сообщение">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7.5 18-3.8-7.7L2 9.5 21 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.7 13.3 21 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                      <span class="visually-hidden">Отправить</span>
+                    </button>
                     <button class="small-action" id="mls-outbox-retry" type="button" hidden>Повторить доставку</button>
                   </div>
                   <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
@@ -433,22 +436,42 @@ app.innerHTML = `
           </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
+            <div class="rail-brand" aria-label="SKY Messenger">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+                <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+              <strong>SKY</strong>
+            </div>
             <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span>
               <span>Чаты</span>
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
             </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
+            <button class="bottom-nav-item rail-groups-button" type="button" data-chat-category="groups" data-rail-groups disabled aria-label="Группы">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
-              <span>Контакты</span>
+              <span>Группы</span>
             </button>
             <button class="bottom-nav-item" type="button" data-main-nav="calls" aria-label="Звонки">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg></span>
               <span>Звонки</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Профиль">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
-              <span>Профиль</span>
+            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Истории — скоро">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></span>
+              <span>Истории</span>
+            </button>
+            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Боты — скоро">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
+              <span>Боты</span>
+            </button>
+            <span class="rail-nav-spacer" aria-hidden="true"></span>
+            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
+              <span>Контакты</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
+              <span>Настройки</span>
             </button>
           </nav>
         </div>
@@ -1244,6 +1267,7 @@ const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
 const groupCategoryButton = document.querySelector<HTMLButtonElement>('[data-chat-category="groups"]');
+const groupRailButton = document.querySelector<HTMLButtonElement>("[data-rail-groups]");
 const groupCreateToggle = document.querySelector<HTMLButtonElement>("#group-create-toggle");
 const groupCreateForm = document.querySelector<HTMLFormElement>("#group-create-form");
 const groupCreateName = document.querySelector<HTMLInputElement>("#group-create-name");
@@ -1611,6 +1635,12 @@ async function refreshMessenger(): Promise<void> {
         groupConversationsAvailable ? "Группы" : "Группы — ожидается настройка тестовой базы",
       );
     }
+    if (groupRailButton) {
+      groupRailButton.disabled = !groupConversationsAvailable;
+      groupRailButton.title = groupConversationsAvailable
+        ? "Открыть групповые чаты"
+        : "Групповые чаты станут доступны после настройки сервера";
+    }
     loadedConversations = conversationResult.conversations;
     updateGroupCreationControls();
     if (!groupConversationsAvailable && activeChatCategory === "groups") {
@@ -1744,7 +1774,10 @@ function setActiveChatCategory(category: "all" | "groups"): void {
 for (const button of chatCategoryButtons) {
   button.addEventListener("click", () => {
     const category = button.dataset.chatCategory;
-    if (category === "all" || category === "groups") setActiveChatCategory(category);
+    if (category === "all" || category === "groups") {
+      if (button.hasAttribute("data-rail-groups")) showMainView("chats");
+      setActiveChatCategory(category);
+    }
   });
 }
 
