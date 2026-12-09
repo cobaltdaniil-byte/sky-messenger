@@ -1519,6 +1519,7 @@ async function acknowledgeDelivery(
   deliveryId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -1645,6 +1646,17 @@ async function acknowledgeDelivery(
     return json({ error: "group_welcome_not_pending_or_joined" }, 409);
   }
 
+  const sender = await db.prepare(
+    "SELECT sender_uuid FROM mls_deliveries WHERE delivery_uuid = ? AND conversation_uuid = ?",
+  ).bind(deliveryId, conversationId).first<{ sender_uuid: string }>();
+  if (sender && sender.sender_uuid !== account.accountUuid) {
+    await publishLiveEvent(env, [sender.sender_uuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: now,
+    });
+  }
+
   let groupJoined = false;
   if (isGroup) {
     try {
@@ -1669,6 +1681,7 @@ async function markConversationMessagesRead(
   conversationId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -1694,6 +1707,23 @@ async function markConversationMessagesRead(
     now, account.accountUuid, requestingDevice.deviceId,
     conversationId, account.accountUuid, now,
   ).run();
+  if (updated.meta.changes > 0) {
+    const senders = await db.prepare(`
+      SELECT DISTINCT delivery.sender_uuid
+      FROM mls_device_delivery_receipts receipt
+      INNER JOIN mls_deliveries delivery ON delivery.delivery_uuid = receipt.delivery_uuid
+      WHERE receipt.account_uuid = ? AND receipt.device_uuid = ? AND receipt.read_at = ?
+        AND delivery.conversation_uuid = ? AND delivery.sender_uuid <> ?
+        AND delivery.packet_type = 'application'
+    `).bind(
+      account.accountUuid, requestingDevice.deviceId, now, conversationId, account.accountUuid,
+    ).all<{ sender_uuid: string }>();
+    await publishLiveEvent(env, senders.results.map((row) => row.sender_uuid), {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: now,
+    });
+  }
   return json({
     ok: true,
     readAt: now,
@@ -1859,10 +1889,10 @@ export async function handleMlsTransportRequest(
     return finalizeGroupInvitation(request, url, groupInvitationFinalize[1], account, db, env);
   }
   if (acknowledgement && isUuid(acknowledgement[1]) && isUuid(acknowledgement[2])) {
-    return acknowledgeDelivery(request, url, acknowledgement[1], acknowledgement[2], account, db);
+    return acknowledgeDelivery(request, url, acknowledgement[1], acknowledgement[2], account, db, env);
   }
   if (conversationRead && isUuid(conversationRead[1])) {
-    return markConversationMessagesRead(request, url, conversationRead[1], account, db);
+    return markConversationMessagesRead(request, url, conversationRead[1], account, db, env);
   }
   if (messageReceipts && isUuid(messageReceipts[1])) {
     return listMessageReceiptSummaries(request, url, messageReceipts[1], account, db);
