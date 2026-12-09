@@ -1907,7 +1907,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       listedGroup.group_name = result.groupName;
       renderConversations(loadedConversations);
     }
-    if (groupRenameForm) groupRenameForm.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    if (groupRenameForm) groupRenameForm.hidden = !result.canEditDetails || !activeDeviceSession;
     if (groupRenameInput && !groupRenameDirty && !groupRenameBusy) {
       groupRenameInput.value = result.groupName;
     }
@@ -1919,7 +1919,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       groupDescriptionText.textContent = result.description || "Описание не добавлено.";
     }
     if (groupDescriptionForm) {
-      groupDescriptionForm.hidden = !result.isCreatorDevice || !activeDeviceSession;
+      groupDescriptionForm.hidden = !result.canEditDetails || !activeDeviceSession;
     }
     if (groupDescriptionInput && !groupDescriptionDirty && !groupDescriptionBusy) {
       groupDescriptionInput.value = result.description;
@@ -1935,6 +1935,45 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       item.className = "messenger-item group-member-item";
       appendText(item, "strong", member.display_name || "Пользователь SKY");
       appendText(item, "span", "SKY ID " + member.public_id, "item-meta");
+      const roleText = member.role === "owner"
+        ? "Создатель группы"
+        : member.role === "admin" ? "Администратор" : "Участник";
+      appendText(item, "span", roleText, "item-meta");
+      if (member.status === "joined" && member.public_id !== activeAccountPublicId &&
+          result.canManageAdmins) {
+        const roleButton = document.createElement("button");
+        roleButton.type = "button";
+        roleButton.className = "small-action group-admin-role-button";
+        roleButton.textContent = member.role === "admin"
+          ? "Снять права администратора"
+          : "Назначить администратором";
+        roleButton.disabled = groupMemberAddBusy;
+        roleButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || activeConversationId !== conversationId) return;
+          const nextRole = member.role === "admin" ? "member" : "admin";
+          const actionText = nextRole === "admin" ? "назначить администратором" : "снять права администратора у";
+          if (!window.confirm(actionText + " пользователя " +
+              (member.display_name || member.public_id) + "?")) return;
+          groupMemberAddBusy = true;
+          roleButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          groupMembersStatus.textContent = "Сохраняем права участника…";
+          try {
+            await messagingApi.setGroupAdmin(conversationId, member.public_id, nextRole);
+            await refreshGroupMembers(conversationId);
+            groupMembersStatus.textContent = nextRole === "admin"
+              ? "Права администратора назначены. Он сможет менять название и описание группы."
+              : "Права администратора сняты.";
+          } catch (error) {
+            groupMembersStatus.textContent = publicError(error);
+          } finally {
+            groupMemberAddBusy = false;
+            if (groupMemberAddSubmit) updateGroupMemberAddSubmitState();
+            if (activeConversationId === conversationId) await refreshGroupMembers(conversationId);
+          }
+        });
+        item.append(roleButton);
+      }
       const statusText = member.status === "joined"
         ? "Защищённое подключение подтверждено"
         : member.status === "pending"
@@ -2110,7 +2149,7 @@ groupRenameForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const conversation = activeConversation;
   const state = activeGroupMembersResult;
-  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+  if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
       !activeDeviceSession || !groupRenameInput || groupRenameBusy) return;
 
   const groupName = groupRenameInput.value.trim();
@@ -2168,7 +2207,7 @@ groupDescriptionForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const conversation = activeConversation;
   const state = activeGroupMembersResult;
-  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+  if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
       !activeDeviceSession || !groupDescriptionInput || groupDescriptionBusy) return;
 
   const description = groupDescriptionInput.value.trim();
