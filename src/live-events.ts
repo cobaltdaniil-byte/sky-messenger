@@ -156,9 +156,16 @@ export async function publishLiveEvent(
   const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
   const targets = await Promise.all(uniqueAccounts.map(async (accountUuid) => {
     try {
-      const devices = await db.prepare(
-        "SELECT device_uuid FROM account_devices WHERE account_uuid = ? AND revoked_at IS NULL",
-      ).bind(accountUuid).all<{ device_uuid: string }>();
+      const devices = await db.prepare(`
+        SELECT DISTINCT device.device_uuid
+        FROM account_devices device
+        INNER JOIN sessions session
+          ON session.device_uuid = device.device_uuid
+         AND session.account_uuid = device.account_uuid
+        WHERE device.account_uuid = ?
+          AND device.revoked_at IS NULL
+          AND session.expires_at > ?
+      `).bind(accountUuid, Date.now()).all<{ device_uuid: string }>();
       return devices.results.map((device) => ({
         accountUuid,
         deviceId: device.device_uuid,
