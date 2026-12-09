@@ -191,11 +191,13 @@ test("application MLS group manager prepares one-time packages, joins, persists 
   let keyPackagePublishAttempt = 0;
   const publishedKeyPackages = new Map();
   const claimedKeyPackages = new Set();
+  const deliveryPollCursors = [];
   let polledDelivery = null;
   let deliveryAcknowledged = false;
   let ackAttempt = 0;
   const testTransport = {
-    async pollDeliveries() {
+    async pollDeliveries(_conversationId, after) {
+      deliveryPollCursors.push(after ?? null);
       return {
         deliveries: deliveryAcknowledged || !polledDelivery ? [] : [{ ...polledDelivery, bytes: polledDelivery.bytes.slice() }],
         nextCursor: null,
@@ -506,7 +508,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       createdAt: welcomeCreatedAt,
       expiresAt: welcomeCreatedAt + 60_000,
     };
-    const pendingWelcomes = await managerB.listPendingWelcomes(conversationId);
+    const welcomeCursor = `${String(welcomeCreatedAt - 1)}:323e4567-e89b-42d3-a456-426614174007`;
+    const pendingWelcomes = await managerB.listPendingWelcomes(conversationId, 50, welcomeCursor);
+    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
+      "pending Welcome metadata must be read from the active inbox cursor");
     assert.deepEqual(pendingWelcomes, [{
       deliveryId: welcomeDeliveryId,
       senderPublicId: accountA,
@@ -530,11 +535,15 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     deliveryAcknowledged = false;
     ackAttempt = 0;
     await assert.rejects(
-      () => managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId),
+      () => managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor),
       /simulated lost ACK response/u,
       "a lost Welcome ACK must not undo the locally committed group state",
     );
-    const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId);
+    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
+      "the first Welcome payload lookup must reuse the metadata page cursor");
+    const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor);
+    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
+      "the idempotent ACK-recovery lookup must reuse the same cursor");
     groupB = await loadMlsConversationGroup(managerB, conversationId);
     assert.ok(groupB);
     assert.equal(joinedRecordId, groupRecordId);
