@@ -337,7 +337,7 @@ export async function syncMlsConversation(
   manager: Pick<MlsGroupManager,
     "listPendingWelcomes" | "acceptWelcomeDelivery" | "loadGroup">,
   conversationId: string,
-  options: { after?: string; deliveryLimit?: number; messageLimit?: number } = {},
+  options: { after?: string; deliveryLimit?: number; messageLimit?: number; requireFreshWelcome?: boolean } = {},
 ): Promise<SyncedMlsConversation> {
   const deliveryLimit = options.deliveryLimit ?? 25;
   const messageLimit = options.messageLimit ?? 100;
@@ -372,12 +372,12 @@ export async function syncMlsConversation(
   try {
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
-    // A targeted Welcome without this device's matching private KeyPackage means
-    // this device is not in the current group epoch, even if an old local
-    // ClientState exists from a previous membership. Keep its local history
-    // readable but do not grant the composer/send permission until a fresh
-    // Welcome is accepted.
-    const joined = acceptedWelcomes.length > 0 || skippedWelcomes.length === 0;
+    // A skipped Welcome may belong to a sibling device of an account that is
+    // already a member. Only gate the existing local state when the Worker has
+    // confirmed that this account is specifically waiting to rejoin this group.
+    const joined = acceptedWelcomes.length > 0 ||
+      skippedWelcomes.length === 0 ||
+      options.requireFreshWelcome === false;
     return { joined, acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();

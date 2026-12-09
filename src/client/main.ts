@@ -2910,8 +2910,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
-      synced = await syncMlsConversation(manager, conversation.conversation_uuid,
-        activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
+      synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
+        ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
+        // A pending Welcome for a sibling device must not interrupt this
+        // device's composer. Require a fresh Welcome only for a server-confirmed
+        // rejoin of the current account after group removal.
+        requireFreshWelcome: conversation.kind === "group" && activeGroupPendingRejoin,
+      });
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
       if (synced.acceptedWelcomes.length > 0) {

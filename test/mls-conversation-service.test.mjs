@@ -363,6 +363,28 @@ test("an old local group state does not grant membership while this device await
   ]);
 });
 
+test("an existing member stays joined while a sibling device's Welcome remains pending", async () => {
+  const calls = [];
+  const pendingSiblingWelcome = {
+    deliveryId: "323e4567-e89b-42d3-a456-426614174113",
+    senderPublicId: "123456789",
+    keyPackageId: "823e4567-e89b-42d3-a456-426614174114",
+    createdAt: 21,
+    expiresAt: 31,
+  };
+  const group = makeGroup(calls);
+  const result = await syncMlsConversation({
+    async listPendingWelcomes() { return [pendingSiblingWelcome]; },
+    async acceptWelcomeDelivery() { throw new MlsWelcomeKeyPackageNotFoundError(); },
+    async loadGroup() { return group; },
+  }, conversationId, { requireFreshWelcome: false });
+
+  assert.equal(result.joined, true,
+    "A Welcome for a sibling device must not disable the current member's composer");
+  assert.deepEqual(result.skippedWelcomes, [pendingSiblingWelcome]);
+  assert.equal(result.messages.length, 1);
+});
+
 test("conversation sync reports that this device has not joined when no local group exists", async () => {
   const result = await syncMlsConversation({
     async listPendingWelcomes() { return []; },
