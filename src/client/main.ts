@@ -2360,7 +2360,7 @@ async function syncActiveMlsConversation(): Promise<void> {
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
       // ClientState remains useful for history but must not unlock the composer.
-      const joined = joined && !(
+      const joined = synced.joined && !(
         conversation.kind === "group" &&
         activeInvitationRole === "recipient" &&
         activeGroupPendingRejoin
@@ -2422,6 +2422,12 @@ async function syncActiveMlsConversation(): Promise<void> {
           ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
       } else if (synced.acceptedWelcomes.length > 0) {
         mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
+      } else if (!joined && conversation.kind === "group" &&
+          activeInvitationRole === "recipient" && activeGroupPendingRejoin) {
+        mlsSetupStatus.textContent =
+          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()
+            ? "Устройство подготовлено. Ожидаем новое защищённое приглашение…"
+            : "Подготавливаем новое защищённое подключение к группе…";
       } else if (synced.skippedWelcomes.length > 0) {
         mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
           synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
