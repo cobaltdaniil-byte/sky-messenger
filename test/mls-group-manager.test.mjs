@@ -905,7 +905,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     ackAttempt = 0;
     await assert.rejects(() => groupB.syncInbox(conversationId), /simulated ACK failure before server commit/u);
     const ackRetry = await groupB.syncInbox(conversationId);
-    assert.deepEqual(ackRetry, { processed: 0, acknowledged: 1, nextCursor: null });
+    assert.deepEqual(ackRetry, {
+      processed: 0,
+      acknowledged: 1,
+      nextCursor: `${String(polledDelivery.createdAt)}:${deliveryId}`,
+    });
     assert.equal(deliveryAcknowledged, true,
       "redelivery after a failed ACK must be deduplicated then acknowledged");
     const conflictingMessage = await groupA.send(encoder.encode("different bytes with reused delivery ID"));
