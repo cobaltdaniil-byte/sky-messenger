@@ -944,46 +944,65 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Accepting the fresh Welcome must leave restored messages in the read-only archive",
     );
     // A background inbox refresh must not flicker or disable the user's
-    // Send control. Hold the next MLS poll open and inspect the live composer.
-    let releaseHeldSync;
-    let markHeldSyncStarted;
-    const heldSyncStarted = new Promise((resolve) => { markHeldSyncStarted = resolve; });
-    const heldSyncGate = new Promise((resolve) => { releaseHeldSync = resolve; });
-    let heldSyncRequest = false;
-    const deliveryRoute = "**/api/v1/conversations/*/mls/deliveries*";
-    await recoveryPage.route(deliveryRoute, async (route) => {
-      if (!heldSyncRequest && route.request().method() === "GET") {
-        heldSyncRequest = true;
-        markHeldSyncStarted();
-        // Fetch upstream once, then hold only the browser's response. This
-        // avoids continuing a Playwright Route after another navigation/cleanup
-        // path may already have resumed the intercepted request.
-        const response = await route.fetch();
-        await heldSyncGate;
-        await route.fulfill({ response });
-        return;
-      }
-      await route.continue();
+    // Send control. Hold one fetch response open without a network Route: the
+    // request still reaches the local Worker exactly once and Playwright cannot
+    // double-handle it during page cleanup.
+    await recoveryPage.evaluate(() => {
+      const originalFetch = window.fetch.bind(window);
+      const state = window as Window & {
+        __skyHoldNextMlsSync?: boolean;
+        __skyMlsSyncHeld?: boolean;
+        __skyReleaseMlsSync?: (() => void) | null;
+        __skyOriginalFetch?: typeof window.fetch;
+      };
+      state.__skyOriginalFetch = originalFetch;
+      state.__skyHoldNextMlsSync = true;
+      state.__skyMlsSyncHeld = false;
+      state.__skyReleaseMlsSync = null;
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const requestUrl = new URL(
+          typeof input === "string" || input instanceof URL ? input.toString() : input.url,
+          window.location.href,
+        );
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        const shouldHold = state.__skyHoldNextMlsSync === true &&
+          method.toUpperCase() === "GET" &&
+          requestUrl.pathname.includes("/mls/deliveries");
+        if (!shouldHold) return originalFetch(input, init);
+
+        state.__skyHoldNextMlsSync = false;
+        const response = await originalFetch(input, init);
+        state.__skyMlsSyncHeld = true;
+        await new Promise<void>((resolve) => { state.__skyReleaseMlsSync = resolve; });
+        state.__skyReleaseMlsSync = null;
+        return response;
+      };
     });
     try {
       await recoveryPage.evaluate(() => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
-      await Promise.race([
-        heldSyncStarted,
-        new Promise((_, reject) => setTimeout(
-          () => reject(new Error("The forced background MLS sync did not start")),
-          10000,
-        )),
-      ]);
+      await recoveryPage.waitForFunction(
+        () => (window as Window & { __skyMlsSyncHeld?: boolean }).__skyMlsSyncHeld === true,
+        null,
+        { timeout: 10000 },
+      );
       assert.equal(
         await recoveryPage.locator("#mls-message-send").isEnabled(),
         true,
         "Background MLS synchronization must not disable the Send button",
       );
     } finally {
-      releaseHeldSync();
-      await recoveryPage.unroute(deliveryRoute);
+      await recoveryPage.evaluate(() => {
+        const state = window as Window & {
+          __skyReleaseMlsSync?: (() => void) | null;
+          __skyOriginalFetch?: typeof window.fetch;
+          __skyMlsSyncHeld?: boolean;
+        };
+        state.__skyReleaseMlsSync?.();
+        if (state.__skyOriginalFetch) window.fetch = state.__skyOriginalFetch;
+        state.__skyMlsSyncHeld = false;
+      });
     }
 
     const livePwaMessage = "PWA live message after accepting a targeted MLS Welcome";
