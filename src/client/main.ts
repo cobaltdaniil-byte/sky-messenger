@@ -1798,6 +1798,7 @@ let mlsInvitationBusy = false;
 let mlsKeyPackagePublishBusy = false;
 let activeMlsJoined = false;
 const publishedMlsKeyPackages = new Map<string, number>();
+const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
 let pendingMlsDraftSendConversationId: string | null = null;
 
@@ -1873,6 +1874,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     activeGroupPendingRejoin = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
     );
+    if (!activeGroupPendingRejoin) {
+      pendingRejoinKeyPackagesPublished.delete(conversationId);
+    }
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
@@ -2295,11 +2299,15 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   const conversation = activeConversation;
   if (!manager || !conversation || activeInvitationRole !== "recipient" ||
       !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
-  const publishedUntil = publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0;
+  const conversationId = conversation.conversation_uuid;
+  const isPendingRejoin = activeGroupPendingRejoin;
+  const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
-  // Welcome. Its local expiry cache is not proof that the server still has an
-  // available package, so a fresh targeted Welcome always needs a new one.
-  if (!activeGroupPendingRejoin && publishedUntil > Date.now()) return;
+  // Welcome. Ignore that old cache once, but remember the fresh package so the
+  // five-second fallback poll does not keep publishing additional packages.
+  const rejoinPackageAlreadyPublished = pendingRejoinKeyPackagesPublished.has(conversationId);
+  if (publishedUntil > Date.now() &&
+      (!isPendingRejoin || rejoinPackageAlreadyPublished)) return;
 
   mlsKeyPackagePublishBusy = true;
   if (mlsPublishButton) mlsPublishButton.disabled = true;
@@ -2307,8 +2315,9 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   try {
     const packageId = crypto.randomUUID();
     const published = await manager.publishKeyPackage(packageId);
-    publishedMlsKeyPackages.set(conversation.conversation_uuid, published.expiresAt);
-    if (activeConversationId === conversation.conversation_uuid) {
+    publishedMlsKeyPackages.set(conversationId, published.expiresAt);
+    if (isPendingRejoin) pendingRejoinKeyPackagesPublished.add(conversationId);
+    if (activeConversationId === conversationId) {
       mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
     }
   } catch (error) {
@@ -2368,7 +2377,10 @@ async function syncActiveMlsConversation(): Promise<void> {
         activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
-      if (synced.acceptedWelcomes.length > 0) activeGroupPendingRejoin = false;
+      if (synced.acceptedWelcomes.length > 0) {
+        activeGroupPendingRejoin = false;
+        pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+      }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
       // ClientState remains useful for history but must not unlock the composer.
@@ -2994,6 +3006,8 @@ logoutButton?.addEventListener("click", async () => {
     activeAccountPublicId = null;
     activeConversationId = null;
     activeConversation = null;
+    pendingRejoinKeyPackagesPublished.clear();
+    publishedMlsKeyPackages.clear();
     activeInvitationRole = null;
     activeMlsInboxCursor = undefined;
     updateMlsComposerAvailability(false);
