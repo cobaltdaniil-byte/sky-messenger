@@ -2649,6 +2649,93 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("Group descriptions must be limited to 280 characters")
 
+# Group admin roles are grantable only by the original creator to an already joined member.
+group_admin_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0018_group_admin_roles.sql"
+).read_text(encoding="utf-8")
+connection.executescript(group_admin_sql)
+
+connection.execute(
+    """
+    INSERT INTO conversation_group_admins
+      (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+    VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "third-account", "owner-account", backup_now + 30),
+)
+assert connection.execute(
+    """
+    SELECT granted_by_account_uuid FROM conversation_group_admins
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "third-account"),
+).fetchone() == ("owner-account",), "The original creator may grant admin to a joined member"
+
+# A member without an accepted MLS Welcome must not receive admin rights.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_admins
+          (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "regular-account", "owner-account", backup_now + 30),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A not-yet-joined member must not receive group admin rights")
+
+# The group owner is implicit owner, never a separately grantable admin.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_admins
+          (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "owner-account", "owner-account", backup_now + 30),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("The group owner must not be added as an admin role")
+
+# A non-owner cannot forge the grantor identity.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_admins
+          (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "third-account", "regular-account", backup_now + 30),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Only the original group owner may grant admin roles")
+
+# Explicit demotion removes only the role; group membership remains intact.
+connection.execute(
+    "DELETE FROM conversation_group_admins WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM conversation_group_admins WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+).fetchone() == (0,), "The original creator can revoke a group admin role"
+connection.execute(
+    """
+    INSERT INTO conversation_group_admins
+      (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+    VALUES (?, ?, ?, ?)
+    """,
+    ("group-conversation", "third-account", "owner-account", backup_now + 30),
+)
+
+print("SKY group admin role schema checks passed.")
+
 removal_created_at = backup_now + 31
 try:
     connection.execute(
