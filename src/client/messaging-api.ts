@@ -53,6 +53,7 @@ export interface GroupMembersResult {
   ok: true;
   conversationId: string;
   groupName: string;
+  description: string;
   members: GroupMemberEntry[];
   pendingInvite: GroupPendingInvite | null;
   isCreatorDevice: boolean;
@@ -160,6 +161,15 @@ export const messagingApi = {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/name`,
       { method: "PATCH", body: JSON.stringify({ groupName }) },
+    );
+  },
+  async updateGroupDescription(
+    conversationId: string,
+    description: string,
+  ): Promise<{ ok: true; conversationId: string; description: string }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/description`,
+      { method: "PATCH", body: JSON.stringify({ description }) },
     );
   },
   async conversations(): Promise<ConversationListResult> {
