@@ -1273,6 +1273,32 @@ async function sendDelivery(
         account.accountUuid, senderDeviceUuid, deliveryId, conversationId, account.accountUuid,
       ));
     }
+      // An INSERT..SELECT can create no delivery if its claim predicate no longer
+      // holds. If the following coordinator UPDATE also affected no row, remove
+      // only this uncoordinated packet before committing the D1 batch. This keeps
+      // a rejected claim from leaving an idempotency row that blocks a safe retry.
+      statements.push(db.prepare(`
+        DELETE FROM mls_deliveries
+        WHERE delivery_uuid = ?
+          AND conversation_uuid = ?
+          AND sender_uuid = ?
+          AND packet_type = 'commit'
+          AND NOT EXISTS (
+            SELECT 1 FROM mls_group_member_removal_coordinators removal
+            WHERE removal.conversation_uuid = ?
+              AND removal.removed_account_uuid = (
+                SELECT account_uuid FROM accounts WHERE public_id = ?
+              )
+              AND removal.coordinator_account_uuid = ?
+              AND removal.coordinator_device_uuid = ?
+              AND removal.delivery_uuid = ?
+          )
+      `).bind(
+        deliveryId, conversationId, account.accountUuid,
+        conversationId, groupMemberRemovalTargetPublicId,
+        account.accountUuid, senderDeviceUuid, deliveryId,
+      ));
+    }
     if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
       statements.push(db.prepare(`
         INSERT INTO mls_delivery_exclusions (
