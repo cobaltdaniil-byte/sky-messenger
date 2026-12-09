@@ -2058,13 +2058,23 @@ const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
 let pendingMlsDraftSendConversationId: string | null = null;
+
+function canQueueRecoveredDirectMessage(): boolean {
+  return Boolean(
+    recoveryProofAllowsLocalDrafts &&
+    activeConversationId &&
+    activeConversation?.kind === "direct" &&
+    activeInvitationRole !== null &&
+    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
+  );
+}
+
 function setMlsInvitationBusy(busy: boolean): void {
   mlsInvitationBusy = busy;
   if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
-    const canQueueDirectMessage = activeConversation?.kind === "direct" &&
-      activeInvitationRole !== null;
+    const canQueueDirectMessage = canQueueRecoveredDirectMessage();
     mlsMessageSend.disabled =
       busy || (!activeMlsJoined && !canQueueDirectMessage) ||
       mlsSendBusy ||
@@ -2863,11 +2873,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
     (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
-  const canQueueDirectMessage = Boolean(
-    activeConversation?.kind === "direct" &&
-    activeInvitationRole !== null &&
-    archiveAllowsDraft,
-  );
+  const canQueueDirectMessage = canQueueRecoveredDirectMessage();
   const canTypeDraft = Boolean(
     mlsGroupManager && activeConversation &&
     (joined || activeInvitationRole !== null) &&
@@ -3098,7 +3104,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
-    if (activeConversation?.kind === "direct" && activeInvitationRole !== null) {
+    if (canQueueRecoveredDirectMessage()) {
       pendingMlsDraftSendConversationId = conversationId;
       if (mlsMessageSend) mlsMessageSend.disabled = true;
       if (mlsMessageStatus) {
@@ -3124,7 +3130,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
-      if (directConversation && activeInvitationRole !== null) {
+      if (canQueueRecoveredDirectMessage()) {
         pendingMlsDraftSendConversationId = conversationId;
         if (mlsMessageStatus) {
           mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
