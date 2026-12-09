@@ -215,7 +215,7 @@ app.innerHTML = `
                     </select>
                   </label>
                 </div>
-                <p class="privacy-note">Сейчас группа создаётся с одним первым приглашённым участником. Добавление следующих участников появится в отдельном проверяемом этапе.</p>
+                <p class="privacy-note">Выбери первого участника группы. После создания ты сможешь приглашать другие подтверждённые контакты в разделе «Участники».</p>
                 <p class="form-message group-create-help" id="group-create-help" role="status" aria-live="polite"></p>
                 <div class="group-create-actions">
                   <button class="install-button" id="group-create-submit" type="submit" disabled>Создать группу</button>
