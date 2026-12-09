@@ -305,6 +305,7 @@ async function publishKeyPackage(
   request: Request,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!isBinaryRequest(request)) return json({ error: "content_type_must_be_octet_stream" }, 415);
@@ -390,6 +391,31 @@ async function publishKeyPackage(
     ).run();
   } catch {
     return json({ error: "key_package_already_exists" }, 409);
+  }
+
+  try {
+    const pendingGroups = await db.prepare(`
+      SELECT DISTINCT conversation.created_by AS account_uuid, pending.conversation_uuid
+      FROM conversation_group_pending_invites pending
+      INNER JOIN conversations conversation
+        ON conversation.conversation_uuid = pending.conversation_uuid
+      WHERE pending.account_uuid = ?
+        AND pending.device_uuid IS NULL
+        AND conversation.created_by <> ?
+    `).bind(account.accountUuid, account.accountUuid).all<{
+      account_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(pendingGroups.results.map((pending) =>
+      publishLiveEvent(env, [pending.account_uuid], {
+        type: "conversation.changed",
+        conversationId: pending.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // KeyPackage publication is durable. A later client reconciliation will
+    // recover if the live notification cannot be sent.
   }
 
   return json({ ok: true, packageId, digest, createdAt: now, expiresAt }, 201);
@@ -1813,7 +1839,7 @@ export async function handleMlsTransportRequest(
   if ("response" in authenticated) return authenticated.response;
   const { account, db } = authenticated;
 
-  if (isPublish) return publishKeyPackage(request, account, db);
+  if (isPublish) return publishKeyPackage(request, account, db, env);
 
   if (listPackages && isUuid(listPackages[1])) {
     return listKeyPackages(request, listPackages[1], account, db, url);
