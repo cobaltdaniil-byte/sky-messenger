@@ -727,6 +727,10 @@ input::placeholder { color: #a4b5c1; }
   justify-self: start;
   margin-top: 5px;
 }
+.group-admin-role-button {
+  justify-self: start;
+  margin-top: 5px;
+}
 .group-member-item {
   display: grid;
   gap: 3px;
