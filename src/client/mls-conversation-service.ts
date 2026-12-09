@@ -234,7 +234,7 @@ export async function acceptPendingMlsWelcomes(
   const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
     try {
-      await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId);
+      await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId, after);
       acceptedWelcomes.push(welcome);
     } catch (error) {
       // Legacy account-level receipts may be backfilled to multiple active devices.
