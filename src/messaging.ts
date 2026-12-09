@@ -443,6 +443,96 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json(groupResult(created, false), 201);
   }
 
+  const groupAdminsMatch = path.match(/^conversations\/([0-9a-f-]+)\/admins$/i);
+  if (groupAdminsMatch && validUuid(groupAdminsMatch[1])) {
+    const conversationId = groupAdminsMatch[1].toLowerCase();
+    if (request.method !== "PUT") return json({ error: "method_not_allowed" }, 405);
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
+    }
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
+    }
+
+    const body = await readJsonObject(request, 4096);
+    if (!body || Object.keys(body).length !== 2 || !validId(body.memberPublicId) ||
+        (body.role !== "admin" && body.role !== "member")) {
+      return json({ error: "invalid_group_admin_request", message: "Укажи участника и роль." }, 400);
+    }
+
+    let ownerDevice: { ok: number } | null;
+    try {
+      ownerDevice = await env.DB.prepare(`
+        SELECT 1 AS ok
+        FROM conversations c
+        INNER JOIN conversation_groups group_info
+          ON group_info.conversation_uuid = c.conversation_uuid
+        INNER JOIN conversation_group_devices joined
+          ON joined.conversation_uuid = c.conversation_uuid
+         AND joined.account_uuid = c.created_by
+         AND joined.device_uuid = group_info.created_by_device_uuid
+        INNER JOIN account_devices device
+          ON device.device_uuid = group_info.created_by_device_uuid
+         AND device.account_uuid = c.created_by
+         AND device.revoked_at IS NULL
+        WHERE c.conversation_uuid = ? AND c.kind = "group"
+          AND c.created_by = ? AND group_info.created_by_device_uuid = ?
+      `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
+    } catch {
+      return json({ error: "group_admin_state_unavailable" }, 503);
+    }
+    if (!ownerDevice) {
+      return json({ error: "group_creator_device_required", message: "Назначать администраторов может только исходное устройство создателя группы." }, 403);
+    }
+
+    const target = await env.DB.prepare(
+      "SELECT account_uuid FROM accounts WHERE public_id = ?",
+    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    if (!target) return json({ error: "group_member_not_found" }, 404);
+    if (target.account_uuid === account.accountUuid) {
+      return json({ error: "group_owner_role_implicit", message: "Создатель группы уже имеет полный доступ." }, 400);
+    }
+    const joinedTarget = await env.DB.prepare(`
+      SELECT 1 AS ok
+      FROM conversation_group_devices joined
+      INNER JOIN account_devices device
+        ON device.device_uuid = joined.device_uuid
+       AND device.account_uuid = joined.account_uuid
+       AND device.revoked_at IS NULL
+      WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
+    `).bind(conversationId, target.account_uuid).first<{ ok: number }>();
+    if (!joinedTarget) {
+      return json({ error: "group_admin_requires_joined_member", message: "Назначить администратором можно только участника с подтверждённым защищённым подключением." }, 409);
+    }
+
+    try {
+      if (body.role === "admin") {
+        await env.DB.prepare(`
+          INSERT OR IGNORE INTO conversation_group_admins
+            (conversation_uuid, account_uuid, granted_by_account_uuid, granted_at)
+          VALUES (?, ?, ?, ?)
+        `).bind(conversationId, target.account_uuid, account.accountUuid, Date.now()).run();
+      } else {
+        await env.DB.prepare(`
+          DELETE FROM conversation_group_admins
+          WHERE conversation_uuid = ? AND account_uuid = ?
+        `).bind(conversationId, target.account_uuid).run();
+      }
+    } catch {
+      return json({ error: "group_admin_update_failed", message: "Не удалось изменить права участника группы." }, 503);
+    }
+
+    const recipients = await env.DB.prepare(
+      "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ?",
+    ).bind(conversationId).all<{ account_uuid: string }>();
+    await publishLiveEvent(env, recipients.results.map((row) => row.account_uuid), {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: Date.now(),
+    });
+    return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, role: body.role });
+  }
+
   const groupNameMatch = path.match(/^conversations\/([0-9a-f-]+)\/name$/i);
   if (groupNameMatch && validUuid(groupNameMatch[1])) {
     const conversationId = groupNameMatch[1].toLowerCase();
