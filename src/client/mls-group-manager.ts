@@ -911,12 +911,16 @@ function createGroupSession(
         const batch = await transport.pollDeliveries(conversationId, after, limit);
         let processed = 0;
         let acknowledged = 0;
+        let nextCursor = after ?? null;
+        let cursorBlockedByWelcome = false;
         for (const delivery of batch.deliveries) {
           try {
             if (delivery.type === "welcome") {
-              // Legacy account-level Welcome receipts may be backfilled to several
-              // devices. Leave a sibling's Welcome unacknowledged, but continue
-              // processing later Commit and application packets for this device.
+              // A Welcome is handled by acceptWelcomeDelivery, not this inbox.
+              // It must pin the cursor until the targeted device accepts it;
+              // otherwise the next poll would advance past an unacknowledged
+              // Welcome and the joining device could never discover it again.
+              cursorBlockedByWelcome = true;
               continue;
             }
             const result = await processIncomingInternal(delivery.message as MlsFramedMessage, delivery.deliveryId, {
@@ -929,11 +933,18 @@ function createGroupSession(
             // If this request fails, a later poll is deduplicated by deliveryId.
             await transport.acknowledgeDelivery(conversationId, delivery.deliveryId);
             acknowledged += 1;
+            if (!cursorBlockedByWelcome) {
+              nextCursor = `${String(delivery.createdAt)}:${delivery.deliveryId}`;
+            }
           } finally {
             delivery.bytes.fill(0);
           }
         }
-        return { processed, acknowledged, nextCursor: batch.nextCursor };
+        return {
+          processed,
+          acknowledged,
+          nextCursor: batch.deliveries.length > 0 ? nextCursor : batch.nextCursor,
+        };
       });
     },
     listStoredMessages(conversationId, limit = 100) {

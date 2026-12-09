@@ -1219,3 +1219,11 @@
 - Extended the transport regression test with a separately registered but uninvited device, proving it cannot ACK a group Welcome or become a member without the exact invitation binding. Updated the in-memory D1 model to preserve SQL NULL receipt rows.
 - CI runner allocation is still blocking executable verification; this code and regression test remain pending an actual run. No production service, remote D1, `main`, PR merge, APK, DNS, or paid resource was changed.
 
+### Preserve the MLS inbox cursor at an unacknowledged Welcome — 2026-12-09
+
+- Found a client pagination bug in `MlsGroupSession.syncInbox`: it skipped Welcome packets correctly, but still returned the server's cursor after the last row in the page. A skipped, unacknowledged Welcome could therefore sit behind `activeMlsInboxCursor`; the next `listPendingWelcomes(..., after)` poll started after it and never found the targeted invitation again.
+- The inbox now advances its cursor only through packets it successfully processed and acknowledged. Encountering a Welcome blocks cursor advancement for the rest of that page; later non-Welcome packets are still processed and ACKed, but the cursor remains immediately before the skipped Welcome so the next sync sees it again.
+- Added a regression test for a sibling device without the targeted KeyPackage: its Welcome remains unacknowledged and the returned cursor stays at the prior position rather than moving past the invitation.
+- This is a separate client-side correction from the Worker ACK transaction fixes in `5c80daa` and `f87037d`. It targets the exact failure mode where a joining device can lose sight of a still-pending Welcome after pagination advances.
+- GitHub Actions runner allocation is still failing before any executable step; code and regression test are committed but require a real CI execution for verification. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, PR merge, or APK was changed.
+

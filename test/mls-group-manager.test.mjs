@@ -1007,7 +1007,7 @@ test("conversation-derived MLS Group IDs are stable, domain-separated and valida
 });
 
  
-test("a same-account device without the targeted KeyPackage leaves Welcome unacknowledged", async () => {
+test("a same-account device without the targeted KeyPackage leaves Welcome unacknowledged and pins the inbox cursor", async () => {
   const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE);
   const accountPublicId = "987654321";
   const session = await createSession(
@@ -1068,8 +1068,8 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
     assert.deepEqual(inbox, {
       processed: 0,
       acknowledged: 0,
-      nextCursor: "1800060000000:323e4567-e89b-42d3-a456-426614174109",
-    }, "a non-target Welcome must not block later delivery pages or be ACKed");
+      nextCursor: "cursor-before-welcome",
+    }, "an unacknowledged Welcome must pin the cursor so the target can discover it on the next sync");
     await group.close();
     group = null;
 
