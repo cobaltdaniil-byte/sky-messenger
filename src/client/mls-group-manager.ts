@@ -1987,8 +1987,26 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         joinedGroupLock = await acquireMlsGroupLock(lockManager, accountPublicId, groupRecordId);
         const existingGroup = await vault.loadClientState(masterKey, accountPublicId, groupRecordId);
         if (existingGroup) {
+          // A fresh targeted Welcome is issued only for a device that is not
+          // currently joined in this group. If this device has an old ClientState,
+          // it belongs to a previous membership epoch (for example, the account
+          // was removed and later invited back). Replace only the live group state.
+          // Keep transport-inbox records so the old encrypted history remains
+          // visible, but discard queued ciphertext from the obsolete epoch.
           existingGroup.dispose();
-          throw new Error("MLS Welcome resolves to a group that is already stored without this delivery marker");
+          const obsoleteOutbox = await vault.listQueueRecords(
+            masterKey, accountPublicId, "transport-outbox",
+          );
+          try {
+            const outboxPrefix = `outbox:${groupRecordId}:`;
+            for (const record of obsoleteOutbox) {
+              if (record.recordId.startsWith(outboxPrefix)) {
+                await vault.remove(accountPublicId, record.recordId);
+              }
+            }
+          } finally {
+            for (const record of obsoleteOutbox) record.payload.fill(0);
+          }
         }
 
         const queueRecordId = `inbox:${groupRecordId}:${deliveryId}`;
