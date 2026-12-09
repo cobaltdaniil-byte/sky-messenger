@@ -1810,6 +1810,12 @@ async function waitForMlsGroupOperationIdle(): Promise<void> {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
+
+async function waitForMlsSyncIdle(): Promise<void> {
+  while (mlsSyncBusy) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+  }
+}
 let conversationPoll: ReturnType<typeof setInterval> | null = null;
 let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
 let conversationPollBusy = false;
@@ -2445,7 +2451,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   try {
     // Background inbox sync temporarily owns the MLS state lock. Wait only
     // after an explicit Send click; the composer stays available during sync.
-    if (mlsSyncBusy) await waitForMlsGroupOperationIdle();
+    if (mlsSyncBusy) await waitForMlsSyncIdle();
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
