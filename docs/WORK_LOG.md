@@ -1227,3 +1227,11 @@
 - This is a separate client-side correction from the Worker ACK transaction fixes in `5c80daa` and `f87037d`. It targets the exact failure mode where a joining device can lose sight of a still-pending Welcome after pagination advances.
 - GitHub Actions runner allocation is still failing before any executable step; code and regression test are committed but require a real CI execution for verification. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, PR merge, or APK was changed.
 
+### Cursor-preserving Welcome fix and CI retry — 2026-12-09
+
+- Code commit `97788fc56e2c9f65f660b5c58959f5046e327a9c` fixes the cursor skip: when `syncInbox` encounters an unacknowledged Welcome, it keeps the cursor before that delivery while still processing and ACKing later non-Welcome packets in the same page. This allows the intended joining device to rediscover the pending Welcome on its next sync.
+- The regression test now verifies that a sibling device without the matching KeyPackage leaves the Welcome unacknowledged and does not advance the returned inbox cursor beyond it.
+- GitHub Actions run `48259307290`, attempt 2, again completed with empty step arrays for both executable jobs; no typecheck, unit test, Worker dry-run, or Chromium E2E was executed. This is a runner allocation failure, not a test result.
+- The latest Cloudflare build notification still reports the Preview deployment for `f87037d`; `97788fc` has not yet been confirmed deployed. Do not direct-device test the cursor change against the older Preview build.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
