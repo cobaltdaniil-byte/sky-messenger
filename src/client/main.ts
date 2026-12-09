@@ -1675,7 +1675,11 @@ function setMlsInvitationBusy(busy: boolean): void {
   if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
-    mlsMessageSend.disabled = busy || !activeMlsJoined || mlsSyncBusy || mlsSendBusy;
+    const canQueueDirectMessage = activeConversation?.kind === "direct" && activeInvitationRole !== null;
+    mlsMessageSend.disabled =
+      busy || (!activeMlsJoined && !canQueueDirectMessage) ||
+      mlsSyncBusy || mlsSendBusy ||
+      pendingMlsDraftSendConversationId === activeConversationId;
   }
   if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
 }
