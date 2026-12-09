@@ -440,6 +440,119 @@ let deviceManagementBusy = false;
 let historyBackupBusy = false;
 let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>();
 
+let liveSocket: WebSocket | null = null;
+let liveReconnectTimer: number | null = null;
+let liveHeartbeatTimer: number | null = null;
+let livePongTimeout: number | null = null;
+let liveRetryDelay = 1000;
+let liveStopped = true;
+let liveAccountPublicId: string | null = null;
+
+function clearLiveSocketTimers(): void {
+  if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
+  if (liveHeartbeatTimer !== null) window.clearInterval(liveHeartbeatTimer);
+  if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+  liveReconnectTimer = null;
+  liveHeartbeatTimer = null;
+  livePongTimeout = null;
+}
+
+function openLiveEventsSocket(): void {
+  if (liveStopped || !liveAccountPublicId || document.visibilityState !== "visible") return;
+  if (liveSocket && (liveSocket.readyState === WebSocket.OPEN ||
+      liveSocket.readyState === WebSocket.CONNECTING)) return;
+
+  const endpoint = new URL("/api/v1/live", window.location.href);
+  endpoint.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(endpoint);
+  liveSocket = socket;
+
+  socket.addEventListener("open", () => {
+    if (liveSocket !== socket || liveStopped) {
+      socket.close(1000, "Session changed");
+      return;
+    }
+    liveRetryDelay = 1000;
+    liveHeartbeatTimer = window.setInterval(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send("ping");
+        if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+        livePongTimeout = window.setTimeout(() => {
+          if (liveSocket === socket) socket.close(4000, "Live heartbeat timed out");
+        }, 10_000);
+      } catch {
+        socket.close();
+      }
+    }, 25_000);
+
+    // Reconcile events missed while this browser was offline or asleep.
+    void refreshMessenger();
+    if (activeConversation) void syncActiveMlsConversation();
+  });
+
+  socket.addEventListener("message", (message) => {
+    if (liveSocket !== socket) return;
+    if (message.data === "pong") {
+      if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+      livePongTimeout = null;
+      return;
+    }
+
+    let event: unknown;
+    try { event = JSON.parse(String(message.data)); } catch { return; }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    const value = event as Record<string, unknown>;
+    if ((value.type !== "message.created" && value.type !== "conversation.changed") ||
+        typeof value.conversationId !== "string") return;
+
+    void refreshMessenger();
+    if (activeConversationId === value.conversationId) {
+      void syncActiveMlsConversation();
+    }
+  });
+
+  socket.addEventListener("error", () => {
+    if (liveSocket === socket) socket.close();
+  });
+
+  socket.addEventListener("close", () => {
+    if (liveSocket !== socket) return;
+    liveSocket = null;
+    clearLiveSocketTimers();
+    if (liveStopped || !liveAccountPublicId) return;
+    const delay = liveRetryDelay;
+    liveRetryDelay = Math.min(liveRetryDelay * 2, 30_000);
+    liveReconnectTimer = window.setTimeout(() => {
+      liveReconnectTimer = null;
+      openLiveEventsSocket();
+    }, delay);
+  });
+}
+
+function startLiveEvents(accountPublicId: string): void {
+  stopLiveEvents();
+  liveStopped = false;
+  liveAccountPublicId = accountPublicId;
+  liveRetryDelay = 1000;
+  openLiveEventsSocket();
+}
+
+function pauseLiveEvents(): void {
+  if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
+  liveReconnectTimer = null;
+  clearLiveSocketTimers();
+  const socket = liveSocket;
+  liveSocket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Page suspended");
+}
+
+function stopLiveEvents(): void {
+  liveStopped = true;
+  liveAccountPublicId = null;
+  pauseLiveEvents();
+}
+
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   clearRestoredHistoryMessages();
   if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
@@ -449,10 +562,12 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
+  stopLiveEvents();
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
+  startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    void refreshUnreadConversationBadges();
+    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshUnreadConversationBadges();
   }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
@@ -2154,6 +2269,10 @@ async function syncActiveMlsConversation(): Promise<void> {
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
       updateMlsComposerAvailability(synced.joined);
+      if (synced.joined && conversationPoll !== null) {
+        clearInterval(conversationPoll);
+        conversationPoll = null;
+      }
   
       const outboundMessageIds = synced.messages
         .filter((message) => message.direction === "outbound")
@@ -2464,16 +2583,17 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       await refreshAvailableMlsKeyPackages();
     }
   }
-  if (conversationPoll === null) {
+  if (!activeMlsJoined && conversationPoll === null) {
     conversationPoll = setInterval(() => {
-      void syncActiveMlsConversation();
-      const current = activeConversation;
-      if (current?.kind === "group") {
-        void refreshGroupMembers(current.conversation_uuid);
+      if (activeMlsJoined) {
+        if (conversationPoll !== null) clearInterval(conversationPoll);
+        conversationPoll = null;
+        return;
       }
-      if (!activeMlsJoined && activeInvitationRole === "initiator") {
+      void syncActiveMlsConversation();
+      if (activeInvitationRole === "initiator") {
         void refreshAvailableMlsKeyPackages();
-      } else if (!activeMlsJoined && activeInvitationRole === "recipient") {
+      } else if (activeInvitationRole === "recipient") {
         void publishActiveMlsKeyPackage();
       }
     }, 5000);
@@ -2481,11 +2601,21 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
 }
 
 document.addEventListener("visibilitychange", () => {
-  // MLS network polling is paused while this PWA is in the background.
-  // Resume the currently open conversation as soon as the user returns.
   if (document.visibilityState === "visible") {
-    void syncActiveMlsConversation();
+    openLiveEventsSocket();
+    void refreshMessenger();
+    if (activeConversation) void syncActiveMlsConversation();
+  } else {
+    pauseLiveEvents();
   }
+});
+
+window.addEventListener("pageshow", () => {
+  openLiveEventsSocket();
+});
+
+window.addEventListener("pagehide", () => {
+  pauseLiveEvents();
 });
 
 contactForm?.addEventListener("submit", async (event) => {
@@ -2719,6 +2849,7 @@ logoutButton?.addEventListener("click", async () => {
         // Keep the final status honest if IndexedDB could not remove the key.
       }
     }
+    stopLiveEvents();
     if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
     unreadConversationPoll = null;
     activeMlsReceiptTransport = null;
