@@ -447,3 +447,12 @@ Flutter не считать утверждённым без отдельного
 Если пользователь нажал «Отправить» во время уже начатой синхронизации, действие ждёт завершения текущей операции и затем отправляет актуальный текст поля. Проверка не теряет текст, который пользователь допечатал во время синхронизации. После отправки Composer снова становится доступен до завершающего обновления истории.
 
 В browser E2E добавлен сценарий, удерживающий запрос фоновой синхронизации и проверяющий, что кнопка «Отправить» остаётся активной. Код и тест сохранены на ветке; выполнение теста ожидает восстановления GitHub Actions. Требование визуально проверить реальную веб-версию остаётся открытым до успешного Preview/E2E.
+
+
+### Group member removal — implementation checkpoint 2026-12-09
+
+Stage 8 now includes a committed first implementation of creator-only removal for already-joined members. The original active creator device obtains a signed, durable per-group removal claim; the client derives the target device identity from its authenticated MLS tree, creates a Remove/Commit, and stores the advanced epoch and exact ciphertext in the encrypted outbox. The Worker accepts the one authorized Commit, routes it to the remaining group devices, and then removes the target's group membership without revoking the user's SKY account or other chats. Outbox retries reuse the same Commit.
+
+Concurrent group invites, member removals, and device revocations are guarded so only one group epoch change can be pending at a time. The PWA currently renders the removal action only on the original creator device and only for joined members.
+
+A signed-transport regression case has been added for sibling-device rejection, creator claim, idempotent claim retry, and concurrent removal rejection. **Implementation is committed but runtime verification has not been run**: GitHub Actions remains blocked by the previously recorded billing/runner issue, and no new Preview was deployed. Do not mark stage 8 complete until three independent accounts complete the MLS welcome/send/receive flow and removal is verified on remaining and removed clients.
