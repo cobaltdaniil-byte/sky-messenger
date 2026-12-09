@@ -28,6 +28,9 @@ import {
   type MlsConversationDisplayMessage,
 } from "./mls-history-view.js";
 
+const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
+let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? null;
+
 const app = document.querySelector<HTMLElement>("#app");
 
 if (!app) {
@@ -189,6 +192,14 @@ app.innerHTML = `
                   type="button" aria-expanded="false" aria-controls="group-create-form"
                   disabled hidden>Создать группу</button>
               </div>
+              <form class="group-create-form group-link-join-form" id="group-link-join-form" hidden>
+                <strong>Приглашение в группу</strong>
+                <p class="privacy-note">По этой ссылке можно отправить запрос создателю группы. Доступ к сообщениям появится только после одобрения и защищённого подключения.</p>
+                <p class="form-message group-link-join-status" id="group-link-join-status" role="status" aria-live="polite"></p>
+                <div class="group-create-actions">
+                  <button class="install-button" id="group-link-join-submit" type="submit">Запросить вступление</button>
+                </div>
+              </form>
               <form class="group-create-form" id="group-create-form" hidden>
                 <div class="group-create-fields">
                   <label for="group-create-name">
@@ -251,6 +262,29 @@ app.innerHTML = `
                         type="submit" disabled>Сохранить описание</button>
                     </div>
                   </form>
+                  <section class="group-invite-link-panel" id="group-invite-link-panel" hidden>
+                    <h5>Приглашение по ссылке</h5>
+                    <label for="group-invite-link-expiry">Срок действия</label>
+                    <div class="group-create-actions">
+                      <select id="group-invite-link-expiry">
+                        <option value="24">24 часа</option>
+                        <option value="168" selected>7 дней</option>
+                        <option value="720">30 дней</option>
+                      </select>
+                      <button class="install-button" id="group-invite-link-create" type="button">Создать ссылку</button>
+                    </div>
+                    <input id="group-invite-link-value" type="text" readonly hidden aria-label="Ссылка-приглашение" />
+                    <div class="group-create-actions" id="group-invite-link-actions" hidden>
+                      <button class="small-action" id="group-invite-link-copy" type="button">Копировать ссылку</button>
+                      <button class="small-action" id="group-invite-link-revoke" type="button">Отозвать</button>
+                    </div>
+                    <p class="form-message group-invite-link-status" id="group-invite-link-status" role="status" aria-live="polite"></p>
+                  </section>
+                  <section class="group-join-requests-panel" id="group-join-requests-panel" hidden>
+                    <h5>Запросы на вступление</h5>
+                    <div class="messenger-list group-join-requests-list" id="group-join-requests-list"></div>
+                    <p class="form-message group-join-requests-status" id="group-join-requests-status" role="status" aria-live="polite"></p>
+                  </section>
                   <p class="form-message group-members-status" id="group-members-status"
                     role="status" aria-live="polite">Загружаем участников…</p>
                   <div class="messenger-list group-members-list" id="group-members-list"></div>
@@ -1173,6 +1207,20 @@ const groupCreateCancel = document.querySelector<HTMLButtonElement>("#group-crea
 const groupCreateHelp = document.querySelector<HTMLElement>("#group-create-help");
 const groupCreateStatus = document.querySelector<HTMLElement>("#group-create-status");
 const groupMembersPanel = document.querySelector<HTMLElement>("#group-members-panel");
+const groupLinkJoinForm = document.querySelector<HTMLFormElement>("#group-link-join-form");
+const groupLinkJoinSubmit = document.querySelector<HTMLButtonElement>("#group-link-join-submit");
+const groupLinkJoinStatus = document.querySelector<HTMLElement>("#group-link-join-status");
+const groupInviteLinkPanel = document.querySelector<HTMLElement>("#group-invite-link-panel");
+const groupInviteLinkExpiry = document.querySelector<HTMLSelectElement>("#group-invite-link-expiry");
+const groupInviteLinkCreate = document.querySelector<HTMLButtonElement>("#group-invite-link-create");
+const groupInviteLinkValue = document.querySelector<HTMLInputElement>("#group-invite-link-value");
+const groupInviteLinkActions = document.querySelector<HTMLElement>("#group-invite-link-actions");
+const groupInviteLinkCopy = document.querySelector<HTMLButtonElement>("#group-invite-link-copy");
+const groupInviteLinkRevoke = document.querySelector<HTMLButtonElement>("#group-invite-link-revoke");
+const groupInviteLinkStatus = document.querySelector<HTMLElement>("#group-invite-link-status");
+const groupJoinRequestsPanel = document.querySelector<HTMLElement>("#group-join-requests-panel");
+const groupJoinRequestsList = document.querySelector<HTMLElement>("#group-join-requests-list");
+const groupJoinRequestsStatus = document.querySelector<HTMLElement>("#group-join-requests-status");
 const groupRenameForm = document.querySelector<HTMLFormElement>("#group-rename-form");
 const groupRenameInput = document.querySelector<HTMLInputElement>("#group-rename-name");
 const groupRenameSubmit = document.querySelector<HTMLButtonElement>("#group-rename-submit");
@@ -1199,6 +1247,8 @@ let groupRenameBusy = false;
 let groupRenameDirty = false;
 let groupDescriptionBusy = false;
 let groupDescriptionDirty = false;
+let activeGroupInviteLinkId: string | null = null;
+let activeGroupInviteLinkConversationId: string | null = null;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 let activeGroupPendingRejoin = false;
