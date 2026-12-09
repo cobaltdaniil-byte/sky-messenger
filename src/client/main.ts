@@ -2852,12 +2852,20 @@ function updateMlsComposerAvailability(joined: boolean): void {
   // A device with an existing group state may legitimately have no invitation
   // role (for example, a sibling device of the creator). Joined membership,
   // not the invitation role, grants the right to compose/send.
-  const canTypeDraft = Boolean(
-    mlsGroupManager && activeConversation &&
-    (joined || activeInvitationRole !== null),
+  // A restored encrypted history archive is strictly read-only until this
+  // device accepts a fresh targeted Welcome. Do not expose the composer merely
+  // because this account originally initiated/received the direct conversation.
+  const hasReadOnlyArchivedHistory = Boolean(
+    activeConversationId &&
+    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
   const canQueueDirectMessage = Boolean(
-    activeConversation?.kind === "direct" && activeInvitationRole !== null,
+    activeConversation?.kind === "direct" &&
+    activeInvitationRole !== null &&
+    !hasReadOnlyArchivedHistory,
+  );
+  const canTypeDraft = Boolean(
+    mlsGroupManager && activeConversation && (joined || canQueueDirectMessage),
   );
   if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
   if (mlsMessageInput) {
