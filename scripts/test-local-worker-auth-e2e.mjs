@@ -2594,7 +2594,19 @@ async function runThreeUserPwaMessagingE2E(
     const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
+    assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-kind"), "group",
+      "The third invitee's selected row must represent a group conversation");
+    assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-id"), firstGroupConversationId,
+      "The third invitee must select the exact newly invited group, not a similarly named direct chat");
     await thirdInviteeGroup.click();
+    await pageC.waitForFunction(
+      (expectedGroupName) =>
+        document.querySelector("#conversation-title")?.textContent?.trim() === expectedGroupName &&
+        document.querySelector("#group-members-panel") instanceof HTMLElement &&
+        !document.querySelector("#group-members-panel").hidden,
+      groupName,
+      { timeout: 10000 },
+    );
     assert.equal(await pageC.locator("#group-member-add-form").isVisible(), false,
       "A pending invitee must not see the creator-only add-member form");
     const unauthorizedGroupMemberAdd = await pageC.evaluate(
@@ -2766,20 +2778,22 @@ async function runThreeUserPwaMessagingE2E(
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
-      page.evaluate(() => {
+      page.evaluate((pageIndex) => {
         const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
         return {
-          page: index,
+          page: pageIndex,
           conversationTitle: text("#conversation-title"),
           mlsSetupStatus: text("#mls-setup-status"),
           mlsMessageStatus: text("#mls-message-status"),
           groupMembersStatus: text("#group-members-status"),
           groupMembers: [...document.querySelectorAll("#group-members-list .group-member-item")]
             .map((item) => item.textContent?.trim() ?? ""),
+          groupMembersPanelHidden: document.querySelector("#group-members-panel") instanceof HTMLElement
+            ? document.querySelector("#group-members-panel").hidden : null,
           composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
             !document.querySelector("#mls-message-form").hidden,
         };
-      }).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
+      }, index).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
     ));
     const groupSnapshot = await pageB.evaluate(async (conversationId) => {
       if (!conversationId) return null;
@@ -2788,6 +2802,7 @@ async function runThreeUserPwaMessagingE2E(
     }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
     const details = [
       error instanceof Error ? error.message : String(error),
+      "Group conversation ID: " + String(firstGroupConversationId),
       "Group server snapshot: " + JSON.stringify(groupSnapshot),
       "Browser UI states: " + JSON.stringify(browserStates),
       "API failures: " + JSON.stringify(apiFailures),
