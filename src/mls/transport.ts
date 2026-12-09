@@ -1133,6 +1133,7 @@ async function finalizeGroupInvitation(
   conversationId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -1381,6 +1382,11 @@ async function finalizeGroupInvitation(
       "SELECT 1 AS ok FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?",
     ).bind(match.welcome_delivery_uuid, match.account_uuid, match.device_uuid).first<{ ok: number }>();
     if (!receipt) return json({ error: "group_invitation_finalize_incomplete" }, 503);
+    await publishLiveEvent(env, [match.account_uuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: now,
+    });
     return json({
       ok: true,
       group: true,
@@ -1824,7 +1830,7 @@ export async function handleMlsTransportRequest(
       : pollDeliveries(request, deliveries[1], account, db, url);
   }
   if (groupInvitationFinalize && isUuid(groupInvitationFinalize[1])) {
-    return finalizeGroupInvitation(request, url, groupInvitationFinalize[1], account, db);
+    return finalizeGroupInvitation(request, url, groupInvitationFinalize[1], account, db, env);
   }
   if (acknowledgement && isUuid(acknowledgement[1]) && isUuid(acknowledgement[2])) {
     return acknowledgeDelivery(request, url, acknowledgement[1], acknowledgement[2], account, db);
