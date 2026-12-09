@@ -953,15 +953,32 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     const memberRemoval = await reloadedA.removeMember(accountB, conversationId);
     assert.deepEqual(memberRemoval.removedLeafIndices.length, 1);
     assert.equal(memberRemoval.epoch, 2n);
-    const removalOutbox = (await vault.listQueueRecords(
+    const queuedOutboxRecords = await vault.listQueueRecords(
       masterA.masterKey, accountA, "transport-outbox",
-    )).filter((record) => record.recordId.startsWith("outbox:" + reloadedA.recordId + ":"));
-    assert.equal(removalOutbox.length, 1,
+    );
+    let removalQueueRecordId = null;
+    try {
+      for (const record of queuedOutboxRecords) {
+        if (!record.recordId.startsWith("outbox:" + reloadedA.recordId + ":")) continue;
+        const queuedPayload = JSON.parse(decoder.decode(record.payload));
+        if (queuedPayload.groupMemberRemovalTargetPublicId === accountB) {
+          if (removalQueueRecordId !== null) {
+            throw new Error("More than one group-member Remove Commit is queued");
+          }
+          removalQueueRecordId = record.recordId;
+        }
+      }
+    } finally {
+      for (const record of queuedOutboxRecords) record.payload.fill(0);
+    }
+    assert.ok(removalQueueRecordId,
       "the advanced MLS state and exact group-member Remove Commit must be persisted in the encrypted outbox");
+    const rawRemovalRecord = store.records.get(`${accountA}:${removalQueueRecordId}`);
+    assert.equal(rawRemovalRecord.kind, "transport-outbox");
     const removalPayloadBytes = await decryptMlsQueueBytes(
       masterA.masterKey,
-      { accountPublicId: accountA, recordId: removalOutbox[0].recordId },
-      removalOutbox[0].envelope,
+      { accountPublicId: accountA, recordId: removalQueueRecordId },
+      rawRemovalRecord.envelope,
     );
     let removalPayload;
     try {
@@ -983,7 +1000,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     );
     assert.equal(memberRemovalStatus, "committed",
       "the fake server commits the first Remove Commit before its HTTP response is lost");
-    assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, removalOutbox[0].recordId),
+    assert.ok(await vault.loadQueueRecord(masterA.masterKey, accountA, removalQueueRecordId),
       "a lost response leaves the exact Remove Commit encrypted and retryable");
 
     // Recovery must observe the server's committed marker and remove the saved
@@ -1012,7 +1029,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     );
     await assert.rejects(
       () => reloadedB.processIncoming(afterRemoval),
-      undefined,
+      (error) => {
+        assert.ok(error instanceof Error, "the stale MLS epoch must be rejected with an Error");
+        return true;
+      },
       "a removed member's stale MLS epoch must not accept post-removal messages",
     );
 
@@ -1024,6 +1044,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     await reloadedB?.close();
     await groupA?.close();
     await groupB?.close();
+    for (const attempt of transportAttempts) attempt.bytes.fill(0);
     sessionA.dispose();
     sessionB.dispose();
   }
