@@ -421,8 +421,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     assert.equal(await page.locator("#main-view-chats").isVisible(), true,
       "Successful registration must land on the SKY Chats home screen");
-    assert.equal(await page.locator("#stories-panel").isVisible(), true,
-      "The Stories strip belongs above the chat categories on the home screen");
+    assert.equal(await page.locator("#stories-panel").isVisible(), false,
+      "Stories stay hidden until publishing and viewing are implemented");
+    assert.equal(await page.locator("#chat-category-tabs").isVisible(), true,
+      "Chat categories must be available on the Chats home screen");
     assert.equal(await page.locator("#unread-chat-badge").isVisible(), false,
       "The global unread-chat badge must be hidden when there are no unread conversations");
     await page.locator('[data-main-nav="contacts"]').click();
@@ -2048,8 +2050,8 @@ async function runThreeUserPwaMessagingE2E(
       await page.locator(`#main-view-${view}`).waitFor({ state: "visible", timeout: 10000 });
       assert.equal(
         await page.locator("#stories-panel").isVisible(),
-        view === "chats",
-        "Stories must only appear in the Chats view",
+        false,
+        "Stories remain hidden in every navigation view until the feature is implemented",
       );
       assert.equal(
         await page.locator("#chat-category-tabs").isVisible(),

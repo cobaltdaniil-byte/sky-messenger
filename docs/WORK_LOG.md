@@ -1651,3 +1651,11 @@
 - The failure snapshot showed the refresh had completed by diagnostic capture: creator UI reported one available device and rendered its Invite button; invitee UI reported its device prepared; the server had no API failures and Chromium recorded no browser errors. The test read the DOM before the fire-and-forget refresh promise had populated it.
 - The Chromium test now explicitly waits for a KeyPackage owned by the third account before reading the initial list, and for exactly one fresh package matching the current device ID before the same-device rejoin assertion. It still verifies ownership and device identity; no product behavior or authorization was relaxed.
 - The retry commit uses `[pwa-messaging-e2e]` so CI runs typecheck plus the focused local auth/three-user Chromium E2E instead of repeating already-passed unrelated suites.
+
+
+### 2026-12-09 — align PWA navigation E2E with deliberately hidden Stories
+
+- CI #1131 passed typecheck, unit/protocol and migration checks, Wrangler Worker dry-run, local MLS E2E including rejoin/recovery, and PWA production build. It stopped in the earlier basic PWA navigation browser test before the three-user group scenario.
+- The failing assertion expected the Stories strip to be visible on the Chats home screen and during Chats navigation. The Telegram-Web workspace deliberately hides the non-functional Stories strip until publishing/viewing exists; category tabs remain visible only in the Chats view.
+- Updated both stale assertions to verify Stories is hidden in all views and category tabs are visible only for Chats. No Stories functionality has been fabricated or enabled; implementation remains a later feature.
+- This remains a focused `[pwa-messaging-e2e]` CI retry. The asynchronous KeyPackage DOM waits from commit `743b96b2b16e734785024f70679622680377add5` are preserved.
