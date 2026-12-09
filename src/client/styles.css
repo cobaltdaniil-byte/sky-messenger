@@ -1461,8 +1461,8 @@ input::placeholder { color: #a4b5c1; }
   box-shadow: none;
 }
 
-.page-shell:has(#account-panel:not([hidden])) > .server-status,
-.page-shell:has(#account-panel:not([hidden])) > .security-footer {
+.auth-card:has(#account-panel:not([hidden])) > .server-status,
+.auth-card:has(#account-panel:not([hidden])) > .security-footer {
   display: none !important;
 }
 
@@ -1753,6 +1753,18 @@ input::placeholder { color: #a4b5c1; }
 
   .main-view[hidden] {
     display: none !important;
+  }
+
+  .main-view:not([data-main-view="chats"]) {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .messenger-search input {
+    min-height: 40px;
+    font-size: 16px;
   }
 
   #main-view-chats {
