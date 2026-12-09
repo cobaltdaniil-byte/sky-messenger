@@ -3085,6 +3085,9 @@ async function runThreeUserPwaMessagingE2E(
       pageC,
       "PWA group message B to C after same-device rejoin",
     );
+    await pageA.locator("#message-history article")
+      .filter({ hasText: "PWA group message B to C after same-device rejoin" })
+      .waitFor({ state: "visible", timeout: 25000 });
 
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
