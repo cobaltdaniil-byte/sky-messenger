@@ -2084,16 +2084,18 @@ async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void>
     }
 
     const cachedLink = groupInviteLinkMemory.get(conversationId);
-    const sameLocalLink = cachedLink?.inviteLinkId === result.link.invite_link_uuid;
+    const sameLocalLink = Boolean(
+      cachedLink && cachedLink.inviteLinkId === result.link.invite_link_uuid,
+    );
     if (!sameLocalLink) groupInviteLinkMemory.delete(conversationId);
     activeGroupInviteLinkId = result.link.invite_link_uuid;
     activeGroupInviteLinkConversationId = conversationId;
-    activeGroupInviteLinkUrl = sameLocalLink ? cachedLink.inviteUrl : null;
+    activeGroupInviteLinkUrl = sameLocalLink && cachedLink ? cachedLink.inviteUrl : null;
     if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
     if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = !sameLocalLink;
     if (groupInviteLinkValue) {
       groupInviteLinkValue.hidden = !sameLocalLink;
-      groupInviteLinkValue.value = sameLocalLink ? cachedLink.inviteUrl : "";
+      groupInviteLinkValue.value = activeGroupInviteLinkUrl ?? "";
     }
     if (groupInviteLinkStatus) {
       groupInviteLinkStatus.textContent = "Активная ссылка действует до " +
