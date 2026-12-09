@@ -1692,3 +1692,9 @@
 - The history restore had the correct remote snapshot ID and revision, cached all 3 records locally, rendered all 3 application messages in the correct conversation, and returned exactly the expected message texts. The only mismatch was `renderedReadOnlyCount: -3`: the updated bubble renderer had shortened the visible archive label from `Архив · только чтение` to `Архив`, while the clean-browser restore check counts the explicit read-only wording.
 - Restored the clear `Архив · только чтение` label without changing the new message bubble styling or archive data. Archived history remains visibly and accessibly read-only; it is not represented as a live/editable message.
 - Added a focused `[mls-history-e2e]` CI mode that runs TypeScript plus `check:local-e2e`, so the next run directly rechecks clean second-browser encrypted history restore, fresh-device rejoin and MLS D1 behavior without repeating all unrelated test suites. Existing full CI behavior and `[pwa-messaging-e2e]` scope are unchanged.
+
+### 2026-12-09 — decouple isolated visual Preview from the full E2E gate
+
+- The isolated `sky-messenger-pr-1` browser Worker already has its own provisioning, production build, deployment and HTTP/authentication smoke test. Its previous `needs: [verify, purge_public_bootstrap_artifacts]` dependency unnecessarily blocked visual review on unrelated full MLS/auth E2E scenarios.
+- Changed only the Preview job dependency to `needs: [purge_public_bootstrap_artifacts]`. Preview still must build and pass its Worker URL, `/health`, and configured registration/login smoke checks before the job succeeds. The full verify job remains mandatory CI validation and continues independently; this change does not merge the PR, touch `main`, change production, or weaken production gates.
+- Commit: `9229ca00ac1c907341d3d53076b529034225f8d4`.
