@@ -340,8 +340,13 @@ export function createMlsTransportApi(
           },
           body: toArrayBuffer(bytes),
         });
-      } catch {
-        throw new Error("mls_transport_unavailable");
+      } catch (error) {
+        // Keep the original Fetch/Service Worker failure visible for diagnostics.
+        // The encrypted outbox still makes the same immutable packet safe to retry.
+        if (error instanceof Error) {
+          throw new Error("mls_transport_unavailable: " + error.message, { cause: error });
+        }
+        throw new Error("mls_transport_unavailable", { cause: error });
       }
       const payload = await readJson(response);
       if (payload.packageId !== packageId || payload.digest !== digest ||
