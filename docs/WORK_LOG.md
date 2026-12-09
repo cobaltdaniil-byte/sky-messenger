@@ -1602,3 +1602,11 @@
 - The final-scope CI run `48339116192` passed Chromium installation and local Worker/D1 setup, then caught TS2379 at the new direct/group sync option because `exactOptionalPropertyTypes` forbids an explicit `undefined` value on an optional boolean property.
 - Changed the call to conditionally spread `requireFreshWelcome` only for group conversations. Direct chats now omit the option entirely and preserve strict default behavior; group roster/rejoin policy is unchanged.
 - No other test or build failure was reported before typecheck stopped the job. A fresh CI run on the next HEAD is required.
+
+
+### 2026-12-09 — bounded MLS invitation progress
+
+- The three-user Chromium E2E reached same-device re-invite, but the creator remained at the generic “Подключаем…” state and the server pending slot stayed `waiting_for_key_package`; browser/API error collections were empty.
+- The invitation UI now distinguishes waiting for background MLS sync, generating Commit/Welcome, sending the encrypted packets, and persisting the invitation ledger. This makes a stalled stage visible instead of showing one generic spinner.
+- Waiting for an in-flight MLS sync/send is now bounded to 15 seconds with an actionable error containing the busy flags. The exclusive Web Lock and fail-closed MLS state access remain intact; no concurrent group-state mutation was enabled.
+- This is a focused diagnostic/product UX correction. The next Chromium run must confirm that the invitation reaches `waiting_for_welcome_ack` and all three devices can send after Welcome.

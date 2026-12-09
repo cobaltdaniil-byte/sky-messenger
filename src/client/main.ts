@@ -2083,8 +2083,16 @@ function setMlsInvitationBusy(busy: boolean): void {
   if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
 }
 
-async function waitForMlsGroupOperationIdle(): Promise<void> {
+async function waitForMlsGroupOperationIdle(timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (mlsSyncBusy || mlsSendBusy) {
+    if (Date.now() >= deadline) {
+      throw new Error(
+        "Фоновая MLS-операция не завершилась вовремя " +
+        "(sync=" + String(mlsSyncBusy) + ", send=" + String(mlsSendBusy) + "). " +
+        "Повтори приглашение после обновления переписки.",
+      );
+    }
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
@@ -2715,18 +2723,20 @@ async function inviteMlsKeyPackage(
   try {
     // A background sync may hold the group's exclusive Web Lock. Reserve the
     // invitation first so no new sync/send starts, then wait for the lease.
-    mlsSetupStatus.textContent = "Подключаем защищённую переписку…";
+    mlsSetupStatus.textContent = "Ожидаем завершения фоновой синхронизации…";
     await waitForMlsGroupOperationIdle();
     if (activeConversationId !== conversationId ||
         activeConversation?.conversation_uuid !== conversationId) {
       throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
     }
+    mlsSetupStatus.textContent = "Создаём защищённые Commit и Welcome…";
     await prepareMlsConversationInvitation(
       currentManager,
       conversationId,
       available.ownerPublicId,
       available.packageId,
     );
+    mlsSetupStatus.textContent = "Передаём зашифрованные Commit и Welcome серверу…";
     const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
     if (activeConversationId === conversationId) {
       mlsSetupStatus.textContent = conversation.kind === "group"
@@ -2736,6 +2746,7 @@ async function inviteMlsKeyPackage(
         mlsSetupStatus.textContent = "Проверяем сохранённое приглашение и завершаем подключение…";
       }
     }
+    mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
     await refreshInvitationRecovery();
     invitationFlushed = true;
   } catch (error) {
