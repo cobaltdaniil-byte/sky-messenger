@@ -1633,21 +1633,10 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       let joinedGroupLock: MlsGroupLockLease | null = null;
       let markerPayload: Uint8Array | null = null;
       try {
-        const batch = await transport.pollDeliveries(conversationId, after, 50);
-        batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
-        const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
-        if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
-        if (delivery.type !== "welcome" ||
-            delivery.keyPackageId === null ||
-            delivery.message.wireformat !== wireformats.mls_welcome ||
-            !("welcome" in delivery.message) ||
-            !Number.isSafeInteger(delivery.createdAt) ||
-            delivery.createdAt < 0) {
-          throw new Error("Requested MLS delivery is not a valid targeted Welcome");
-        }
-
-        // If a prior attempt committed the joined state and inbox marker but
-        // lost its ACK response, recover from that marker and ACK only.
+        // Check the authenticated local commit marker before polling the server.
+        // A successful server ACK removes this delivery from subsequent polls;
+        // if its HTTP response was lost, polling first would hide the marker-based
+        // recovery path even though the joined ClientState was already committed.
         const inboxRecords = await vault.listQueueRecords(masterKey, accountPublicId, "transport-inbox");
         let acceptedGroupRecordId: string | null = null;
         try {
@@ -1661,7 +1650,6 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
                   marker.header.status !== "processed" ||
                   !("messageKind" in marker.header) ||
                   marker.header.messageKind !== "newState" ||
-                  marker.header.digest !== delivery.digest ||
                   marker.header.conversationId !== conversationId ||
                   marker.header.queueRecordId !== record.recordId ||
                   !record.recordId.startsWith(`inbox:${marker.header.groupRecordId}:`)) {
@@ -1684,10 +1672,25 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           const restored = await vault.loadClientState(masterKey, accountPublicId, acceptedGroupRecordId);
           if (!restored) throw new Error("MLS Welcome inbox marker exists without its committed group state");
           restored.dispose();
-          await vault.remove(accountPublicId, mlsPrivateKeyPackageRecordId(delivery.keyPackageId));
-          await vault.remove(accountPublicId, mlsPublicKeyPackageRecordId(delivery.keyPackageId));
+          // The original attempt commits and consumes its one-time KeyPackage pair
+          // before sending the ACK. A retry therefore only needs to repeat the ACK.
           await transport.acknowledgeDelivery(conversationId, deliveryId);
           return acceptedGroupRecordId;
+        }
+
+        // No local commit marker exists, so the exact targeted Welcome must still
+        // be available from the server and is required to perform the MLS join.
+        const batch = await transport.pollDeliveries(conversationId, after, 50);
+        batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
+        const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
+        if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
+        if (delivery.type !== "welcome" ||
+            delivery.keyPackageId === null ||
+            delivery.message.wireformat !== wireformats.mls_welcome ||
+            !("welcome" in delivery.message) ||
+            !Number.isSafeInteger(delivery.createdAt) ||
+            delivery.createdAt < 0) {
+          throw new Error("Requested MLS delivery is not a valid targeted Welcome");
         }
 
         privateLease = await vault.loadPrivateKeyPackage(
