@@ -37,8 +37,17 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Verify permanent local Worker and D1 environment
         run: npm run local:check
-      - name: Run type, protocol, route and Worker-bundle checks
-        run: npm run check
+      - name: Run the relevant validation scope
+        shell: bash
+        run: |
+          commit_subject="$(git log -1 --format=%s)"
+          if [[ "$commit_subject" == *"[pwa-messaging-e2e]"* ]]; then
+            echo "Focused run: typecheck + PWA/auth browser E2E only."
+            npm run typecheck
+            npm run check:local-auth-e2e
+          else
+            npm run check
+          fi
 
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1

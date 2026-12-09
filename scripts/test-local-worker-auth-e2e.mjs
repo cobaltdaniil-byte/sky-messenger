@@ -2497,6 +2497,10 @@ async function runThreeUserPwaMessagingE2E(
     await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await ownerGroup.textContent()) ?? "", /участников: 2/u);
     await ownerGroup.click();
+    const groupInfoButton = pageB.locator("#group-info-toggle");
+    await groupInfoButton.waitFor({ state: "visible", timeout: 10000 });
+    await groupInfoButton.click();
+    await pageB.locator("#group-members-panel").waitFor({ state: "visible", timeout: 10000 });
     await pageB.locator("#group-rename-form").waitFor({ state: "visible", timeout: 10000 });
 
     const invalidGroupRename = await pageB.evaluate(async (conversationId) => {
