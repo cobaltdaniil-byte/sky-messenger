@@ -1265,3 +1265,9 @@
 - Extended the real MLS group-manager integration test to use a non-empty inbox cursor when listing the pending Welcome, then pass that same cursor to the first acceptance attempt and the idempotent ACK-recovery retry.
 - The test transport now records every `pollDeliveries` cursor and asserts that all three operations use the exact same value. This complements the service-level test and exercises the manager implementation that was changed.
 - Test commit: `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. This additional coverage is committed but still awaits execution on an actual runner.
+
+### Manager-level Welcome cursor test — Actions run `48261050901` could not start — 2026-12-09
+
+- The new manager-level regression test was committed at `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. GitHub created CI run `48261050901` (run #891), but both executable jobs again completed with `steps: null` and no log URLs; the Preview D1 migration job was skipped. No TypeScript, unit, Worker, or Chromium step ran.
+- This is the same hosted-runner allocation failure, not a result of the code or the new test. The next valid verification signal remains an actual run with executable steps. Preserve run `48261050901`, verify job `148154744285`, and Preview deploy job `148154744996` for the open GitHub Support case.
+- Current stage remains 8/23. No main, PR merge, Preview D1 migration, production deployment, secrets, DNS, paid resources, or APK was changed.
