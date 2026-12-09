@@ -2773,14 +2773,14 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
       "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
 
-    // The invitee may be backgrounded while the creator prepares the
-    // device-targeted Welcome. Bring it forward to exercise resume handling.
-    await pageC.bringToFront();
-    await pageC.waitForFunction(
-      () => document.visibilityState === "visible",
-      null,
-      { timeout: 5000 },
-    );
+    // Playwright's Chromium pages are normally emulated as active; bringToFront()
+    // is not a reliable way to simulate real background-tab throttling. Dispatch
+    // the foreground notification explicitly and verify that the PWA requests sync.
+    await pageC.evaluate(() => {
+      if (document.visibilityState === "visible") {
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    });
     await waitForComposer(pageC);
     await waitForComposer(pageB);
     await waitForComposer(pageA);

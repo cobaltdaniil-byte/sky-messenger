@@ -1185,3 +1185,11 @@
 - Do not repeatedly rerun empty runner-allocation failures. The next valid acceptance signal must be a CI run where the verify job actually executes, followed by the full three-account Welcome ACK and bidirectional-message assertions.
 - PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1 migration, secrets, DNS, paid resources, or APK were changed.
 
+### MLS sync trigger coalescing and accurate Playwright foreground test — 2026-12-09
+
+- Public Playwright issue #3570 explains that Playwright generally keeps pages active rather than truly backgrounding inactive tabs; `page.bringToFront()` is not a valid simulation of browser timer throttling. The three-account E2E no longer claims to background/foreground Chromium. It explicitly dispatches the PWA's visible-state notification to test the resume hook.
+- Added a single-flight MLS sync runner. When a timer, visibility event, or user action requests sync while a poll is already in flight, the request is coalesced into one immediate follow-up instead of being silently dropped. The callback re-reads the active conversation/device state on each run.
+- Added unit tests for concurrent-trigger coalescing and recovery after a failed poll.
+- The separate upstream OpenMLS issue #2316 documents premature one-time KeyPackage deletion on failed Welcome processing. SKY already follows the safer ordering: join, persist the new ClientState + inbox marker, verify persisted state, then consume the one-time KeyPackage and ACK. No rollback of this existing security ordering was made.
+- CI must execute the new tests and full three-account Chromium Welcome/ACK scenario before Stage 8 can close. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
+

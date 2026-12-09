@@ -1,4 +1,5 @@
 import "./styles.css";
+import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
 import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
@@ -2066,102 +2067,107 @@ function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
   renderMlsConversationMessages(messageHistory, messages);
 }
 
-async function syncActiveMlsConversation(): Promise<void> {
-  const manager = mlsGroupManager;
-  const conversation = activeConversation;
-  if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy || mlsSendBusy ||
-      mlsInvitationBusy || document.visibilityState !== "visible") return;
-  mlsSyncBusy = true;
-  if (mlsSyncButton) mlsSyncButton.disabled = true;
-  if (mlsMessageSend) mlsMessageSend.disabled = true;
-  let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
-  try {
-    synced = await syncMlsConversation(manager, conversation.conversation_uuid,
-      activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
-    if (activeConversationId !== conversation.conversation_uuid) return;
-    if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
-    updateMlsComposerAvailability(synced.joined);
+const mlsSyncRunner = createCoalescedAsyncRunner();
 
-    const outboundMessageIds = synced.messages
-      .filter((message) => message.direction === "outbound")
-      .slice(-100)
-      .map((message) => message.deliveryId);
-    let receiptSummaries: MlsMessageReceiptSummary[] = [];
-    if (outboundMessageIds.length > 0 && activeMlsReceiptTransport) {
-      try {
-        receiptSummaries = await activeMlsReceiptTransport.getMessageReceiptSummaries(
-          conversation.conversation_uuid,
-          outboundMessageIds,
-        );
-      } catch {
-        // Receipt metadata is supplementary; its outage must not hide message history.
+async function syncActiveMlsConversation(): Promise<void> {
+  await mlsSyncRunner.run(async () => {  
+    const manager = mlsGroupManager;
+    const conversation = activeConversation;
+    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy || mlsSendBusy ||
+        mlsInvitationBusy || document.visibilityState !== "visible") return;
+    mlsSyncBusy = true;
+    if (mlsSyncButton) mlsSyncButton.disabled = true;
+    if (mlsMessageSend) mlsMessageSend.disabled = true;
+    let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
+    try {
+      synced = await syncMlsConversation(manager, conversation.conversation_uuid,
+        activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor });
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
+      updateMlsComposerAvailability(synced.joined);
+  
+      const outboundMessageIds = synced.messages
+        .filter((message) => message.direction === "outbound")
+        .slice(-100)
+        .map((message) => message.deliveryId);
+      let receiptSummaries: MlsMessageReceiptSummary[] = [];
+      if (outboundMessageIds.length > 0 && activeMlsReceiptTransport) {
+        try {
+          receiptSummaries = await activeMlsReceiptTransport.getMessageReceiptSummaries(
+            conversation.conversation_uuid,
+            outboundMessageIds,
+          );
+        } catch {
+          // Receipt metadata is supplementary; its outage must not hide message history.
+        }
+      }
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      const receiptSummaryById = new Map<string, MlsMessageReceiptSummary>(
+        receiptSummaries.map((summary) => [summary.clientMessageId, summary]),
+      );
+      const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
+      const displayMessages = mergeMlsConversationMessages(synced.messages, archivedMessages);
+      for (const message of displayMessages) {
+        if (!message.archived && message.direction === "outbound") {
+          const receiptSummary = receiptSummaryById.get(message.deliveryId);
+          if (receiptSummary) message.receiptSummary = receiptSummary;
+        }
+      }
+      if (displayMessages.length > 0 || synced.joined) {
+        renderMlsMessages(displayMessages);
+      } else if (messageHistory) {
+        messageHistory.replaceChildren();
+        appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку. Если есть резервная копия, восстанови её из раздела выше.", "empty-state");
+      }
+      const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
+        .slice(-100).map((message) => message.deliveryId).join(",");
+      if (inboundReadFingerprint && inboundReadFingerprint !== activeMlsReadReceiptFingerprint && activeMlsReceiptTransport) {
+        try {
+          await activeMlsReceiptTransport.markConversationRead(conversation.conversation_uuid);
+          activeMlsReadReceiptFingerprint = inboundReadFingerprint;
+          void refreshUnreadConversationBadges();
+        } catch {
+          // Retry on a later visible sync while this conversation remains open.
+        }
+      }
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
+          ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
+      } else if (synced.acceptedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
+      } else if (synced.skippedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
+          synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
+      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
+        mlsSetupStatus.textContent = "Выбери опубликованный ключ участника. После подготовки приглашения исходное устройство создателя сохранит MLS-группу и отправит Commit + Welcome.";
+      } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === null) {
+        mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
+      } else if (!synced.joined) {
+        mlsSetupStatus.textContent = "Это устройство ещё не вступило в MLS-группу. Отправка сообщений закрыта до приёма Welcome.";
+      } else if (synced.processed > 0 || synced.acknowledged > 0) {
+        mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
+          synced.processed + ", подтверждено: " + synced.acknowledged + ".";
+      } else {
+        mlsSetupStatus.textContent = "Защищённая переписка синхронизирована.";
+      }
+    } catch (error) {
+      if (activeConversationId === conversation.conversation_uuid) {
+        mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
+      }
+    } finally {
+      for (const message of synced?.messages ?? []) {
+        message.message.fill(0);
+        message.authenticatedData.fill(0);
+      }
+      mlsSyncBusy = false;
+      if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
+      if (mlsMessageSend) {
+        mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy || mlsInvitationBusy;
       }
     }
-    if (activeConversationId !== conversation.conversation_uuid) return;
-    const receiptSummaryById = new Map<string, MlsMessageReceiptSummary>(
-      receiptSummaries.map((summary) => [summary.clientMessageId, summary]),
-    );
-    const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
-    const displayMessages = mergeMlsConversationMessages(synced.messages, archivedMessages);
-    for (const message of displayMessages) {
-      if (!message.archived && message.direction === "outbound") {
-        const receiptSummary = receiptSummaryById.get(message.deliveryId);
-        if (receiptSummary) message.receiptSummary = receiptSummary;
-      }
-    }
-    if (displayMessages.length > 0 || synced.joined) {
-      renderMlsMessages(displayMessages);
-    } else if (messageHistory) {
-      messageHistory.replaceChildren();
-      appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку. Если есть резервная копия, восстанови её из раздела выше.", "empty-state");
-    }
-    const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
-      .slice(-100).map((message) => message.deliveryId).join(",");
-    if (inboundReadFingerprint && inboundReadFingerprint !== activeMlsReadReceiptFingerprint && activeMlsReceiptTransport) {
-      try {
-        await activeMlsReceiptTransport.markConversationRead(conversation.conversation_uuid);
-        activeMlsReadReceiptFingerprint = inboundReadFingerprint;
-        void refreshUnreadConversationBadges();
-      } catch {
-        // Retry on a later visible sync while this conversation remains open.
-      }
-    }
-    if (activeConversationId !== conversation.conversation_uuid) return;
-    if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
-      mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
-        ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
-    } else if (synced.acceptedWelcomes.length > 0) {
-      mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
-    } else if (synced.skippedWelcomes.length > 0) {
-      mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
-        synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
-    } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
-      mlsSetupStatus.textContent = "Выбери опубликованный ключ участника. После подготовки приглашения исходное устройство создателя сохранит MLS-группу и отправит Commit + Welcome.";
-    } else if (!synced.joined && conversation.kind === "group" && activeInvitationRole === null) {
-      mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
-    } else if (!synced.joined) {
-      mlsSetupStatus.textContent = "Это устройство ещё не вступило в MLS-группу. Отправка сообщений закрыта до приёма Welcome.";
-    } else if (synced.processed > 0 || synced.acknowledged > 0) {
-      mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
-        synced.processed + ", подтверждено: " + synced.acknowledged + ".";
-    } else {
-      mlsSetupStatus.textContent = "Защищённая переписка синхронизирована.";
-    }
-  } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid) {
-      mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
-    }
-  } finally {
-    for (const message of synced?.messages ?? []) {
-      message.message.fill(0);
-      message.authenticatedData.fill(0);
-    }
-    mlsSyncBusy = false;
-    if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
-    if (mlsMessageSend) {
-      mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy || mlsInvitationBusy;
-    }
-  }
+  
+  });
 }
 
 mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
