@@ -943,6 +943,43 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       1,
       "Accepting the fresh Welcome must leave restored messages in the read-only archive",
     );
+    // A background inbox refresh must not flicker or disable the user's
+    // Send control. Hold the next MLS poll open and inspect the live composer.
+    let releaseHeldSync;
+    let markHeldSyncStarted;
+    const heldSyncStarted = new Promise((resolve) => { markHeldSyncStarted = resolve; });
+    const heldSyncGate = new Promise((resolve) => { releaseHeldSync = resolve; });
+    let heldSyncRequest = false;
+    const deliveryRoute = "**/api/v1/conversations/*/mls/deliveries*";
+    await recoveryPage.route(deliveryRoute, async (route) => {
+      if (!heldSyncRequest && route.request().method() === "GET") {
+        heldSyncRequest = true;
+        markHeldSyncStarted();
+        await heldSyncGate;
+      }
+      await route.continue();
+    });
+    try {
+      await recoveryPage.evaluate(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await Promise.race([
+        heldSyncStarted,
+        new Promise((_, reject) => setTimeout(
+          () => reject(new Error("The forced background MLS sync did not start")),
+          10000,
+        )),
+      ]);
+      assert.equal(
+        await recoveryPage.locator("#mls-message-send").isEnabled(),
+        true,
+        "Background MLS synchronization must not disable the Send button",
+      );
+    } finally {
+      releaseHeldSync();
+      await recoveryPage.unroute(deliveryRoute);
+    }
+
     const livePwaMessage = "PWA live message after accepting a targeted MLS Welcome";
     await recoveryPage.locator("#mls-message-input").fill(livePwaMessage);
     await recoveryPage.locator("#mls-message-send").click();
