@@ -24,7 +24,7 @@ function isLiveEvent(value: unknown): value is SkyLiveEvent {
   return (event.type === "message.created" || event.type === "conversation.changed") &&
     (event.conversationId === null ||
       (typeof event.conversationId === "string" &&
-       /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(event.conversationId))) &&
+       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.conversationId))) &&
     typeof event.createdAt === "number" &&
     Number.isSafeInteger(event.createdAt) && event.createdAt > 0;
 }
