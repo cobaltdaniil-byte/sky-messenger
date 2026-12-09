@@ -2144,6 +2144,8 @@ let activeMlsOutboundMessageIds: string[] = [];
 const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
 const backgroundMlsInboxCursors = new Map<string, string>();
 const backgroundMlsSyncInFlight = new Set<string>();
+const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
+const mlsOutboxRetryInFlight = new Set<string>();
 let lastBackgroundInboxPollAt = 0;
 
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
@@ -3109,8 +3111,10 @@ function isRetryableMlsOutboxError(error: unknown): boolean {
 }
 
 function scheduleMlsOutboxRetry(conversationId: string): void {
+  const previous = mlsOutboxRetrySchedules.get(conversationId);
   const attempt = (previous?.attempt ?? 0) + 1;
   const delay = Math.min(1_000 * (2 ** Math.min(attempt - 1, 5)), 30_000);
+  mlsOutboxRetrySchedules.set(conversationId, {
     attempt,
     retryAt: Date.now() + delay,
   });
@@ -3120,10 +3124,14 @@ async function retryMlsConversationOutboxAutomatically(
   manager: MlsGroupManager,
   conversationId: string,
 ): Promise<void> {
+  if (!navigator.onLine || mlsOutboxRetryInFlight.has(conversationId)) return;
+  const scheduled = mlsOutboxRetrySchedules.get(conversationId);
   if (scheduled && Date.now() < scheduled.retryAt) return;
 
+  mlsOutboxRetryInFlight.add(conversationId);
   try {
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    mlsOutboxRetrySchedules.delete(conversationId);
     if (delivered > 0 && activeConversationId === conversationId &&
         (mlsMessageStatus?.textContent ?? "").startsWith("Сообщение сохранено")) {
       mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
@@ -3138,6 +3146,7 @@ async function retryMlsConversationOutboxAutomatically(
         mlsMessageStatus.title = publicError(error);
       }
     } else {
+      mlsOutboxRetrySchedules.delete(conversationId);
       if (activeConversationId === conversationId && mlsMessageStatus) {
         mlsMessageStatus.textContent =
           "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(error);
@@ -3145,6 +3154,7 @@ async function retryMlsConversationOutboxAutomatically(
       }
     }
   } finally {
+    mlsOutboxRetryInFlight.delete(conversationId);
   }
 }
 
