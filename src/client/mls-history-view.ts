@@ -219,6 +219,7 @@ export function renderMlsConversationMessages(
     item.className = outbound
       ? "message-placeholder message-bubble is-mine"
       : "message-placeholder message-bubble is-theirs";
+    item.dataset.deliveryId = message.deliveryId;
 
     if (showAuthorLabels) {
       const author = document.createElement("strong");

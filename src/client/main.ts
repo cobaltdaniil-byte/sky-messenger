@@ -689,6 +689,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = null;
   activeMlsReadReceiptFingerprint = "";
   activeMlsRenderedFingerprint = "";
+  activeMlsOutboundMessageIds = [];
   activeMlsReceiptSummaryCache.clear();
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
@@ -698,7 +699,11 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
+    if (liveSocket?.readyState !== WebSocket.OPEN) {
+      void refreshMessenger();
+      if (activeConversation) void syncActiveMlsConversation();
+    }
+    void refreshActiveMlsMessageReceipts();
   }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
@@ -2121,6 +2126,7 @@ async function refreshUnreadConversationBadges(): Promise<void> {
 let activeConversationId: string | null = null;
 let activeConversation: ConversationEntry | null = null;
 let activeMlsRenderedFingerprint = "";
+let activeMlsOutboundMessageIds: string[] = [];
 const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
 
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
@@ -3021,6 +3027,52 @@ function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
   activeMlsRenderedFingerprint = mlsMessagesFingerprint(messages);
 }
 
+async function refreshActiveMlsMessageReceipts(): Promise<void> {
+  const transport = activeMlsReceiptTransport;
+  const conversationId = activeConversationId;
+  const container = messageHistory;
+  const ids = activeMlsOutboundMessageIds;
+  if (!transport || !conversationId || !container || !ids.length ||
+      document.visibilityState !== "visible") return;
+  try {
+    const summaries = await transport.getMessageReceiptSummaries(conversationId, ids);
+    if (transport !== activeMlsReceiptTransport || conversationId !== activeConversationId) return;
+    for (const summary of summaries) {
+      activeMlsReceiptSummaryCache.set(
+        conversationId + ":" + summary.clientMessageId,
+        summary,
+      );
+      const item = Array.from(container.querySelectorAll<HTMLElement>(".message-bubble"))
+        .find((candidate) => candidate.dataset.deliveryId === summary.clientMessageId);
+      const receipt = item?.querySelector<HTMLElement>(".message-receipt");
+      if (!receipt) continue;
+
+      const allRead = summary.recipientCount > 0 &&
+        summary.readCount >= summary.recipientCount;
+      const delivered = summary.deliveredCount > 0;
+      receipt.classList.remove("is-sent", "is-delivered", "is-read");
+      if (allRead) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-read");
+        receipt.title = "Прочитано";
+      } else if (delivered) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-delivered");
+        receipt.title = summary.readCount > 0
+          ? "Прочитано " + summary.readCount + " из " + summary.recipientCount
+          : "Доставлено";
+      } else {
+        receipt.textContent = "✓";
+        receipt.classList.add("is-sent");
+        receipt.title = "Отправлено";
+      }
+      receipt.setAttribute("aria-label", receipt.title);
+    }
+  } catch {
+    // A missed status poll is harmless; the next poll or live event retries it.
+  }
+}
+
 const mlsSyncRunner = createCoalescedAsyncRunner();
 
 async function syncActiveMlsConversation(): Promise<void> {
@@ -3072,6 +3124,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         .filter((message) => message.direction === "outbound")
         .slice(-100)
         .map((message) => message.deliveryId);
+      activeMlsOutboundMessageIds = outboundMessageIds;
       let receiptSummaries: MlsMessageReceiptSummary[] = [];
       if (outboundMessageIds.length > 0 && activeMlsReceiptTransport) {
         try {
@@ -3383,6 +3436,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
   activeMlsRenderedFingerprint = "__loading__";
+  activeMlsOutboundMessageIds = [];
   activeConversation = conversation;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
@@ -3774,6 +3828,7 @@ logoutButton?.addEventListener("click", async () => {
     activeConversationId = null;
     activeConversation = null;
     activeMlsRenderedFingerprint = "";
+    activeMlsOutboundMessageIds = [];
     activeMlsReceiptSummaryCache.clear();
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();

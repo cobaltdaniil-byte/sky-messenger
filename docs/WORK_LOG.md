@@ -1721,3 +1721,9 @@
 - Reduced active-conversation fallback sync cadence from 5 seconds to 15 seconds; live WebSocket events remain the fast path.
 - Forced message bubble layout to place text first and the time/receipt footer directly below it.
 - Bumped the service-worker static cache to v2 so installed PWA/browser sessions replace older cached app assets after the next update check.
+
+## 2026-12-09 — Reliable active-chat receipt refresh
+- Added a lightweight 15-second receipt-only refresh for the active conversation, including when the WebSocket is open but a live invalidation event is missed.
+- It updates the existing tick element in place and never rebuilds or flashes the message timeline.
+- Message bubbles expose their opaque delivery ID only as a DOM data attribute so the matching receipt can be updated precisely; no plaintext or key material is added to the attribute.
+- The fallback account poll now also reconciles the active MLS inbox when the live socket is unavailable.
