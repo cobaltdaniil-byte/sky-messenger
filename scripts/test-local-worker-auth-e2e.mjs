@@ -3037,6 +3037,11 @@ async function runThreeUserPwaMessagingE2E(
       null,
       { timeout: 20000 },
     );
+    assert.equal(
+      await pageC.locator("#mls-message-send").isDisabled(),
+      true,
+      "A stale local MLS ClientState must not unlock Send while this device is waiting for its fresh Welcome",
+    );
 
     const rejoinDeviceInventory = await pageC.evaluate(async () => {
       const response = await fetch("/api/v1/devices");
