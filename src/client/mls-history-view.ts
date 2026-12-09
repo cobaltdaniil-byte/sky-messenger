@@ -226,7 +226,7 @@ export function renderMlsConversationMessages(
     meta.append(author);
 
     const timestamp = document.createElement("time");
-    timestamp.className = "message-time";
+    timestamp.className = "message-time item-meta";
     timestamp.dateTime = createdAt.toISOString();
     timestamp.textContent = createdAt.toLocaleTimeString("ru-RU", {
       hour: "2-digit",
@@ -255,7 +255,7 @@ export function renderMlsConversationMessages(
 
     if (message.archived) {
       const archive = document.createElement("span");
-      archive.className = "message-archive-label";
+      archive.className = "message-archive-label item-meta";
       archive.textContent = "Архив";
       meta.append(archive);
     }
