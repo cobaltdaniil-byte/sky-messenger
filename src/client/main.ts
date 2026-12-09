@@ -350,7 +350,7 @@ app.innerHTML = `
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
                 <form class="mls-message-form" id="mls-message-form" hidden>
-                  <label for="mls-message-input">Сообщение</label>
+                  <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button" id="mls-message-send" type="submit" disabled>Отправить</button>
