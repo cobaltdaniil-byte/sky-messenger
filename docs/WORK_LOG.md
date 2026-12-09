@@ -1235,3 +1235,13 @@
 - The latest Cloudflare build notification still reports the Preview deployment for `f87037d`; `97788fc` has not yet been confirmed deployed. Do not direct-device test the cursor change against the older Preview build.
 - PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
 
+### Public-source investigation of GitHub-hosted runner failures — 2026-12-09
+
+- The repeated private-repository Actions signature (jobs end before any visible step, `steps: []`, no runner name/ID in current job payloads, and `BlobNotFound` when retrieving logs) matches GitHub Community discussions #213180 (Nov 15, 2026) and #214765 (Dec 4, 2026).
+- Discussion #213180 records a GitHub Free account whose included Actions compute was fully consumed (`$12 / $12`), whose Actions budget was set to stop usage, and which had no payment method; its jobs showed the same pre-step failure pattern. This is a plausible cause to check for SKY, not a confirmed account diagnosis.
+- Discussion #214765 reports the same failure on a Free private repository even after repeated reruns, but remains unanswered. Discussion #203003 describes the corresponding empty-step/BlobNotFound pattern as a runner-provisioning or log-storage failure and recommends stopping workflow-YAML churn, checking Actions settings/budget, and escalating fresh run/job IDs to GitHub Support if it persists.
+- Current GitHub documentation lists `$12 USD` monthly included compute for GitHub Free, which can be consumed by standard hosted runners in private repositories; included compute is a monetary allowance, not a fixed number of minutes. Official status currently reports Actions operational; the latest listed broad disruption was resolved on Dec 7.
+- SKY CI run `48259307290`, attempt 2, still produced no executable steps or logs. Do not spend more Actions attempts until the repository owner checks **Settings → Billing & licensing → Usage → Actions** for included compute and any stop-usage budget. If that allowance is not exhausted and Actions is enabled, preserve run IDs `48259307290` and `48258838990` plus jobs `148148985323` and `148148985829` for GitHub Support.
+- Cloudflare Workers Builds check for code SHA `97788fc56e2c9f65f660b5c58959f5046e327a9c` completed with `success`; the GitHub Actions typecheck/test and isolated deploy jobs did not execute, so this is not a substitute for application test verification.
+- No paid usage, billing settings, public repository, external runner, `main`, production Worker/D1, remote Preview D1 migration, DNS, PR merge, or APK was changed.
+
