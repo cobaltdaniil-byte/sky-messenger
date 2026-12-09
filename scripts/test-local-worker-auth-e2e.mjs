@@ -1844,6 +1844,8 @@ async function runThreeUserPwaMessagingE2E(
     "PWA group reply A to B after targeted Welcome",
     "PWA group message B to C after sequential Welcome",
     "PWA group message C to A after sequential Welcome",
+    "PWA group message B to A after removing third member",
+    "PWA group message attempt from removed third member",
   ];
 
   for (const page of [pageA, pageB, pageC]) {
@@ -1908,6 +1910,18 @@ async function runThreeUserPwaMessagingE2E(
           response.request().method() === "PATCH" &&
           response.status() === 400 &&
           errorCode === "invalid_group_name";
+        const expectedRemovedGroupRosterAccess =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
+          response.request().method() === "GET" &&
+          response.status() === 404 &&
+          errorCode === "conversation_not_found";
+        const expectedRemovedGroupDeliveryAccess =
+          firstGroupConversationId !== null &&
+          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries" &&
+          (response.request().method() === "GET" || response.request().method() === "POST") &&
+          response.status() === 404 &&
+          errorCode === "conversation_not_found";
         if (url.pathname.startsWith("/api/v1/") &&
             response.status() >= 400 &&
             !expectedEmptyArchive &&
@@ -1918,7 +1932,9 @@ async function runThreeUserPwaMessagingE2E(
             !expectedNonCreatorGroupInviteCancellation &&
             !expectedCancellationAfterWelcomeStarted &&
             !expectedNonCreatorGroupRename &&
-            !expectedInvalidGroupRename) {
+            !expectedInvalidGroupRename &&
+            !expectedRemovedGroupRosterAccess &&
+            !expectedRemovedGroupDeliveryAccess) {
           apiFailures.push({
             path: url.pathname,
             status: response.status(),
@@ -2881,6 +2897,90 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: "PWA group message C to A after sequential Welcome" })
       .waitFor({ state: "visible", timeout: 25000 });
 
+    // Only the original creator device may remove a joined group member.
+    const thirdMemberRowOnCreator = pageB.locator("#group-members-list .group-member-item")
+      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
+    const creatorRemovalButton = thirdMemberRowOnCreator.getByRole("button", {
+      name: "Удалить из группы", exact: true,
+    });
+    await creatorRemovalButton.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await pageA.locator("#group-members-list .group-member-remove-button").count(), 0,
+      "A joined non-creator account must not see the member-removal action");
+    assert.equal(await pageC.locator("#group-members-list .group-member-remove-button").count(), 0,
+      "The target account must not see a member-removal action for itself");
+
+    // Accept the native confirmation and wait for the real Worker/D1
+    // membership change to become visible in the creator's roster.
+    pageB.once("dialog", (dialog) => void dialog.accept());
+    await creatorRemovalButton.click();
+    await pageB.waitForFunction(
+      async ({ conversationId, removedPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        if (!response.ok) return false;
+        const roster = await response.json();
+        const removedRow = [...document.querySelectorAll("#group-members-list .group-member-item")]
+          .some((item) => item.textContent?.includes("SKY ID " + removedPublicId));
+        return !roster.members.some((item) =>
+          item.public_id === removedPublicId && item.status === "joined"
+        ) && !removedRow;
+      },
+      { conversationId: firstGroupConversationId, removedPublicId: accountCId },
+      { timeout: 30000 },
+    );
+    const creatorRosterAfterRemoval = await pageB.evaluate(async (conversationId) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+      return { status: response.status, payload: await response.json() };
+    }, firstGroupConversationId);
+    assert.equal(creatorRosterAfterRemoval.status, 200);
+    assert.equal(
+      creatorRosterAfterRemoval.payload.members.some((item) =>
+        item.public_id === accountCId && item.status === "joined"
+      ),
+      false,
+      "The Worker must retire the removed account's group membership after accepting Remove Commit",
+    );
+    assert.equal(
+      creatorRosterAfterRemoval.payload.members.filter((item) => item.status === "joined").length,
+      2,
+      "Only the creator and remaining invited member must stay in the group",
+    );
+
+    // The removed account may still hold its old local MLS epoch, but the
+    // Worker no longer exposes this conversation or accepts its deliveries.
+    const removedRosterAccess = await pageC.evaluate(async (conversationId) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+      return { status: response.status, payload: await response.json() };
+    }, firstGroupConversationId);
+    assert.equal(removedRosterAccess.status, 404);
+    assert.equal(removedRosterAccess.payload.error, "conversation_not_found");
+    await pageC.locator("#mls-message-input").fill(
+      "PWA group message attempt from removed third member",
+    );
+    await pageC.locator("#mls-message-send").click();
+    await pageC.locator("#mls-outbox-retry").waitFor({ state: "visible", timeout: 20000 });
+    assert.equal(
+      await pageA.locator("#message-history article")
+        .filter({ hasText: "PWA group message attempt from removed third member" }).count(),
+      0,
+      "An excluded account must not deliver a new application message to the remaining members",
+    );
+    assert.equal(
+      await pageB.locator("#message-history article")
+        .filter({ hasText: "PWA group message attempt from removed third member" }).count(),
+      0,
+      "The group creator must not receive application data from the removed account",
+    );
+
+    // Removal advances MLS for the remaining clients. Prove the two remaining
+    // members can still exchange new-epoch ciphertext after the target is gone.
+    await waitForComposer(pageA);
+    await waitForComposer(pageB);
+    await sendAndReceive(
+      pageB,
+      pageA,
+      "PWA group message B to A after removing third member",
+    );
+
     for (const plaintext of forbiddenPlaintext) {
       const needle = Buffer.from(plaintext, "utf8");
       for (const body of requestBodies) {
@@ -2895,7 +2995,7 @@ async function runThreeUserPwaMessagingE2E(
       "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
 
     console.log(
-      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, server-enforced single pending Welcome, idempotent completed invite retry, bidirectional encrypted group messages among all three accounts, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
+      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued bidirectional messaging between remaining members, offline outbox retry, trusted-session restore, and no plaintext in API request bodies.",
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
