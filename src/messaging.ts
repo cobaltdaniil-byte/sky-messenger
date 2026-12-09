@@ -109,6 +109,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       VALUES (?, ?, 'pending', ?, ?)
       ON CONFLICT(requester_uuid, recipient_uuid) DO NOTHING
     `).bind(account.accountUuid, target.account_uuid, now, now).run();
+    await publishLiveEvent(env, [target.account_uuid], {
+      type: "conversation.changed",
+      conversationId: null,
+      createdAt: now,
+    });
     return json({ ok: true, status: "pending" }, 201);
   }
 
@@ -131,6 +136,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       WHERE requester_uuid = ? AND recipient_uuid = ? AND status = 'pending'
     `).bind(requesterUuid, recipientUuid).run();
     if (removed.meta.changes !== 1) return json({ error: "contact_request_not_found" }, 404);
+    await publishLiveEvent(env, [peer.account_uuid], {
+      type: "conversation.changed",
+      conversationId: null,
+      createdAt: Date.now(),
+    });
 
     return json({
       ok: true,
@@ -189,6 +199,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       env.DB.prepare("INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at) VALUES (?, ?, ?)")
         .bind(conv.conversation_uuid, requester.account_uuid, now),
     ]);
+    await publishLiveEvent(env, [requester.account_uuid], {
+      type: "conversation.changed",
+      conversationId: conv.conversation_uuid,
+      createdAt: now,
+    });
     return json({ ok: true, conversationId: conv.conversation_uuid });
   }
 
@@ -263,9 +278,13 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       return json({ error: "group_schema_not_ready" }, 503);
     }
     if (existing) {
-      return matchesExisting(existing)
-        ? json(groupResult(existing, true))
-        : json({ error: "group_conversation_id_conflict" }, 409);
+      if (!matchesExisting(existing)) return json({ error: "group_conversation_id_conflict" }, 409);
+      await publishLiveEvent(env, [invitee.account_uuid], {
+        type: "conversation.changed",
+        conversationId,
+        createdAt: Date.now(),
+      });
+      return json(groupResult(existing, true));
     }
 
     const usedConversationId = await env.DB.prepare(
@@ -416,6 +435,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         created.pending_invite_count !== 1) {
       return json({ error: "group_creation_incomplete" }, 503);
     }
+    await publishLiveEvent(env, [invitee.account_uuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: now,
+    });
     return json(groupResult(created, false), 201);
   }
 
@@ -488,6 +512,14 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         message: "Менять название может только исходное активное устройство создателя группы.",
       }, 403);
     }
+    const groupRecipients = await env.DB.prepare(
+      "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ? AND account_uuid <> ?",
+    ).bind(conversationId, account.accountUuid).all<{ account_uuid: string }>();
+    await publishLiveEvent(env, groupRecipients.results.map((row) => row.account_uuid), {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: Date.now(),
+    });
     return json({ ok: true, conversationId, groupName });
   }
 
@@ -717,6 +749,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           message: "Состояние приглашения изменилось. Обнови список участников.",
         }, 409);
       }
+      await publishLiveEvent(env, [invitee.account_uuid], {
+        type: "conversation.changed",
+        conversationId,
+        createdAt: Date.now(),
+      });
       return json({
         ok: true,
         conversationId,
@@ -905,6 +942,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, status: "joined", duplicate: true });
     }
     if (inviteState.pending?.account_uuid === invitee.account_uuid) {
+      await publishLiveEvent(env, [invitee.account_uuid], {
+        type: "conversation.changed",
+        conversationId,
+        createdAt: Date.now(),
+      });
       return json({
         ok: true,
         conversationId,
