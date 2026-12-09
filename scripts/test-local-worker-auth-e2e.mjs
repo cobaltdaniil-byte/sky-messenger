@@ -2392,9 +2392,12 @@ async function runThreeUserPwaMessagingE2E(
     }
     await pageA.unroute(deliveryPattern);
     await pageA.locator("#mls-outbox-retry").click();
+    // This is a direct conversation: successful retry uses the direct-chat
+    // status, not the group-only "accepted encrypted packets" wording.
     await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Сервер принял сохранённые зашифрованные пакеты.") === true,
+      () => document.querySelector("#mls-message-status")?.textContent?.trim() ===
+          "Сообщение отправлено." &&
+        document.querySelector("#mls-outbox-retry")?.hidden === true,
       null,
       { timeout: 20000 },
     );

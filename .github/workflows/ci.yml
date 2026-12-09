@@ -4,9 +4,9 @@ name: CI
 on:
   pull_request:
     # Do not rerun the expensive Worker + Chromium matrix for every pushed commit.
-    # Run automatically when the PR is opened/reopened or explicitly marked ready;
-    # use workflow_dispatch for one deliberate full validation after a batch of fixes.
-    types: [opened, reopened, ready_for_review]
+    # Run once for each coherent PR code batch, plus open/reopen/ready transitions.
+    # Do not add a parallel push trigger; the PR event is the single automatic CI source.
+    types: [opened, reopened, ready_for_review, synchronize]
     branches: [main]
     # Pure documentation updates do not need to rerun the full Worker + Chromium matrix.
     # Any PR that also changes source, tests, migrations, or workflow files still runs CI.
