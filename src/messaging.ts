@@ -2,6 +2,7 @@ import type { Env } from "./env.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { isEncryptedEnvelope, readJsonObject } from "./auth/validation.js";
 import { keyedDigest } from "./auth/encoding.js";
+import { publishLiveEvent } from "./live-events.js";
 
 const API = "/api/v1/";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -954,9 +955,14 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         (SELECT envelope_json FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
           ORDER BY m.created_at DESC LIMIT 1) AS latest_envelope,
-        (SELECT created_at FROM encrypted_messages m
+        (SELECT MAX(recent.created_at) FROM (
+          SELECT m.created_at FROM encrypted_messages m
           WHERE m.conversation_uuid = c.conversation_uuid
-          ORDER BY m.created_at DESC LIMIT 1) AS latest_message_at
+          UNION ALL
+          SELECT delivery.created_at FROM mls_deliveries delivery
+          WHERE delivery.conversation_uuid = c.conversation_uuid
+            AND delivery.packet_type = 'application'
+        ) recent) AS latest_message_at
       FROM conversation_members mine
       JOIN conversations c ON c.conversation_uuid = mine.conversation_uuid
       LEFT JOIN conversation_members theirs
@@ -1074,6 +1080,14 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       } catch {
         return json({ error: "duplicate_or_invalid_message" }, 409);
       }
+      const recipients = await env.DB.prepare(
+        "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ? AND account_uuid <> ?",
+      ).bind(conversationId, account.accountUuid).all<{ account_uuid: string }>();
+      await publishLiveEvent(
+        env,
+        recipients.results.map((row) => row.account_uuid),
+        { type: "message.created", conversationId, createdAt: now },
+      );
       return json({ ok: true, messageId, createdAt: now }, 201);
     }
     return json({ error: "method_not_allowed" }, 405);
