@@ -152,6 +152,9 @@ class MemoryTransportDb {
     this.deliveries = new Map();
     this.exclusions = new Map();
     this.coordinators = new Map();
+    this.groupMemberRemovalCoordinators = new Map();
+    this.groupCreators = new Map();
+    this.groupCreatorDevices = new Map();
     this.receipts = new Map();
     this.rates = new Map();
     this.groupSchemaAvailable = false;
@@ -206,6 +209,66 @@ class MemoryTransportDb {
         }
         if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
+        }
+        if (sql.includes("FROM conversations conversation") &&
+            sql.includes("INNER JOIN conversation_groups group_info") &&
+            sql.includes("creator_device_active")) {
+          const [conversation] = values;
+          if (!db.groupConversations.has(conversation)) return null;
+          const creatorAccountUuid = db.groupCreators.get(conversation) ?? account.accountUuid;
+          const creatorDeviceId = db.groupCreatorDevices.get(conversation) ?? deviceId;
+          const creatorDevice = db.devices.get(creatorDeviceId);
+          return {
+            created_by: creatorAccountUuid,
+            created_by_device_uuid: creatorDeviceId,
+            creator_device_active: creatorDevice?.active ? 1 : 0,
+            creator_device_joined: db.groupDevices.has(
+              conversation + ":" + creatorAccountUuid + ":" + creatorDeviceId,
+            ) ? 1 : 0,
+          };
+        }
+        if (sql.startsWith("SELECT account_uuid FROM accounts WHERE public_id")) {
+          return db.publicIds.has(values[0]) ? { account_uuid: db.publicIds.get(values[0]) } : null;
+        }
+        if (sql.includes("SELECT joined.device_uuid") &&
+            sql.includes("FROM conversation_group_devices joined")) {
+          const [conversation, targetAccountUuid] = values;
+          for (const targetDevice of db.devices.values()) {
+            if (targetDevice.active && targetDevice.accountUuid === targetAccountUuid &&
+                db.groupDevices.has(conversation + ":" + targetAccountUuid + ":" + targetDevice.deviceId) &&
+                db.members.has(conversation + ":" + targetAccountUuid)) {
+              return { device_uuid: targetDevice.deviceId };
+            }
+          }
+          return null;
+        }
+        if (sql.startsWith("SELECT 1 AS pending FROM conversation_group_pending_invites")) {
+          return [...db.groupPendingInvites.values()].some((item) =>
+            item.conversationId === values[0]
+          ) ? { pending: 1 } : null;
+        }
+        if (sql.includes("FROM mls_device_revocation_coordinators") && sql.includes("UNION ALL") &&
+            sql.includes("FROM mls_group_member_removal_coordinators")) {
+          const [conversation, , excludedAccountUuid] = values;
+          const pendingDeviceRemoval = [...db.coordinators.values()].some((item) =>
+            item.conversationId === conversation && item.deliveryId === null
+          );
+          const pendingMemberRemoval = [...db.groupMemberRemovalCoordinators.values()].some((item) =>
+            item.conversationId === conversation && item.removedAccountUuid !== excludedAccountUuid &&
+            item.deliveryId === null
+          );
+          return pendingDeviceRemoval || pendingMemberRemoval ? { pending: 1 } : null;
+        }
+        if (sql.includes("SELECT removed_device_uuid, coordinator_account_uuid")) {
+          const [conversation, removedAccountUuid] = values;
+          const item = db.groupMemberRemovalCoordinators.get(conversation + ":" + removedAccountUuid);
+          return item ? {
+            removed_device_uuid: item.removedDeviceId,
+            coordinator_account_uuid: item.coordinatorAccountUuid,
+            coordinator_device_uuid: item.coordinatorDeviceId,
+            delivery_uuid: item.deliveryId,
+            claim_generation: item.generation,
+          } : null;
         }
         if (sql.startsWith("SELECT kind FROM conversations")) {
           return { kind: db.groupConversations.has(values[0]) ? "group" : "direct" };
@@ -456,6 +519,46 @@ class MemoryTransportDb {
           const key = deviceId + ":" + nonce;
           if (db.nonces.has(key)) return { success: true, meta: { changes: 0 } };
           db.nonces.set(key, createdAt);
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_group_member_removal_coordinators")) {
+          const [conversation, removedAccountUuid, removedDeviceId,
+            coordinatorAccountUuid, coordinatorDeviceId, createdAt] = values;
+          const key = conversation + ":" + removedAccountUuid;
+          const existing = db.groupMemberRemovalCoordinators.get(key);
+          const creatorAccountUuid = db.groupCreators.get(conversation) ?? account.accountUuid;
+          const creatorDeviceId = db.groupCreatorDevices.get(conversation) ?? deviceId;
+          const coordinator = db.devices.get(coordinatorDeviceId);
+          const removed = db.devices.get(removedDeviceId);
+          const hasOtherPendingRemoval = [...db.groupMemberRemovalCoordinators.values()].some((item) =>
+            item.conversationId === conversation && item.removedAccountUuid !== removedAccountUuid &&
+            item.deliveryId === null
+          );
+          const hasPendingDeviceRemoval = [...db.coordinators.values()].some((item) =>
+            item.conversationId === conversation && item.deliveryId === null
+          );
+          if (existing || db.groupPendingInvites.size > 0 && [...db.groupPendingInvites.values()].some((item) =>
+                item.conversationId === conversation) ||
+              hasOtherPendingRemoval || hasPendingDeviceRemoval ||
+              coordinatorAccountUuid !== creatorAccountUuid || coordinatorDeviceId !== creatorDeviceId ||
+              !coordinator || !coordinator.active || coordinator.accountUuid !== coordinatorAccountUuid ||
+              !removed || !removed.active || removed.accountUuid !== removedAccountUuid ||
+              !db.groupDevices.has(conversation + ":" + coordinatorAccountUuid + ":" + coordinatorDeviceId) ||
+              !db.groupDevices.has(conversation + ":" + removedAccountUuid + ":" + removedDeviceId) ||
+              !db.members.has(conversation + ":" + removedAccountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          db.groupMemberRemovalCoordinators.set(key, {
+            conversationId: conversation,
+            removedAccountUuid,
+            removedDeviceId,
+            coordinatorAccountUuid,
+            coordinatorDeviceId,
+            generation: 1,
+            deliveryId: null,
+            committedAt: null,
+            createdAt,
+          });
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT OR IGNORE INTO mls_device_revocation_coordinators")) {
