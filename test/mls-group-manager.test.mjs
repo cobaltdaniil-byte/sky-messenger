@@ -208,9 +208,9 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     },
     async acknowledgeDelivery() {
       ackAttempt += 1;
-      // Model the Worker committing the receipt before the HTTP response is lost.
+      // A failed first request leaves the receipt uncommitted, so the same delivery is retried.
+      if (ackAttempt === 1) throw new Error("simulated ACK failure before server commit");
       deliveryAcknowledged = true;
-      if (ackAttempt === 1) throw new Error("simulated lost ACK response after server commit");
     },
     async publishKeyPackage(packageId, activeSession, publicPackage) {
       const bytes = encodeMlsWireMessage({
@@ -597,7 +597,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     ackAttempt = 0;
     await assert.rejects(
       () => managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor),
-      /simulated lost ACK response/u,
+      /simulated ACK failure before server commit/u,
       "a lost Welcome ACK must not undo the locally committed group state",
     );
     assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
@@ -903,11 +903,11 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     // A previous Welcome ACK completed successfully; this is a distinct application delivery.
     deliveryAcknowledged = false;
     ackAttempt = 0;
-    await assert.rejects(() => groupB.syncInbox(conversationId), /simulated lost ACK response/u);
+    await assert.rejects(() => groupB.syncInbox(conversationId), /simulated ACK failure before server commit/u);
     const ackRetry = await groupB.syncInbox(conversationId);
     assert.deepEqual(ackRetry, { processed: 0, acknowledged: 1, nextCursor: null });
     assert.equal(deliveryAcknowledged, true,
-      "redelivery after an uncertain ACK must be deduplicated then acknowledged");
+      "redelivery after a failed ACK must be deduplicated then acknowledged");
     const conflictingMessage = await groupA.send(encoder.encode("different bytes with reused delivery ID"));
     await assert.rejects(
       () => groupB.processIncomingDelivery(conflictingMessage, deliveryId),
