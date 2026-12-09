@@ -2433,10 +2433,6 @@ async function syncActiveMlsConversation(): Promise<void> {
           synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
       } else if (!joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
         mlsSetupStatus.textContent = "Выбери участника группы. Его устройство подключится автоматически, когда он откроет приглашение.";
-      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "recipient" &&
-          activeGroupPendingRejoin &&
-          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()) {
-        mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем новое защищённое приглашение…";
       } else if (!joined && conversation.kind === "group" && activeInvitationRole === "recipient") {
         mlsSetupStatus.textContent = "Подключаем тебя к группе автоматически…";
       } else if (!joined && conversation.kind === "group" && activeInvitationRole === null) {
