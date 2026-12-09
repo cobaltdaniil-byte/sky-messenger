@@ -652,7 +652,7 @@ WHERE conversation_uuid = ?
       AND c.kind = 'group'
       AND c.created_by = ?
       AND conversation_groups.created_by_device_uuid = device.device_uuid
-  )`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();;
+  )`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
     }
@@ -767,7 +767,7 @@ WHERE conversation_uuid = ?
       AND c.kind = 'group'
       AND c.created_by = ?
       AND conversation_groups.created_by_device_uuid = device.device_uuid
-  )`).bind(description, conversationId, account.deviceId, account.accountUuid).run();;
+  )`).bind(description, conversationId, account.deviceId, account.accountUuid).run();
     } catch {
       return json({
         error: "group_description_unavailable",
