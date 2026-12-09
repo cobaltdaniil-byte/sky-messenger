@@ -60,6 +60,21 @@ async function member(env: Env, conversation: string, account: string): Promise<
   return Boolean(row);
 }
 
+async function groupAdminRolesAvailable(env: Env): Promise<boolean> {
+  try {
+    const row = await env.DB!.prepare(`
+      SELECT 1 AS available
+      FROM sqlite_master
+      WHERE type = 'table' AND name = 'conversation_group_admins'
+    `).first<{ available: number }>();
+    return row?.available === 1;
+  } catch {
+    // When the Preview schema has not received migration 0018 yet, retain
+    // creator-only group metadata controls and keep group rosters readable.
+    return false;
+  }
+}
+
 interface ExistingGroupCreation {
   created_by: string;
   group_name: string;
