@@ -1474,3 +1474,15 @@
 - Commits: workflow safeguard c60f078db30adeb35394080445ca025f11187712; provisioning-script safeguard and current branch head before this log update a5a9ed3149727ba801675508052272e39b103e3f.
 - Existing Preview owner registration was completed previously by the owner; old bootstrap artifacts therefore refer to a one-time first-owner gate that is already claimed in the existing database. Existing historical artifacts/runs have not been deleted.
 - Verification boundary: the repository remains PRIVATE at this checkpoint. The connected GitHub integration can inspect and commit repository files but does not expose a repository-visibility mutation. The owner must use repository Settings → General → Danger Zone → Change repository visibility. No visibility change has been claimed. No main merge, production change, Preview D1 migration or APK build was performed. The new safeguards are committed but have not yet been executed by Actions.
+
+### 2026-12-09 — публичный режим GitHub Actions и очистка старых артефактов
+
+- Владелец переключил репозиторий в Public. Проверка GitHub API подтвердила `visibility: public`; default branch по-прежнему `main`.
+- PR #1 остаётся открытым Draft, base `main`, head `feature/account-registration`; слияния в `main` нет.
+- На момент начала этой проверки HEAD рабочей ветки: `a8d86d15593d900bbf6a4da564b4d164ddb0b01c`.
+- CI #1081 / run `48306791590` создан `2026-12-09T12:55:59Z`, завершился failure через три секунды. Оба job вернули пустые списки steps, журналы вернули `BlobNotFound`, Preview D1 migration job был skipped. Это не результат тестирования кода. Запуск мог начаться до смены видимости; по нему нельзя заключить, что бесплатный public runner уже проверен.
+- Через публичный Actions artifacts API обнаружено 89 неистёкших артефактов: 63 `preview-owner-bootstrap-code` и 26 `sky-android-keystore-poc-debug-apk`. Содержимое артефактов не скачивалось и не копировалось. Артефакты с кодами первоначальной настройки больше не должны быть доступны публично.
+- В `scripts/provision-preview-auth.mjs` подтверждено: при уже созданных Preview secrets и `SUPPRESS_OWNER_BOOTSTRAP_OUTPUT=true` скрипт может ротировать bootstrap secret, не печатая код и не создавая файл артефакта. В текущем CI этот флаг уже установлен, но шаг загрузки старого артефакта всё ещё присутствовал.
+- Следующее изменение workflow удаляет все артефакты только с точным именем `preview-owner-bootstrap-code`, удаляет шаг загрузки таких кодов из будущих запусков и требует успешной очистки до Preview deploy. Отдельные артефакты Android Keystore POC не являются релизным APK и этим изменением не затрагиваются.
+- Никакие значения секретов не читались/не выводились. Preview D1 migrations, production Worker/D1, `main`, DNS и платные ресурсы не менялись.
+
