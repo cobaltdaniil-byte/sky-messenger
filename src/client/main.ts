@@ -629,7 +629,8 @@ function openLiveEventsSocket(): void {
     // keep the fast path and do not wait for the full conversation-list refresh.
     const messengerRefresh = refreshMessenger();
     if (typeof value.conversationId === "string") {
-      if (activeConversationId === value.conversationId && activeConversation) {
+      if (activeConversationId === value.conversationId && activeConversation &&
+          isActiveConversationViewVisible()) {
         void (async () => {
           if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
             await messengerRefresh;
@@ -707,7 +708,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   unreadConversationPoll = setInterval(() => {
     // WebSocket events are the fast path, not the only delivery path.
     if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
-    if (activeConversation) void syncActiveMlsConversation();
+    if (activeConversation && isActiveConversationViewVisible()) {
+      void syncActiveMlsConversation();
+    }
     if (Date.now() - lastBackgroundInboxPollAt >= 15_000) {
       lastBackgroundInboxPollAt = Date.now();
       syncBackgroundMlsConversations();
@@ -2165,6 +2168,15 @@ const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
 let pendingMlsDraftSendConversationId: string | null = null;
 
+function isActiveConversationViewVisible(): boolean {
+  const chatsPanel = mainViewPanels.find((panel) => panel.dataset.mainView === "chats");
+  return Boolean(
+    document.visibilityState === "visible" &&
+    chatsPanel && !chatsPanel.hidden &&
+    conversationPreview && !conversationPreview.hidden,
+  );
+}
+
 function canQueueRecoveredDirectMessage(): boolean {
   return Boolean(
     recoveryProofAllowsLocalDrafts &&
@@ -3091,7 +3103,8 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
       !navigator.onLine || backgroundMlsSyncInFlight.has(conversationId)) return;
-  if (activeConversationId === conversationId && activeConversation && !conversationPreview?.hidden) {
+  if (activeConversationId === conversationId && activeConversation &&
+      isActiveConversationViewVisible()) {
     void syncActiveMlsConversation();
     return;
   }
@@ -3124,7 +3137,8 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 function syncBackgroundMlsConversations(): void {
   if (!mlsGroupManager || document.visibilityState !== "visible" || !navigator.onLine) return;
   for (const conversation of loadedConversations) {
-    if (conversation.conversation_uuid !== activeConversationId) {
+    if (conversation.conversation_uuid !== activeConversationId ||
+        !isActiveConversationViewVisible()) {
       void syncBackgroundMlsConversation(conversation.conversation_uuid);
     }
   }

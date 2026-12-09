@@ -1746,3 +1746,7 @@
 
 ## 2026-12-09 — Refresh unread badges after background delivery
 - After a background inbox receives and acknowledges packets, unread conversation badges are refreshed in place so the recipient sees the new count without opening the thread.
+
+## 2026-12-09 — Keep read receipts tied to the visible conversation
+- Background sync now handles a previously selected conversation after navigating to Contacts or Settings instead of invoking the active-chat sync path.
+- The active-chat read-receipt path runs only while the Chats panel and conversation preview are actually visible; background delivery updates unread badges but does not mark messages read.
