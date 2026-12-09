@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveEventsDurableObject, publishLiveEvent } from "../.test-build/src/live-events.js";
+import { LiveEventsDurableObject, publishLiveEvent, publishLiveEventToDevices } from "../.test-build/src/live-events.js";
 
 class FakeSocket {
   constructor(readyState = 1) {
@@ -151,5 +151,37 @@ test("publishLiveEvent deduplicates account IDs and routes events to each accoun
     calls.map((call) => call.id).sort(),
     ["account-a:device-account-a", "account-b:device-account-b"],
   );
+  assert.deepEqual(calls[0].event, event);
+});
+
+test("publishLiveEventToDevices targets only the explicitly selected account devices", async () => {
+  const calls = [];
+  const env = {
+    LIVE_EVENTS: {
+      idFromName(name) {
+        return name;
+      },
+      get(id) {
+        return {
+          async fetch(request) {
+            calls.push({ id, event: await request.json() });
+            return new Response("ok");
+          },
+        };
+      },
+    },
+  };
+  const event = {
+    type: "message.created",
+    conversationId: "123e4567-e89b-42d3-a456-426614174000",
+    createdAt: 900,
+  };
+
+  await publishLiveEventToDevices(env, [
+    { accountUuid: "account-a", deviceId: "joined-device" },
+    { accountUuid: "account-a", deviceId: "joined-device" },
+  ], event);
+
+  assert.deepEqual(calls.map((call) => call.id), ["account-a:joined-device"]);
   assert.deepEqual(calls[0].event, event);
 });
