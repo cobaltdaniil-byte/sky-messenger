@@ -15,6 +15,7 @@ test("GET /health returns a minimal technical health check", async () => {
     ok: true,
     service: "sky-messenger-api",
     stage: "authentication-foundation",
+    liveEventsConfigured: false,
   });
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
