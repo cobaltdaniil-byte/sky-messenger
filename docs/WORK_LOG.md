@@ -1403,3 +1403,6 @@
 
 - Follow-up hardening: live `conversation.changed` events now await the conversation/roster refresh before running MLS sync for an open group. This closes the window where an old local group state could transiently make the composer appear joined before the pending re-invite roster state arrived. Ordinary `message.created` events retain the fast sync path and do not wait for a full list refresh (commit 54be819e0f233e1a7f43be0d4fd8884db672df34, refined by 26a41ac2f05a75641c56200bcc36e89697a262ec).
 - The same-device re-invite Chromium E2E now also asserts that the Send control remains disabled while the device is waiting for its fresh Welcome, then waits for it to unlock after acceptance (commit d222a2238ff201ecc64175ada24db62510b0b58b).
+
+
+- Further rejoin hardening: a fresh KeyPackage published for a pending rejoin is tracked separately from the consumed package's old expiry cache. The five-second fallback poll now reuses the still-valid fresh package instead of publishing duplicates. An unclaimed rejoin package is retained across an invite cancellation until it expires or a Welcome is accepted. The PWA E2E now waits one fallback interval and asserts that exactly one KeyPackage remains available. Commits: `0173c4724ef133a53aa41e699b35f17b79ffe460`, `383f600307e67518bb02c60ec77fc39cb46139db`, `503d63bee9afaff05930faf86f114da4e2a2dc6a`.
