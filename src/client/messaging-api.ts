@@ -50,6 +50,14 @@ export interface GroupPendingInvite {
   stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
 }
 
+export interface GroupInviteLinkInfo {
+  invite_link_uuid: string;
+  created_at: number;
+  expires_at: number;
+  uses_count: number;
+  max_uses: number;
+}
+
 export interface GroupInviteLinkResult {
   ok: true;
   inviteLinkId: string;
@@ -213,6 +221,13 @@ export const messagingApi = {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/admins`,
       { method: "PUT", body: JSON.stringify({ memberPublicId, role }) },
+    );
+  },
+  async groupInviteLink(
+    conversationId: string,
+  ): Promise<{ ok: true; link: GroupInviteLinkInfo | null }> {
+    return request(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/invite-links`,
     );
   },
   async createGroupInviteLink(
