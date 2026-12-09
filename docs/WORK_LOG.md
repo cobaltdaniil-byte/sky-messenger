@@ -1415,3 +1415,12 @@
 - Added a regression case using a second valid UUID: mismatched inbox polling is rejected before the delivery transport is called; mismatched outbox flushing is rejected before any packet is sent; and mismatched message queueing is rejected without advancing the MLS epoch.
 - Implementation commits: `2107c1fc0b50e10ada8cfa481730ce6b8ae3ed41` and `e8c475f9546325f663cc922805b2a01e32d150f9`. Regression-test commits: `0c38807b992f7f6493bff165e0b55b2bf5ada3f9` and `d1dfbf7ae7a2f810bd8bd6719f3f8398737b02fe`.
 - Verification boundary: test source is committed but was **not executed**. GitHub Actions remains blocked by the previously documented billing/runner limitation; no workflow retry, Preview deployment, production change, PR merge, APK, or Android build was started. Stage 8 remains in progress.
+
+
+### Bind MLS invitations to the owning group before epoch changes — 2026-12-09
+
+- Follow-up review found that `MlsGroupSession.addMember()` validated the conversation UUID and recipient/KeyPackage metadata, but did not independently verify that the conversation ID derived the same stable group record as the currently open MLS session. The invitation ledger happened to detect this only when present; its binding is optional at the lower-level manager API.
+- Added an unconditional `mlsConversationGroupRecordId(delivery.conversationId) === recordId` guard before processing the KeyPackage or calling `createCommit()`. A cross-conversation invitation now fails before any cryptographic state mutation or outbox write.
+- Added a regression to the existing manager lifecycle test: a different valid conversation UUID without an invitation-ledger payload is rejected, and the sender's MLS epoch remains unchanged.
+- Implementation commit: `c43aae7e3497df68ec91219f9e361cb45afa11ce`. Regression-test commit: `33332af01496e56f2ef0161415344daf37ac057b`.
+- Verification boundary: the regression is committed but **not executed**. GitHub Actions remains blocked by the known billing/runner limitation; no workflow retry, Preview/production deployment, PR merge, APK, or Android build was started. Stage 8 remains in progress.
