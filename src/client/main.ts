@@ -156,38 +156,37 @@ app.innerHTML = `
             </div>
           </header>
 
-          <section class="stories-panel" id="stories-panel" aria-label="Истории">
-            <div class="stories-heading">
-              <div>
-                <h2>Истории</h2>
-                <p>Короткие моменты от твоих контактов</p>
-              </div>
-              <span class="feature-note">Публикации ещё не подключены</span>
-            </div>
-            <div class="stories-rail">
-              <button class="story-create" type="button" disabled aria-label="Моя история. Создание историй пока недоступно">
-                <span class="story-create-circle" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-                </span>
-                <span>Моя история</span>
-              </button>
-              <p class="stories-empty">Здесь появятся истории твоих контактов</p>
-            </div>
-          </section>
-
-          <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
-            <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
-            <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
-            <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
-          </nav>
-
           <div class="messenger-main-area">
             <section class="main-view" id="main-view-chats" data-main-view="chats">
               <div class="chat-workspace">
                 <aside class="chat-sidebar" id="chat-sidebar" aria-label="Список переписок">
+                <section class="stories-panel" id="stories-panel" aria-label="Истории">
+                <div class="stories-heading">
+                <div>
+                <h2>Истории</h2>
+                <p>Короткие моменты от твоих контактов</p>
+                </div>
+                <span class="feature-note">Публикации ещё не подключены</span>
+                </div>
+                <div class="stories-rail">
+                <button class="story-create" type="button" disabled aria-label="Моя история. Создание историй пока недоступно">
+                <span class="story-create-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </span>
+                <span>Моя история</span>
+                </button>
+                <p class="stories-empty">Здесь появятся истории твоих контактов</p>
+                </div>
+                </section>
+                
+                <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
+                <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
+                <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
+                <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
+                </nav>
                   <div class="main-view-heading">
                 <div>
-                  <h2>Переписки</h2>
+                  <h2>Чаты</h2>
                   <p>Личные и групповые переписки</p>
                 </div>
                 <button class="small-action group-create-toggle" id="group-create-toggle"
