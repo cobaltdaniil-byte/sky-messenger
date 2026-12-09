@@ -2673,14 +2673,13 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(unauthorizedInviteCancellation.status, 403);
     assert.equal(unauthorizedInviteCancellation.payload.error, "group_creator_device_required",
       "An invitee must not cancel its own pending invitation through the group-management API");
-    if (!await pageC.locator("#mls-publish-key-package").isVisible() ||
+    if (await pageC.locator("#mls-publish-key-package").isVisible() ||
         await pageC.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Third invitee PWA did not enter the device-scoped group recipient role");
+      throw new Error("Third invitee PWA must publish its KeyPackage automatically");
     }
-    await pageC.locator("#mls-publish-key-package").click();
     await pageC.waitForFunction(
       () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Ключ этого устройства опубликован.") === true,
+        ?.includes("Устройство подготовлено.") === true,
       null,
       { timeout: 15000 },
     );
