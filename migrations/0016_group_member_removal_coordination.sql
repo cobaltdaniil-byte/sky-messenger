@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS mls_group_member_removal_coordinators (
 
 CREATE INDEX IF NOT EXISTS mls_group_member_removal_coordinators_owner
   ON mls_group_member_removal_coordinators(coordinator_device_uuid, delivery_uuid);
+CREATE INDEX IF NOT EXISTS mls_group_member_removal_coordinators_group_state
+  ON mls_group_member_removal_coordinators(conversation_uuid, delivery_uuid);
 
 -- The requester must be the original active creator device, and the target must
 -- still be a joined account/device in this group. A pending invite blocks removal
@@ -178,4 +180,24 @@ OR EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'Another MLS group epoch change is already pending');
+END;
+
+
+-- A removed account may be invited back later. Once a fresh invitation is
+-- created, discard only the old committed coordinator marker so a later
+-- removal can claim a new epoch. An in-flight (uncommitted) removal is never
+-- cleared by an invite attempt.
+CREATE TRIGGER IF NOT EXISTS conversation_group_pending_invites_reset_committed_member_removal
+AFTER INSERT ON conversation_group_pending_invites
+WHEN EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.removed_account_uuid = NEW.account_uuid
+    AND removal.delivery_uuid IS NOT NULL
+)
+BEGIN
+  DELETE FROM mls_group_member_removal_coordinators
+  WHERE conversation_uuid = NEW.conversation_uuid
+    AND removed_account_uuid = NEW.account_uuid
+    AND delivery_uuid IS NOT NULL;
 END;
