@@ -1278,7 +1278,7 @@ const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id")
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
-const groupCategoryButton = document.querySelector<HTMLButtonElement>('[data-chat-category="groups"]');
+const groupCategoryButton = document.querySelector<HTMLButtonElement>('#chat-category-tabs [data-chat-category="groups"]');
 const groupRailButton = document.querySelector<HTMLButtonElement>("[data-rail-groups]");
 const groupCreateToggle = document.querySelector<HTMLButtonElement>("#group-create-toggle");
 const groupCreateForm = document.querySelector<HTMLFormElement>("#group-create-form");
@@ -1318,7 +1318,7 @@ const groupMembersList = document.querySelector<HTMLElement>("#group-members-lis
 const groupMemberAddForm = document.querySelector<HTMLFormElement>("#group-member-add-form");
 const groupMemberAddSelect = document.querySelector<HTMLSelectElement>("#group-member-add-select");
 const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-member-add-submit");
-const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-category]")];
+const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#chat-category-tabs [data-chat-category]")];
 let activeChatCategory: "all" | "groups" = "all";
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
@@ -1775,6 +1775,7 @@ function setActiveChatCategory(category: "all" | "groups"): void {
     if (active) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   }
+  groupRailButton?.classList.toggle("is-active", category === "groups");
   if (groupCreateToggle) groupCreateToggle.hidden = category !== "groups";
   if (category !== "groups" && groupCreateForm) {
     groupCreateForm.hidden = true;
@@ -1786,12 +1787,15 @@ function setActiveChatCategory(category: "all" | "groups"): void {
 for (const button of chatCategoryButtons) {
   button.addEventListener("click", () => {
     const category = button.dataset.chatCategory;
-    if (category === "all" || category === "groups") {
-      if (button.hasAttribute("data-rail-groups")) showMainView("chats");
-      setActiveChatCategory(category);
-    }
+    if (category === "all" || category === "groups") setActiveChatCategory(category);
   });
 }
+
+groupRailButton?.addEventListener("click", () => {
+  if (groupRailButton.disabled) return;
+  showMainView("chats");
+  setActiveChatCategory("groups");
+});
 
 groupCreateToggle?.addEventListener("click", () => {
   if (groupCreateToggle.disabled || !groupCreateForm) return;
