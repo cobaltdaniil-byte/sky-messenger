@@ -2616,6 +2616,16 @@ window.addEventListener("pageshow", () => {
   openLiveEventsSocket();
 });
 
+window.addEventListener("offline", () => {
+  pauseLiveEvents();
+});
+
+window.addEventListener("online", () => {
+  openLiveEventsSocket();
+  void refreshMessenger();
+  if (activeConversation) void syncActiveMlsConversation();
+});
+
 window.addEventListener("pagehide", () => {
   pauseLiveEvents();
 });
