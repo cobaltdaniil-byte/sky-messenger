@@ -1295,6 +1295,7 @@ let groupInviteLinkBusy = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 let activeGroupPendingRejoin = false;
+let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
 
 function updateGroupMemberAddSubmitState(): void {
@@ -2267,6 +2268,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     activeGroupMembersResult = result;
+    activeGroupRosterVerified = true;
     activeGroupPendingRejoin = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
     );
@@ -2515,6 +2517,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (requestId === groupMembersRequestSequence &&
         activeConversationId === conversationId) {
       activeGroupMembersResult = null;
+      activeGroupRosterVerified = false;
       activeGroupPendingRejoin = false;
       groupMembersList.replaceChildren();
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
@@ -2921,16 +2924,19 @@ async function syncActiveMlsConversation(): Promise<void> {
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;
       if (synced.acceptedWelcomes.length > 0) {
         activeGroupPendingRejoin = false;
+        activeGroupRosterVerified = true;
         pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
       }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
       // ClientState remains useful for history but must not unlock the composer.
-      const joined = synced.joined && !(
-        conversation.kind === "group" &&
-        activeInvitationRole === "recipient" &&
-        activeGroupPendingRejoin
-      );
+      const joined = synced.joined &&
+        (conversation.kind !== "group" || activeGroupRosterVerified) &&
+        !(
+          conversation.kind === "group" &&
+          activeInvitationRole === "recipient" &&
+          activeGroupPendingRejoin
+        );
       updateMlsComposerAvailability(joined);
       if (joined && liveSocket?.readyState === WebSocket.OPEN &&
           conversationPoll !== null) {
@@ -3067,6 +3073,7 @@ function closeConversation(): void {
   activeMlsInboxCursor = undefined;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
+  activeGroupRosterVerified = false;
   pendingMlsDraftSendConversationId = null;
   updateMlsComposerAvailability(false);
   if (messageHistory) messageHistory.replaceChildren();
@@ -3237,6 +3244,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   activeConversation = conversation;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
+  activeGroupRosterVerified = conversation.kind !== "group";
   groupDetailsExpanded = false;
   groupMembersRequestSequence += 1;
   if (groupMembersPanel) groupMembersPanel.hidden = true;

@@ -1568,3 +1568,13 @@
 - Следующий timeout был в тесте UI группы: после открытия группы форма rename корректно оставалась скрытой вместе с закрытой панелью деталей. В тест добавлено явное нажатие `#group-info-toggle` и ожидание видимой панели перед проверкой формы.
 - Для коммита с маркером `[pwa-messaging-e2e]` CI выполняет только typecheck и `check:local-auth-e2e`; повторный запуск unit suite и независимого MLS E2E не требуется, так как они уже прошли на этом кодовом checkpoint.
 - Preview deployment по-прежнему зависит от успешного verify job; Preview D1 migrations остаются пропущенными. Production и `main` не изменялись.
+
+
+### 2026-12-09 — composer stability with sibling-device Welcome and fail-closed group roster
+
+- The active-chat fallback syncs the MLS inbox every five seconds when Live is unavailable. A pending Welcome for a sibling device must not disable an already-joined device's composer when the current account is not the pending rejoin target.
+- The PWA now distinguishes the server-confirmed group roster from an unverified/failed roster fetch. A group composer remains locked until the roster is confirmed or this exact device accepts a fresh targeted Welcome; same-device rejoin protection remains fail-closed.
+- The MLS sync service now has an explicit `requireFreshWelcome` mode: normal joined members may continue while a sibling-device Welcome remains pending; rejoin mode requires an accepted Welcome from this device.
+- Added service regression coverage for both sides: sibling Welcome does not block a verified existing member, and a confirmed rejoin stays locked even when no Welcome is currently queued.
+- First implementation commit: `1b4fa0326d9c8cc65814f4c4c6a28f8a417a857e`; this follow-up tightens roster verification. GitHub Actions run `48337378825` for the first commit was in progress when this note was prepared. Do not mark the behavior verified until the current follow-up CI completes.
+- PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.

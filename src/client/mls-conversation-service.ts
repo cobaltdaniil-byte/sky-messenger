@@ -375,9 +375,11 @@ export async function syncMlsConversation(
     // A skipped Welcome may belong to a sibling device of an account that is
     // already a member. Only gate the existing local state when the Worker has
     // confirmed that this account is specifically waiting to rejoin this group.
-    const joined = acceptedWelcomes.length > 0 ||
-      skippedWelcomes.length === 0 ||
-      options.requireFreshWelcome === false;
+    const joined = options.requireFreshWelcome === true
+      ? acceptedWelcomes.length > 0
+      : options.requireFreshWelcome === false
+        ? true
+        : acceptedWelcomes.length > 0 || skippedWelcomes.length === 0;
     return { joined, acceptedWelcomes, skippedWelcomes, ...sync, messages };
   } finally {
     await group.close();

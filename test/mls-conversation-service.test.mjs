@@ -385,6 +385,19 @@ test("an existing member stays joined while a sibling device's Welcome remains p
   assert.equal(result.messages.length, 1);
 });
 
+test("a confirmed rejoin stays locked until this device accepts its fresh Welcome", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  const result = await syncMlsConversation({
+    async listPendingWelcomes() { return []; },
+    async acceptWelcomeDelivery() { throw new Error("not used"); },
+    async loadGroup() { return group; },
+  }, conversationId, { requireFreshWelcome: true });
+
+  assert.equal(result.joined, false,
+    "A stale local ClientState must not unlock sending before this device's fresh Welcome is accepted");
+});
+
 test("conversation sync reports that this device has not joined when no local group exists", async () => {
   const result = await syncMlsConversation({
     async listPendingWelcomes() { return []; },
