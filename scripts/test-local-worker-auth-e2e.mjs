@@ -2617,7 +2617,7 @@ async function runThreeUserPwaMessagingE2E(
       "Desktop conversations must remain inside the right workspace column");
     assert.equal(desktopConversation.sidebarDisplay, "flex",
       "Desktop must keep the chat list visible beside the conversation");
-    assert.equal(desktopConversation.columns.trim().split(/\\s+/u).length, 2,
+    assert.equal(desktopConversation.columns.trim().split(/\s+/u).length, 2,
       "The active desktop chat must use two side-by-side workspace columns");
 
     // A second device belonging to the creator's same account may read the
