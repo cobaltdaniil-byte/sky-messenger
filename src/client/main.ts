@@ -1799,7 +1799,7 @@ function setMlsInvitationBusy(busy: boolean): void {
     const canQueueDirectMessage = activeConversation?.kind === "direct" && activeInvitationRole !== null;
     mlsMessageSend.disabled =
       busy || (!activeMlsJoined && !canQueueDirectMessage) ||
-      mlsSyncBusy || mlsSendBusy ||
+      mlsSendBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
   }
   if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
@@ -2273,7 +2273,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
   if (mlsMessageSend) {
     mlsMessageSend.disabled =
       (!joined && !canQueueDirectMessage) ||
-      mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
+      mlsSendBusy || mlsInvitationBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
   }
 }
@@ -2293,7 +2293,6 @@ async function syncActiveMlsConversation(): Promise<void> {
         mlsInvitationBusy || document.visibilityState !== "visible") return;
     mlsSyncBusy = true;
     if (mlsSyncButton) mlsSyncButton.disabled = true;
-    if (mlsMessageSend) mlsMessageSend.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
       synced = await syncMlsConversation(manager, conversation.conversation_uuid,
@@ -2392,12 +2391,7 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
       mlsSyncBusy = false;
       if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
-      if (mlsMessageSend) {
-        mlsMessageSend.disabled =
-          (!activeMlsJoined && activeConversation?.kind !== "direct") ||
-          mlsSendBusy || mlsInvitationBusy ||
-          pendingMlsDraftSendConversationId === activeConversationId;
-      }
+      updateMlsComposerAvailability(activeMlsJoined);
       if (activeMlsJoined &&
           pendingMlsDraftSendConversationId === activeConversationId &&
           mlsMessageInput?.value.trim()) {
@@ -2427,7 +2421,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   const conversationId = activeConversationId;
   const text = mlsMessageInput?.value ?? "";
   if (!manager || !conversationId || !mlsMessageInput ||
-      !mlsMessageSend || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
+      !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
     if (activeConversation?.kind === "direct" && activeInvitationRole !== null) {
@@ -2444,14 +2438,37 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     return;
   }
   const directConversation = activeConversation?.kind === "direct";
-  const plaintext = new TextEncoder().encode(text);
+  let plaintext = new Uint8Array(0);
   mlsSendBusy = true;
-  mlsMessageSend.disabled = true;
-  if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
-    ? "Отправляем сообщение…"
-    : "Сохраняем зашифрованное сообщение на этом устройстве…";
+  updateMlsComposerAvailability(activeMlsJoined);
   let queued = false;
   try {
+    // Background inbox sync temporarily owns the MLS state lock. Wait only
+    // after an explicit Send click; the composer stays available during sync.
+    if (mlsSyncBusy) await waitForMlsGroupOperationIdle();
+    if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
+
+    if (!activeMlsJoined) {
+      if (directConversation && activeInvitationRole !== null) {
+        pendingMlsDraftSendConversationId = conversationId;
+        if (mlsMessageStatus) {
+          mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
+        }
+      } else if (mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Подключение ещё завершается. Сообщение можно отправить после его завершения.";
+      }
+      return;
+    }
+
+    // Read the field after the sync wait so text typed during reconciliation
+    // is not lost when the message is queued.
+    const submissionText = mlsMessageInput.value;
+    if (submissionText.trim().length === 0) return;
+    plaintext = new TextEncoder().encode(submissionText);
+    if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+      ? "Отправляем сообщение…"
+      : "Сохраняем зашифрованное сообщение на этом устройстве…";
     await queueMlsConversationMessage(manager, conversationId, plaintext);
     queued = true;
     mlsMessageInput.value = "";
@@ -2491,7 +2508,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   } finally {
     plaintext.fill(0);
     mlsSendBusy = false;
-    if (mlsMessageSend) mlsMessageSend.disabled = (!activeMlsJoined && activeConversation?.kind !== "direct") || mlsInvitationBusy || mlsSyncBusy || pendingMlsDraftSendConversationId === activeConversationId;
+    updateMlsComposerAvailability(activeMlsJoined);
   }
 });
 
