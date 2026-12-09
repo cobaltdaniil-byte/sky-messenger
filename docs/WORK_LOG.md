@@ -1703,3 +1703,8 @@
 - Fixed the authenticated settings view so its long content scrolls independently while desktop/mobile navigation stays in place.
 - Reduced conversation list rows from the enlarged 88px desktop / 72px mobile styling to a compact 44px row, with proportionally smaller avatars, metadata and unread badges.
 - Kept the row title, preview text and unread count visible; no authentication, messaging, MLS or production logic changed.
+
+## 2026-12-09 — Remove technical invitation-recovery controls from Settings
+- Removed the invitation journal, operation IDs, and manual "Повторить доставку" / "Восстановить приглашение" controls from the ordinary account settings screen.
+- Removed the settings-only renderer and its refresh hooks; the normal in-chat delivery retry remains available for an actual message-send failure.
+- Kept the durable MLS invitation ledger and recovery service implementation intact; this UI cleanup does not change MLS invitation records, message delivery, or group membership flows.

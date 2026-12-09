@@ -12,7 +12,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { flushMlsConversationOutbox, listMlsInvitationOperations, prepareMlsConversationInvitation, queueMlsConversationMessage, recoverMlsConversationInvitation, syncMlsConversation } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -412,11 +412,6 @@ app.innerHTML = `
                 <div class="device-management-list" id="device-management-list">
                   <p class="empty-state">Список появится после подтверждения устройства.</p>
                 </div>
-              </section>
-              <section class="invitation-recovery" id="invitation-recovery" aria-live="polite">
-                <h3>Восстановление приглашений</h3>
-                <p class="empty-state" id="invitation-recovery-help">Проверяем сохранённые операции…</p>
-                <div class="messenger-list" id="invitation-recovery-list"></div>
               </section>
               <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
                 <div class="history-backup-heading">
@@ -1439,8 +1434,6 @@ const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
 const groupInfoToggle = document.querySelector<HTMLButtonElement>("#group-info-toggle");
 const messengerApp = document.querySelector<HTMLElement>(".messenger-app");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
-const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-recovery-help");
-const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
 const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
 const mlsSetupPanel = document.querySelector<HTMLElement>("#mls-setup-panel");
 const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
@@ -1629,7 +1622,6 @@ async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
   contactList.replaceChildren();
   conversationList.replaceChildren();
-  await refreshInvitationRecovery();
   try {
     const [contacts, conversationResult] = await Promise.all([
       messagingApi.contacts(),
@@ -1672,56 +1664,6 @@ async function refreshMessenger(): Promise<void> {
   }
 }
 
-async function refreshInvitationRecovery(): Promise<void> {
-  if (!invitationRecoveryList || !invitationRecoveryHelp) return;
-  invitationRecoveryList.replaceChildren();
-  if (!mlsGroupManager) {
-    invitationRecoveryHelp.textContent = "Журнал приглашений доступен после подтверждения криптографического устройства.";
-    return;
-  }
-  try {
-    const manager = mlsGroupManager;
-    const operations = await listMlsInvitationOperations(manager);
-    if (!operations.length) {
-      invitationRecoveryHelp.textContent = "Незавершённых приглашений нет.";
-      return;
-    }
-    invitationRecoveryHelp.textContent = "Операции хранятся в зашифрованном локальном журнале. Повтор использует прежний ID и KeyPackage.";
-    for (const operation of operations) {
-      const item = document.createElement("div");
-      item.className = "messenger-item invitation-recovery-item";
-      appendText(item, "strong", "Приглашение · SKY ID " + operation.recipientPublicId);
-      appendText(item, "span", operation.status === "committed"
-        ? "Commit сохранён · эпоха " + operation.epoch
-        : "Операция подготовлена · требуется безопасное завершение", "item-meta");
-      appendText(item, "span", "ID операции: " + operation.operationId, "item-meta");
-      const retry = appendText(item, "button",
-        operation.status === "committed" ? "Повторить доставку" : "Восстановить приглашение",
-        "small-action") as HTMLButtonElement;
-      retry.type = "button";
-      retry.addEventListener("click", async () => {
-        const currentManager = mlsGroupManager;
-        if (!currentManager || retry.disabled) return;
-        retry.disabled = true;
-        retry.textContent = "Восстанавливаем…";
-        try {
-          const delivered = await recoverMlsConversationInvitation(currentManager, operation);
-          if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
-            "Обработка завершена. Отправлено или подтверждено пакетов: " + delivered + ".";
-          await refreshMessenger();
-        } catch (error) {
-          retry.disabled = false;
-          retry.textContent = operation.status === "committed" ? "Повторить доставку" : "Повторить восстановление";
-          if (invitationRecoveryHelp) invitationRecoveryHelp.textContent =
-            "Операция осталась в журнале; можно безопасно повторить: " + publicError(error);
-        }
-      });
-      invitationRecoveryList.append(item);
-    }
-  } catch (error) {
-    invitationRecoveryHelp.textContent = "Не удалось прочитать локальный журнал приглашений: " + publicError(error);
-  }
-}
 function renderContacts(contacts: ContactEntry[]): void {
   if (!contactList) return;
   contactList.replaceChildren();
@@ -2819,7 +2761,6 @@ async function inviteMlsKeyPackage(
       }
     }
     mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
-    await refreshInvitationRecovery();
     invitationFlushed = true;
   } catch (error) {
     if (activeConversationId === conversationId && mlsSetupStatus) {
