@@ -3420,9 +3420,12 @@ input::placeholder { color: #a4b5c1; }
 }
 .message-meta-row {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  width: 100%;
   min-width: 0;
+  margin-top: 1px;
   color: #6c8499;
   line-height: 1.1;
 }
@@ -3433,7 +3436,6 @@ input::placeholder { color: #a4b5c1; }
 }
 .message-bubble.is-mine .message-author { color: #1677b4; }
 .message-time {
-  margin-left: auto;
   color: #7990a3;
   font-size: .69rem;
   white-space: nowrap;

@@ -220,15 +220,15 @@ export function renderMlsConversationMessages(
       ? "message-placeholder message-bubble is-mine"
       : "message-placeholder message-bubble is-theirs";
 
-    const meta = document.createElement("div");
-    meta.className = "message-meta-row";
     if (showAuthorLabels) {
       const author = document.createElement("strong");
       author.className = "message-author";
       author.textContent = outbound ? "Ты" : "Собеседник";
-      meta.append(author);
+      item.append(author);
     }
 
+    const meta = document.createElement("div");
+    meta.className = "message-meta-row";
     const timestamp = document.createElement("time");
     timestamp.className = "message-time item-meta";
     timestamp.dateTime = createdAt.toISOString();
@@ -280,7 +280,7 @@ export function renderMlsConversationMessages(
       body.textContent = "Не удалось отобразить содержимое этого сообщения.";
     }
 
-    item.append(meta, body);
+    item.append(body, meta);
     container.append(item);
   }
   container.scrollTop = container.scrollHeight;

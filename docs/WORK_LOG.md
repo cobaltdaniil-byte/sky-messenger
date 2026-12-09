@@ -1708,3 +1708,8 @@
 - Removed the invitation journal, operation IDs, and manual "Повторить доставку" / "Восстановить приглашение" controls from the ordinary account settings screen.
 - Removed the settings-only renderer and its refresh hooks; the normal in-chat delivery retry remains available for an actual message-send failure.
 - Kept the durable MLS invitation ledger and recovery service implementation intact; this UI cleanup does not change MLS invitation records, message delivery, or group membership flows.
+
+## 2026-12-09 — Message footer layout
+- Changed message bubbles to show message text first and the compact timestamp/read-receipt row beneath it, aligned to the bottom-right.
+- In group chats, the optional sender label remains above the message text; personal chats remain label-free.
+- Removed the last stale Settings cleanup reference left after hiding the technical invitation-recovery panel.

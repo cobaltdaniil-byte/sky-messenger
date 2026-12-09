@@ -3675,7 +3675,6 @@ logoutButton?.addEventListener("click", async () => {
     messengerApp?.classList.remove("has-open-conversation");
     if (contactList) contactList.replaceChildren();
     if (conversationList) conversationList.replaceChildren();
-    if (invitationRecoveryList) invitationRecoveryList.replaceChildren();
     if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
     if (deviceManagementList) deviceManagementList.replaceChildren();
     if (deviceManagementStatus) deviceManagementStatus.textContent = "";
