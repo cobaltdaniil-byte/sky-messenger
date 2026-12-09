@@ -1146,3 +1146,11 @@
 - CI run `48254597473` retry attempt 2 again completed before any job step ran. Both executable jobs received `runner_id: 0`, blank runner names, empty step arrays, and no logs. This confirms the hosted-runner allocation blocker is still active; no CI success or code-level failure is inferred from this attempt.
 - The active roadmap checkpoint is corrected to point to `f8a85d7` (the previous text had a stale SHA and a Markdown punctuation typo). This documentation-only commit must not launch full CI due the configured docs path exclusions.
 - Resume by inspecting the next actual executable CI result, then continue the three-account MLS group E2E until the third device's Welcome ACK and bidirectional encrypted group messages pass.
+
+
+### Third-member POST outcome diagnostics — 2026-12-09
+
+- The last executable three-account PWA run reached a group with two joined members, no pending invitation, and server response `canInvite: true`; the creator UI likewise reported that the previous invitation had been accepted. The missing third-member row and absent pending slot established that the add-member POST did not complete successfully in that run.
+- Added a narrowly scoped Playwright route observer around the third-member submission. The E2E now asserts that the exact request payload reaches the server and receives HTTP 200 with a pending status for the expected group and SKY ID. Failure reports include the request/response result, allowing a native form submission failure to be distinguished from an API rejection.
+- The production selector-preservation and submit-readiness fixes remain unchanged; their next acceptance is a real three-account CI run.
+- No `main`, production Worker/D1, remote Preview D1 migration, PR merge, or APK was changed.

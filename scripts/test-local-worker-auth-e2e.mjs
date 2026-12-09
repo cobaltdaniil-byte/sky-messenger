@@ -1771,6 +1771,7 @@ async function runThreeUserPwaMessagingE2E(
   const apiFailures = [];
   const requestBodies = [];
   let firstGroupConversationId = null;
+  let thirdGroupMemberAddOutcome = null;
   const forbiddenPlaintext = [
     accountAPassword,
     accountBPassword,
@@ -2537,6 +2538,25 @@ async function runThreeUserPwaMessagingE2E(
       accountCId,
       { timeout: 10000 },
     );
+    const thirdMemberAddRoute = "**/api/v1/conversations/*/members";
+    await pageB.route(thirdMemberAddRoute, async (route) => {
+      const request = route.request();
+      const requestUrl = new URL(request.url());
+      if (request.method() !== "POST" ||
+          requestUrl.pathname !== "/api/v1/conversations/" + firstGroupConversationId + "/members") {
+        await route.continue();
+        return;
+      }
+      const requestPayload = request.postDataJSON();
+      const response = await route.fetch();
+      const responsePayload = await response.json().catch(() => null);
+      thirdGroupMemberAddOutcome = {
+        status: response.status(),
+        requestPayload,
+        responsePayload,
+      };
+      await route.fulfill({ response });
+    });
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
@@ -2544,6 +2564,18 @@ async function runThreeUserPwaMessagingE2E(
       null,
       { timeout: 15000 },
     );
+    await pageB.unroute(thirdMemberAddRoute);
+    assert.deepEqual(thirdGroupMemberAddOutcome, {
+      status: 200,
+      requestPayload: { memberPublicId: accountCId },
+      responsePayload: {
+        ok: true,
+        conversationId: firstGroupConversationId,
+        memberPublicId: accountCId,
+        status: "pending",
+        duplicate: false,
+      },
+    }, "The exact third-member request must reach the server and reserve its pending slot");
     assert.equal(await pageB.locator("#group-member-add-form").isVisible(), false,
       "The creator must not be offered another invitation while one Welcome is pending");
 
@@ -2848,6 +2880,7 @@ async function runThreeUserPwaMessagingE2E(
       error instanceof Error ? error.message : String(error),
       "Group conversation ID: " + String(firstGroupConversationId),
       "Group server snapshot: " + JSON.stringify(groupSnapshot),
+      "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),
       "Browser UI states: " + JSON.stringify(browserStates),
       "API failures: " + JSON.stringify(apiFailures),
       "Browser errors: " + JSON.stringify(pageErrors),
