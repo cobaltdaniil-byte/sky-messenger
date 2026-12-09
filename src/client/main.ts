@@ -448,7 +448,7 @@ app.innerHTML = `
               <span>Чаты</span>
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
             </button>
-            <button class="bottom-nav-item rail-groups-button" type="button" data-chat-category="groups" data-rail-groups disabled aria-label="Группы">
+            <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
               <span>Группы</span>
             </button>
