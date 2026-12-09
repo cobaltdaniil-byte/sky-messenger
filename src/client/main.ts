@@ -2918,7 +2918,11 @@ async function syncActiveMlsConversation(): Promise<void> {
         // A pending Welcome for a sibling device must not interrupt this
         // device's composer. Require a fresh Welcome only for a server-confirmed
         // rejoin of the current account after group removal.
-        requireFreshWelcome: conversation.kind === "group" && activeGroupPendingRejoin,
+        // Direct chats retain the original strict Welcome behavior; only a
+        // roster-verified group can safely skip a Welcome for a sibling device.
+        requireFreshWelcome: conversation.kind === "group"
+          ? activeGroupPendingRejoin
+          : undefined,
       });
       if (activeConversationId !== conversation.conversation_uuid) return;
       if (synced.nextCursor !== null) activeMlsInboxCursor = synced.nextCursor;

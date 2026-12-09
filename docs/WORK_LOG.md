@@ -1587,3 +1587,11 @@
 - Added the same explicit user interaction already used elsewhere in the test: open the group details control, then wait for the roster panel. This corrects the test expectation; no product access control was relaxed by this test-only change.
 - Latest implementation head before this test correction: `44a9938e3150b2f263630d75ac3354eeb2e028b1`. The next CI run must verify the combined composer fix and this corrected three-user flow before Preview can be considered current.
 - PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.
+
+
+### 2026-12-09 — keep direct-chat MLS Welcome checks strict
+
+- Narrowed the sibling-device Welcome exception to group conversations only. Group sync can skip a sibling Welcome only after the group roster has been fetched successfully; a confirmed same-account rejoin requires this exact device's fresh Welcome.
+- Direct conversations now leave `requireFreshWelcome` undefined and retain the original strict behavior. This prevents a stale local direct-chat MLS state from becoming send-enabled merely because a Welcome is pending for a different device.
+- Existing service regression coverage keeps both paths explicit: default strict mode denies skipped Welcome membership, `requireFreshWelcome:true` requires a fresh targeted Welcome, and verified-group mode may skip a sibling Welcome.
+- `44eb608eef700f3bbd5bcbd572de7f1a1f2b301d` was the branch head before this safety narrowing. A CI run for that HEAD was active; it will be superseded by this final source commit and its follow-up run.
