@@ -949,22 +949,17 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     // double-handle it during page cleanup.
     await recoveryPage.evaluate(() => {
       const originalFetch = window.fetch.bind(window);
-      const state = window as Window & {
-        __skyHoldNextMlsSync?: boolean;
-        __skyMlsSyncHeld?: boolean;
-        __skyReleaseMlsSync?: (() => void) | null;
-        __skyOriginalFetch?: typeof window.fetch;
-      };
+      const state = window;
       state.__skyOriginalFetch = originalFetch;
       state.__skyHoldNextMlsSync = true;
       state.__skyMlsSyncHeld = false;
       state.__skyReleaseMlsSync = null;
-      window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      window.fetch = async (input, init = {}) => {
         const requestUrl = new URL(
-          typeof input === "string" || input instanceof URL ? input.toString() : input.url,
+          input instanceof Request ? input.url : String(input),
           window.location.href,
         );
-        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        const method = init.method ?? (input instanceof Request ? input.method : "GET");
         const shouldHold = state.__skyHoldNextMlsSync === true &&
           method.toUpperCase() === "GET" &&
           requestUrl.pathname.includes("/mls/deliveries");
@@ -973,7 +968,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
         state.__skyHoldNextMlsSync = false;
         const response = await originalFetch(input, init);
         state.__skyMlsSyncHeld = true;
-        await new Promise<void>((resolve) => { state.__skyReleaseMlsSync = resolve; });
+        await new Promise((resolve) => { state.__skyReleaseMlsSync = resolve; });
         state.__skyReleaseMlsSync = null;
         return response;
       };
@@ -983,7 +978,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await recoveryPage.waitForFunction(
-        () => (window as Window & { __skyMlsSyncHeld?: boolean }).__skyMlsSyncHeld === true,
+        () => window.__skyMlsSyncHeld === true,
         null,
         { timeout: 10000 },
       );
@@ -994,11 +989,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       );
     } finally {
       await recoveryPage.evaluate(() => {
-        const state = window as Window & {
-          __skyReleaseMlsSync?: (() => void) | null;
-          __skyOriginalFetch?: typeof window.fetch;
-          __skyMlsSyncHeld?: boolean;
-        };
+        const state = window;
         state.__skyReleaseMlsSync?.();
         if (state.__skyOriginalFetch) window.fetch = state.__skyOriginalFetch;
         state.__skyMlsSyncHeld = false;
