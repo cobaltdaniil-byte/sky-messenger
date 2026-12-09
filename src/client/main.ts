@@ -252,7 +252,7 @@ app.innerHTML = `
                   </form>
                 </section>
                 <div id="message-history" class="message-history"></div>
-                <section class="mls-setup-panel" id="mls-setup-panel" aria-label="Защищённое подключение устройств">
+                <section class="mls-setup-panel" id="mls-setup-panel" hidden aria-label="Защищённое подключение устройств">
                   <h4>Защита переписки</h4>
                   <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
                   <div class="mls-setup-actions" hidden>
@@ -271,7 +271,7 @@ app.innerHTML = `
                   </div>
                   <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
                 </form>
-                <p class="privacy-note">Сообщения в этом поле шифруются MLS на устройстве. Сервер получает только сериализованные зашифрованные пакеты. Совместимость и безопасность приложения всё ещё проходят проверку; не используй тестовую сборку для особо чувствительных переписок.</p>
+                <p class="privacy-note">Сообщения в SKY защищены.</p>
               </section>
             </section>
 
@@ -1145,6 +1145,7 @@ const messageHistory = document.querySelector<HTMLElement>("#message-history");
 const invitationRecoveryHelp = document.querySelector<HTMLElement>("#invitation-recovery-help");
 const invitationRecoveryList = document.querySelector<HTMLElement>("#invitation-recovery-list");
 const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
+const mlsSetupPanel = document.querySelector<HTMLElement>("#mls-setup-panel");
 const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
 const mlsSetupActions = document.querySelector<HTMLElement>(".mls-setup-actions");
 const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
@@ -1667,6 +1668,7 @@ let mlsKeyPackagePublishBusy = false;
 let activeMlsJoined = false;
 const publishedMlsKeyPackages = new Map<string, number>();
 const directMlsInvitationsStarted = new Set<string>();
+let pendingMlsDraftSendConversationId: string | null = null;
 
 function setMlsInvitationBusy(busy: boolean): void {
   mlsInvitationBusy = busy;
@@ -2109,15 +2111,19 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsGroupManager && activeConversation &&
     (joined || activeInvitationRole !== null),
   );
+  const canQueueDirectMessage = Boolean(
+    activeConversation?.kind === "direct" && activeInvitationRole !== null,
+  );
   if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
   if (mlsMessageInput) {
     mlsMessageInput.disabled = !canTypeDraft;
-    mlsMessageInput.placeholder = joined
-      ? "Напиши сообщение…"
-      : "Подключаем защиту — можешь набрать текст заранее…";
+    mlsMessageInput.placeholder = "Напиши сообщение…";
   }
   if (mlsMessageSend) {
-    mlsMessageSend.disabled = !joined || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy;
+    mlsMessageSend.disabled =
+      (!joined && !canQueueDirectMessage) ||
+      mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
+      pendingMlsDraftSendConversationId === activeConversationId;
   }
 }
 
@@ -2231,7 +2237,16 @@ async function syncActiveMlsConversation(): Promise<void> {
       mlsSyncBusy = false;
       if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
       if (mlsMessageSend) {
-        mlsMessageSend.disabled = !activeMlsJoined || mlsSendBusy || mlsInvitationBusy;
+        mlsMessageSend.disabled =
+          (!activeMlsJoined && activeConversation?.kind !== "direct") ||
+          mlsSendBusy || mlsInvitationBusy ||
+          pendingMlsDraftSendConversationId === activeConversationId;
+      }
+      if (activeMlsJoined &&
+          pendingMlsDraftSendConversationId === activeConversationId &&
+          mlsMessageInput?.value.trim()) {
+        pendingMlsDraftSendConversationId = null;
+        queueMicrotask(() => mlsMessageForm?.requestSubmit());
       }
     }
   
@@ -2251,9 +2266,16 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       !mlsMessageSend || mlsSendBusy || mlsSyncBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
+    if (activeConversation?.kind === "direct" && activeInvitationRole !== null) {
+      pendingMlsDraftSendConversationId = conversationId;
+      if (mlsMessageSend) mlsMessageSend.disabled = true;
+      if (mlsMessageStatus) {
+        mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
+      }
+      return;
+    }
     if (mlsMessageStatus) {
-      mlsMessageStatus.textContent =
-        "Защищённое подключение ещё завершается. Текст остался в поле — отправка включится автоматически.";
+      mlsMessageStatus.textContent = "Подключение ещё завершается. Сообщение можно отправить после его завершения.";
     }
     return;
   }
@@ -2295,7 +2317,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   } finally {
     plaintext.fill(0);
     mlsSendBusy = false;
-    if (mlsMessageSend) mlsMessageSend.disabled = !activeMlsJoined || mlsInvitationBusy || mlsSyncBusy;
+    if (mlsMessageSend) mlsMessageSend.disabled = (!activeMlsJoined && activeConversation?.kind !== "direct") || mlsInvitationBusy || mlsSyncBusy || pendingMlsDraftSendConversationId === activeConversationId;
   }
 });
 
@@ -2328,6 +2350,7 @@ mlsOutboxRetry?.addEventListener("click", async () => {
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   activeConversationId = conversation.conversation_uuid;
+  pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
   activeConversation = conversation;
   activeGroupMembersResult = null;
@@ -2344,10 +2367,16 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
         ? null
         : "recipient";
   } else {
-    activeInvitationRole = direction === "incoming" ? "initiator"
-      : direction === "outgoing" ? "recipient" : null;
+    // The account that accepted the contact request created the direct conversation.
+    // Use this durable conversation owner as the shared initiator decision so both
+    // browsers agree even if the cached contact list has not finished loading.
+    activeInvitationRole = conversation.created_by_public_id && activeAccountPublicId
+      ? conversation.created_by_public_id === activeAccountPublicId ? "initiator" : "recipient"
+      : direction === "incoming" ? "initiator"
+        : direction === "outgoing" ? "recipient" : null;
   }
   // MLS KeyPackage publication is an internal device task, never a user action.
+  if (mlsSetupPanel) mlsSetupPanel.hidden = conversation.kind !== "group";
   if (mlsPublishButton) mlsPublishButton.hidden = true;
   if (mlsRefreshPackagesButton) {
     mlsRefreshPackagesButton.hidden =
