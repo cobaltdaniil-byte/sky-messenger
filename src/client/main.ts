@@ -1249,6 +1249,7 @@ let groupDescriptionBusy = false;
 let groupDescriptionDirty = false;
 let activeGroupInviteLinkId: string | null = null;
 let activeGroupInviteLinkConversationId: string | null = null;
+let activeGroupInviteLinkUrl: string | null = null;
 let groupInviteLinkBusy = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
@@ -1848,11 +1849,13 @@ groupInviteLinkCreate?.addEventListener("click", async () => {
     );
     activeGroupInviteLinkId = result.inviteLinkId;
     activeGroupInviteLinkConversationId = conversation.conversation_uuid;
+    activeGroupInviteLinkUrl = result.inviteUrl;
     if (groupInviteLinkValue) {
       groupInviteLinkValue.value = result.inviteUrl;
       groupInviteLinkValue.hidden = false;
     }
     if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
     if (groupInviteLinkStatus) {
       groupInviteLinkStatus.textContent = "Ссылка действует до " +
         new Date(result.expiresAt).toLocaleString("ru-RU") +
@@ -1895,6 +1898,8 @@ groupInviteLinkRevoke?.addEventListener("click", async () => {
     await messagingApi.revokeGroupInviteLink(conversation.conversation_uuid, inviteLinkId);
     activeGroupInviteLinkId = null;
     activeGroupInviteLinkConversationId = null;
+    activeGroupInviteLinkUrl = null;
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
     if (groupInviteLinkValue) {
       groupInviteLinkValue.value = "";
       groupInviteLinkValue.hidden = true;
@@ -2046,6 +2051,60 @@ function startActiveConversationFallbackPolling(): void {
       }
     }
   }, 5000);
+}
+
+async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void> {
+  if (!groupInviteLinkPanel || activeConversationId !== conversationId ||
+      !activeGroupMembersResult?.isCreatorDevice || !activeDeviceSession) {
+    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = true;
+    return;
+  }
+  groupInviteLinkPanel.hidden = false;
+  try {
+    const result = await messagingApi.groupInviteLink(conversationId);
+    if (activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+    if (!result.link) {
+      activeGroupInviteLinkId = null;
+      activeGroupInviteLinkConversationId = conversationId;
+      activeGroupInviteLinkUrl = null;
+      if (groupInviteLinkValue) {
+        groupInviteLinkValue.value = "";
+        groupInviteLinkValue.hidden = true;
+      }
+      if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+      if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Активной ссылки пока нет. Создай новую, когда понадобится.";
+      return;
+    }
+
+    const sameLocalLink = activeGroupInviteLinkId === result.link.invite_link_uuid &&
+      activeGroupInviteLinkConversationId === conversationId &&
+      Boolean(activeGroupInviteLinkUrl);
+    activeGroupInviteLinkId = result.link.invite_link_uuid;
+    activeGroupInviteLinkConversationId = conversationId;
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = !sameLocalLink;
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.hidden = !sameLocalLink;
+      if (sameLocalLink && activeGroupInviteLinkUrl) {
+        groupInviteLinkValue.value = activeGroupInviteLinkUrl;
+      } else {
+        groupInviteLinkValue.value = "";
+      }
+    }
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent = "Активная ссылка действует до " +
+        new Date(result.link.expires_at).toLocaleString("ru-RU") +
+        ". Запросов: " + result.link.uses_count + " из " + result.link.max_uses + "." +
+        (sameLocalLink
+          ? " Полная ссылка доступна на этом устройстве."
+          : " Полный URL не хранится на сервере. Для повторной отправки создай новую ссылку.");
+    }
+  } catch {
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent =
+        "Управление ссылками появится после применения миграции приглашений на сервере.";
+    }
+  }
 }
 
 async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
@@ -2318,11 +2377,14 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (activeGroupInviteLinkConversationId !== conversationId) {
       activeGroupInviteLinkId = null;
       activeGroupInviteLinkConversationId = null;
+      activeGroupInviteLinkUrl = null;
       if (groupInviteLinkValue) { groupInviteLinkValue.value = ""; groupInviteLinkValue.hidden = true; }
+      if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
       if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
       if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "";
     }
     if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    await refreshGroupInviteLinkInfo(conversationId);
     await refreshGroupJoinRequests(conversationId);
 
     const canInvite = result.canInvite && result.isCreatorDevice &&
