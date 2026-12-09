@@ -456,3 +456,12 @@ Stage 8 now includes a committed first implementation of creator-only removal fo
 Concurrent group invites, member removals, and device revocations are guarded so only one group epoch change can be pending at a time. The PWA currently renders the removal action only on the original creator device and only for joined members.
 
 A signed-transport regression case has been added for sibling-device rejection, creator claim, idempotent claim retry, and concurrent removal rejection. **Implementation is committed but runtime verification has not been run**: GitHub Actions remains blocked by the previously recorded billing/runner issue, and no new Preview was deployed. Do not mark stage 8 complete until three independent accounts complete the MLS welcome/send/receive flow and removal is verified on remaining and removed clients.
+
+
+### Same-device re-invitation after group removal — implementation checkpoint 2026-12-09
+
+The group-removal lifecycle now has a committed rejoin path. If an account is removed and later invited to the same group again, its existing browser/device is not treated as joined just because it still has a locally encrypted ClientState. The pending server invite blocks the composer until that exact device accepts a fresh targeted Welcome. The old KeyPackage expiry cache is ignored for this rejoin, so the device publishes a new one-time KeyPackage.
+
+When the Welcome is accepted, the fresh MLS state replaces the old epoch under the stable conversation record. Previous-epoch outbound queue records are cleared; encrypted local inbox/history records are retained. The same SKY account and its other direct conversations remain untouched.
+
+Regression coverage now includes service-level stale-state behavior, MLS manager removal/re-invite on the same device, preservation of old message history, and a three-account PWA E2E lifecycle that removes the third participant and invites that same account/device back. **These additions are committed but unexecuted** due to the existing GitHub Actions billing/runner block. No Preview was deployed. Stage 8 remains open until this E2E and real remaining/removed-client behavior are verified.
