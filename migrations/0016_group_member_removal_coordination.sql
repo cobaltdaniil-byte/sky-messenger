@@ -66,6 +66,11 @@ WHEN NOT EXISTS (
       SELECT 1 FROM conversation_group_pending_invites pending
       WHERE pending.conversation_uuid = conversation.conversation_uuid
     )
+    AND NOT EXISTS (
+      SELECT 1 FROM mls_group_member_removal_coordinators pending_removal
+      WHERE pending_removal.conversation_uuid = conversation.conversation_uuid
+        AND pending_removal.delivery_uuid IS NULL
+    )
 )
 BEGIN
   SELECT RAISE(ABORT, 'MLS group member removal requires the active original creator device and a joined target');
