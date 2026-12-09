@@ -530,7 +530,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     const requestId = uuid();
-    let results;
+    let results: Array<{ meta: { changes: number } }>;
     try {
       results = await env.DB.batch([
         env.DB.prepare(`
@@ -654,7 +654,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       return json({ error: "group_invite_unavailable", message: "Приглашения по ссылке временно недоступны." }, 503);
     }
     const now = Date.now();
-    const expiresAt = now + expiresInHours * 60 * 60 * 1000;
+    const expiryHours = expiresInHours as 24 | 168 | 720;
+    const expiresAt = now + expiryHours * 60 * 60 * 1000;
     const token = randomToken(32);
     const tokenDigest = await keyedDigest(env.AUTH_INDEX_SECRET, "sky-group-invite-link-v1", token);
     const linkId = uuid();
