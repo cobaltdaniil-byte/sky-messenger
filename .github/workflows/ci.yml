@@ -49,6 +49,11 @@ jobs:
             echo "Focused run: typecheck + local Worker/D1 MLS and history restore E2E."
             npm run typecheck
             npm run check:local-e2e
+          elif [[ "$commit_subject" == *"[mls-transport-e2e]"* ]]; then
+            echo "Focused run: typecheck + MLS Worker transport regression tests."
+            npm run typecheck
+            npx tsc -p tsconfig.test-build.json
+            node --test test/mls-transport.test.mjs
           else
             npm run check
           fi
