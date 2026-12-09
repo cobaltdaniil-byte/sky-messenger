@@ -159,6 +159,21 @@ test("publishLiveEvent deduplicates account IDs and routes events to each accoun
 test("publishLiveEventToDevices targets only the explicitly selected account devices", async () => {
   const calls = [];
   const env = {
+    DB: {
+      prepare(query) {
+        assert.match(query, /INNER JOIN sessions/);
+        assert.match(query, /device\.device_uuid = \?/);
+        return {
+          bind() {
+            return {
+              async first() {
+                return { active: 1 };
+              },
+            };
+          },
+        };
+      },
+    },
     LIVE_EVENTS: {
       idFromName(name) {
         return name;
