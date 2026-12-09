@@ -2498,7 +2498,8 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Открыл её для продолжения защищённого приглашения.") === true,
+        ?.includes("Чат открыт.") === true &&
+        document.querySelector("#conversation-title")?.textContent === "SKY PWA group E2E",
       null,
       { timeout: 20000 },
     );
@@ -2511,7 +2512,14 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: groupName });
     await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await ownerGroup.textContent()) ?? "", /участников: 2/u);
-    await ownerGroup.click();
+    await pageB.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
+        document.querySelector("#conversation-preview")?.hidden === false,
+      groupName,
+      { timeout: 15000 },
+    );
+    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false,
+      "The group chat must not show technical MLS setup controls");
     const groupInfoButton = pageB.locator("#group-info-toggle");
     await groupInfoButton.waitFor({ state: "visible", timeout: 10000 });
     await groupInfoButton.click();
@@ -2551,12 +2559,14 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: groupName });
     await inviteeGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await inviteeGroup.textContent()) ?? "", /участников: 2/u);
-    await inviteeGroup.click();
-    assert.equal(
-      await pageA.locator("#conversation-title").textContent(),
+    await pageA.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
+        document.querySelector("#conversation-preview")?.hidden === false,
       groupName,
-      "The renamed group title must be visible to an existing member",
+      { timeout: 20000 },
     );
+    assert.equal(await pageA.locator("#mls-setup-panel").isVisible(), false,
+      "The invitee must not see the technical MLS setup panel");
     const unauthorizedRecipientRename = await pageA.evaluate(async ({ conversationId, groupName }) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/name", {
         method: "PATCH",
@@ -2567,24 +2577,20 @@ async function runThreeUserPwaMessagingE2E(
     }, { conversationId: firstGroupConversationId, groupName: "Recipient must not rename this group" });
     assert.equal(unauthorizedRecipientRename.status, 403);
     assert.equal(unauthorizedRecipientRename.payload.error, "group_creator_device_required");
-    if (await pageA.locator("#mls-publish-key-package").isVisible() ||
-        await pageA.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Group invitees must prepare their own device KeyPackage automatically");
-    }
-    await pageA.waitForFunction(
-      () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Устройство подготовлено.") === true,
-      null,
-      { timeout: 15000 },
+    assert.equal(await pageA.locator("#mls-setup-panel").isVisible(), false);
+    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
+    await pageB.waitForFunction(
+      async ({ conversationId, memberPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        if (!response.ok) return false;
+        const roster = await response.json();
+        return roster.members?.some((member) =>
+          member.public_id === memberPublicId && member.status === "joined") === true &&
+          roster.pendingInvite === null;
+      },
+      { conversationId: firstGroupConversationId, memberPublicId: accountAId },
+      { timeout: 30000 },
     );
-    if (!await pageB.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Group creator device did not retain the MLS invitation initiator role");
-    }
-    await pageB.locator("#mls-refresh-key-packages").click();
-    const groupInviteButton = pageB.locator("#mls-key-package-list button")
-      .filter({ hasText: "Пригласить участника" }).first();
-    await groupInviteButton.waitFor({ state: "visible", timeout: 20000 });
-    await groupInviteButton.click();
     await waitForComposer(pageB);
     await waitForComposer(pageA);
     await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
@@ -2723,7 +2729,7 @@ async function runThreeUserPwaMessagingE2E(
     const firstJoinedMember = pageB.locator("#group-members-list .group-member-item")
       .filter({ hasText: "SKY ID " + accountAId });
     await firstJoinedMember.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await firstJoinedMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
+    assert.match((await firstJoinedMember.textContent()) ?? "", /В группе/u);
 
     const addThirdMember = pageB.locator("#group-member-add-select");
     assert.equal(await pageB.locator("#group-member-add-submit").isEnabled(), false,
@@ -2770,7 +2776,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Следующее приглашение пока заблокировано") === true,
+        ?.includes("Подключаем") === true,
       null,
       { timeout: 15000 },
     );
@@ -2833,7 +2839,7 @@ async function runThreeUserPwaMessagingE2E(
         const status = document.querySelector("#group-members-status")?.textContent ?? "";
         const rows = [...document.querySelectorAll("#group-members-list .group-member-item")];
         return form instanceof HTMLFormElement && !form.hidden &&
-          status.includes("Предыдущее приглашение принято.") &&
+          status.includes("Можно добавить ещё одного участника.") &&
           !rows.some((row) => row.textContent?.includes("SKY ID " + publicId));
       },
       accountCId,
@@ -2845,7 +2851,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Следующее приглашение пока заблокировано") === true,
+        ?.includes("Подключаем") === true,
       null,
       { timeout: 15000 },
     );
@@ -2863,7 +2869,14 @@ async function runThreeUserPwaMessagingE2E(
       "The third invitee's selected row must represent a group conversation");
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-id"), firstGroupConversationId,
       "The third invitee must select the exact newly invited group, not a similarly named direct chat");
-    await thirdInviteeGroup.click();
+    await pageC.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
+        document.querySelector("#conversation-preview")?.hidden === false,
+      groupName,
+      { timeout: 20000 },
+    );
+    assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false,
+      "The third invitee must not see technical MLS setup controls");
     const thirdInviteeGroupInfo = pageC.locator("#group-info-toggle");
     await thirdInviteeGroupInfo.waitFor({ state: "visible", timeout: 10000 });
     await thirdInviteeGroupInfo.click();
@@ -2905,24 +2918,8 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(unauthorizedInviteCancellation.status, 403);
     assert.equal(unauthorizedInviteCancellation.payload.error, "group_creator_device_required",
       "An invitee must not cancel its own pending invitation through the group-management API");
-    if (await pageC.locator("#mls-publish-key-package").isVisible() ||
-        await pageC.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Third invitee PWA must publish its KeyPackage automatically");
-    }
-    await pageC.waitForFunction(
-      () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Устройство подготовлено.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    await pageB.locator("#mls-refresh-key-packages").click();
-    await pageB.waitForFunction(
-      (memberPublicId) =>
-        [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option strong")]
-          .some((node) => node.textContent?.trim() === "SKY ID " + memberPublicId),
-      accountCId,
-      { timeout: 10000 },
-    );
+    assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false);
+    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
     const inviteeDeviceInventory = await pageC.evaluate(async () => {
       const response = await fetch("/api/v1/devices");
       return { status: response.status, payload: await response.json() };
@@ -2932,22 +2929,6 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
 
-    const listedGroupPackageOwners = await pageB.locator(
-      "#mls-key-package-list .mls-key-package-option strong",
-    ).allTextContents();
-    assert.ok(listedGroupPackageOwners.length > 0, "The third invitee must publish an available KeyPackage");
-    assert.ok(
-      listedGroupPackageOwners.every((owner) => owner.trim() === "SKY ID " + accountCId),
-      "A group invite must list only KeyPackages belonging to the pending invitee: " +
-        JSON.stringify(listedGroupPackageOwners),
-    );
-
-    const currentInviteePackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
-      .filter({ hasText: "Устройство " + inviteeCurrentDevice.id.slice(0, 8) });
-    const thirdGroupInviteButton = currentInviteePackage
-      .getByRole("button", { name: "Пригласить участника", exact: true }).first();
-    await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
-    await thirdGroupInviteButton.click();
     await pageB.waitForFunction(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
@@ -3010,14 +2991,14 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.waitForFunction(
       () => document.querySelector("#group-member-add-form")?.hidden === false &&
         document.querySelector("#group-members-status")?.textContent
-          ?.includes("Предыдущее приглашение принято.") === true,
+          ?.includes("Можно добавить ещё одного участника.") === true,
       null,
       { timeout: 30000 },
     );
     const joinedThirdMember = pageB.locator("#group-members-list .group-member-item")
       .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
     await joinedThirdMember.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await joinedThirdMember.textContent()) ?? "", /Защищённое подключение подтверждено/u);
+    assert.match((await joinedThirdMember.textContent()) ?? "", /В группе/u);
 
     // Repeating the same add after the exact Welcome ACK is also idempotent:
     // it confirms the member is joined rather than opening another pending slot.
@@ -3158,7 +3139,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Следующее приглашение пока заблокировано") === true,
+        ?.includes("Подключаем") === true,
       null,
       { timeout: 15000 },
     );
@@ -3167,15 +3148,19 @@ async function runThreeUserPwaMessagingE2E(
     // pending invitation and publish a fresh KeyPackage rather than trusting
     // the expiry timestamp cached from the first membership.
     await pageC.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await pageC.locator('[data-chat-category="groups"]').click();
     const rejoinGroupOnC = pageC.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await rejoinGroupOnC.waitFor({ state: "visible", timeout: 20000 });
     assert.equal(await rejoinGroupOnC.getAttribute("data-conversation-id"), firstGroupConversationId);
-    await rejoinGroupOnC.click();
+    await pageC.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
+        document.querySelector("#conversation-preview")?.hidden === false,
+      groupName,
+      { timeout: 20000 },
+    );
     await pageC.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Следующее приглашение пока заблокировано") === true ||
+        ?.includes("Подключаем") === true ||
         document.querySelector("#mls-setup-status")?.textContent
           ?.includes("Устройство подготовлено.") === true,
       null,
@@ -3205,33 +3190,6 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(rejoinCurrentDevice?.id, "The same re-invited device must remain registered");
 
-    await pageB.locator("#mls-refresh-key-packages").click();
-    await pageB.waitForFunction(
-      ({ memberPublicId, deviceIdPrefix }) => {
-        const options = [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option")];
-        return options.length === 1 &&
-          options.some((option) =>
-            option.querySelector("strong")?.textContent?.trim() === "SKY ID " + memberPublicId &&
-            option.textContent?.includes("Устройство " + deviceIdPrefix),
-          );
-      },
-      { memberPublicId: accountCId, deviceIdPrefix: rejoinCurrentDevice.id.slice(0, 8) },
-      { timeout: 10000 },
-    );
-    const rejoinPackageOwners = await pageB.locator(
-      "#mls-key-package-list .mls-key-package-option strong",
-    ).allTextContents();
-    assert.equal(rejoinPackageOwners.length, 1,
-      "One fallback poll must not create duplicate KeyPackages for the pending re-invite");
-    assert.ok(rejoinPackageOwners.every((owner) => owner.trim() === "SKY ID " + accountCId),
-      "The re-invite must expose only the invited account's fresh KeyPackage");
-    const sameDeviceRejoinPackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
-      .filter({ hasText: "Устройство " + rejoinCurrentDevice.id.slice(0, 8) });
-    const sameDeviceRejoinButton = sameDeviceRejoinPackage.getByRole("button", {
-      name: "Пригласить участника", exact: true,
-    }).first();
-    await sameDeviceRejoinButton.waitFor({ state: "visible", timeout: 20000 });
-    await sameDeviceRejoinButton.click();
     await pageB.waitForFunction(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
