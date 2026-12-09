@@ -430,9 +430,23 @@ async function listKeyPackages(
       AND kp.claimed_at IS NULL
       AND kp.expires_at > ?
       AND d.revoked_at IS NULL
+      AND (
+        NOT EXISTS (
+          SELECT 1 FROM conversations group_conversation
+          WHERE group_conversation.conversation_uuid = ?
+            AND group_conversation.kind = 'group'
+        )
+        OR EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = kp.account_uuid
+        )
+      )
     ORDER BY kp.created_at ASC, kp.package_uuid ASC
     LIMIT ?
-  `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
+  `).bind(
+    conversationId, account.accountUuid, now, conversationId, conversationId, limit,
+  ).all<OpaqueRow>();
 
   return json({
     keyPackages: rows.results.map((row) => ({

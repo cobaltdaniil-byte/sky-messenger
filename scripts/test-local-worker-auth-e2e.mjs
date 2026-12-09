@@ -2610,8 +2610,29 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
     await pageB.locator("#mls-refresh-key-packages").click();
-    const thirdGroupInviteButton = pageB.locator("#mls-key-package-list button")
-      .filter({ hasText: "Пригласить устройство" }).first();
+    const inviteeDeviceInventory = await pageC.evaluate(async () => {
+      const response = await fetch("/api/v1/devices");
+      return { status: response.status, payload: await response.json() };
+    });
+    assert.equal(inviteeDeviceInventory.status, 200);
+    const inviteeCurrentDevice = inviteeDeviceInventory.payload.devices
+      .find((device) => device.isCurrentDevice === true);
+    assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
+
+    const listedGroupPackageOwners = await pageB.locator(
+      "#mls-key-package-list .mls-key-package-option strong",
+    ).allTextContents();
+    assert.ok(listedGroupPackageOwners.length > 0, "The third invitee must publish an available KeyPackage");
+    assert.ok(
+      listedGroupPackageOwners.every((owner) => owner.trim() === "SKY ID " + accountCId),
+      "A group invite must list only KeyPackages belonging to the pending invitee: " +
+        JSON.stringify(listedGroupPackageOwners),
+    );
+
+    const currentInviteePackage = pageB.locator("#mls-key-package-list .mls-key-package-option")
+      .filter({ hasText: "Устройство " + inviteeCurrentDevice.id.slice(0, 8) });
+    const thirdGroupInviteButton = currentInviteePackage
+      .getByRole("button", { name: "Пригласить устройство", exact: true }).first();
     await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await thirdGroupInviteButton.click();
     await pageB.waitForFunction(
