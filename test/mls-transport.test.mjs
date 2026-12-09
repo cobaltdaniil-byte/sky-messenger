@@ -156,6 +156,8 @@ class MemoryTransportDb {
     this.groupSchemaAvailable = false;
     this.groupConversations = new Set();
     this.groupPendingInvites = new Map();
+    this.groupDevices = new Set();
+    this.failGroupDeviceInsertOnce = false;
     this.publicIds = new Map([
       [account.publicId, account.accountUuid],
       ["987654321", "recipient-uuid"],
@@ -203,6 +205,13 @@ class MemoryTransportDb {
         }
         if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
+        }
+        if (sql.startsWith("SELECT kind FROM conversations")) {
+          return { kind: db.groupConversations.has(values[0]) ? "group" : "direct" };
+        }
+        if (sql.startsWith("SELECT 1 AS ok FROM conversation_group_devices")) {
+          return db.groupDevices.has(values[0] + ":" + values[1] + ":" + values[2])
+            ? { ok: 1 } : null;
         }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {
           const device = db.devices.get(values[0]) ??
@@ -681,6 +690,37 @@ class MemoryTransportDb {
           }
           return { success: true, meta: { changes } };
         }
+        if (sql.startsWith("INSERT OR IGNORE INTO conversation_group_devices")) {
+          if (db.failGroupDeviceInsertOnce) {
+            db.failGroupDeviceInsertOnce = false;
+            throw new Error("simulated group join transaction failure");
+          }
+          const [joinedAt, conversation, accountUuid, deviceId, deliveryId] = values;
+          const pending = db.groupPendingInvites.get(accountUuid) ??
+            db.groupPendingInvites.get(conversation + ":" + accountUuid);
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          if (pending && pending.conversationId === conversation &&
+              pending.accountUuid === accountUuid && pending.deviceId === deviceId &&
+              pending.welcomeDeliveryId === deliveryId && receipt &&
+              receipt.accountUuid === accountUuid && receipt.deliveredAt !== null) {
+            db.groupDevices.add(conversation + ":" + accountUuid + ":" + deviceId);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM conversation_group_pending_invites")) {
+          const [conversation, accountUuid, deviceId, deliveryId] = values;
+          const key = db.groupPendingInvites.has(accountUuid)
+            ? accountUuid : conversation + ":" + accountUuid;
+          const pending = db.groupPendingInvites.get(key);
+          if (pending && pending.conversationId === conversation &&
+              pending.deviceId === deviceId && pending.welcomeDeliveryId === deliveryId &&
+              db.groupDevices.has(conversation + ":" + accountUuid + ":" + deviceId)) {
+            db.groupPendingInvites.delete(key);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
         if (sql.startsWith("UPDATE mls_device_delivery_receipts SET delivered_at")) {
           const [now, deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
           const delivery = db.deliveries.get(deliveryId);
@@ -698,9 +738,22 @@ class MemoryTransportDb {
   }
 
   async batch(statements) {
+    // D1.batch is atomic. Mirror rollback semantics for the transport route tests.
+    const snapshot = {
+      receipts: structuredClone(this.receipts),
+      groupDevices: structuredClone(this.groupDevices),
+      groupPendingInvites: structuredClone(this.groupPendingInvites),
+    };
     const result = [];
-    for (const statement of statements) result.push(await statement.run());
-    return result;
+    try {
+      for (const statement of statements) result.push(await statement.run());
+      return result;
+    } catch (error) {
+      this.receipts = snapshot.receipts;
+      this.groupDevices = snapshot.groupDevices;
+      this.groupPendingInvites = snapshot.groupPendingInvites;
+      throw error;
+    }
   }
 }
 
@@ -1027,6 +1080,118 @@ test("MLS delivery send is idempotent and polling returns the exact opaque bytes
     const afterAck = await makeSignedDeviceRequest(path, recipient.session);
     const afterAckResponse = await handleMlsTransportRequest(afterAck, new URL(afterAck.url), { DB: db });
     assert.equal((await afterAckResponse.json()).deliveries.length, 0);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
+});
+
+test("group Welcome receipt and device membership commit atomically and remain retryable", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  db.groupConversations.add(conversationId);
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(
+    recipientAccount, "123e4567-e89b-42d3-a456-426614174006",
+  );
+  activateTestDevice(db, account, sender);
+  db.devices.set(recipient.device.deviceId, recipient.device);
+  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
+
+  const deliveryId = "323e4567-e89b-42d3-a456-426614174099";
+  const now = Date.now();
+  const payload = Uint8Array.from([0x92, 0x11, 0x37, 0x44]);
+  db.deliveries.set(deliveryId, {
+    deliveryId,
+    conversationId,
+    senderUuid: account.accountUuid,
+    recipientUuid: recipientAccount.accountUuid,
+    keyPackageUuid: packageId,
+    clientMessageId: "group-welcome-atomic-ack-0001",
+    packetType: "welcome",
+    payload,
+    digest: Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("base64url"),
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+  const receiptKey = deliveryId + ":" + recipient.device.deviceId;
+  db.receipts.set(receiptKey, {
+    deliveryId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    deliveredAt: null,
+    readAt: null,
+  });
+  db.groupPendingInvites.set(recipientAccount.accountUuid, {
+    conversationId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    keyPackageId: packageId,
+    welcomeDeliveryId: deliveryId,
+  });
+
+  const deliveryPath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const ackPath = deliveryPath + "/" + deliveryId + "/ack";
+  try {
+    activateTestDevice(db, recipientAccount, recipient);
+    const firstPoll = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(deliveryPath + "?limit=10", recipient.session),
+      new URL("https://sky.test" + deliveryPath + "?limit=10"),
+      { DB: db },
+    );
+    assert.equal(firstPoll.status, 200);
+    assert.equal((await firstPoll.json()).deliveries.length, 1);
+
+    // Fail after the receipt UPDATE would have run. The whole D1 batch must
+    // roll it back so the recipient can poll and retry the same Welcome.
+    db.failGroupDeviceInsertOnce = true;
+    const failedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(failedAck.status, 503);
+    assert.equal(db.receipts.get(receiptKey).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
+    ), false);
+    assert.equal(db.groupPendingInvites.has(recipientAccount.accountUuid), true);
+
+    const retryPoll = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(deliveryPath + "?limit=10", recipient.session),
+      new URL("https://sky.test" + deliveryPath + "?limit=10"),
+      { DB: db },
+    );
+    assert.equal(retryPoll.status, 200);
+    assert.equal((await retryPoll.json()).deliveries.length, 1,
+      "A failed group join must leave the exact Welcome visible for retry");
+
+    const acceptedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(acceptedAck.status, 200);
+    assert.equal((await acceptedAck.json()).groupJoined, true);
+    assert.notEqual(db.receipts.get(receiptKey).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
+    ), true);
+    assert.equal(db.groupPendingInvites.has(recipientAccount.accountUuid), false);
+
+    const repeatedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(repeatedAck.status, 200);
+    assert.equal((await repeatedAck.json()).groupJoined, true,
+      "A repeated ACK must confirm the already-joined device");
   } finally {
     sender.session.dispose();
     recipient.session.dispose();

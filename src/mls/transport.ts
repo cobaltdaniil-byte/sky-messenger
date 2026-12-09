@@ -1488,7 +1488,12 @@ async function acknowledgeDelivery(
     return json({ error: "rate_limited" }, 429);
   }
 
-  await db.prepare(`
+  const conversation = await db.prepare(
+    "SELECT kind FROM conversations WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ kind: string }>();
+  const isGroup = conversation?.kind === "group";
+
+  const markDelivered = db.prepare(`
     UPDATE mls_device_delivery_receipts
     SET delivered_at = COALESCE(delivered_at, ?)
     WHERE delivery_uuid = ?
@@ -1502,7 +1507,55 @@ async function acknowledgeDelivery(
       )
   `).bind(
     now, deliveryId, account.accountUuid, requestingDevice.deviceId, conversationId, now,
-  ).run();
+  );
+
+  if (isGroup) {
+    // A group Welcome ACK changes two related facts: the receipt becomes
+    // delivered and the exact pending device becomes a joined MLS member.
+    // These must commit together. Otherwise a failed join could leave
+    // delivered_at set, hiding the Welcome from future polls forever.
+    try {
+      await db.batch([
+        markDelivered,
+        db.prepare([
+          "INSERT OR IGNORE INTO conversation_group_devices",
+          "(conversation_uuid, account_uuid, device_uuid, joined_at)",
+          "SELECT pending.conversation_uuid, pending.account_uuid, pending.device_uuid, ?",
+          "FROM conversation_group_pending_invites pending",
+          "INNER JOIN mls_device_delivery_receipts receipt",
+          " ON receipt.delivery_uuid = pending.welcome_delivery_uuid",
+          " AND receipt.account_uuid = pending.account_uuid",
+          " AND receipt.device_uuid = pending.device_uuid",
+          "WHERE pending.conversation_uuid = ?",
+          " AND pending.account_uuid = ?",
+          " AND pending.device_uuid = ?",
+          " AND pending.welcome_delivery_uuid = ?",
+          " AND receipt.delivered_at IS NOT NULL",
+        ].join("\n")).bind(
+          now, conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
+        ),
+        db.prepare([
+          "DELETE FROM conversation_group_pending_invites",
+          "WHERE conversation_uuid = ? AND account_uuid = ?",
+          " AND device_uuid = ? AND welcome_delivery_uuid = ?",
+          " AND EXISTS (",
+          "  SELECT 1 FROM conversation_group_devices joined",
+          "  WHERE joined.conversation_uuid = conversation_group_pending_invites.conversation_uuid",
+          "   AND joined.account_uuid = conversation_group_pending_invites.account_uuid",
+          "   AND joined.device_uuid = conversation_group_pending_invites.device_uuid",
+          " )",
+        ].join("\n")).bind(
+          conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
+        ),
+      ]);
+    } catch {
+      // D1.batch rolls back the receipt update too. The Welcome remains
+      // pollable, so the client can retry its already-persisted local join.
+      return json({ error: "group_invite_acceptance_unavailable" }, 503);
+    }
+  } else {
+    await markDelivered.run();
+  }
 
   const receipt = await db.prepare(`
     SELECT delivered_at
@@ -1520,52 +1573,8 @@ async function acknowledgeDelivery(
   if (!receipt) return json({ error: "delivery_not_found" }, 404);
 
   let groupJoined = false;
-  const conversation = await db.prepare(
-    "SELECT kind FROM conversations WHERE conversation_uuid = ?",
-  ).bind(conversationId).first<{ kind: string }>();
-  if (conversation?.kind === "group") {
+  if (isGroup) {
     try {
-      const pendingInvite = await db.prepare([
-        "SELECT 1 AS ok FROM conversation_group_pending_invites",
-        "WHERE conversation_uuid = ? AND account_uuid = ?",
-        " AND device_uuid = ? AND welcome_delivery_uuid = ?",
-      ].join("\n")).bind(
-        conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
-      ).first<{ ok: number }>();
-      if (pendingInvite) {
-        await db.batch([
-          db.prepare([
-            "INSERT OR IGNORE INTO conversation_group_devices",
-            "(conversation_uuid, account_uuid, device_uuid, joined_at)",
-            "SELECT pending.conversation_uuid, pending.account_uuid, pending.device_uuid, ?",
-            "FROM conversation_group_pending_invites pending",
-            "INNER JOIN mls_device_delivery_receipts receipt",
-            " ON receipt.delivery_uuid = pending.welcome_delivery_uuid",
-            " AND receipt.account_uuid = pending.account_uuid",
-            " AND receipt.device_uuid = pending.device_uuid",
-            "WHERE pending.conversation_uuid = ?",
-            " AND pending.account_uuid = ?",
-            " AND pending.device_uuid = ?",
-            " AND pending.welcome_delivery_uuid = ?",
-            " AND receipt.delivered_at IS NOT NULL",
-          ].join("\n")).bind(
-            now, conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
-          ),
-          db.prepare([
-            "DELETE FROM conversation_group_pending_invites",
-            "WHERE conversation_uuid = ? AND account_uuid = ?",
-            " AND device_uuid = ? AND welcome_delivery_uuid = ?",
-            " AND EXISTS (",
-            "  SELECT 1 FROM conversation_group_devices joined",
-            "  WHERE joined.conversation_uuid = conversation_group_pending_invites.conversation_uuid",
-            "   AND joined.account_uuid = conversation_group_pending_invites.account_uuid",
-            "   AND joined.device_uuid = conversation_group_pending_invites.device_uuid",
-            " )",
-          ].join("\n")).bind(
-            conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
-          ),
-        ]);
-      }
       const joined = await db.prepare([
         "SELECT 1 AS ok FROM conversation_group_devices",
         "WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?",
@@ -1577,6 +1586,7 @@ async function acknowledgeDelivery(
       return json({ error: "group_invite_acceptance_unavailable" }, 503);
     }
   }
+
   return json({ ok: true, deliveredAt: receipt.delivered_at, groupJoined });
 }
 

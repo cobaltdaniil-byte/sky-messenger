@@ -1193,3 +1193,11 @@
 - The separate upstream OpenMLS issue #2316 documents premature one-time KeyPackage deletion on failed Welcome processing. SKY already follows the safer ordering: join, persist the new ClientState + inbox marker, verify persisted state, then consume the one-time KeyPackage and ACK. No rollback of this existing security ordering was made.
 - CI must execute the new tests and full three-account Chromium Welcome/ACK scenario before Stage 8 can close. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
 
+### Group Welcome ACK is now one atomic D1 transaction — 2026-12-09
+
+- Fixed the Worker ACK path: for named groups, `delivered_at`, insertion into `conversation_group_devices`, and deletion of the exact pending invitation now execute in one `D1.batch()` transaction.
+- Before this fix, the delivery receipt was committed by a standalone UPDATE before the group-membership batch. If the second operation failed, the Welcome disappeared from future polls while the target device remained absent from `conversation_group_devices`; its locally saved MLS state could not make progress because the Worker rejected group traffic from a non-joined device.
+- Added a transport test that injects a failure after the receipt UPDATE inside the batch and verifies D1-style rollback: the receipt stays undelivered, the pending invite remains, and the same Welcome is still pollable. The retry joins the exact device, retires the pending row, and repeated ACKs remain idempotent.
+- D1 `batch()` is documented as one ordered SQLite transaction with all-or-nothing rollback on a statement failure. This is a local feature-branch change only; no remote D1 migration or production binding is involved.
+- CI must execute the new failure/retry test and full three-account Chromium scenario before Stage 8 can close. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resource, PR merge, or APK was changed.
+
