@@ -2489,7 +2489,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
           ? "Сообщение отправлено. Ждём подтверждения собеседника."
           : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
         mlsSendBusy = false;
-        if (mlsMessageSend) mlsMessageSend.disabled = true;
+        updateMlsComposerAvailability(activeMlsJoined);
         await syncActiveMlsConversation();
       }
     } catch (deliveryError) {
