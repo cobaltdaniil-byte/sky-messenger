@@ -111,35 +111,61 @@ export class LiveEventsDurableObject {
   }
 }
 
-export async function publishLiveEvent(
+export interface LiveEventDeviceTarget {
+  accountUuid: string;
+  deviceId: string;
+}
+
+export async function publishLiveEventToDevices(
   env: Env,
-  accountUuids: readonly string[],
+  targets: readonly LiveEventDeviceTarget[],
   event: SkyLiveEvent,
 ): Promise<void> {
   const namespace = env.LIVE_EVENTS;
-  const db = env.DB;
-  if (!namespace || !db || accountUuids.length === 0) return;
+  if (!namespace || targets.length === 0) return;
 
-  const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
-  await Promise.all(uniqueAccounts.map(async (accountUuid) => {
+  const uniqueTargets = new Map<string, LiveEventDeviceTarget>();
+  for (const target of targets) {
+    if (target.accountUuid && target.deviceId) {
+      uniqueTargets.set(target.accountUuid + ":" + target.deviceId, target);
+    }
+  }
+
+  await Promise.all([...uniqueTargets.entries()].map(async ([name]) => {
     try {
-      // Each device has its own live room. Querying the current active-device
-      // list before publishing prevents revoked devices from receiving further
-      // chat metadata through a WebSocket that was opened before revocation.
-      const devices = await db.prepare(
-        "SELECT device_uuid FROM account_devices WHERE account_uuid = ? AND revoked_at IS NULL",
-      ).bind(accountUuid).all<{ device_uuid: string }>();
-      await Promise.all(devices.results.map(async (device) => {
-        const stub = namespace.get(namespace.idFromName(accountUuid + ":" + device.device_uuid));
-        await stub.fetch(new Request("https://sky-live.internal/publish", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(event),
-        }));
+      const stub = namespace.get(namespace.idFromName(name));
+      await stub.fetch(new Request("https://sky-live.internal/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event),
       }));
     } catch {
       // Live delivery is best-effort. The durable MLS inbox remains the source
       // of truth and the browser reconciles it when a connection is restored.
     }
   }));
+}
+
+export async function publishLiveEvent(
+  env: Env,
+  accountUuids: readonly string[],
+  event: SkyLiveEvent,
+): Promise<void> {
+  const db = env.DB;
+  if (!db || accountUuids.length === 0) return;
+  const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
+  const targets = await Promise.all(uniqueAccounts.map(async (accountUuid) => {
+    try {
+      const devices = await db.prepare(
+        "SELECT device_uuid FROM account_devices WHERE account_uuid = ? AND revoked_at IS NULL",
+      ).bind(accountUuid).all<{ device_uuid: string }>();
+      return devices.results.map((device) => ({
+        accountUuid,
+        deviceId: device.device_uuid,
+      }));
+    } catch {
+      return [];
+    }
+  }));
+  await publishLiveEventToDevices(env, targets.flat(), event);
 }
