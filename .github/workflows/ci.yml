@@ -105,7 +105,7 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
 
   deploy_preview:
-    needs: [verify, purge_public_bootstrap_artifacts]
+    needs: [purge_public_bootstrap_artifacts]
     name: Deploy isolated browser Worker and verify URL
     # Deploy independently: the separate Preview D1 is already migrated and needs no write access.
     permissions:
