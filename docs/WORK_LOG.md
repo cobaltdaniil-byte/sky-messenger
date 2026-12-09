@@ -1499,3 +1499,20 @@
 - Следующее изменение workflow сделает Preview deploy зависимым и от `verify`, и от очистки artifacts; это предотвращает деплой кода с красным typecheck.
 - `main`, production Worker/D1, DNS и пользовательские данные не менялись.
 
+### 2026-12-09 — исправление первых реальных ошибок публичного CI
+
+- CI #1084 (`48308372585`) запустил standard `ubuntu-latest` runner после включения Public. Установка Node/npm/Chromium и `npm run local:check` завершились SUCCESS.
+- `npm run check` на HEAD `ea6719ef939c26c4cd506182d8447014dce530fd` прошёл typecheck, но выявил два несоответствия в тестовых сценариях:
+  1. `test/mls-group-manager.test.mjs`: ACK mock помечал доставку подтверждённой до имитации потерянного ответа, из-за чего серверный mock закономерно не возвращал её повторно, хотя тест ожидал redelivery. Сценарий изменён на failed ACK request до server commit; повторная доставка проверяет локальную дедупликацию и успешный ACK.
+  2. `test/mls-transport-client.test.mjs`: подпись для device revocation проверялась по шестипольному request binding; актуальный клиент формирует seven-slot binding с отдельным пустым полем `groupMemberRemovalTargetPublicId`. Ожидание теста приведено к полному подписываемому payload; проверка подписи не отключалась и не ослаблялась.
+- До этого закрыты и сохранены две статические ошибки TypeScript:
+  - `src/client/main.ts`: browser `window.setInterval` handle задан как `number`, не как Node `Timeout` (`2d7bdb0b84ab7f760fc18612481186b9436b32a1`).
+  - `src/mls/transport.ts`: `existing.delivery_uuid` нормализуется через `String(...)` до D1 bind (`ea6719ef939c26c4cd506182d8447014dce530fd`).
+- Первый syntax fix в `src/mls/transport.ts` сохранён commit `d3728fd24bc33c7c206c3e4c9794ee0a213b5395`; misplaced closing brace удалена, cleanup DELETE снова находится внутри guard group-member-removal.
+- Обновлены тесты отдельными коммитами: `1d0e4c19c19460545717987bfd7dbc061c63c55b` (ACK retry mock) и `aaa25e30eed515f5f2e1625dfeffcb33f54448d2` (seven-slot revocation proof binding).
+- CI #1085 (`48308828065`) на SHA `ea6719e...` прошёл setup, `npm install`, Chromium install и local Worker/D1 check, но упал только на указанных двух test assertions. TypeScript ошибок в нём больше не было.
+- Текущий CI #1087 (`48309271827`) создан для HEAD `aaa25e30eed515f5f2e1625dfeffcb33f54448d2`; на момент записи run `in_progress`, verify job устанавливает dependencies. Его итог ещё не известен.
+- Artifact cleanup job повторно завершился SUCCESS; публичный Actions artifact list подтверждает `preview-owner-bootstrap-code` = 0. Остаются 26 `sky-android-keystore-poc-debug-apk` POC artifacts.
+- Preview deployment ожидает успешного `verify` и artifact cleanup; в #1087 он ещё не запускался. Preview D1 migration job skipped.
+- PR #1 остаётся open Draft против `main`, не merged. Production Worker/D1, `main`, DNS и финальный APK не менялись.
+
