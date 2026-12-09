@@ -2057,18 +2057,12 @@ let activeMlsJoined = false;
 const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
-let pendingMlsDraftSendConversationId: string | null = null;
-
 function setMlsInvitationBusy(busy: boolean): void {
   mlsInvitationBusy = busy;
   if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
-    const canQueueDirectMessage = activeConversation?.kind === "direct" && activeInvitationRole !== null;
-    mlsMessageSend.disabled =
-      busy || (!activeMlsJoined && !canQueueDirectMessage) ||
-      mlsSendBusy ||
-      pendingMlsDraftSendConversationId === activeConversationId;
+    mlsMessageSend.disabled = busy || !activeMlsJoined || mlsSendBusy;
   }
   if (mlsOutboxRetry) mlsOutboxRetry.disabled = busy || mlsSyncBusy || mlsSendBusy;
 }
@@ -2863,11 +2857,6 @@ function updateMlsComposerAvailability(joined: boolean): void {
     (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
-  const canQueueDirectMessage = Boolean(
-    activeConversation?.kind === "direct" &&
-    activeInvitationRole !== null &&
-    archiveAllowsDraft,
-  );
   const canTypeDraft = Boolean(
     mlsGroupManager && activeConversation &&
     (joined || activeInvitationRole !== null) &&
@@ -2879,10 +2868,9 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
   if (mlsMessageSend) {
-    mlsMessageSend.disabled =
-      (!joined && !canQueueDirectMessage) ||
-      mlsSendBusy || mlsInvitationBusy ||
-      pendingMlsDraftSendConversationId === activeConversationId;
+    // Typing a draft may begin before MLS Welcome, but sending stays disabled
+    // until this exact device is confirmed as a joined group member.
+    mlsMessageSend.disabled = !joined || mlsSendBusy || mlsInvitationBusy;
   }
 }
 
@@ -3018,12 +3006,6 @@ async function syncActiveMlsConversation(): Promise<void> {
       mlsSyncBusy = false;
       if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
       updateMlsComposerAvailability(activeMlsJoined);
-      if (activeMlsJoined &&
-          pendingMlsDraftSendConversationId === activeConversationId &&
-          mlsMessageInput?.value.trim()) {
-        pendingMlsDraftSendConversationId = null;
-        queueMicrotask(() => mlsMessageForm?.requestSubmit());
-      }
     }
   
   });
@@ -3055,7 +3037,6 @@ function closeConversation(): void {
   activeMlsInboxCursor = undefined;
   activeGroupMembersResult = null;
   activeGroupPendingRejoin = false;
-  pendingMlsDraftSendConversationId = null;
   updateMlsComposerAvailability(false);
   if (messageHistory) messageHistory.replaceChildren();
   if (mlsMessageInput) mlsMessageInput.value = "";
@@ -3079,14 +3060,6 @@ mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackag
 mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
 mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
 
-mlsMessageInput?.addEventListener("input", () => {
-  if (pendingMlsDraftSendConversationId !== activeConversationId ||
-      mlsMessageInput.value.trim().length > 0) return;
-  pendingMlsDraftSendConversationId = null;
-  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
-  updateMlsComposerAvailability(activeMlsJoined);
-});
-
 mlsMessageForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const manager = mlsGroupManager;
@@ -3096,16 +3069,9 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
-    if (activeConversation?.kind === "direct" && activeInvitationRole !== null) {
-      pendingMlsDraftSendConversationId = conversationId;
-      if (mlsMessageSend) mlsMessageSend.disabled = true;
-      if (mlsMessageStatus) {
-        mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
-      }
-      return;
-    }
     if (mlsMessageStatus) {
-      mlsMessageStatus.textContent = "Подключение ещё завершается. Сообщение можно отправить после его завершения.";
+      mlsMessageStatus.textContent =
+        "Защищённое подключение ещё завершается. Отправка станет доступна после его подтверждения.";
     }
     return;
   }
@@ -3121,14 +3087,9 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
-      if (directConversation && activeInvitationRole !== null) {
-        pendingMlsDraftSendConversationId = conversationId;
-        if (mlsMessageStatus) {
-          mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
-        }
-      } else if (mlsMessageStatus) {
+      if (mlsMessageStatus) {
         mlsMessageStatus.textContent =
-          "Подключение ещё завершается. Сообщение можно отправить после его завершения.";
+          "Защищённое подключение ещё завершается. Отправка станет доступна после его подтверждения.";
       }
       return;
     }
@@ -3219,7 +3180,6 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     if (mlsOutboxRetry) mlsOutboxRetry.hidden = true;
   }
   activeConversationId = conversation.conversation_uuid;
-  pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
   activeConversation = conversation;
   activeGroupMembersResult = null;
