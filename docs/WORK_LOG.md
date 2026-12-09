@@ -1112,3 +1112,10 @@
 - The roster refresh now preserves the selected contact when that contact remains eligible. The three-user Chromium E2E now explicitly refreshes the roster after selecting the third member and asserts the exact SKY ID remains selected before submitting.
 - The MLS protocol and server invitation checks are unchanged; this fixes the client-side group-management form race.
 - No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.
+
+
+### GitHub Actions runner allocation issue — 2026-12-09
+
+- CI run `48253488394` for `fc3bdb09ee379394e11eedcc7cbb11e2b7149c0b` failed before either job executed a step. Both jobs were created and completed in about two seconds with empty step arrays and `runner_id: 0`; their log endpoints returned no log artifact. Rerunning failed jobs produced the same runner-allocation failure. This does not establish a code/test failure and does not validate the current code.
+- Tightened the selector regression test so it waits for the explicit roster refresh to finish (refresh control re-enabled) while asserting that the selected SKY ID is still retained. Added group add-form/select state to the browser failure snapshot for the next executable CI run.
+- The previous commit contains the production code change; this commit only strengthens test synchronization and failure diagnostics. No production service, `main`, PR merge, Preview D1 migration, or APK was changed.

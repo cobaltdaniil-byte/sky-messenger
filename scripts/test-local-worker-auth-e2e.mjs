@@ -2523,10 +2523,14 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.waitForFunction(
       (expected) => {
         const select = document.querySelector("#group-member-add-select");
-        return select instanceof HTMLSelectElement && select.value === expected;
+        const refresh = document.querySelector("#group-members-refresh");
+        return select instanceof HTMLSelectElement &&
+          select.value === expected &&
+          refresh instanceof HTMLButtonElement &&
+          !refresh.disabled;
       },
       accountCId,
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
@@ -2802,6 +2806,19 @@ async function runThreeUserPwaMessagingE2E(
             .map((item) => item.textContent?.trim() ?? ""),
           groupMembersPanelHidden: document.querySelector("#group-members-panel") instanceof HTMLElement
             ? document.querySelector("#group-members-panel").hidden : null,
+          groupMemberAddFormHidden: document.querySelector("#group-member-add-form") instanceof HTMLFormElement
+            ? document.querySelector("#group-member-add-form").hidden : null,
+          groupMemberAddSelect: document.querySelector("#group-member-add-select") instanceof HTMLSelectElement
+            ? {
+                value: document.querySelector("#group-member-add-select").value,
+                disabled: document.querySelector("#group-member-add-select").disabled,
+                options: [...document.querySelector("#group-member-add-select").options]
+                  .map((option) => ({ value: option.value, selected: option.selected, text: option.textContent })),
+              } : null,
+          groupMemberAddSubmitDisabled: document.querySelector("#group-member-add-submit") instanceof HTMLButtonElement
+            ? document.querySelector("#group-member-add-submit").disabled : null,
+          groupMembersRefreshDisabled: document.querySelector("#group-members-refresh") instanceof HTMLButtonElement
+            ? document.querySelector("#group-members-refresh").disabled : null,
           inviteButtons: [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option button")]
             .map((button) => ({
               text: button.textContent?.trim() ?? "",
