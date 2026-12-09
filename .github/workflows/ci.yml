@@ -4,6 +4,11 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # Pure documentation updates do not need to rerun the full Worker + Chromium matrix.
+    # Any PR that also changes source, tests, migrations, or workflow files still runs CI.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 permissions:
   contents: read
