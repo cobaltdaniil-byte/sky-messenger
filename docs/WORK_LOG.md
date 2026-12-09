@@ -1253,3 +1253,9 @@
 - Implementation commits: `6a37bda7bf19cef8050018a4f8c840918cd78a45` (manager), `d3d25d477db5cdef1d442ae6ae5ebdd5cd9e8dcc` (service), `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` (regression test).
 - Verification status: the test has been added but has not yet been executed. The last observed GitHub Actions failures were hosted-runner allocation failures before any step began; they are not application test results. An actual executable CI run is still required before this fix can be called verified.
 - Current stage remains **8/23 — full group chats**. Third-device Welcome acceptance/ACK and three-way encrypted group messaging remain release gates. PR #1 remains Draft/open/unmerged; no `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
+### Cursor-preserving Welcome fix — first CI attempt could not start — 2026-12-09
+
+- GitHub Actions run `48260755549` was created for implementation/test HEAD `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` and completed as failure before any job step. The verify and isolated Preview deploy jobs both had `steps: null` / no steps; the Preview D1 migration job was skipped. Both log downloads returned `BlobNotFound`.
+- This is the same hosted-runner/log-allocation signature already recorded above. It is not a TypeScript, unit-test, Worker, Chromium, or application failure. Do not churn workflow YAML or spend repeated retries on empty jobs; the new regression test remains unexecuted pending an actual runner allocation.
+- Run `48260755549`; jobs `148153729485` (verify) and `148153730120` (isolated Preview deploy). PR #1 remains Draft/open/unmerged. No Preview D1 migration, production deployment, `main`, secrets, DNS, paid resources, or APK was changed.
