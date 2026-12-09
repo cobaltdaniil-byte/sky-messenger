@@ -676,6 +676,32 @@ input::placeholder { color: #a4b5c1; }
 }
 .group-rename-form input { width: 100%; min-width: 0; }
 .group-rename-status { margin: 0; }
+.group-description-text {
+  margin: 0;
+  color: #486477;
+  font-size: .88rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.group-description-form {
+  margin: 0;
+  padding: 12px;
+}
+.group-description-form label {
+  display: grid;
+  gap: 7px;
+  color: #486477;
+  font-size: .78rem;
+  font-weight: 650;
+}
+.group-description-form textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  resize: vertical;
+}
+.group-description-status { margin: 0; }
 
 .group-members-panel {
   display: grid;
