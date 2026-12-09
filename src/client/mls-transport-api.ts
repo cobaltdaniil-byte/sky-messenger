@@ -99,6 +99,7 @@ export interface MlsTransportApi {
     keyPackageId?: string,
     excludedRecipientPublicId?: string,
     deviceRevocationTargetId?: string,
+    groupMemberRemovalTargetPublicId?: string,
   ): Promise<{ deliveryId: string; digest: string; createdAt: number; duplicate: boolean }>;
   finalizeGroupInvitation(
     conversationId: string,
@@ -490,6 +491,7 @@ export function createMlsTransportApi(
     async sendDelivery(
       conversationId, type, bytes, clientMessageId,
       recipientPublicId, keyPackageId, excludedRecipientPublicId, deviceRevocationTargetId,
+      groupMemberRemovalTargetPublicId,
     ) {
       if (!PACKET_TYPES.has(type)) throw new Error("Invalid MLS delivery type");
       if (!CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId)) throw new Error("Invalid MLS idempotency key");
@@ -518,6 +520,12 @@ export function createMlsTransportApi(
            excludedRecipientPublicId !== undefined)) {
         throw new Error("MLS device revocation routing requires a broadcast Commit and a valid target device ID");
       }
+      if (groupMemberRemovalTargetPublicId !== undefined &&
+          (type !== "commit" || !/^(?:1|[0-9]{9})$/u.test(groupMemberRemovalTargetPublicId) ||
+           recipientPublicId !== undefined || keyPackageId !== undefined ||
+           excludedRecipientPublicId !== undefined || deviceRevocationTargetId !== undefined)) {
+        throw new Error("MLS group-member removal routing requires a broadcast Commit and a valid target account ID");
+      }
       if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 ||
           bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
         throw new Error("Invalid or oversized MLS delivery payload");
@@ -535,6 +543,7 @@ export function createMlsTransportApi(
         keyPackageId ?? "",
         excludedRecipientPublicId ?? "",
         deviceRevocationTargetId ?? "",
+        groupMemberRemovalTargetPublicId ?? "",
       ].join("\n");
       const deviceHeaders = await signedDeviceHeaders(
         "POST", deliveryPath, bodyDigest, requestBinding,
@@ -558,6 +567,9 @@ export function createMlsTransportApi(
             }),
             ...(deviceRevocationTargetId === undefined ? {} : {
               "X-SKY-MLS-Revocation-Target-ID": deviceRevocationTargetId,
+            }),
+            ...(groupMemberRemovalTargetPublicId === undefined ? {} : {
+              "X-SKY-MLS-Group-Removal-Target-ID": groupMemberRemovalTargetPublicId,
             }),
           },
           body: toArrayBuffer(bytes),
