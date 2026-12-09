@@ -1048,23 +1048,49 @@ async function sendDelivery(
     if (!joinedSender) return json({ error: "group_device_not_joined" }, 403);
   }
 
-  const existing = await db.prepare(`
-    SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
-      d.packet_type, d.recipient_uuid, d.key_package_uuid,
-      exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
-      exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id,
-      coordination.revoked_device_uuid AS revocation_target_device_uuid,
-      coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid,
-      removed_group_member.public_id AS group_member_removal_public_id,
-      group_removal.coordinator_device_uuid AS group_member_removal_coordinator_device_uuid
-    FROM mls_deliveries d
-    LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
-    LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
-    LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
-    LEFT JOIN mls_group_member_removal_coordinators group_removal ON group_removal.delivery_uuid = d.delivery_uuid
-    LEFT JOIN accounts removed_group_member ON removed_group_member.account_uuid = group_removal.removed_account_uuid
-    WHERE d.sender_uuid = ? AND d.client_message_id = ?
-  `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
+  // Group member-removal coordination was added by migration 0016. Do not
+  // make ordinary direct messages depend on that later group-only schema:
+  // Preview may already have the device-scoped delivery schema (0001-0013)
+  // while its group migrations are still pending. Only a Remove Commit needs
+  // to read the group-removal coordinator tables.
+  const existingDeliveryQuery = groupMemberRemovalTargetPublicId === null
+    ? db.prepare(`
+        SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
+          d.packet_type, d.recipient_uuid, d.key_package_uuid,
+          exclusion.excluded_account_uuid,
+          exclusion.key_package_uuid AS excluded_key_package_uuid,
+          exclusion.excluded_device_uuid,
+          excluded_account.public_id AS excluded_public_id,
+          coordination.revoked_device_uuid AS revocation_target_device_uuid,
+          coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid,
+          NULL AS group_member_removal_public_id,
+          NULL AS group_member_removal_coordinator_device_uuid
+        FROM mls_deliveries d
+        LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+        LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
+        LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
+        WHERE d.sender_uuid = ? AND d.client_message_id = ?
+      `)
+    : db.prepare(`
+        SELECT d.delivery_uuid, d.payload_sha256, d.created_at, d.conversation_uuid,
+          d.packet_type, d.recipient_uuid, d.key_package_uuid,
+          exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
+          exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id,
+          coordination.revoked_device_uuid AS revocation_target_device_uuid,
+          coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid,
+          removed_group_member.public_id AS group_member_removal_public_id,
+          group_removal.coordinator_device_uuid AS group_member_removal_coordinator_device_uuid
+        FROM mls_deliveries d
+        LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
+        LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
+        LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
+        LEFT JOIN mls_group_member_removal_coordinators group_removal ON group_removal.delivery_uuid = d.delivery_uuid
+        LEFT JOIN accounts removed_group_member ON removed_group_member.account_uuid = group_removal.removed_account_uuid
+        WHERE d.sender_uuid = ? AND d.client_message_id = ?
+      `);
+  const existing = await existingDeliveryQuery
+    .bind(account.accountUuid, clientMessageId)
+    .first<OpaqueRow>();
   if (existing) {
     if (
       existing.conversation_uuid !== conversationId ||
