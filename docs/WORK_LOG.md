@@ -1732,3 +1732,7 @@
 - Fixed a delivery gap: a healthy-looking WebSocket could miss a live invalidation while the fallback inbox poll was disabled.
 - The active conversation now reconciles its MLS inbox every 15 seconds even while WebSocket is connected; WebSocket events still trigger immediate sync.
 - The poll updates only changed message/receipt state and does not clear or repaint the conversation list or unchanged history.
+
+## 2026-12-09 — Faster invisible inbox fallback
+- Tightened the active conversation reconciliation interval to 5 seconds while keeping the WebSocket fast path.
+- The keyed sidebar renderer and message fingerprint ensure this fallback does not flash the chat list or repaint unchanged message bubbles.

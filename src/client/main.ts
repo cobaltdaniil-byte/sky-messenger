@@ -705,7 +705,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
     if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
     if (activeConversation) void syncActiveMlsConversation();
     void refreshActiveMlsMessageReceipts();
-  }, 15_000);
+  }, 5_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
 
