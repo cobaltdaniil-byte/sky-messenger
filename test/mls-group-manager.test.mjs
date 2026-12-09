@@ -1062,7 +1062,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     assert.equal(removalAttempts.length, 1,
       "a committed removal retry must not send a second Commit");
     assert.equal(removalAttempts[0].clientMessageId, firstRemovalClientMessageId);
-    assert.deepEqual(removalAttempts[0].bytes, firstRemovalWireBytes);
+    assert.deepEqual([...removalAttempts[0].bytes], [...firstRemovalWireBytes],
+      "retry must preserve every byte of the original Remove Commit across Buffer/Uint8Array types");
     firstRemovalWireBytes.fill(0);
 
     // The removed member still has its old local epoch, so it cannot decrypt
