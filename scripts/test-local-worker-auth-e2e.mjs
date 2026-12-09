@@ -2615,13 +2615,14 @@ async function runThreeUserPwaMessagingE2E(
     await thirdGroupInviteButton.waitFor({ state: "visible", timeout: 20000 });
     await thirdGroupInviteButton.click();
     await pageB.waitForFunction(
-      async (conversationId) => {
+      async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
         if (!response.ok) return false;
         const payload = await response.json();
-        return payload.pendingInvite?.stage === "waiting_for_welcome_ack";
+        return payload.pendingInvite?.publicId === memberPublicId &&
+          payload.pendingInvite?.stage === "waiting_for_welcome_ack";
       },
-      firstGroupConversationId,
+      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
       { timeout: 20000 },
     );
 
@@ -2630,8 +2631,12 @@ async function runThreeUserPwaMessagingE2E(
       return { status: response.status, payload: await response.json() };
     }, firstGroupConversationId);
     assert.equal(pendingAfterWelcomeCreation.status, 200);
+    assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.publicId, accountCId,
+      "The serialized pending slot must still belong to the exact third invitee: " +
+        JSON.stringify(pendingAfterWelcomeCreation.payload));
     assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.stage, "waiting_for_welcome_ack",
-      "After the targeted Commit/Welcome is stored, the invite is no longer cancellable");
+      "After the targeted Commit/Welcome is stored, the invite is no longer cancellable: " +
+        JSON.stringify(pendingAfterWelcomeCreation.payload));
     const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
         method: "DELETE",
