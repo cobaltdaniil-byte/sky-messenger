@@ -172,6 +172,34 @@ test("pending Welcomes are accepted one at a time using only delivery IDs", asyn
   assert.deepEqual(calls.map((item) => item.operation), ["list", "accept", "accept"]);
 });
 
+
+test("Welcome acceptance reuses the inbox cursor used to find the pending delivery", async () => {
+  const cursor = "1800000000000:323e4567-e89b-42d3-a456-426614174108";
+  const welcome = {
+    deliveryId: "323e4567-e89b-42d3-a456-426614174109",
+    senderPublicId: "123456789",
+    keyPackageId: packageId,
+    createdAt: 1_800_000_000_001,
+    expiresAt: 1_800_000_060_001,
+  };
+  const calls = [];
+  const result = await acceptPendingMlsWelcomes({
+    async listPendingWelcomes(id, limit, after) {
+      calls.push({ operation: "list", conversationId: id, limit, after });
+      return [welcome];
+    },
+    async acceptWelcomeDelivery(id, deliveryId, after) {
+      calls.push({ operation: "accept", conversationId: id, deliveryId, after });
+    },
+  }, conversationId, 50, cursor);
+
+  assert.deepEqual(result, { acceptedWelcomes: [welcome], skippedWelcomes: [] });
+  assert.deepEqual(calls, [
+    { operation: "list", conversationId, limit: 50, after: cursor },
+    { operation: "accept", conversationId, deliveryId: welcome.deliveryId, after: cursor },
+  ]);
+});
+
 test("Welcome for another device in the same account is left unacknowledged", async () => {
   const calls = [];
   const owned = {
