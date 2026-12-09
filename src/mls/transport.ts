@@ -869,6 +869,18 @@ async function sendDelivery(
     ) {
       return json({ error: "idempotency_conflict" }, 409);
     }
+    const retryRecipients = await db.prepare(
+      "SELECT DISTINCT account_uuid FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid <> ?",
+    ).bind(existing.delivery_uuid, account.accountUuid).all<{ account_uuid: string }>();
+    await publishLiveEvent(
+      env,
+      retryRecipients.results.map((row) => row.account_uuid),
+      {
+        type: existing.packet_type === "application" ? "message.created" : "conversation.changed",
+        conversationId,
+        createdAt: Number(existing.created_at),
+      },
+    );
     return json({
       ok: true,
       deliveryId: existing.delivery_uuid,
