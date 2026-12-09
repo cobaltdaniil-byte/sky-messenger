@@ -1781,3 +1781,13 @@
 - Следующий code checkpoint должен запустить только typecheck + `test/mls-transport.test.mjs` через marker `[mls-transport-e2e]`; затем провести Local Worker/D1 and PWA checks. Успех локального теста ещё не равен реальной доставке между двумя пользовательскими Preview аккаунтами.
 - Cloudflare remote migrations остаются заблокированы ошибкой 7403: job `148656532900` в run `48402672808` не может прочитать migration table. Ветка имеет выделенный secret fallback `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`, но GitHub Actions продолжает использовать fallback `CLOUDFLARE_API_TOKEN` и получает 7403. GitHub connector не поддерживает чтение/установку secret; значения токенов не раскрывались.
 - PR #1 остаётся open/Draft/unmerged. `main`, production Worker/D1 и APK не изменялись.
+
+
+## 2026-12-10 — Preview D1 migration and deploy follow-up
+
+- Added the dedicated `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN` path while preserving the original Worker deployment token.
+- Confirmed the dedicated token can access the isolated Preview D1 database. Migrations `0014` through `0019` applied successfully; Wrangler confirmed `No migrations to apply!` on the final check.
+- The first Preview deployment attempt reached OPAQUE identity provisioning but failed while rotating `OWNER_BOOTSTRAP_TOKEN` through the Cloudflare secrets-bulk endpoint (API code `10013`).
+- Because the Preview identity already has all required secrets, the deploy workflow now reuses the existing one-time bootstrap secret instead of rotating it on each redeploy. This avoids unnecessary secret mutation and keeps the OPAQUE identity stable. The isolated Preview Worker deploy still needs a fresh workflow run and smoke test.
+- No changes were made to `main`, the production Worker, or the production database. PR #1 remains Draft.
+- The same workflow's browser E2E validation also failed in the three-user group-invitation scenario: after clicking the invite action, the invite remained at `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`. API failures and browser console errors were empty; this is a separate remaining group-invitation test failure, not proof that ordinary direct-message delivery is failing.
