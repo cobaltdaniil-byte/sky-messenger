@@ -162,7 +162,7 @@ export interface MlsGroupManager {
   /** Removes a revoked device from every locally stored conversation group and durably queues each Commit. */
   removeDeviceFromConversations(deviceId: string): Promise<MlsDeviceRevocationResult>;
   /** Accepts a targeted Welcome, atomically stores the joined state and inbox marker, then ACKs. */
-  acceptWelcomeDelivery(conversationId: string, deliveryId: string): Promise<string>;
+  acceptWelcomeDelivery(conversationId: string, deliveryId: string, after?: string): Promise<string>;
 }
 
 type MlsGroupTransport =
@@ -1620,7 +1620,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       };
     },
 
-    async acceptWelcomeDelivery(conversationId, deliveryId) {
+    async acceptWelcomeDelivery(conversationId, deliveryId, after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId) || !DELIVERY_ID_PATTERN.test(deliveryId)) {
         throw new Error("Invalid MLS Welcome delivery identity");
       }
@@ -1633,7 +1633,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       let joinedGroupLock: MlsGroupLockLease | null = null;
       let markerPayload: Uint8Array | null = null;
       try {
-        const batch = await transport.pollDeliveries(conversationId, undefined, 50);
+        const batch = await transport.pollDeliveries(conversationId, after, 50);
         batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
         const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
         if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
