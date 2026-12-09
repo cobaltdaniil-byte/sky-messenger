@@ -1486,3 +1486,16 @@
 - Следующее изменение workflow удаляет все артефакты только с точным именем `preview-owner-bootstrap-code`, удаляет шаг загрузки таких кодов из будущих запусков и требует успешной очистки до Preview deploy. Отдельные артефакты Android Keystore POC не являются релизным APK и этим изменением не затрагиваются.
 - Никакие значения секретов не читались/не выводились. Preview D1 migrations, production Worker/D1, `main`, DNS и платные ресурсы не менялись.
 
+### 2026-12-09 — первый CI на публичном runner и MLS syntax fix
+
+- После подтверждённого Public новый GitHub Actions run #1082 (`48307944667`, HEAD `8923752ae3b8d7d5f0065001221f8289c02e3963`) действительно получил стандартный `ubuntu-latest` runner: setup, checkout, Node 22, `npm install`, Chromium install и локальная проверка Worker/D1 прошли.
+- Шаг `npm run check` достиг TypeScript и обнаружил реальные синтаксические ошибки в `src/mls/transport.ts`: TS1472 line 1302, TS1005 line 1533, TS1128 line 1573. Это была ошибка исходного кода, не billing/quota и не runner provisioning.
+- Причина: закрывающая скобка после coordinator UPDATE преждевременно закрывала условие `groupMemberRemovalTargetPublicId !== null`; следующий cleanup DELETE оказывался вне guard, а структура try/catch нарушалась.
+- Исправление сохранено commit `d3728fd24bc33c7c206c3e4c9794ee0a213b5395`: UPDATE и cleanup DELETE теперь находятся в одном условном блоке; обычные сообщения больше не попадают в ветку очистки group-member-removal пакетов.
+- Preview deploy на старом HEAD `8923752...` успел выполнить setup, dependency install, OPAQUE provisioning и browser-asset build, но Wrangler Worker deploy завершился ошибкой на старом синтаксисе. Smoke test был skipped. Это изолированный Preview Worker, не production.
+- В этом запуске migration job оставался skipped; Preview D1 migration 0019 не применялась.
+- Cleanup job завершился SUCCESS: список Actions artifacts повторно проверен, `preview-owner-bootstrap-code` = 0. Оставлены 26 `sky-android-keystore-poc-debug-apk` POC artifacts.
+- CI #1083 (`48308267693`) создан для исправленного HEAD `d3728fd...`; на момент записи ожидает выполнения. Исправление пока нельзя считать прошедшим typecheck до результата этого/следующего run.
+- Следующее изменение workflow сделает Preview deploy зависимым и от `verify`, и от очистки artifacts; это предотвращает деплой кода с красным typecheck.
+- `main`, production Worker/D1, DNS и пользовательские данные не менялись.
+
