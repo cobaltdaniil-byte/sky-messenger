@@ -84,6 +84,7 @@ export default {
         ok: true,
         service: SERVICE_NAME,
         stage: "authentication-foundation",
+        liveEventsConfigured: Boolean(env.LIVE_EVENTS),
       });
     }
 
