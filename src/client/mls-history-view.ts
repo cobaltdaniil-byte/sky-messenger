@@ -256,7 +256,7 @@ export function renderMlsConversationMessages(
     if (message.archived) {
       const archive = document.createElement("span");
       archive.className = "message-archive-label item-meta";
-      archive.textContent = "Архив";
+      archive.textContent = "Архив · только чтение";
       meta.append(archive);
     }
 

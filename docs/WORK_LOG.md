@@ -1684,3 +1684,11 @@
 - The approved Telegram-Web-style design superseded the earlier compact 72px rail: the final desktop CSS uses a 154px branded vertical rail beside the wide chat-list column and conversation workspace.
 - Updated the E2E width assertion from 72px to 154px while keeping the verified `flex` / `relative` rail and two-column chat workspace assertions. The mobile four-item bottom bar remains unchanged and is tested separately.
 - CI #1135 was cancelled before the main validation step when the approved styling commits arrived. CI #1136/#1137 are being superseded by the newest branch HEAD; run a focused validation on the next coherent UI/test batch.
+
+
+### 2026-12-09 — preserve the explicit read-only archive label after chat visual refresh
+
+- Full CI #1139 (`48348592543`) on HEAD `487c8f2f5938e27b448c5d771cbf3940211f658b` passed TypeScript, all 243/243 Node tests, migration/schema checks and Wrangler Worker dry-run. Cross-device MLS revocation also passed before the local clean-second-browser history restore assertion failed.
+- The history restore had the correct remote snapshot ID and revision, cached all 3 records locally, rendered all 3 application messages in the correct conversation, and returned exactly the expected message texts. The only mismatch was `renderedReadOnlyCount: -3`: the updated bubble renderer had shortened the visible archive label from `Архив · только чтение` to `Архив`, while the clean-browser restore check counts the explicit read-only wording.
+- Restored the clear `Архив · только чтение` label without changing the new message bubble styling or archive data. Archived history remains visibly and accessibly read-only; it is not represented as a live/editable message.
+- Added a focused `[mls-history-e2e]` CI mode that runs TypeScript plus `check:local-e2e`, so the next run directly rechecks clean second-browser encrypted history restore, fresh-device rejoin and MLS D1 behavior without repeating all unrelated test suites. Existing full CI behavior and `[pwa-messaging-e2e]` scope are unchanged.

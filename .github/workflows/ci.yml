@@ -45,6 +45,10 @@ jobs:
             echo "Focused run: typecheck + PWA/auth browser E2E only."
             npm run typecheck
             npm run check:local-auth-e2e
+          elif [[ "$commit_subject" == *"[mls-history-e2e]"* ]]; then
+            echo "Focused run: typecheck + local Worker/D1 MLS and history restore E2E."
+            npm run typecheck
+            npm run check:local-e2e
           else
             npm run check
           fi
