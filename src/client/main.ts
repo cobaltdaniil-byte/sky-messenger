@@ -504,10 +504,11 @@ function openLiveEventsSocket(): void {
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
     const value = event as Record<string, unknown>;
     if ((value.type !== "message.created" && value.type !== "conversation.changed") ||
-        typeof value.conversationId !== "string") return;
+        !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
     void refreshMessenger();
-    if (activeConversationId === value.conversationId) {
+    if (typeof value.conversationId === "string" &&
+        activeConversationId === value.conversationId) {
       void syncActiveMlsConversation();
     }
   });
