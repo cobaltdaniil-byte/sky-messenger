@@ -1201,3 +1201,13 @@
 - D1 `batch()` is documented as one ordered SQLite transaction with all-or-nothing rollback on a statement failure. This is a local feature-branch change only; no remote D1 migration or production binding is involved.
 - CI must execute the new failure/retry test and full three-account Chromium scenario before Stage 8 can close. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resource, PR merge, or APK was changed.
 
+### Atomic group Welcome ACK fix and CI result — 2026-12-09
+
+- Public source review: the MLS specification requires the Welcome's ratchet tree to be available to the joining device; `ts-mls` already uses the Ratchet Tree Extension in SKY's add-member Commit path. OpenMLS issue #2316 documents a separate one-time KeyPackage deletion-before-validation bug; SKY's current client already persists and verifies the joined ClientState before consuming the KeyPackage, so that upstream bug was not copied into SKY.
+- Public Playwright issue #41873 documents that Chromium focus emulation keeps pages focused and does not model real background-tab throttling. The previous `bringToFront()` E2E claim was therefore invalid; the current test explicitly dispatches the PWA foreground event rather than pretending Playwright backgrounded the page.
+- Code commit `c4dbb9e6257297409ec6228c4a6eec238134c7e8` adds a single-flight/coalescing scheduler for MLS sync, so a sync trigger arriving during an in-flight poll schedules one immediate follow-up.
+- Code commit `5c80daa0d5f5256fa711e9252bd30774162ae9f8` fixes a concrete Worker transaction bug: group Welcome receipt update, exact device membership insertion, and pending invitation deletion now run inside one atomic D1 batch. Previously the receipt UPDATE committed before the group-membership batch, so a failure in the latter could hide the Welcome from subsequent polls while the device remained unjoined.
+- Added a regression test that fails the membership insertion after the receipt UPDATE and verifies rollback, repeat poll visibility, successful retry, and idempotent ACK.
+- CI run `48257566015` for exact HEAD `5c80daa` completed with empty step arrays for both executable jobs and unavailable log artifacts. No TypeScript, unit, Worker, or Chromium step ran; this is not a code-level failure and does not verify the fixes.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
