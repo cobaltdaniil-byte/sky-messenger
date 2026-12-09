@@ -2516,6 +2516,18 @@ async function runThreeUserPwaMessagingE2E(
 
     const addThirdMember = pageB.locator("#group-member-add-select");
     await addThirdMember.selectOption(accountCId);
+    // A roster refresh may complete between selecting the contact and
+    // submitting. It must preserve the selection instead of resetting the
+    // required field to its empty placeholder and silently blocking submit.
+    await pageB.locator("#group-members-refresh").click();
+    await pageB.waitForFunction(
+      (expected) => {
+        const select = document.querySelector("#group-member-add-select");
+        return select instanceof HTMLSelectElement && select.value === expected;
+      },
+      accountCId,
+      { timeout: 5000 },
+    );
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent

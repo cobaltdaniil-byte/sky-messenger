@@ -1758,6 +1758,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       Boolean(mlsGroupManager && activeDeviceSession);
     if (groupMemberAddForm) groupMemberAddForm.hidden = !canInvite;
     if (groupMemberAddSelect) {
+      // Preserve a selection made just before this roster refresh completed.
+      // The five-second background poll must not silently reset the required
+      // select to its empty placeholder between choosing a contact and submit.
+      const selectedMemberPublicId = groupMemberAddSelect.value;
       groupMemberAddSelect.replaceChildren();
       const placeholder = document.createElement("option");
       placeholder.value = "";
@@ -1771,6 +1775,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         option.textContent = (contact.other_display_name || "Пользователь SKY") +
           " · SKY ID " + contact.other_public_id;
         groupMemberAddSelect.append(option);
+      }
+      if (availableContacts.some((contact) =>
+        contact.other_public_id === selectedMemberPublicId)) {
+        groupMemberAddSelect.value = selectedMemberPublicId;
       }
       groupMemberAddSelect.disabled = !canInvite || availableContacts.length === 0 || groupMemberAddBusy;
       if (groupMemberAddSubmit) {

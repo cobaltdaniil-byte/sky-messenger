@@ -1103,3 +1103,12 @@
 - Added user-visible progress states for those three phases and expanded failure diagnostics with invitation-button state plus the local encrypted invitation recovery ledger. This is observability only; it does not weaken MLS checks or mark an invitation joined.
 - Next acceptance condition is unchanged: the exact server pending slot must advance to `waiting_for_welcome_ack`, then the third device must accept its targeted Welcome and exchange encrypted group messages with the other two members.
 - No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.
+
+
+### Group member selector refresh race fixed — 2026-12-09
+
+- CI run `48252450412` passed **227/227 Node tests**, migration/schema checks, Worker dry-run bundle, local Worker+D1 MLS lifecycle E2E, and the two-account Chromium PWA restore/revocation/targeted-Welcome/live-send scenario. The three-account scenario failed when adding its third member: the creator's current roster showed `canInvite: true` and no pending invite, while the UI still showed the previous successful invite and the server had no new pending slot.
+- Root cause found in `refreshGroupMembers()`: its five-second background poll rebuilt the required member selector with `replaceChildren()` but discarded the current selection. A poll completing between the user's selection and form submission could reset the field to its empty option; the browser then blocked the required form submission without a server request or JavaScript error.
+- The roster refresh now preserves the selected contact when that contact remains eligible. The three-user Chromium E2E now explicitly refreshes the roster after selecting the third member and asserts the exact SKY ID remains selected before submitting.
+- The MLS protocol and server invitation checks are unchanged; this fixes the client-side group-management form race.
+- No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.
