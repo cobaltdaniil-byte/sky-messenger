@@ -2194,11 +2194,11 @@ async function runThreeUserPwaMessagingE2E(
     );
     await openConversation(pageB, "SKY Local Owner");
 
-    if (await pageA.locator("#mls-publish-key-package").isVisible() ||
-        await pageA.locator("#mls-refresh-key-packages").isVisible() ||
-        await pageB.locator("#mls-publish-key-package").isVisible() ||
-        await pageB.locator("#mls-refresh-key-packages").isVisible()) {
-      throw new Error("Direct chats must not expose manual MLS KeyPackage or invite controls");
+    if (await pageA.locator(".mls-setup-actions").isVisible() ||
+        await pageA.locator("#mls-key-package-list").isVisible() ||
+        await pageB.locator(".mls-setup-actions").isVisible() ||
+        await pageB.locator("#mls-key-package-list").isVisible()) {
+      throw new Error("Direct chats must not expose technical MLS setup controls");
     }
     // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
