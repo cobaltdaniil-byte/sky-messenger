@@ -1249,6 +1249,7 @@ let groupDescriptionBusy = false;
 let groupDescriptionDirty = false;
 let activeGroupInviteLinkId: string | null = null;
 let activeGroupInviteLinkConversationId: string | null = null;
+let groupInviteLinkBusy = false;
 let groupMembersRequestSequence = 0;
 let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
 let activeGroupPendingRejoin = false;
@@ -1788,6 +1789,124 @@ groupCreateForm?.addEventListener("submit", async (event) => {
   } finally {
     groupCreationBusy = false;
     updateGroupCreationControls();
+  }
+});
+
+if (pendingGroupInviteToken && groupLinkJoinForm) {
+  groupLinkJoinForm.hidden = false;
+}
+
+groupLinkJoinForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const token = pendingGroupInviteToken;
+  if (!token || !groupLinkJoinSubmit || !groupLinkJoinStatus) return;
+  if (!activeDeviceSession) {
+    groupLinkJoinStatus.textContent = "Сначала войди в SKY и подтверди это устройство.";
+    return;
+  }
+  groupLinkJoinSubmit.disabled = true;
+  groupLinkJoinSubmit.textContent = "Отправляем запрос…";
+  groupLinkJoinStatus.textContent = "Проверяем ссылку и отправляем запрос создателю группы…";
+  try {
+    const result = await messagingApi.redeemGroupInviteLink(token);
+    pendingGroupInviteToken = null;
+    groupLinkJoinForm.hidden = true;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (groupLinkJoinStatus) {
+      groupLinkJoinStatus.textContent = result.duplicate
+        ? "Ты уже отправлял запрос в группу «" + result.groupName + "». Дождись решения создателя."
+        : "Запрос на вступление в группу «" + result.groupName +
+          "» отправлен. Доступ появится после одобрения и принятия защищённого приглашения.";
+    }
+  } catch (error) {
+    groupLinkJoinStatus.textContent = publicError(error);
+  } finally {
+    if (groupLinkJoinSubmit) {
+      groupLinkJoinSubmit.disabled = !pendingGroupInviteToken;
+      groupLinkJoinSubmit.textContent = "Запросить вступление";
+    }
+  }
+});
+
+groupInviteLinkCreate?.addEventListener("click", async () => {
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+      !activeDeviceSession || groupInviteLinkBusy || !groupInviteLinkExpiry) return;
+  const expiry = Number(groupInviteLinkExpiry.value);
+  if (expiry !== 24 && expiry !== 168 && expiry !== 720) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Выбери срок действия ссылки.";
+    return;
+  }
+  groupInviteLinkBusy = true;
+  groupInviteLinkCreate.disabled = true;
+  groupInviteLinkCreate.textContent = "Создаём…";
+  if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Создаём новую ссылку. Предыдущая активная ссылка будет отозвана.";
+  try {
+    const result = await messagingApi.createGroupInviteLink(
+      conversation.conversation_uuid,
+      expiry as 24 | 168 | 720,
+    );
+    activeGroupInviteLinkId = result.inviteLinkId;
+    activeGroupInviteLinkConversationId = conversation.conversation_uuid;
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.value = result.inviteUrl;
+      groupInviteLinkValue.hidden = false;
+    }
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent = "Ссылка действует до " +
+        new Date(result.expiresAt).toLocaleString("ru-RU") +
+        " и принимает не более " + result.maxUses + " запросов. Переход по ней сам по себе не добавляет участника.";
+    }
+  } catch (error) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = publicError(error);
+  } finally {
+    groupInviteLinkBusy = false;
+    groupInviteLinkCreate.disabled = false;
+    groupInviteLinkCreate.textContent = "Создать новую ссылку";
+  }
+});
+
+groupInviteLinkCopy?.addEventListener("click", async () => {
+  const value = groupInviteLinkValue?.value;
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Ссылка скопирована.";
+  } catch {
+    groupInviteLinkValue?.focus();
+    groupInviteLinkValue?.select();
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent =
+      "Не удалось скопировать автоматически. Ссылка выделена — скопируй её вручную.";
+  }
+});
+
+groupInviteLinkRevoke?.addEventListener("click", async () => {
+  const conversation = activeConversation;
+  const inviteLinkId = activeGroupInviteLinkId;
+  if (!conversation || conversation.kind !== "group" || !inviteLinkId ||
+      activeGroupInviteLinkConversationId !== conversation.conversation_uuid ||
+      groupInviteLinkBusy) return;
+  if (!window.confirm("Отозвать активную ссылку? Все новые запросы по ней будут отклоняться.")) return;
+  groupInviteLinkBusy = true;
+  groupInviteLinkRevoke.disabled = true;
+  if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Отзываем ссылку…";
+  try {
+    await messagingApi.revokeGroupInviteLink(conversation.conversation_uuid, inviteLinkId);
+    activeGroupInviteLinkId = null;
+    activeGroupInviteLinkConversationId = null;
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.value = "";
+      groupInviteLinkValue.hidden = true;
+    }
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Ссылка отозвана. Создай новую, когда понадобится.";
+  } catch (error) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = publicError(error);
+  } finally {
+    groupInviteLinkBusy = false;
+    groupInviteLinkRevoke.disabled = false;
   }
 });
 
