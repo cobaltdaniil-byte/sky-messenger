@@ -17,7 +17,7 @@ class FakeSocket {
   }
 }
 
-test("account Durable Object fans out only validated invalidation events to open sockets", async () => {
+test("device Durable Object fans out only validated invalidation events to open sockets", async () => {
   const originalWebSocket = globalThis.WebSocket;
   globalThis.WebSocket = { OPEN: 1 };
 
@@ -109,7 +109,7 @@ test("Durable Object rejects malformed live events", async () => {
   }
 });
 
-test("publishLiveEvent deduplicates account IDs and routes events to each account room", async () => {
+test("publishLiveEvent deduplicates accounts and routes events to active device rooms", async () => {
   const calls = [];
   const env = {
     DB: {
@@ -201,4 +201,45 @@ test("publishLiveEventToDevices targets only the explicitly selected account dev
 
   assert.deepEqual(calls.map((call) => call.id), ["account-a:joined-device"]);
   assert.deepEqual(calls[0].event, event);
+});
+
+test("publishLiveEventToDevices suppresses events for revoked or expired sessions", async () => {
+  let published = 0;
+  const env = {
+    DB: {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async first() {
+                return null;
+              },
+            };
+          },
+        };
+      },
+    },
+    LIVE_EVENTS: {
+      idFromName(name) {
+        return name;
+      },
+      get() {
+        return {
+          async fetch() {
+            published += 1;
+            return new Response("ok");
+          },
+        };
+      },
+    },
+  };
+
+  await publishLiveEventToDevices(env, [
+    { accountUuid: "account-a", deviceId: "revoked-device" },
+  ], {
+    type: "conversation.changed",
+    conversationId: null,
+    createdAt: 901,
+  });
+  assert.equal(published, 0);
 });
