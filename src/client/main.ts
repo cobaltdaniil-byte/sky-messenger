@@ -321,7 +321,7 @@ app.innerHTML = `
                         <option value="">Выбери подтверждённый контакт</option>
                       </select>
                     </label>
-                    <p class="privacy-note">Новое приглашение станет доступно после того, как предыдущий участник примет свой адресованный MLS Welcome.</p>
+                    <p class="privacy-note">Добавь подтверждённый контакт. SKY подключит его к группе автоматически.</p>
                     <div class="group-create-actions">
                       <button class="install-button" id="group-member-add-submit" type="submit" disabled>Добавить участника</button>
                     </div>
@@ -613,6 +613,9 @@ function openLiveEventsSocket(): void {
     // same-device re-invite, pendingInvite must be known before an old local
     // ClientState can make the composer look joined. Ordinary message events
     // keep the fast path and do not wait for the full conversation-list refresh.
+    if (value.type === "conversation.changed" && typeof value.conversationId === "string") {
+      pendingGroupInviteCheckedAt.delete(value.conversationId);
+    }
     const messengerRefresh = refreshMessenger();
     if (typeof value.conversationId === "string") {
       if (activeConversationId === value.conversationId && activeConversation &&
@@ -700,6 +703,11 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
     if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
     if (activeConversation && isActiveConversationViewVisible()) {
       void syncActiveMlsConversation();
+      if (activeConversation.kind === "group" && activeInvitationRole === "initiator") {
+        const conversationId = activeConversation.conversation_uuid;
+        void refreshGroupMembers(conversationId)
+          .then(() => refreshAvailableMlsKeyPackages());
+      }
     }
     if (Date.now() - lastBackgroundInboxPollAt >= 15_000) {
       lastBackgroundInboxPollAt = Date.now();
@@ -1332,6 +1340,9 @@ let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMember
 let activeGroupPendingRejoin = false;
 let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
+const automaticGroupInvitationInFlight = new Set<string>();
+const automaticGroupInvitationRetryAt = new Map<string, number>();
+const pendingGroupInviteCheckedAt = new Map<string, number>();
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -1606,7 +1617,7 @@ function updateGroupCreationControls(): void {
     groupCreateHelp.textContent = pending
       ? "Предыдущий ответ сервера не получен. Повтори попытку с теми же данными: будет использован прежний ID, чтобы не создать дубликат."
       : acceptedContacts.length
-        ? "Приглашение отправится только выбранному подтверждённому контакту."
+        ? "Выбери первого участника. После создания чат откроется автоматически."
         : "Сначала добавь контакт в разделе «Контакты» и дождись подтверждения запроса.";
   }
   if (pending && groupCreateStatus && !groupCreateStatus.textContent) {
@@ -1616,6 +1627,41 @@ function updateGroupCreationControls(): void {
 }
 
 let messengerRefreshSequence = 0;
+
+async function openPendingGroupInvitesAutomatically(refreshSequence: number): Promise<void> {
+  const accountPublicId = activeAccountPublicId;
+  if (!accountPublicId || !mlsGroupManager ||
+      document.visibilityState !== "visible" || !navigator.onLine) return;
+
+  for (const conversation of loadedConversations) {
+    if (conversation.kind !== "group" ||
+        conversation.created_by_public_id === accountPublicId ||
+        conversation.conversation_uuid === activeConversationId) continue;
+
+    const lastChecked = pendingGroupInviteCheckedAt.get(conversation.conversation_uuid) ?? 0;
+    if (Date.now() - lastChecked < 10_000) continue;
+    pendingGroupInviteCheckedAt.set(conversation.conversation_uuid, Date.now());
+
+    try {
+      const roster = await messagingApi.groupMembers(conversation.conversation_uuid);
+      if (refreshSequence !== messengerRefreshSequence ||
+          activeAccountPublicId !== accountPublicId) return;
+      if (roster.pendingInvite?.publicId !== accountPublicId) continue;
+
+      showMainView("chats");
+      setActiveChatCategory("groups");
+      await openConversation(conversation);
+      return;
+    } catch {
+      pendingGroupInviteCheckedAt.delete(conversation.conversation_uuid);
+    }
+  }
+
+  if (pendingGroupInviteCheckedAt.size > 200) {
+    const oldest = pendingGroupInviteCheckedAt.keys().next().value;
+    if (oldest !== undefined) pendingGroupInviteCheckedAt.delete(oldest);
+  }
+}
 
 async function refreshMessenger(): Promise<void> {
   if (!accountMasterKey || !contactList || !conversationList) return;
@@ -1655,6 +1701,7 @@ async function refreshMessenger(): Promise<void> {
     if (activeConversation?.kind === "group" && !conversationPreview?.hidden) {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
+    await openPendingGroupInvitesAutomatically(refreshSequence);
   } catch (error) {
     if (refreshSequence !== messengerRefreshSequence) return;
     if (contactList.childElementCount === 0) {
@@ -1837,9 +1884,8 @@ groupCreateForm?.addEventListener("submit", async (event) => {
       await openConversation(conversation);
       if (groupCreateStatus) {
         groupCreateStatus.textContent = created.duplicate
-          ? "Эта группа уже была создана ранее. Открыл её для продолжения защищённого приглашения."
-          : "Группа «" + created.groupName +
-            "» создана. Теперь опубликуй ключ устройства участника и отправь ему защищённое приглашение.";
+          ? "Эта группа уже была создана ранее. Чат открыт."
+          : "Группа «" + created.groupName + "» создана. Чат открыт.";
       }
     } else if (groupCreateStatus) {
       groupCreateStatus.textContent = "Группа создана, но список пока не обновился. Обнови переписки.";
@@ -2462,10 +2508,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         item.append(roleButton);
       }
       const statusText = member.status === "joined"
-        ? "Защищённое подключение подтверждено"
+        ? "В группе"
         : member.status === "pending"
-          ? "Ожидает защищённого приглашения"
-          : "Подключение не подтверждено — требуется проверка";
+          ? "Подключается"
+          : "Не подключён";
       appendText(item, "span", statusText, "item-meta");
       const canCancelBeforeKeyPackage =
         result.isCreatorDevice &&
@@ -2599,24 +2645,18 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     }
 
     if (result.pendingInvite) {
-      const waiting = result.pendingInvite.stage === "waiting_for_key_package"
-        ? " ожидает, пока создатель подготовит адресованный ему MLS Welcome."
-        : " должен принять адресованный ему MLS Welcome.";
       groupMembersStatus.textContent =
-        "Следующее приглашение пока заблокировано: " + result.pendingInvite.displayName +
-        waiting + " После подтверждения можно будет добавить следующего участника.";
+        "Подключаем " + result.pendingInvite.displayName + " к группе…";
     } else if (canInvite) {
       const availableCount = acceptedContacts.filter((contact) =>
         !memberIds.has(contact.other_public_id)).length;
       groupMembersStatus.textContent = availableCount > 0
-        ? "Предыдущее приглашение принято. Можно безопасно добавить следующего подтверждённого контакта."
-        : "Предыдущее приглашение принято. Других подтверждённых контактов для добавления пока нет.";
+        ? "Можно добавить ещё одного участника."
+        : "Других контактов для добавления пока нет.";
     } else if (result.isCreatorDevice) {
-      groupMembersStatus.textContent =
-        "Подтверди криптографическое устройство, чтобы добавлять участников с исходного устройства создателя.";
+      groupMembersStatus.textContent = "Управление участниками доступно на устройстве, где создана группа.";
     } else {
-      groupMembersStatus.textContent =
-        "Добавлять участников может только исходное устройство создателя группы.";
+      groupMembersStatus.textContent = "Управление участниками недоступно на этом устройстве.";
     }
   } catch (error) {
     if (requestId === groupMembersRequestSequence &&
@@ -2783,7 +2823,7 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
     groupMemberAddSubmit.textContent = "Добавляем…";
   }
   if (groupMembersStatus) groupMembersStatus.textContent =
-    "Фиксируем следующего участника. MLS-приглашение будет адресовано только его устройству.";
+    "Добавляем участника в группу…";
   try {
     const result = await messagingApi.addGroupMember(
       conversation.conversation_uuid,
@@ -2791,10 +2831,10 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
     );
     if (groupMembersStatus) {
       groupMembersStatus.textContent = result.status === "joined"
-        ? "Этот участник уже подтвердил вход в группу. Повторный запрос не создал новое приглашение."
+        ? "Этот участник уже в группе."
         : result.duplicate
-          ? "Этот контакт уже ожидает приглашения. Продолжи его подключение — второй pending-слот не создавался."
-          : "Участник добавлен в список группы. Теперь он должен открыть группу и опубликовать одноразовый ключ своего устройства.";
+          ? "Этот контакт уже добавляется в группу."
+          : "Участник добавлен. SKY подключит его автоматически.";
     }
     await refreshMessenger();
   } catch (error) {
@@ -2911,33 +2951,28 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       return;
     }
 
-    if (!packages.length) {
-      mlsSetupStatus.textContent = "Пока нет доступных устройств. Участник автоматически подготовит своё устройство, когда откроет приглашение.";
-      return;
-    }
-    mlsSetupStatus.textContent = "Доступно устройств: " + packages.length + ". Выбери устройство участника группы.";
-    for (const available of packages) {
-      const item = document.createElement("div");
-      item.className = "mls-key-package-option";
-      const details = document.createElement("div");
-      appendText(details, "strong", "SKY ID " + available.ownerPublicId);
-      appendText(details, "span", "Устройство " + available.deviceId.slice(0, 8) +
-        " · ключ опубликован " + new Date(available.createdAt).toLocaleString(), "item-meta");
-      appendText(details, "span", "Действует до " + new Date(available.expiresAt).toLocaleString(), "item-meta");
-      item.append(details);
-      const invite = appendText(item, "button", "Пригласить участника", "small-action") as HTMLButtonElement;
-      invite.type = "button";
-      invite.addEventListener("click", async () => {
-        if (invite.disabled || mlsInvitationBusy) return;
-        invite.disabled = true;
-        invite.textContent = "Подключаем…";
-        const invited = await inviteMlsKeyPackage(available);
-        if (!invited) {
-          invite.disabled = false;
-          invite.textContent = "Повторить приглашение";
-        }
-      });
-      mlsKeyPackageList.append(item);
+    const pendingInvite = activeGroupMembersResult?.pendingInvite;
+    if (!pendingInvite || pendingInvite.stage !== "waiting_for_key_package") return;
+
+    // The server exposes one serialized pending member. Invite only a package
+    // belonging to that exact SKY ID; never offer an arbitrary device picker.
+    const inviteePackage = packages.find((item) =>
+      item.ownerPublicId === pendingInvite.publicId);
+    if (!inviteePackage) return;
+
+    const attemptKey = conversation.conversation_uuid + ":" +
+      pendingInvite.publicId + ":" + inviteePackage.packageId;
+    if (automaticGroupInvitationInFlight.has(attemptKey)) return;
+    const retryAt = automaticGroupInvitationRetryAt.get(attemptKey) ?? 0;
+    if (Date.now() < retryAt) return;
+
+    automaticGroupInvitationInFlight.add(attemptKey);
+    try {
+      const invited = await inviteMlsKeyPackage(inviteePackage);
+      if (invited) automaticGroupInvitationRetryAt.delete(attemptKey);
+      else automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
+    } finally {
+      automaticGroupInvitationInFlight.delete(attemptKey);
     }
   } catch (error) {
     if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
@@ -3277,7 +3312,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         }
       } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
         messageHistory.replaceChildren();
-        appendText(messageHistory, "p", "Ожидаем вступление этого устройства в защищённую переписку. Если есть резервная копия, восстанови её из раздела выше.", "empty-state");
+        appendText(messageHistory, "p", "Готовим чат. Сообщения появятся автоматически после подключения участников.", "empty-state");
         activeMlsRenderedFingerprint = "__not-joined__";
       }
       const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
@@ -3427,7 +3462,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     }
     if (mlsMessageStatus) {
       mlsMessageStatus.textContent =
-        "Защищённое подключение ещё завершается. Отправка станет доступна после его подтверждения.";
+        "Чат ещё подключается. Отправка станет доступна автоматически.";
     }
     return;
   }
@@ -3554,15 +3589,12 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
         : direction === "outgoing" ? "recipient" : null;
   }
   // MLS KeyPackage publication is an internal device task, never a user action.
-  if (mlsSetupPanel) mlsSetupPanel.hidden = conversation.kind !== "group";
+  if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsPublishButton) mlsPublishButton.hidden = true;
-  if (mlsRefreshPackagesButton) {
-    mlsRefreshPackagesButton.hidden =
-      conversation.kind !== "group" || activeInvitationRole !== "initiator";
-  }
-  if (mlsSyncButton) mlsSyncButton.hidden = conversation.kind !== "group";
-  if (mlsKeyPackageList) mlsKeyPackageList.hidden = conversation.kind !== "group";
-  if (mlsSetupActions) mlsSetupActions.hidden = conversation.kind !== "group";
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.hidden = true;
+  if (mlsSyncButton) mlsSyncButton.hidden = true;
+  if (mlsKeyPackageList) mlsKeyPackageList.hidden = true;
+  if (mlsSetupActions) mlsSetupActions.hidden = true;
   conversationPreview.hidden = false;
   if (chatEmptyPanel) chatEmptyPanel.hidden = true;
   messengerApp?.classList.add("has-open-conversation");
@@ -3924,6 +3956,9 @@ logoutButton?.addEventListener("click", async () => {
     lastBackgroundInboxPollAt = 0;
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();
+    automaticGroupInvitationInFlight.clear();
+    automaticGroupInvitationRetryAt.clear();
+    pendingGroupInviteCheckedAt.clear();
     activeInvitationRole = null;
     activeMlsInboxCursor = undefined;
     updateMlsComposerAvailability(false);
