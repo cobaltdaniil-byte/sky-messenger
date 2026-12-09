@@ -153,6 +153,8 @@ class MemoryTransportDb {
     this.coordinators = new Map();
     this.receipts = new Map();
     this.rates = new Map();
+    this.groupConversations = new Set();
+    this.groupPendingInvites = new Map();
     this.publicIds = new Map([
       [account.publicId, account.accountUuid],
       ["987654321", "recipient-uuid"],
@@ -363,12 +365,15 @@ class MemoryTransportDb {
         }
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
-          const [conversation, requester, now, limit] = values;
+          const [conversation, requester, now, groupConversation, pendingConversation, limit] = values;
+          const isGroupConversation = db.groupConversations.has(groupConversation);
+          const pendingInvitee = db.groupPendingInvites.get(pendingConversation) ?? null;
           return {
             results: [...db.packages.values()]
               .filter((item) => item.accountUuid !== requester &&
                 item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
-                db.members.has(conversation + ":" + item.accountUuid))
+                db.members.has(conversation + ":" + item.accountUuid) &&
+                (!isGroupConversation || item.accountUuid === pendingInvitee))
               .sort((a, b) => a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
               .slice(0, limit)
               .map((item) => ({
@@ -1450,6 +1455,37 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.equal(available[0].deviceId, sessionB.deviceId);
     assert.equal(available[0].packageId, packageId);
     assert.equal(available[0].digest, published.digest);
+
+    // In a group, only the one serialized pending invitee may expose
+    // KeyPackages. A package from an already joined account must stay hidden.
+    const joinedGroupMemberUuid = "joined-group-member-uuid";
+    const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
+    db.members.add(conversationId + ":" + joinedGroupMemberUuid);
+    db.groupConversations.add(conversationId);
+    db.groupPendingInvites.set(conversationId, recipientAccount.accountUuid);
+    db.packages.set(joinedGroupPackageId, {
+      packageId: joinedGroupPackageId,
+      accountUuid: joinedGroupMemberUuid,
+      deviceId: "623e4567-e89b-42d3-a456-426614174104",
+      digest: "b".repeat(43),
+      createdAt: Date.now() - 500,
+      expiresAt: Date.now() + 60_000,
+      claimedBy: null,
+      claimedAt: null,
+      activeDevice: true,
+      ownerPublicId: "111222333",
+    });
+    try {
+      const groupAvailable = await apiA.listKeyPackages(conversationId, 20);
+      assert.equal(groupAvailable.length, 1);
+      assert.equal(groupAvailable[0].ownerPublicId, recipientAccount.publicId);
+      assert.equal(groupAvailable[0].packageId, packageId);
+    } finally {
+      db.packages.delete(joinedGroupPackageId);
+      db.groupPendingInvites.delete(conversationId);
+      db.groupConversations.delete(conversationId);
+      db.members.delete(conversationId + ":" + joinedGroupMemberUuid);
+    }
 
     const claimed = await apiA.claimKeyPackage(conversationId, packageId);
     assert.equal(claimed.ownerPublicId, recipientAccount.publicId);
