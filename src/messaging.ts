@@ -796,66 +796,97 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
     if (request.method === "GET") {
       try {
+        const adminRolesAvailable = await groupAdminRolesAvailable(env);
+        const memberRowsPromise = adminRolesAvailable
+          ? env.DB.prepare(`
+              SELECT account.public_id, account.display_name,
+                CASE
+                  WHEN account.account_uuid = ? THEN 'owner'
+                  WHEN admin.account_uuid IS NOT NULL THEN 'admin'
+                  ELSE 'member'
+                END AS role,
+                CASE
+                  WHEN joined.account_uuid IS NOT NULL THEN 'joined'
+                  WHEN pending.account_uuid IS NOT NULL THEN 'pending'
+                  ELSE 'not_joined'
+                END AS status
+              FROM conversation_members member
+              INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+              LEFT JOIN conversation_group_admins admin
+                ON admin.conversation_uuid = member.conversation_uuid
+               AND admin.account_uuid = member.account_uuid
+              LEFT JOIN conversation_group_devices joined
+                ON joined.conversation_uuid = member.conversation_uuid
+               AND joined.account_uuid = member.account_uuid
+              LEFT JOIN conversation_group_pending_invites pending
+                ON pending.conversation_uuid = member.conversation_uuid
+               AND pending.account_uuid = member.account_uuid
+              WHERE member.conversation_uuid = ?
+              ORDER BY member.joined_at, account.public_id
+            `).bind(account.accountUuid, conversationId).all<{
+              public_id: string;
+              display_name: string;
+              role: "owner" | "admin" | "member";
+              status: "joined" | "pending" | "not_joined";
+            }>()
+          : env.DB.prepare(`
+              SELECT account.public_id, account.display_name,
+                CASE WHEN account.account_uuid = ? THEN 'owner' ELSE 'member' END AS role,
+                CASE
+                  WHEN joined.account_uuid IS NOT NULL THEN 'joined'
+                  WHEN pending.account_uuid IS NOT NULL THEN 'pending'
+                  ELSE 'not_joined'
+                END AS status
+              FROM conversation_members member
+              INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+              LEFT JOIN conversation_group_devices joined
+                ON joined.conversation_uuid = member.conversation_uuid
+               AND joined.account_uuid = member.account_uuid
+              LEFT JOIN conversation_group_pending_invites pending
+                ON pending.conversation_uuid = member.conversation_uuid
+               AND pending.account_uuid = member.account_uuid
+              WHERE member.conversation_uuid = ?
+              ORDER BY member.joined_at, account.public_id
+            `).bind(account.accountUuid, conversationId).all<{
+              public_id: string;
+              display_name: string;
+              role: "owner" | "member";
+              status: "joined" | "pending" | "not_joined";
+            }>();
+        const pendingInvitePromise = env.DB.prepare(`
+          SELECT account.public_id, account.display_name,
+            CASE
+              WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
+              ELSE 'waiting_for_welcome_ack'
+            END AS stage
+          FROM conversation_group_pending_invites pending
+          INNER JOIN accounts account ON account.account_uuid = pending.account_uuid
+          WHERE pending.conversation_uuid = ?
+        `).bind(conversationId).first<{
+          public_id: string;
+          display_name: string;
+          stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+        }>();
+        const adminDevicePromise = adminRolesAvailable
+          ? env.DB.prepare(`
+              SELECT 1 AS ok
+              FROM conversation_group_admins admin
+              INNER JOIN conversation_group_devices joined
+                ON joined.conversation_uuid = admin.conversation_uuid
+               AND joined.account_uuid = admin.account_uuid
+              INNER JOIN account_devices device
+                ON device.device_uuid = joined.device_uuid
+               AND device.account_uuid = joined.account_uuid
+               AND device.revoked_at IS NULL
+              WHERE admin.conversation_uuid = ?
+                AND admin.account_uuid = ?
+                AND joined.device_uuid = ?
+            `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
+          : Promise.resolve(null);
         const [memberRows, pendingInvite, adminDevice] = await Promise.all([
-          env.DB.prepare(`
-            SELECT account.public_id, account.display_name,
-              CASE
-                WHEN account.account_uuid = ? THEN 'owner'
-                WHEN admin.account_uuid IS NOT NULL THEN 'admin'
-                ELSE 'member'
-              END AS role,
-              CASE
-                WHEN joined.account_uuid IS NOT NULL THEN 'joined'
-                WHEN pending.account_uuid IS NOT NULL THEN 'pending'
-                ELSE 'not_joined'
-              END AS status
-            FROM conversation_members member
-            INNER JOIN accounts account ON account.account_uuid = member.account_uuid
-            LEFT JOIN conversation_group_admins admin
-              ON admin.conversation_uuid = member.conversation_uuid
-             AND admin.account_uuid = member.account_uuid
-            LEFT JOIN conversation_group_devices joined
-              ON joined.conversation_uuid = member.conversation_uuid
-             AND joined.account_uuid = member.account_uuid
-            LEFT JOIN conversation_group_pending_invites pending
-              ON pending.conversation_uuid = member.conversation_uuid
-             AND pending.account_uuid = member.account_uuid
-            WHERE member.conversation_uuid = ?
-            ORDER BY member.joined_at, account.public_id
-          `).bind(account.accountUuid, conversationId).all<{
-            public_id: string;
-            display_name: string;
-            role: "owner" | "admin" | "member";
-            status: "joined" | "pending" | "not_joined";
-          }>(),
-          env.DB.prepare(`
-            SELECT account.public_id, account.display_name,
-              CASE
-                WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
-                ELSE 'waiting_for_welcome_ack'
-              END AS stage
-            FROM conversation_group_pending_invites pending
-            INNER JOIN accounts account ON account.account_uuid = pending.account_uuid
-            WHERE pending.conversation_uuid = ?
-          `).bind(conversationId).first<{
-            public_id: string;
-            display_name: string;
-            stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
-          }>(),
-          env.DB.prepare(`
-            SELECT 1 AS ok
-            FROM conversation_group_admins admin
-            INNER JOIN conversation_group_devices joined
-              ON joined.conversation_uuid = admin.conversation_uuid
-             AND joined.account_uuid = admin.account_uuid
-            INNER JOIN account_devices device
-              ON device.device_uuid = joined.device_uuid
-             AND device.account_uuid = joined.account_uuid
-             AND device.revoked_at IS NULL
-            WHERE admin.conversation_uuid = ?
-              AND admin.account_uuid = ?
-              AND joined.device_uuid = ?
-          `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>(),
+          memberRowsPromise,
+          pendingInvitePromise,
+          adminDevicePromise,
         ]);
         return json({
           ok: true,
@@ -870,7 +901,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           } : null,
           isCreatorDevice: creatorDevice,
           canInvite: creatorDevice && pendingInvite === null,
-          canManageAdmins: creatorDevice,
+          canManageAdmins: creatorDevice && adminRolesAvailable,
           canEditDetails: creatorDevice || Boolean(adminDevice),
         });
       } catch {
