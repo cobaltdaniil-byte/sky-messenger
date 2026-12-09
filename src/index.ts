@@ -7,6 +7,8 @@ import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js"
 import {
   authenticationConfigured,
   handleAuthRequest,
+  originIsAllowed,
+  resolveAuthenticatedAccount,
 } from "./auth/handlers.js";
 
 const API_VERSION = "v1";
@@ -40,6 +42,28 @@ function methodNotAllowed(allow: string): Response {
     405,
     { Allow: allow },
   );
+}
+
+async function handleLiveEventsRequest(request: Request, url: URL, env: Env): Promise<Response | null> {
+  if (url.pathname !== "/api/v1/live") return null;
+  if (request.method !== "GET") return methodNotAllowed("GET");
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return jsonResponse({ error: "websocket_upgrade_required" }, 426);
+  }
+  if (!originIsAllowed(request)) {
+    return jsonResponse({ error: "origin_not_allowed" }, 403);
+  }
+  if (!env.LIVE_EVENTS) {
+    return jsonResponse({ error: "live_events_not_configured" }, 503);
+  }
+
+  const account = await resolveAuthenticatedAccount(request, env);
+  if (!account) {
+    return jsonResponse({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
+  }
+
+  const objectId = env.LIVE_EVENTS.idFromName(account.accountUuid);
+  return env.LIVE_EVENTS.get(objectId).fetch(request);
 }
 
 export default {
@@ -77,6 +101,9 @@ export default {
         },
       });
     }
+
+    const liveEventsResponse = await handleLiveEventsRequest(request, url, env);
+    if (liveEventsResponse) return liveEventsResponse;
 
     const deviceResponse = await handleDeviceRequest(request, url, env);
     if (deviceResponse) return deviceResponse;
