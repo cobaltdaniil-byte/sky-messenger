@@ -218,6 +218,7 @@ function deviceRequestBinding(request: Request, url: URL): string {
     request.headers.get("X-SKY-KeyPackage-ID") ?? "",
     request.headers.get("X-SKY-Exclude-Recipient-ID") ?? "",
     request.headers.get("X-SKY-MLS-Revocation-Target-ID") ?? "",
+    request.headers.get("X-SKY-MLS-Group-Removal-Target-ID") ?? "",
   ].join("\n");
 }
 
@@ -905,6 +906,7 @@ async function sendDelivery(
   const keyPackageId = request.headers.get("X-SKY-KeyPackage-ID");
   const excludeRecipientPublicId = request.headers.get("X-SKY-Exclude-Recipient-ID");
   const revocationTargetDeviceId = request.headers.get("X-SKY-MLS-Revocation-Target-ID");
+  const groupMemberRemovalTargetPublicId = request.headers.get("X-SKY-MLS-Group-Removal-Target-ID");
   if (!clientMessageId || !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId) ||
       !packetType || !PACKET_TYPES.has(packetType)) {
     return json({ error: "invalid_delivery_headers" }, 400);
@@ -916,6 +918,15 @@ async function sendDelivery(
        keyPackageId !== null ||
        excludeRecipientPublicId !== null)) {
     return json({ error: "invalid_device_revocation_commit_headers" }, 400);
+  }
+  if (groupMemberRemovalTargetPublicId !== null &&
+      (!isPublicAccountId(groupMemberRemovalTargetPublicId) ||
+       packetType !== "commit" ||
+       recipientPublicId !== null ||
+       keyPackageId !== null ||
+       excludeRecipientPublicId !== null ||
+       revocationTargetDeviceId !== null)) {
+    return json({ error: "invalid_group_member_removal_commit_headers" }, 400);
   }
 
   let recipientUuid: string | null = null;
@@ -990,6 +1001,9 @@ async function sendDelivery(
   // Legacy direct-message fixtures and older rows may not materialize the
   // conversation index row; only an explicit group kind enables device gating.
   const isNamedGroup = conversation?.kind === "group";
+  if (groupMemberRemovalTargetPublicId !== null && !isNamedGroup) {
+    return json({ error: "group_member_removal_requires_named_group" }, 400);
+  }
   if (isNamedGroup) {
     let joinedSender: { ok: number } | null;
     try {
@@ -1009,11 +1023,15 @@ async function sendDelivery(
       exclusion.excluded_account_uuid, exclusion.key_package_uuid AS excluded_key_package_uuid,
       exclusion.excluded_device_uuid, excluded_account.public_id AS excluded_public_id,
       coordination.revoked_device_uuid AS revocation_target_device_uuid,
-      coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid
+      coordination.coordinator_device_uuid AS revocation_coordinator_device_uuid,
+      removed_group_member.public_id AS group_member_removal_public_id,
+      group_removal.coordinator_device_uuid AS group_member_removal_coordinator_device_uuid
     FROM mls_deliveries d
     LEFT JOIN mls_delivery_exclusions exclusion ON exclusion.delivery_uuid = d.delivery_uuid
     LEFT JOIN accounts excluded_account ON excluded_account.account_uuid = exclusion.excluded_account_uuid
     LEFT JOIN mls_device_revocation_coordinators coordination ON coordination.delivery_uuid = d.delivery_uuid
+    LEFT JOIN mls_group_member_removal_coordinators group_removal ON group_removal.delivery_uuid = d.delivery_uuid
+    LEFT JOIN accounts removed_group_member ON removed_group_member.account_uuid = group_removal.removed_account_uuid
     WHERE d.sender_uuid = ? AND d.client_message_id = ?
   `).bind(account.accountUuid, clientMessageId).first<OpaqueRow>();
   if (existing) {
@@ -1027,6 +1045,9 @@ async function sendDelivery(
       (existing.revocation_target_device_uuid ?? null) !== revocationTargetDeviceId ||
       (revocationTargetDeviceId !== null &&
         existing.revocation_coordinator_device_uuid !== senderDeviceUuid) ||
+      (existing.group_member_removal_public_id ?? null) !== groupMemberRemovalTargetPublicId ||
+      (groupMemberRemovalTargetPublicId !== null &&
+        existing.group_member_removal_coordinator_device_uuid !== senderDeviceUuid) ||
       !constantTimeEqual(String(existing.payload_sha256), digest)
     ) {
       return json({ error: "idempotency_conflict" }, 409);
