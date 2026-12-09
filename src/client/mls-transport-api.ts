@@ -45,6 +45,15 @@ export interface MlsDeviceRevocationClaim {
   coordinatorIsCurrent?: boolean;
 }
 
+export interface MlsGroupMemberRemovalClaim {
+  status: "claimed" | "committed";
+  conversationId: string;
+  memberPublicId: string;
+  targetDeviceId: string;
+  claimGeneration: number;
+  deliveryId?: string;
+}
+
 export interface GroupInvitationFinalizationResult {
   group: boolean;
   finalized: boolean;
@@ -77,6 +86,10 @@ export interface MlsTransportApi {
     conversationId: string,
     targetDeviceId: string,
   ): Promise<MlsDeviceRevocationClaim>;
+  claimGroupMemberRemoval(
+    conversationId: string,
+    memberPublicId: string,
+  ): Promise<MlsGroupMemberRemovalClaim>;
   sendDelivery(
     conversationId: string,
     type: MlsPacketType,
@@ -419,6 +432,57 @@ export function createMlsTransportApi(
       }
       return {
         status: payload.status,
+        claimGeneration: payload.claimGeneration,
+      };
+    },
+
+    async claimGroupMemberRemoval(conversationId, memberPublicId) {
+      if (!/^(?:1|[0-9]{9})$/.test(memberPublicId)) {
+        throw new Error("Invalid MLS group member removal account ID");
+      }
+      const claimPath = conversationPath(
+        conversationId,
+        `group-member-removals/${encodeURIComponent(memberPublicId)}/claim`,
+      );
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", claimPath, emptyBodyDigest);
+      const response = await fetcher(claimPath, {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if ((payload.status !== "claimed" && payload.status !== "committed") ||
+          payload.conversationId !== conversationId.toLowerCase() ||
+          payload.memberPublicId !== memberPublicId ||
+          typeof payload.targetDeviceId !== "string" ||
+          !UUID_PATTERN.test(payload.targetDeviceId) ||
+          typeof payload.claimGeneration !== "number" ||
+          !Number.isSafeInteger(payload.claimGeneration) || payload.claimGeneration < 1) {
+        throw new Error("MLS group member removal claim response is malformed");
+      }
+      if (payload.status === "committed") {
+        if (typeof payload.deliveryId !== "string" || !UUID_PATTERN.test(payload.deliveryId)) {
+          throw new Error("MLS committed group member removal response is malformed");
+        }
+        return {
+          status: "committed" as const,
+          conversationId,
+          memberPublicId,
+          targetDeviceId: payload.targetDeviceId,
+          claimGeneration: payload.claimGeneration,
+          deliveryId: payload.deliveryId,
+        };
+      }
+      if (payload.deliveryId !== undefined) {
+        throw new Error("Pending MLS group member removal response contains unexpected delivery metadata");
+      }
+      return {
+        status: "claimed" as const,
+        conversationId,
+        memberPublicId,
+        targetDeviceId: payload.targetDeviceId,
         claimGeneration: payload.claimGeneration,
       };
     },
