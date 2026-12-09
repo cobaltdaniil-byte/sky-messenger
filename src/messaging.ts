@@ -483,6 +483,23 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         AND link.revoked_at IS NULL
         AND link.expires_at > ?
         AND link.uses_count < link.max_uses
+        AND EXISTS (
+          SELECT 1
+          FROM conversations c
+          INNER JOIN conversation_groups group_info
+            ON group_info.conversation_uuid = c.conversation_uuid
+          INNER JOIN conversation_group_devices creator_joined
+            ON creator_joined.conversation_uuid = c.conversation_uuid
+           AND creator_joined.account_uuid = c.created_by
+           AND creator_joined.device_uuid = group_info.created_by_device_uuid
+          INNER JOIN account_devices creator_device
+            ON creator_device.device_uuid = link.created_by_device_uuid
+           AND creator_device.account_uuid = link.created_by_account_uuid
+           AND creator_device.revoked_at IS NULL
+          WHERE c.conversation_uuid = link.conversation_uuid
+            AND c.created_by = link.created_by_account_uuid
+            AND group_info.created_by_device_uuid = link.created_by_device_uuid
+        )
       LIMIT 1
     `).bind(tokenDigest, now).first<{
       invite_link_uuid: string;
@@ -591,16 +608,6 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!account.deviceId) {
       return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
     }
-    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const body = await readJsonObject(request, 4096);
-    const expiresInHours = body?.expiresInHours;
-    if (!body || Object.keys(body).length !== 1 ||
-        (expiresInHours !== 24 && expiresInHours !== 168 && expiresInHours !== 720)) {
-      return json({ error: "invalid_group_invite_expiry", message: "Выбери срок действия ссылки: 24 часа, 7 или 30 дней." }, 400);
-    }
-    if (!env.AUTH_INDEX_SECRET) {
-      return json({ error: "group_invite_unavailable", message: "Приглашения по ссылке временно недоступны." }, 503);
-    }
     const creator = await env.DB.prepare(`
       SELECT 1 AS ok
       FROM conversations c
@@ -618,9 +625,34 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         AND c.created_by = ? AND group_info.created_by_device_uuid = ?
     `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
     if (!creator) {
-      return json({ error: "group_creator_device_required", message: "Создавать ссылки может только исходное активное устройство создателя группы." }, 403);
+      return json({ error: "group_creator_device_required", message: "Управлять ссылками может только исходное активное устройство создателя группы." }, 403);
     }
-
+    if (request.method === "GET") {
+      const current = await env.DB.prepare(`
+        SELECT invite_link_uuid, created_at, expires_at, uses_count, max_uses
+        FROM conversation_group_invite_links
+        WHERE conversation_uuid = ? AND revoked_at IS NULL AND expires_at > ?
+        ORDER BY created_at DESC
+        LIMIT 1
+      `).bind(conversationId, Date.now()).first<{
+        invite_link_uuid: string;
+        created_at: number;
+        expires_at: number;
+        uses_count: number;
+        max_uses: number;
+      }>();
+      return json({ ok: true, link: current ?? null });
+    }
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readJsonObject(request, 4096);
+    const expiresInHours = body?.expiresInHours;
+    if (!body || Object.keys(body).length !== 1 ||
+        (expiresInHours !== 24 && expiresInHours !== 168 && expiresInHours !== 720)) {
+      return json({ error: "invalid_group_invite_expiry", message: "Выбери срок действия ссылки: 24 часа, 7 или 30 дней." }, 400);
+    }
+    if (!env.AUTH_INDEX_SECRET) {
+      return json({ error: "group_invite_unavailable", message: "Приглашения по ссылке временно недоступны." }, 503);
+    }
     const now = Date.now();
     const expiresAt = now + expiresInHours * 60 * 60 * 1000;
     const token = randomToken(32);
