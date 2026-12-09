@@ -237,7 +237,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     const findExistingGroup = () => env.DB!.prepare(`
-      SELECT c.created_by, g.group_name, g.created_by_device_uuid,
+      SELECT c.created_by, g.group_name, g.description, g.created_by_device_uuid,
         (SELECT 1 FROM conversation_members invited
           WHERE invited.conversation_uuid = c.conversation_uuid
             AND invited.account_uuid = ?) AS has_invited_member,
@@ -523,6 +523,80 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, groupName });
   }
 
+  const groupDescriptionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/description$/i);
+  if (groupDescriptionMatch && validUuid(groupDescriptionMatch[1])) {
+    const conversationId = groupDescriptionMatch[1].toLowerCase();
+    if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
+    }
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
+    }
+
+    const body = await readJsonObject(request, 4096);
+    if (!body || Object.keys(body).length !== 1 || typeof body.description !== "string") {
+      return json({ error: "invalid_group_description", message: "Укажи описание группы." }, 400);
+    }
+    const description = body.description.trim();
+    const descriptionLength = Array.from(description).length;
+    if (descriptionLength > 280) {
+      return json({
+        error: "invalid_group_description",
+        message: "Описание группы не должно превышать 280 символов.",
+      }, 400);
+    }
+
+    let updated: { meta: { changes: number } } | null = null;
+    try {
+      updated = await env.DB.prepare(`
+        UPDATE conversation_groups
+        SET description = ?
+        WHERE conversation_uuid = ?
+          AND EXISTS (
+            SELECT 1
+            FROM conversations c
+            INNER JOIN conversation_members creator_member
+              ON creator_member.conversation_uuid = c.conversation_uuid
+             AND creator_member.account_uuid = c.created_by
+            INNER JOIN account_devices device
+              ON device.device_uuid = ?
+             AND device.account_uuid = c.created_by
+             AND device.revoked_at IS NULL
+            INNER JOIN conversation_group_devices joined
+              ON joined.conversation_uuid = c.conversation_uuid
+             AND joined.account_uuid = c.created_by
+             AND joined.device_uuid = device.device_uuid
+            WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+              AND c.kind = 'group'
+              AND c.created_by = ?
+              AND conversation_groups.created_by_device_uuid = device.device_uuid
+          )
+      `).bind(description, conversationId, account.deviceId, account.accountUuid).run();
+    } catch {
+      return json({
+        error: "group_description_unavailable",
+        message: "Не удалось сохранить описание группы.",
+      }, 503);
+    }
+    if (!updated || updated.meta.changes !== 1) {
+      return json({
+        error: "group_creator_device_required",
+        message: "Менять описание может только исходное активное устройство создателя группы.",
+      }, 403);
+    }
+
+    const groupRecipients = await env.DB.prepare(
+      "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ? AND account_uuid <> ?",
+    ).bind(conversationId, account.accountUuid).all<{ account_uuid: string }>();
+    await publishLiveEvent(env, groupRecipients.results.map((row) => row.account_uuid), {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: Date.now(),
+    });
+    return json({ ok: true, conversationId, description });
+  }
+
   const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
   if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
     const conversationId = groupMembersMatch[1].toLowerCase();
@@ -536,6 +610,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     type GroupMetadata = {
       created_by: string;
       group_name: string;
+      description: string;
       created_by_device_uuid: string;
       creator_device_active: number;
       creator_device_joined: number;
@@ -616,6 +691,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           ok: true,
           conversationId,
           groupName: group.group_name,
+          description: group.description,
           members: memberRows.results,
           pendingInvite: pendingInvite ? {
             publicId: pendingInvite.public_id,
