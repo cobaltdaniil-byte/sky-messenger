@@ -12,10 +12,10 @@ test("conversation list orders latest-message aliases through a derived table fo
 
   // PostgreSQL does not resolve a SELECT-list alias inside an ORDER BY expression
   // at the same query level. The outer query makes these aliases ordinary columns.
-  assert.equal((route.match(/SELECT \\* FROM \\(/g) ?? []).length, 2);
+  assert.equal(route.split("SELECT * FROM (").length - 1, 2);
   assert.equal(
-    (route.match(/ORDER BY COALESCE\\(latest_message_at, created_at\\) DESC LIMIT 100/g) ?? []).length,
+    route.split("ORDER BY COALESCE(latest_message_at, created_at) DESC LIMIT 100").length - 1,
     2,
   );
-  assert.doesNotMatch(route, /ORDER BY COALESCE\\(latest_message_at,\\s*c\\.created_at\\)/);
+  assert.equal(route.includes("ORDER BY COALESCE(latest_message_at, c.created_at)"), false);
 });
