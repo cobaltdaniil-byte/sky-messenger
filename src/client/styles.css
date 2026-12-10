@@ -3373,7 +3373,10 @@ input::placeholder { color: #a4b5c1; }
   font-weight: 650;
 }
 .message-placeholder.message-bubble {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: end;
+  column-gap: 7px;
   justify-self: start;
   width: fit-content;
   max-width: min(76%, 720px);
@@ -3395,18 +3398,21 @@ input::placeholder { color: #a4b5c1; }
 }
 .message-meta-row {
   display: inline-flex;
+  grid-column: 2;
+  justify-self: end;
+  align-self: end;
   justify-content: flex-end;
   align-items: baseline;
   gap: 5px;
   width: auto;
   min-width: 0;
-  margin-left: 7px;
-  vertical-align: baseline;
+  margin: 0;
   color: #6c8499;
   line-height: 1.1;
 }
 .message-author {
   display: block;
+  grid-column: 1 / -1;
   margin-bottom: 3px;
   color: #2388c0;
   font-size: .71rem;
@@ -3433,7 +3439,9 @@ input::placeholder { color: #a4b5c1; }
   font-size: .65rem;
 }
 .message-body {
-  display: inline;
+  display: block;
+  grid-column: 1;
+  min-width: 0;
   margin: 0;
   color: #142e49;
   font-size: 1rem;
