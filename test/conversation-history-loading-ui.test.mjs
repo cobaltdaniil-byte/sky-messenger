@@ -14,6 +14,7 @@ test("MLS setup stays invisible and automatically resumes the direct-chat handsh
   assert.match(source, /await refreshAvailableMlsKeyPackages\(\);/);
   assert.match(source, /void runAutomaticMlsConversationSetup\(activeConversation\.conversation_uuid\)/);
   assert.match(source, /Background MLS synchronization failed/);
+  assert.match(source, /Background MLS invitation failed/);
   assert.match(source, /scheduleMlsConversationSyncRetry\(conversation\.conversation_uuid\)/);
   assert.match(source, /retryDueMlsConversationSyncs\(\)/);
 });

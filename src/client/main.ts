@@ -1137,6 +1137,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
 
   mlsOutboxRetryInFlight.clear();
   activeDeviceSession?.dispose();
@@ -4459,8 +4460,9 @@ async function inviteMlsKeyPackage(
     mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
     invitationFlushed = true;
   } catch (error) {
-    if (activeConversationId === conversationId && mlsSetupStatus) {
-      mlsSetupStatus.textContent = "Не удалось подключить защищённую переписку: " + publicError(error);
+    console.warn("[SKY] Background MLS invitation failed:", publicError(error));
+    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     setMlsInvitationBusy(false);
@@ -5040,6 +5042,12 @@ function clearMlsConversationSyncRetry(conversationId: string): void {
   if (timer !== undefined) window.clearTimeout(timer);
   mlsSyncRetryTimers.delete(conversationId);
   mlsSyncRetrySchedules.delete(conversationId);
+}
+
+function clearAllMlsConversationSyncRetries(): void {
+  for (const timer of mlsSyncRetryTimers.values()) window.clearTimeout(timer);
+  mlsSyncRetryTimers.clear();
+  mlsSyncRetrySchedules.clear();
 }
 
 function scheduleMlsConversationSyncRetry(conversationId: string): void {
@@ -5812,6 +5820,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
 
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
   mlsOutboxRetryInFlight.clear();
   pendingRejoinKeyPackagesPublished.clear();
   publishedMlsKeyPackages.clear();
@@ -5851,6 +5860,7 @@ window.addEventListener("pagehide", () => {
   pendingCleanup();
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
   activeConversationId = null;
   activeConversation = null;
   pendingActiveMlsSyncConversationId = null;
