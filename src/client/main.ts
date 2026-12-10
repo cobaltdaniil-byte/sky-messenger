@@ -5050,6 +5050,13 @@ loginForm?.addEventListener("submit", async (event) => {
   try {
     recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
+    if (adminPortalMode === "login" && result.account.role === "user") {
+      await authApi.logout().catch(() => undefined);
+      if (passwordInput) passwordInput.value = "";
+      showFormError(loginMessage, "У этого аккаунта нет доступа к админ-панели. Войди под учётной записью администратора.");
+      setStatus("Обычный пользователь не может войти в отдельную админ-панель.", "locked");
+      return;
+    }
     const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
@@ -5062,7 +5069,7 @@ loginForm?.addEventListener("submit", async (event) => {
       // Keep login available, but MLS operations remain unavailable until this device is verified.
       setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
     }
-    await refreshMessenger();
+    if (adminPortalMode !== "login") await refreshMessenger();
     if (!result.recoveryConfigured) {
       mountRecoveryEnrollment(
         result.account.name,
