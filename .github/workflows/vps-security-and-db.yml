@@ -1,0 +1,184 @@
+name: VPS security and database target
+
+on:
+  push:
+    branches:
+      - ops/vps-ssh-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secure-vps:
+    name: Create admin account, firewall and empty SKY database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate secrets and install SSH helper
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_HOST" || -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_HOST or VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::VPS_HOST must be a hostname or IP address."
+            exit 1
+          fi
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::VPS_SSH_PORT is invalid."
+            exit 1
+          fi
+          echo "::add-mask::$VPS_HOST"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify provider-confirmed SSH host fingerprint
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$KEY_FILE"
+          ACTUAL="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}')"
+          EXPECTED="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::SSH host fingerprint mismatch. Refusing to send credentials."
+            exit 1
+          fi
+          echo "SSH host fingerprint verified against Hosting Russia panel."
+
+      - name: Prepare admin account, PostgreSQL and firewall
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          ADMIN_PASSWORD_HASH="$(printf '%s' "$SSHPASS" | openssl passwd -6 -stdin)"
+          export ADMIN_PASSWORD_HASH
+
+          REMOTE_SCRIPT="$(cat <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          echo "[1/7] Creating separate SKY administrator and service accounts..."
+          if ! id skyadmin >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash skyadmin
+          fi
+          usermod -aG sudo skyadmin
+          printf '%s\n' "skyadmin:${ADMIN_PASSWORD_HASH}" | chpasswd -e
+          unset ADMIN_PASSWORD_HASH
+
+          if ! id skyapp >/dev/null 2>&1; then
+            useradd --system --home-dir /opt/sky-messenger --create-home --shell /usr/sbin/nologin skyapp
+          fi
+          install -d -o skyapp -g skyapp -m 0750 /opt/sky-messenger
+
+          echo "[2/7] Enabling SSH public-key support and limiting login attempts..."
+          install -d -m 0755 /etc/ssh/sshd_config.d
+          cat > /etc/ssh/sshd_config.d/60-sky-messenger.conf <<'SSHCONF'
+          PubkeyAuthentication yes
+          PasswordAuthentication yes
+          MaxAuthTries 4
+          LoginGraceTime 30
+          SSHCONF
+          sshd -t
+          systemctl reload ssh || systemctl reload sshd
+
+          echo "[3/7] Configuring Fail2ban for SSH..."
+          SSH_PORT="$(sshd -T | awk '$1 == "port" { print $2; exit }')"
+          cat > /etc/fail2ban/jail.d/sky-sshd.local <<FAIL2BAN
+          [sshd]
+          enabled = true
+          backend = systemd
+          port = ${SSH_PORT}
+          maxretry = 5
+          findtime = 10m
+          bantime = 1h
+          FAIL2BAN
+          systemctl restart fail2ban
+          systemctl is-active fail2ban
+
+          echo "[4/7] Enabling firewall without opening PostgreSQL to the internet..."
+          ufw default deny incoming
+          ufw default allow outgoing
+          ufw allow "${SSH_PORT}/tcp" comment 'SSH administration'
+          ufw allow 80/tcp comment 'HTTP'
+          ufw allow 443/tcp comment 'HTTPS'
+          ufw --force enable
+          ufw status verbose
+
+          echo "[5/7] Creating a private PostgreSQL credential file..."
+          install -d -o root -g skyapp -m 0750 /etc/sky-messenger
+          DB_ENV_FILE=/etc/sky-messenger/database.env
+          if [[ ! -s "$DB_ENV_FILE" ]]; then
+            DB_PASSWORD="$(openssl rand -hex 32)"
+            umask 027
+            cat > "$DB_ENV_FILE" <<DBENV
+          DATABASE_HOST=127.0.0.1
+          DATABASE_PORT=5432
+          DATABASE_NAME=sky_messenger
+          DATABASE_USER=sky_messenger
+          DATABASE_PASSWORD=${DB_PASSWORD}
+          DATABASE_URL=postgresql://sky_messenger:${DB_PASSWORD}@127.0.0.1:5432/sky_messenger
+          DBENV
+            chown root:skyapp "$DB_ENV_FILE"
+            chmod 0640 "$DB_ENV_FILE"
+          fi
+          DB_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' "$DB_ENV_FILE")"
+          test -n "$DB_PASSWORD"
+
+          echo "[6/7] Creating an empty PostgreSQL database for the future migration..."
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -v db_password="$DB_PASSWORD" <<'SQL'
+          SELECT 'CREATE ROLE sky_messenger LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sky_messenger') \gexec
+          ALTER ROLE sky_messenger WITH LOGIN PASSWORD :'db_password';
+          SQL
+          if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'sky_messenger'" | grep -q 1; then
+            sudo -u postgres createdb --owner=sky_messenger sky_messenger
+          fi
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -U sky_messenger -d sky_messenger -v ON_ERROR_STOP=1 -tAc "SELECT current_database(), current_user;"
+          unset DB_PASSWORD PGPASSWORD
+
+          echo "[7/7] Verifying all protections..."
+          systemctl is-active postgresql
+          systemctl is-active fail2ban
+          systemctl is-active unattended-upgrades
+          id skyadmin
+          id skyapp
+          if ss -lntp | grep ':5432' | grep -Eq '0\.0\.0\.0:5432|\*:5432|\[::\]:5432'; then
+            echo "PostgreSQL is listening on a public interface; refusing to finish."
+            exit 1
+          fi
+          echo "PostgreSQL listeners:"
+          ss -lntp | grep ':5432'
+          echo "Database schema intentionally remains empty: the app still uses D1-specific SQL and requires a separate migration."
+          echo "Root SSH login has NOT been disabled; keep recovery access until key-based admin access is verified."
+          REMOTE
+          )"
+          REMOTE_SCRIPT="${REMOTE_SCRIPT//\${ADMIN_PASSWORD_HASH}/$ADMIN_PASSWORD_HASH}"
+
+          printf '%s\n' "$REMOTE_SCRIPT" | sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s'
+
+          echo "VPS admin account and empty PostgreSQL target are ready."
