@@ -40,7 +40,7 @@ export interface GroupCreationResult {
 export interface GroupMemberEntry {
   public_id: string;
   display_name: string;
-  identity_public_ids: string[];
+  identity_public_ids?: string[];
   status: "joined" | "pending" | "not_joined";
   role: "owner" | "admin" | "member";
 }
