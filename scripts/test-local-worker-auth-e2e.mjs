@@ -724,6 +724,36 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     // restore the same account master key and create a fresh device identity.
     recoveryContext = await browser.newContext({ serviceWorkers: "block" });
     const recoveryPage = await recoveryContext.newPage();
+    const recoveryLiveEvents = [];
+    recoveryPage.on("websocket", (webSocket) => {
+      let isSkyLiveSocket = false;
+      try {
+        isSkyLiveSocket = new URL(webSocket.url()).pathname === "/api/v1/live";
+      } catch {
+        return;
+      }
+      if (!isSkyLiveSocket) return;
+      webSocket.on("framereceived", (frame) => {
+        const payload = String(frame.payload);
+        try {
+          const event = JSON.parse(payload);
+          if (event && typeof event === "object" && !Array.isArray(event)) {
+            recoveryLiveEvents.push({
+              type: typeof event.type === "string" ? event.type : "unknown",
+              conversationId: typeof event.conversationId === "string" ? event.conversationId : null,
+              createdAt: typeof event.createdAt === "number" ? event.createdAt : null,
+            });
+          }
+        } catch {
+          recoveryLiveEvents.push({ type: "non-json-frame" });
+        }
+        if (recoveryLiveEvents.length > 30) recoveryLiveEvents.shift();
+      });
+      webSocket.on("socketerror", (error) => {
+        recoveryLiveEvents.push({ type: "socket-error", message: String(error).slice(0, 180) });
+        if (recoveryLiveEvents.length > 30) recoveryLiveEvents.shift();
+      });
+    });
     recoveryPage.on("pageerror", (error) => pageErrors.push(error.message));
     recoveryPage.on("request", (request) => {
       if (request.method() !== "POST") return;
@@ -918,16 +948,51 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "A recovered device must publish its MLS KeyPackage automatically without exposing a manual action",
     );
 
-    const invitation = await seededHistory.inviteFreshDevice(accountId);
+    const invitation = await seededHistory.inviteFreshDevice(accountId, currentDeviceId);
     assert.equal(invitation.queued, 2,
       "A second account must deliver both the Commit and the Welcome to the fresh PWA device");
+    assert.equal(invitation.deviceId, currentDeviceId,
+      "Commit and Welcome must target the exact current device registered by the clean recovery browser");
     assert.ok(invitation.packageId && invitation.deviceId,
       "The Welcome must target the published KeyPackage and its registered device");
 
-    // The PWA polls the active conversation automatically after Welcome delivery.
+    // The PWA receives the durable inbox notification through its device-scoped
+    // WebSocket. The database inbox remains authoritative; no periodic D1 poll
+    // is added for this recovery path.
     const queuedArticle = recoveryPage.locator("#message-history article")
       .filter({ hasText: queuedPwaMessage });
-    await queuedArticle.waitFor({ state: "visible", timeout: 30000 });
+    try {
+      await queuedArticle.waitFor({ state: "visible", timeout: 30000 });
+    } catch (error) {
+      const diagnostics = await recoveryPage.evaluate(() => ({
+        setupStatus: document.querySelector("#mls-setup-status")?.textContent ?? null,
+        messageStatus: document.querySelector("#mls-message-status")?.textContent ?? null,
+        composerText: document.querySelector("#mls-message-input") instanceof HTMLTextAreaElement
+          ? document.querySelector("#mls-message-input").value
+          : document.querySelector("#mls-message-input") instanceof HTMLInputElement
+            ? document.querySelector("#mls-message-input").value
+            : null,
+        sendDisabled: document.querySelector("#mls-message-send") instanceof HTMLButtonElement
+          ? document.querySelector("#mls-message-send").disabled
+          : null,
+        currentConversationId: document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") ?? null,
+        historyText: document.querySelector("#message-history")?.textContent?.slice(-500) ?? null,
+      }));
+      const relevantResponses = apiResponses.filter((response) =>
+        response.path.includes("/mls/deliveries") ||
+        response.path.includes("/mls/key-packages") ||
+        response.path.includes("/mls/group-invitations")
+      ).slice(-30);
+      throw new Error(
+        "Queued PWA message was not sent after the exact device accepted Commit/Welcome: " +
+        (error instanceof Error ? error.message : "unknown wait error") +
+        "; deviceId=" + currentDeviceId +
+        "; diagnostics=" + JSON.stringify(diagnostics) +
+        "; deliveryResponses=" + JSON.stringify(relevantResponses) +
+        "; liveEvents=" + JSON.stringify(recoveryLiveEvents) +
+        "; pageErrors=" + JSON.stringify(pageErrors),
+      );
+    }
     assert.equal(
       await recoveryPage.locator("#mls-message-input").inputValue(),
       "",
@@ -1733,19 +1798,29 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       snapshotId: uploaded.snapshotId,
       revision: uploaded.revision,
       accountPublicId: accountLogin.account.id,
-      async inviteFreshDevice(targetPublicId) {
+      async inviteFreshDevice(targetPublicId, expectedDeviceId) {
         if (!peerManager || !peerSession) throw new Error("Peer MLS device is already disposed");
+        if (typeof expectedDeviceId !== "string" || expectedDeviceId.length === 0) {
+          throw new Error("The fresh PWA device ID is required for a device-targeted invitation");
+        }
         const packageDeadline = Date.now() + 15000;
         let targetPackage = undefined;
+        let observedPackages = [];
         while (!targetPackage && Date.now() < packageDeadline) {
           const packages = await peerManager.listKeyPackages(conversationId, 20);
+          observedPackages = packages
+            .filter((item) => item.ownerPublicId === targetPublicId)
+            .map((item) => ({ packageId: item.packageId, deviceId: item.deviceId }));
           targetPackage = packages.find((item) =>
-            item.ownerPublicId === targetPublicId && item.deviceId !== peerSession.deviceId
+            item.ownerPublicId === targetPublicId && item.deviceId === expectedDeviceId
           );
           if (!targetPackage) await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
         }
         if (!targetPackage) {
-          throw new Error("Peer could not find the fresh PWA device's automatically published KeyPackage");
+          throw new Error(
+            "Peer could not find the fresh PWA device's KeyPackage for device " +
+            expectedDeviceId + "; observed packages=" + JSON.stringify(observedPackages),
+          );
         }
         await prepareMlsConversationInvitation(
           peerManager,
