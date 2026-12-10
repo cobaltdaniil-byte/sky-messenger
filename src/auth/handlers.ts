@@ -39,7 +39,7 @@ interface AccountRow {
   public_id: string;
   display_name: string;
   role: string;
-  admin_role?: "admin" | "moderator" | "support" | null;
+  admin_role?: "owner" | "admin" | "moderator" | "support" | null;
   is_verified: number;
   opaque_registration_record?: string;
   password_key_envelope?: string;
@@ -320,7 +320,7 @@ async function consumeRateLimit(
   return result.meta.changes === 1;
 }
 
-async function startRegistration(request: Request, env: Env): Promise<Response> {
+async function startRegistration(request: Request, env: Env, ownerBootstrap = false): Promise<Response> {
   const configured = await requireAuthEnvironment(env);
   if (!configured.ok) return configured.response;
 
@@ -356,13 +356,20 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
     );
   }
 
-  const isOwner = state.owner_claimed === 0;
-  if (isOwner) {
+  const isOwner = ownerBootstrap;
+  if (ownerBootstrap) {
+    if (state.owner_claimed !== 0) {
+      return errorResponse(
+        409,
+        "admin_setup_already_completed",
+        "Первоначальная регистрация администратора уже завершена.",
+      );
+    }
     if (!env.OWNER_BOOTSTRAP_TOKEN) {
       return errorResponse(
         503,
         "owner_bootstrap_not_configured",
-        "Первоначальная настройка владельца ещё не завершена.",
+        "Первоначальная настройка администратора ещё не подготовлена.",
       );
     }
 
@@ -373,7 +380,7 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
       return errorResponse(
         403,
         "owner_bootstrap_required",
-        "Для первоначального создания SKY нужен одноразовый код владельца.",
+        "Для отдельной регистрации администратора нужен одноразовый код настройки.",
       );
     }
   }
@@ -428,7 +435,7 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
   }
 }
 
-async function finishRegistration(request: Request, env: Env): Promise<Response> {
+async function finishRegistration(request: Request, env: Env, ownerBootstrap = false): Promise<Response> {
   const configured = await requireAuthEnvironment(env);
   if (!configured.ok) return configured.response;
 
@@ -488,6 +495,10 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
     return errorResponse(410, "registration_expired", "Время регистрации истекло. Начни заново.");
   }
 
+  if ((challenge.is_owner === 1) !== ownerBootstrap) {
+    return errorResponse(403, "registration_route_mismatch", "Регистрация должна завершаться на том же защищённом маршруте.");
+  }
+
   if (challenge.accepted !== 1) {
     await db.prepare("DELETE FROM registration_challenges WHERE ticket_hash = ?")
       .bind(ticketHash).run();
@@ -501,10 +512,11 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
   const now = Date.now();
   const sessionToken = randomToken();
   const sessionHash = await sha256Base64Url(sessionToken);
-  const expectedOwnerState = challenge.is_owner === 1 ? 0 : 1;
 
   try {
-    const publicId = challenge.is_owner === 1 ? "1" : await generateUniquePublicId(db);
+    // Every visible SKY ID, including the initial administrator's, is generated
+    // by the same collision-checked nine-digit allocator.
+    const publicId = await generateUniquePublicId(db);
     const insertAccount = db.prepare(`
       INSERT INTO accounts (
         account_uuid, public_id, login_digest, display_name,
@@ -512,7 +524,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
         recovery_key_envelope, private_profile_envelope,
         phone_source, recovery_public_key, is_owner, is_verified, role, created_at
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'user', ?
       WHERE EXISTS (
         SELECT 1 FROM registration_challenges
         WHERE ticket_hash = ? AND account_uuid = ?
@@ -520,7 +532,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       )
       AND EXISTS (
         SELECT 1 FROM system_state
-        WHERE id = 1 AND owner_claimed = ?
+        WHERE id = 1 AND (? = 0 OR owner_claimed = 0)
       )
     `).bind(
       challenge.account_uuid,
@@ -533,15 +545,35 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       privateProfileEnvelope,
       phoneSource,
       recoveryPublicKey,
-      challenge.is_owner,
-      challenge.is_owner,
-      challenge.is_owner === 1 ? "owner" : "user",
       now,
       ticketHash,
       challenge.account_uuid,
       now,
-      expectedOwnerState,
+      challenge.is_owner,
     );
+
+    const insertOwnerRole = db.prepare(`
+      INSERT INTO account_admin_roles (
+        account_uuid, role, granted_by_account_uuid, created_at, updated_at
+      )
+      SELECT ?, 'owner', NULL, ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM accounts WHERE account_uuid = ?
+      )
+      AND EXISTS (
+        SELECT 1 FROM system_state WHERE id = 1 AND owner_claimed = 0
+      )
+    `).bind(challenge.account_uuid, now, now, challenge.account_uuid);
+
+    const claimOwnerSetup = db.prepare(`
+      UPDATE system_state
+      SET owner_claimed = 1
+      WHERE id = 1 AND owner_claimed = 0
+        AND EXISTS (
+          SELECT 1 FROM account_admin_roles
+          WHERE account_uuid = ? AND role = 'owner'
+        )
+    `).bind(challenge.account_uuid);
 
     const insertSession = db.prepare(`
       INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
@@ -563,18 +595,24 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       now,
     );
 
-    await db.batch([
-      insertAccount,
+    const registrationStatements = [insertAccount];
+    if (challenge.is_owner === 1) {
+      registrationStatements.push(insertOwnerRole, claimOwnerSetup);
+    }
+    registrationStatements.push(
       insertSession,
       db.prepare("DELETE FROM registration_challenges WHERE ticket_hash = ?").bind(ticketHash),
-    ]);
+    );
+    await db.batch(registrationStatements);
 
     // D1 local/runtime adapters do not consistently populate meta.changes for batch
     // statements. Verify the exact session created by this one-time challenge instead.
     // The session INSERT above is itself gated by the still-live challenge, preventing
     // a concurrent replay from minting a second session after the first batch commits.
     const account = await db.prepare(`
-      SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
+      SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified,
+             (SELECT r.role FROM account_admin_roles r
+              WHERE r.account_uuid = a.account_uuid) AS admin_role
       FROM accounts a
       INNER JOIN sessions s ON s.account_uuid = a.account_uuid
       WHERE a.account_uuid = ? AND s.token_hash = ? AND s.expires_at > ?
@@ -1352,13 +1390,34 @@ export async function handleAuthRequest(
   try {
     if (endpoint === "registration/start") {
       return request.method === "POST"
-        ? await startRegistration(request, env)
+        ? await startRegistration(request, env, false)
         : methodNotAllowed("POST");
     }
 
     if (endpoint === "registration/finish") {
       return request.method === "POST"
-        ? await finishRegistration(request, env)
+        ? await finishRegistration(request, env, false)
+        : methodNotAllowed("POST");
+    }
+
+    if (endpoint === "admin-registration/status") {
+      if (request.method !== "GET") return methodNotAllowed("GET");
+      const configured = await requireAuthEnvironment(env);
+      if (!configured.ok) return configured.response;
+      const state = await ownerState(configured.db);
+      if (!state) return errorResponse(503, "database_migration_required", "Схема базы аккаунтов ещё не установлена.");
+      return jsonResponse({ available: state.owner_claimed === 0 });
+    }
+
+    if (endpoint === "admin-registration/start") {
+      return request.method === "POST"
+        ? await startRegistration(request, env, true)
+        : methodNotAllowed("POST");
+    }
+
+    if (endpoint === "admin-registration/finish") {
+      return request.method === "POST"
+        ? await finishRegistration(request, env, true)
         : methodNotAllowed("POST");
     }
 
