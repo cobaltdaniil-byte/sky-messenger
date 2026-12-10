@@ -1,4 +1,5 @@
 name: Cloudflare source inventory for VDS migration
+# Triggered again after the user added the dedicated migration token.
 
 on:
   push:
