@@ -655,6 +655,7 @@ if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar)
 
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
 const tabList = document.querySelector<HTMLElement>(".tab-list");
+const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
 const panels = {
   login: document.querySelector<HTMLElement>("#panel-login"),
   register: document.querySelector<HTMLElement>("#panel-register"),
@@ -1018,12 +1019,18 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
     return;
   }
 
-  if (tabList) tabList.hidden = false;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
 
   for (const [panelName, panel] of Object.entries(panels)) {
     if (panel) panel.hidden = panelName !== name;
+  }
+
+  if (tabList) {
+    const hideAuthTabs = mobileAuthLayout.matches;
+    tabList.hidden = hideAuthTabs;
+    if (hideAuthTabs) tabList.style.setProperty("display", "none", "important");
+    else tabList.style.removeProperty("display");
   }
 
   for (const button of tabButtons) {
