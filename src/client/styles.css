@@ -4563,3 +4563,26 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
     flex-wrap: wrap;
   }
 }
+
+/* Mobile auth uses a single registration link below the login form, not a tab bar. */
+.mobile-register-link {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .auth-card > .tab-list {
+    display: none !important;
+  }
+
+  #panel-login .mobile-register-link {
+    display: block;
+  }
+
+  #panel-login .mobile-register-link + .text-button {
+    margin-top: 2px;
+  }
+
+  body.admin-portal .mobile-register-link {
+    display: none !important;
+  }
+}
