@@ -17,6 +17,8 @@ on:
       - "package-lock.json"
       - ".github/workflows/vps-apply-postgres-schema.yml"
 
+  workflow_dispatch:
+
 permissions:
   contents: read
 
