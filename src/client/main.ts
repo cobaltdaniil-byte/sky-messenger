@@ -954,13 +954,41 @@ let liveRetryDelay = 1000;
 let liveStopped = true;
 let liveAccountPublicId: string | null = null;
 let mlsKeyPackagePoolBusy = false;
+let mlsKeyPackagePoolRetryTimer: number | null = null;
+let mlsKeyPackagePoolRetryDelay = 1_000;
 const MLS_KEY_PACKAGE_POOL_TARGET = 8;
+
+function clearMlsKeyPackagePoolRetry(): void {
+  if (mlsKeyPackagePoolRetryTimer !== null) {
+    window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+    mlsKeyPackagePoolRetryTimer = null;
+  }
+  mlsKeyPackagePoolRetryDelay = 1_000;
+}
+
+function scheduleMlsKeyPackagePoolRetry(
+  session: ActiveDeviceSession,
+  manager: MlsGroupManager,
+): void {
+  if (mlsKeyPackagePoolRetryTimer !== null) window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+  const delay = mlsKeyPackagePoolRetryDelay;
+  mlsKeyPackagePoolRetryDelay = Math.min(mlsKeyPackagePoolRetryDelay * 2, 60_000);
+  mlsKeyPackagePoolRetryTimer = window.setTimeout(() => {
+    mlsKeyPackagePoolRetryTimer = null;
+    if (session !== activeDeviceSession || manager !== mlsGroupManager) return;
+    void replenishMlsKeyPackagePool();
+  }, delay);
+}
 
 async function replenishMlsKeyPackagePool(): Promise<void> {
   const session = activeDeviceSession;
   const manager = mlsGroupManager;
   const transport = activeMlsReceiptTransport;
   if (!session || !manager || !transport || mlsKeyPackagePoolBusy) return;
+  if (mlsKeyPackagePoolRetryTimer !== null) {
+    window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+    mlsKeyPackagePoolRetryTimer = null;
+  }
 
   mlsKeyPackagePoolBusy = true;
   try {
@@ -970,8 +998,13 @@ async function replenishMlsKeyPackagePool(): Promise<void> {
       await manager.publishKeyPackage(crypto.randomUUID());
       available += 1;
     }
+    mlsKeyPackagePoolRetryDelay = 1_000;
   } catch (error) {
     console.warn("[SKY] Background MLS KeyPackage pool replenishment failed:", publicError(error));
+    if (session === activeDeviceSession && manager === mlsGroupManager &&
+        isRetryableMlsOutboxError(error)) {
+      scheduleMlsKeyPackagePoolRetry(session, manager);
+    }
   } finally {
     mlsKeyPackagePoolBusy = false;
   }
@@ -1171,6 +1204,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
   clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
 
   mlsOutboxRetryInFlight.clear();
   activeDeviceSession?.dispose();
@@ -5857,6 +5891,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
   clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
   mlsOutboxRetryInFlight.clear();
   pendingRejoinKeyPackagesPublished.clear();
   publishedMlsKeyPackages.clear();
@@ -5897,6 +5932,7 @@ window.addEventListener("pagehide", () => {
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
   clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
   activeConversationId = null;
   activeConversation = null;
   pendingActiveMlsSyncConversationId = null;
