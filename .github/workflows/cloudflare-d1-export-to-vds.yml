@@ -187,3 +187,5 @@ jobs:
           REMOTE
 
           echo "D1 SQL export securely copied to the private VDS inbox. PostgreSQL user tables were not modified."
+
+# Triggered after CLOUDFLARE_D1_EXPORT_TOKEN was added to repository Actions secrets.
