@@ -220,8 +220,8 @@ async function consumeRateLimit(
     INSERT INTO mls_rate_limits (account_uuid, action, window_start, hits)
     VALUES (?, ?, ?, 1)
     ON CONFLICT(account_uuid, action, window_start)
-    DO UPDATE SET hits = hits + 1
-    WHERE hits < ?
+    DO UPDATE SET hits = mls_rate_limits.hits + 1
+    WHERE mls_rate_limits.hits < ?
   `).bind(accountUuid, action, windowStart, limit).run();
 
   // Prune only this account's stale counters; no scheduled/paid cleanup resource is needed.

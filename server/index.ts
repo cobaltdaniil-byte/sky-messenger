@@ -228,6 +228,22 @@ async function start(): Promise<void> {
       runtimeMetrics.recordRequest(requestBytes, outputBytes, response.status, performance.now() - started);
     } catch (error) {
       const tooLarge = error instanceof Error && error.message === "request_body_too_large";
+      if (!tooLarge) {
+        const details = error && typeof error === "object"
+          ? error as { name?: unknown; message?: unknown; code?: unknown }
+          : {};
+        const route = (incoming.url ?? "/").split("?")[0]!
+          .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id")
+          .replace(/\/[0-9]{9,}(?=\/|$)/g, "/:id");
+        console.error("[sky-api] request failed", {
+          method: (incoming.method ?? "GET").toUpperCase(),
+          route,
+          errorName: typeof details.name === "string" ? details.name : "UnknownError",
+          databaseCode: typeof details.code === "string" && /^[A-Z0-9]{5}$/.test(details.code)
+            ? details.code : undefined,
+          message: typeof details.message === "string" ? details.message : "unknown error",
+        });
+      }
       const response = Response.json(
         { error: tooLarge ? "payload_too_large" : "internal_error" },
         { status: tooLarge ? 413 : 500, headers: { "Cache-Control": "no-store" } },

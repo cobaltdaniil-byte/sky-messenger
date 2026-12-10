@@ -68,6 +68,8 @@ jobs:
         run: npm test
       - name: Apply all 23 migrations to real PostgreSQL
         run: npm run db:migrate:postgres
+      - name: Verify authenticated MLS history polling on real PostgreSQL
+        run: node scripts/check-mls-postgres-transport.mjs
       - name: Verify migrations and trigger invariants are installed
         run: |
           node --input-type=module <<'NODE'
