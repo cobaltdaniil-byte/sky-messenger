@@ -1231,7 +1231,562 @@ async function refreshAdminDashboard(): Promise<void> {
     if (adminRefreshButton) adminRefreshButton.disabled = false;
   }
 }
-adminRefreshButton?.addEventListener("click", () => { void refreshAdminDashboard(); });
+
+function adminSetStatus(message: string, isError = false): void {
+  if (!adminStatus) return;
+  adminStatus.textContent = message;
+  adminStatus.dataset.state = isError ? "error" : "ready";
+}
+
+function adminDate(value: number | null): string {
+  return value === null ? "—" : new Date(value).toLocaleString("ru-RU", {
+    dateStyle: "short", timeStyle: "short",
+  });
+}
+
+function adminActionButton(label: string, action: () => void | Promise<void>, kind = "small-action"): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = kind;
+  button.textContent = label;
+  button.addEventListener("click", () => { void action(); });
+  return button;
+}
+
+function renderAdminOverview(stats: {
+  accounts: number; verified: number; unverified: number; signupsToday: number;
+  signups7d: number; activeDevices: number; groups: number; reports: number;
+  openReports: number; administrators: number; bots: number; activeBots: number;
+  restrictedAccounts: number;
+}): void {
+  const values: Array<[string, number]> = [
+    ["admin-stat-accounts", stats.accounts],
+    ["admin-stat-verified", stats.verified],
+    ["admin-stat-unverified", stats.unverified],
+    ["admin-stat-devices", stats.activeDevices],
+    ["admin-stat-groups", stats.groups],
+    ["admin-stat-reports", stats.reports],
+    ["admin-stat-open-reports", stats.openReports],
+    ["admin-stat-restricted", stats.restrictedAccounts],
+    ["admin-stat-bots", stats.bots],
+    ["admin-stat-active-bots", stats.activeBots],
+    ["admin-stat-admins", stats.administrators],
+  ];
+  for (const [id, value] of values) {
+    const element = document.querySelector<HTMLElement>("#" + id);
+    if (element) {
+      const prefix = id.includes("open-reports") ? "Открытые: " :
+        id.includes("unverified") ? "Ожидают: " :
+        id.includes("signups") ? "Регистрации: " : "";
+      element.textContent = prefix + new Intl.NumberFormat("ru-RU").format(value);
+    }
+  }
+  const signups = document.querySelector<HTMLElement>("#admin-stat-signups");
+  if (signups) signups.textContent =
+    "Сегодня: " + stats.signupsToday + " · за 7 дней: " + stats.signups7d;
+}
+
+async function refreshAdminOverview(): Promise<void> {
+  const result = await adminConsoleApi.overview();
+  renderAdminOverview(result.stats);
+  adminSetStatus("Обзор обновлён · " + adminDate(Date.parse(result.asOf)));
+}
+
+async function updateAdminUser(accountId: string, changes: Record<string, unknown>): Promise<void> {
+  try {
+    await adminConsoleApi.updateUser(accountId, changes);
+    adminSetStatus("Изменения пользователя сохранены.");
+    await refreshAdminUsers(adminUserSearch?.value ?? "");
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить пользователя.", true);
+  }
+}
+
+function renderAdminDeviceList(container: HTMLElement, devices: AdminDevice[], accountId: string): void {
+  const list = document.createElement("div");
+  list.className = "admin-device-list";
+  if (!devices.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "У устройств пока нет записей.";
+    list.append(empty);
+  }
+  for (const device of devices) {
+    const row = document.createElement("article");
+    row.className = "admin-device-row";
+    const identity = document.createElement("div");
+    const id = document.createElement("strong");
+    id.textContent = device.id;
+    const meta = document.createElement("small");
+    meta.textContent = "Создано: " + adminDate(device.createdAt) +
+      " · Последняя активность: " + adminDate(device.lastSeenAt);
+    const fingerprint = document.createElement("small");
+    fingerprint.textContent = "Ключ: " + device.fingerprint.slice(0, 12) + "…";
+    identity.append(id, meta, fingerprint);
+    row.append(identity);
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = device.active ? "Активно" : "Отозвано";
+    row.append(status);
+    if (device.active && (activeAccountRole === "owner" || activeAccountRole === "admin")) {
+      row.append(adminActionButton("Отозвать устройство", async () => {
+        if (!window.confirm("Завершить сессии этого устройства?")) return;
+        try {
+          await adminConsoleApi.revokeDevice(accountId, device.id);
+          adminSetStatus("Устройство отозвано, его серверные сессии завершены.");
+          const fresh = await adminConsoleApi.devices(accountId);
+          renderAdminDeviceList(container, fresh.devices, accountId);
+        } catch (error) {
+          adminSetStatus(error instanceof Error ? error.message : "Не удалось отозвать устройство.", true);
+        }
+      }, "small-action danger-action"));
+    }
+    list.append(row);
+  }
+  container.replaceChildren(list);
+}
+
+function renderAdminUsers(users: AdminUser[]): void {
+  if (!adminUsersList) return;
+  adminUsersList.replaceChildren();
+  if (!users.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Пользователи по этому запросу не найдены.";
+    adminUsersList.append(empty);
+    return;
+  }
+
+  for (const user of users) {
+    const card = document.createElement("article");
+    card.className = "admin-user-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const identity = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = user.displayName;
+    const skyId = document.createElement("span");
+    skyId.textContent = "SKY ID " + user.skyId;
+    identity.append(name, skyId);
+    const state = document.createElement("span");
+    state.className = "admin-status-chip";
+    state.textContent = user.status === "active" ? "Активен" :
+      user.status === "suspended" ? "Приостановлен" : "Заблокирован";
+    heading.append(identity, state);
+    card.append(heading);
+
+    const facts = document.createElement("p");
+    facts.className = "admin-user-facts";
+    facts.textContent = (user.verified ? "Верифицирован" : "Не верифицирован") +
+      " · Роль: " + user.role +
+      " · Устройств: " + user.activeDevices +
+      " · Создан: " + adminDate(user.createdAt) +
+      " · Активность: " + adminDate(user.lastSeenAt);
+    card.append(facts);
+    if (user.statusReason) {
+      const reason = document.createElement("p");
+      reason.className = "admin-user-reason";
+      reason.textContent = "Причина ограничения: " + user.statusReason;
+      card.append(reason);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "admin-user-actions";
+
+    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator") {
+      actions.append(adminActionButton(
+        user.verified ? "Снять верификацию" : "Верифицировать",
+        () => updateAdminUser(user.id, { verified: !user.verified }),
+      ));
+    }
+
+    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+      const idInput = document.createElement("input");
+      idInput.className = "admin-inline-input";
+      idInput.inputMode = "numeric";
+      idInput.maxLength = 9;
+      idInput.value = user.skyId;
+      idInput.setAttribute("aria-label", "Новый SKY ID для " + user.displayName);
+      actions.append(idInput, adminActionButton("Сменить SKY ID", async () => {
+        await updateAdminUser(user.id, { skyId: idInput.value.trim() });
+      }));
+      const reasonInput = document.createElement("input");
+      reasonInput.className = "admin-inline-input";
+      reasonInput.maxLength = 500;
+      reasonInput.placeholder = "Причина ограничения";
+      reasonInput.setAttribute("aria-label", "Причина ограничения " + user.displayName);
+      actions.append(reasonInput, adminActionButton(
+        user.status === "active" ? "Заблокировать" : "Снять блокировку",
+        async () => {
+          if (user.status === "active" && reasonInput.value.trim().length < 3) {
+            adminSetStatus("Перед блокировкой укажи причину (минимум 3 символа).", true);
+            reasonInput.focus();
+            return;
+          }
+          await updateAdminUser(user.id, user.status === "active"
+            ? { status: "banned", reason: reasonInput.value.trim() }
+            : { status: "active" });
+        },
+        user.status === "active" ? "small-action danger-action" : "small-action",
+      ));
+
+      const roleSelect = document.createElement("select");
+      roleSelect.className = "admin-inline-select";
+      for (const [value, label] of [
+        ["user", "Обычный пользователь"], ["admin", "Администратор"],
+        ["moderator", "Модератор"], ["support", "Поддержка"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        roleSelect.append(option);
+      }
+      roleSelect.value = user.role === "owner" ? "user" : user.role;
+      roleSelect.disabled = user.role === "owner";
+      actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+        await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
+      }));
+    }
+
+    actions.append(adminActionButton("Устройства", async () => {
+      const existing = card.querySelector<HTMLElement>(".admin-device-detail");
+      if (existing) { existing.remove(); return; }
+      const detail = document.createElement("div");
+      detail.className = "admin-device-detail";
+      detail.textContent = "Загружаем устройства…";
+      card.append(detail);
+      try {
+        const result = await adminConsoleApi.devices(user.id);
+        renderAdminDeviceList(detail, result.devices, user.id);
+      } catch (error) {
+        detail.textContent = error instanceof Error ? error.message : "Не удалось загрузить устройства.";
+      }
+    }));
+    card.append(actions);
+    adminUsersList.append(card);
+  }
+}
+
+async function refreshAdminUsers(query = ""): Promise<void> {
+  if (!adminUsersList) return;
+  adminUsersList.textContent = "Загружаем список пользователей…";
+  const result = await adminConsoleApi.users(query);
+  renderAdminUsers(result.users);
+  adminSetStatus("Найдено пользователей: " + result.users.length);
+}
+
+function renderAdminReports(reports: AdminReport[]): void {
+  if (!adminReportsList) return;
+  adminReportsList.replaceChildren();
+  if (!reports.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Жалоб с таким статусом нет.";
+    adminReportsList.append(empty);
+    return;
+  }
+  for (const report of reports) {
+    const card = document.createElement("article");
+    card.className = "admin-report-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const title = document.createElement("strong");
+    title.textContent = report.category + " · " + report.target.displayName + " (SKY ID " + report.target.skyId + ")";
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = report.status;
+    heading.append(title, status);
+    const details = document.createElement("p");
+    details.textContent = report.details;
+    const meta = document.createElement("small");
+    meta.textContent = "Отправитель: " + report.reporter.displayName + " · " +
+      adminDate(report.createdAt);
+    card.append(heading, details, meta);
+    if (report.resolutionNote) {
+      const note = document.createElement("p");
+      note.className = "admin-user-reason";
+      note.textContent = "Комментарий модератора: " + report.resolutionNote;
+      card.append(note);
+    }
+    if (report.status === "new" || report.status === "reviewing") {
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      const resolution = document.createElement("input");
+      resolution.className = "admin-inline-input";
+      resolution.maxLength = 1000;
+      resolution.placeholder = "Комментарий к решению";
+      resolution.setAttribute("aria-label", "Комментарий по жалобе");
+      actions.append(resolution);
+      actions.append(adminActionButton("Взять в работу", async () => {
+        await updateAdminReport(report.id, { status: "reviewing" });
+      }));
+      actions.append(adminActionButton("Решить", async () => {
+        if (resolution.value.trim().length < 3) {
+          adminSetStatus("Добавь комментарий к решению жалобы.", true);
+          resolution.focus();
+          return;
+        }
+        await updateAdminReport(report.id, { status: "resolved", resolutionNote: resolution.value.trim() });
+      }));
+      actions.append(adminActionButton("Отклонить", async () => {
+        if (resolution.value.trim().length < 3) {
+          adminSetStatus("Укажи причину отклонения жалобы.", true);
+          resolution.focus();
+          return;
+        }
+        await updateAdminReport(report.id, { status: "rejected", resolutionNote: resolution.value.trim() });
+      }, "small-action danger-action"));
+      card.append(actions);
+    }
+    adminReportsList.append(card);
+  }
+}
+
+async function updateAdminReport(
+  reportId: string,
+  changes: { status: "reviewing" | "resolved" | "rejected"; resolutionNote?: string },
+): Promise<void> {
+  try {
+    await adminConsoleApi.updateReport(reportId, changes);
+    adminSetStatus("Статус жалобы обновлён.");
+    await refreshAdminReports();
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось обновить жалобу.", true);
+  }
+}
+
+async function refreshAdminReports(): Promise<void> {
+  if (!adminReportsList) return;
+  adminReportsList.textContent = "Загружаем жалобы…";
+  const result = await adminConsoleApi.reports(adminReportFilter?.value ?? "");
+  renderAdminReports(result.reports);
+  adminSetStatus("Жалоб загружено: " + result.reports.length);
+}
+
+function renderAdminBots(bots: AdminBot[]): void {
+  if (!adminBotsList) return;
+  adminBotsList.replaceChildren();
+  if (!bots.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Пока нет зарегистрированных ботов.";
+    adminBotsList.append(empty);
+    return;
+  }
+  for (const bot of bots) {
+    const card = document.createElement("article");
+    card.className = "admin-bot-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const name = document.createElement("strong");
+    name.textContent = bot.name + " · " + bot.botId;
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = bot.status === "active" ? "Активен" : bot.status === "disabled" ? "Выключен" : "Заблокирован";
+    heading.append(name, status);
+    const description = document.createElement("p");
+    description.textContent = bot.description || "Без описания.";
+    const meta = document.createElement("small");
+    meta.textContent = "Команды: " + (bot.commands.length ? bot.commands.join(", ") : "не заданы") +
+      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt);
+    card.append(heading, description, meta);
+    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      if (bot.status !== "blocked") {
+        actions.append(adminActionButton(
+          bot.status === "active" ? "Выключить" : "Включить",
+          async () => {
+            await updateAdminBot(bot.id, { status: bot.status === "active" ? "disabled" : "active" });
+          },
+        ));
+        actions.append(adminActionButton("Заблокировать", async () => {
+          await updateAdminBot(bot.id, { status: "blocked" });
+        }, "small-action danger-action"));
+      }
+      card.append(actions);
+    }
+    adminBotsList.append(card);
+  }
+}
+
+async function updateAdminBot(botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status">>): Promise<void> {
+  try {
+    await adminConsoleApi.updateBot(botId, changes);
+    adminSetStatus("Настройки бота сохранены.");
+    await refreshAdminBots();
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить бота.", true);
+  }
+}
+
+async function refreshAdminBots(): Promise<void> {
+  if (!adminBotsList) return;
+  adminBotsList.textContent = "Загружаем каталог ботов…";
+  const result = await adminConsoleApi.bots();
+  renderAdminBots(result.bots);
+  adminSetStatus("Ботов в каталоге: " + result.bots.length);
+}
+
+function renderAdminAudit(events: AdminAuditEvent[]): void {
+  if (!adminAuditList) return;
+  adminAuditList.replaceChildren();
+  if (!events.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Административных действий пока нет.";
+    adminAuditList.append(empty);
+    return;
+  }
+  for (const event of events) {
+    const row = document.createElement("article");
+    row.className = "admin-audit-row";
+    const action = document.createElement("strong");
+    action.textContent = event.action;
+    const actor = document.createElement("span");
+    actor.textContent = event.actor.displayName + " · SKY ID " + event.actor.skyId;
+    const target = document.createElement("small");
+    target.textContent = event.targetType + " · " + event.targetId;
+    const date = document.createElement("small");
+    date.textContent = adminDate(event.createdAt);
+    row.append(action, actor, target, date);
+    adminAuditList.append(row);
+  }
+}
+
+async function refreshAdminAudit(): Promise<void> {
+  if (!adminAuditList) return;
+  adminAuditList.textContent = "Загружаем журнал действий…";
+  const result = await adminConsoleApi.audit();
+  renderAdminAudit(result.events);
+  adminSetStatus("Событий в журнале: " + result.events.length);
+}
+
+function setAdminPanel(name: string): void {
+  activeAdminPanel = name;
+  for (const button of adminPanelButtons) {
+    const active = button.dataset.adminPanel === name;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  for (const panel of adminPanelContents) panel.hidden = panel.dataset.adminContent !== name;
+}
+
+function refreshAdminPanelAccess(): void {
+  for (const button of adminPanelButtons) {
+    const panel = button.dataset.adminPanel;
+    button.hidden =
+      (panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
+      (panel === "resources" && activeAccountRole !== "owner");
+  }
+  if (adminBotForm) adminBotForm.hidden = activeAccountRole !== "owner" && activeAccountRole !== "admin";
+}
+
+async function refreshAdminPanel(): Promise<void> {
+  if (activeAccountRole === "user" || adminConsoleBusy) return;
+  adminConsoleBusy = true;
+  if (adminRefreshButton) adminRefreshButton.disabled = true;
+  try {
+    switch (activeAdminPanel) {
+      case "overview": await refreshAdminOverview(); break;
+      case "users": await refreshAdminUsers(adminUserSearch?.value ?? ""); break;
+      case "reports": await refreshAdminReports(); break;
+      case "bots": await refreshAdminBots(); break;
+      case "audit": await refreshAdminAudit(); break;
+      case "resources":
+        if (activeAccountRole === "owner") await refreshAdminDashboard();
+        break;
+      case "roles": adminSetStatus("Роли проверяются сервером при каждом запросе."); break;
+      default: setAdminPanel("overview"); await refreshAdminOverview();
+    }
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить раздел администрирования.", true);
+  } finally {
+    adminConsoleBusy = false;
+    if (adminRefreshButton) adminRefreshButton.disabled = false;
+  }
+}
+
+for (const button of adminPanelButtons) {
+  button.addEventListener("click", () => {
+    const panel = button.dataset.adminPanel;
+    if (!panel) return;
+    if ((panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
+        (panel === "resources" && activeAccountRole !== "owner")) return;
+    setAdminPanel(panel);
+    void refreshAdminPanel();
+  });
+}
+
+adminRefreshButton?.addEventListener("click", () => { void refreshAdminPanel(); });
+adminUsersRefreshButton?.addEventListener("click", () => {
+  void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить пользователей.", true));
+});
+adminUserSearchButton?.addEventListener("click", () => {
+  void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Поиск пользователей не выполнен.", true));
+});
+adminUserSearch?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void refreshAdminUsers(adminUserSearch.value).catch((error) =>
+      adminSetStatus(error instanceof Error ? error.message : "Поиск пользователей не выполнен.", true));
+  }
+});
+adminReportFilter?.addEventListener("change", () => {
+  void refreshAdminReports().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить жалобы.", true));
+});
+adminAuditRefreshButton?.addEventListener("click", () => {
+  void refreshAdminAudit().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить аудит.", true));
+});
+adminBotForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions) return;
+  if (activeAccountRole !== "owner" && activeAccountRole !== "admin") return;
+  const name = adminBotName.value.trim();
+  const description = adminBotDescription.value.trim();
+  const commands = adminBotCommands.value.split(",").map((value) => value.trim()).filter(Boolean);
+  const permissions = [...adminBotPermissions.selectedOptions].map((option) => option.value);
+  const submit = adminBotForm.querySelector<HTMLButtonElement>('[type="submit"]');
+  if (submit) submit.disabled = true;
+  if (adminBotStatus) adminBotStatus.textContent = "Создаём бота…";
+  if (adminBotToken) adminBotToken.hidden = true;
+  try {
+    const result = await adminConsoleApi.createBot({ name, description, commands, permissions });
+    if (adminBotStatus) adminBotStatus.textContent = "Бот создан и выключен. Токен показывается только один раз.";
+    if (adminBotToken) {
+      adminBotToken.replaceChildren();
+      const label = document.createElement("p");
+      label.textContent = "Скопируй токен сейчас — повторно он не отображается.";
+      const tokenValue = document.createElement("code");
+      tokenValue.textContent = result.token;
+      const copy = adminActionButton("Скопировать токен", async () => {
+        try {
+          await navigator.clipboard.writeText(result.token);
+          if (adminBotStatus) adminBotStatus.textContent = "Токен скопирован.";
+        } catch {
+          if (adminBotStatus) adminBotStatus.textContent = "Не удалось скопировать. Выдели токен вручную.";
+        }
+      });
+      adminBotToken.append(label, tokenValue, copy);
+      adminBotToken.hidden = false;
+    }
+    adminBotForm.reset();
+    await refreshAdminBots();
+    await refreshAdminOverview();
+  } catch (error) {
+    if (adminBotStatus) adminBotStatus.textContent =
+      error instanceof Error ? error.message : "Не удалось создать бота.";
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
 
 function formatDeviceTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
