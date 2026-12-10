@@ -29,7 +29,8 @@
     "check:local-e2e": "node scripts/test-local-worker-mls-e2e.mjs",
     "check:local-auth-e2e": "node scripts/test-local-worker-auth-e2e.mjs",
     "server:start": "tsx server/index.ts",
-    "db:migrate:postgres": "tsx server/migrate-postgres.ts"
+    "db:migrate:postgres": "tsx server/migrate-postgres.ts",
+    "db:import:d1": "tsx server/import-d1-export.ts"
   },
   "dependencies": {
     "@serenity-kit/opaque": "1.1.0",
