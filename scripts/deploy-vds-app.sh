@@ -35,30 +35,12 @@ case "${DATABASE_URL:-}" in
   *) fail "DATABASE_URL does not target the local sky_messenger database." ;;
 esac
 
-ACCOUNTS="$(runuser -u postgres -- psql -d sky_messenger -Atc "SELECT count(*) FROM accounts;")"
-OWNER_CLAIMED="$(runuser -u postgres -- psql -d sky_messenger -Atc "SELECT owner_claimed FROM system_state WHERE id = 1;")"
-[[ "$ACCOUNTS" == "0" ]] || fail "The VDS database is not fresh (accounts are present); refusing to overwrite or reset it."
-[[ "$OWNER_CLAIMED" == "0" ]] || fail "The fresh database owner state is not unclaimed; refusing to alter it."
+OWNER_STATE="$(runuser -u postgres -- psql -d sky_messenger -Atc "SELECT owner_claimed FROM system_state WHERE id = 1;")"
+[[ "$OWNER_STATE" == "0" || "$OWNER_STATE" == "1" ]] || fail "The SKY system state row is missing or invalid."
 
-# Make sure all application tables are empty except the migration-owned system_state seed.
-runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
-DO $$
-DECLARE item record; row_count bigint;
-BEGIN
-  FOR item IN
-    SELECT tablename FROM pg_tables
-    WHERE schemaname = 'public'
-      AND tablename NOT IN ('system_state', 'sky_schema_migrations', 'sky_data_imports')
-  LOOP
-    EXECUTE format('SELECT count(*) FROM %I', item.tablename) INTO row_count;
-    IF row_count <> 0 THEN
-      RAISE EXCEPTION 'Fresh VDS database contains rows in table %', item.tablename;
-    END IF;
-  END LOOP;
-END $$;
-SQL
-
-printf '[vds] Clean PostgreSQL database confirmed; no user rows will be imported.\n'
+# Deployments are updates, not reinstalls: keep accounts, chats, admin roles,
+# sessions and all PostgreSQL rows intact after the first real user registers.
+printf '[vds] Existing PostgreSQL data will be preserved; deployment will not reset, truncate or import accounts.\\n'
 
 # npm ci can fail while cleaning a stale or mixed-owner dependency tree.
 # node_modules is generated output only; remove that directory, never source files or PostgreSQL data.
