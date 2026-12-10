@@ -85,6 +85,7 @@ app.innerHTML = `
           <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
           <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
         </form>
+        <button class="text-button mobile-register-link" type="button" data-tab="register" aria-controls="panel-register">Создать аккаунт</button>
         <button class="text-button" type="button" data-tab="recoveryInfo">Восстановить доступ</button>
       </section>
 
