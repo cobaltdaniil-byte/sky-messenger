@@ -18,6 +18,10 @@ node --check "$APP_DIR/scripts/provision-vds-auth.mjs"
 bash -n "$APP_DIR/scripts/deploy-vds-app.sh"
 
 [[ "${EUID}" -eq 0 ]] || fail "Run this deployment script as root."
+
+# Prevent concurrent manual/CI deployments from mutating node_modules or the live service together.
+exec 9>/run/lock/sky-messenger-deploy.lock
+flock -n 9 || fail "Another SKY deployment is already running."
 [[ "$PWD" == "$APP_DIR" ]] || fail "Unexpected checkout directory; refusing to deploy."
 [[ -s "$DB_ENV" ]] || fail "The protected PostgreSQL environment file is missing."
 [[ "$(stat -c '%a' "$DB_ENV")" == "640" ]] || fail "database.env must have mode 0640."
@@ -67,7 +71,9 @@ rm -rf -- "$APP_DIR/node_modules"
 sudo -u skyapp -H -- bash -lc '
   set -euo pipefail
   cd /opt/sky-messenger/vds-migration
-  npm ci --no-audit --no-fund
+  npm ci --include=dev --no-audit --no-fund
+  test -x node_modules/.bin/tsx
+  test -x node_modules/.bin/vite
 '
 
 # Generate a new VDS-only OPAQUE identity once. The helper is deliberately idempotent and never prints values.
