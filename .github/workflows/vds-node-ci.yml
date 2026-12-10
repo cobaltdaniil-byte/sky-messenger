@@ -93,6 +93,22 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Test guarded D1 import, binary preservation and idempotent re-run
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIXTURE="$GITHUB_WORKSPACE/test/fixtures/d1-import-fixture.sql"
+          FIXTURE_SHA="$(sha256sum "$FIXTURE" | awk '{print $1}')"
+          export D1_EXPORT_FILE="$FIXTURE"
+          export D1_IMPORT_EXPECTED_SHA256="$FIXTURE_SHA"
+          npm run db:import:d1
+          npm run db:import:d1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'IMPORTED_ACCOUNTS=' || count(*) FROM accounts;
+          SELECT 'IMPORTED_KEY_PACKAGES=' || count(*) FROM mls_key_packages;
+          SELECT 'BINARY_PAYLOAD=' || encode(payload, 'hex') FROM mls_key_packages;
+          SELECT 'D1_IMPORT_MARKER=' || count(*) FROM sky_data_imports;
+          SQL
       - name: Verify migration runner is idempotent
         run: npm run db:migrate:postgres
       - name: Build PWA assets
