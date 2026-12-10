@@ -3380,8 +3380,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     activeGroupMembersResult = result;
     const knownDisplayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
     for (const member of result.members) {
-      if (member.public_id && member.display_name.trim()) {
-        knownDisplayNames.set(member.public_id, member.display_name.trim());
+      if (member.display_name.trim()) {
+        if (member.public_id) knownDisplayNames.set(member.public_id, member.display_name.trim());
+        for (const identityPublicId of member.identity_public_ids ?? []) {
+          knownDisplayNames.set(identityPublicId, member.display_name.trim());
+        }
       }
     }
     groupMemberDisplayNames.set(conversationId, knownDisplayNames);
