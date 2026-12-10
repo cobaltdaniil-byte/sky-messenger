@@ -10,7 +10,7 @@ SERVICE_FILE="/etc/systemd/system/sky-messenger.service"
 NGINX_SITE="/etc/nginx/sites-available/sky-messenger"
 
 fail() {
-  printf '[vds] ERROR: %s\\n' "$1" >&2
+  printf '[vds] ERROR: %s\n' "$1" >&2
   exit 1
 }
 
@@ -51,7 +51,7 @@ BEGIN
 END $$;
 SQL
 
-printf '[vds] Clean PostgreSQL database confirmed; no user rows will be imported.\\n'
+printf '[vds] Clean PostgreSQL database confirmed; no user rows will be imported.\n'
 
 # Install the complete lockfile dependency set because this release must build its own pinned PWA.
 runuser -u skyapp -H -- bash -lc '
@@ -136,10 +136,10 @@ printf '%s' "$STATUS_JSON" | node --input-type=module -e '
   if (status.authenticationConfigured !== true ||
       status.features?.registration !== true ||
       status.features?.authentication !== true) {
-    process.stderr.write("[vds] OPAQUE registration/login are not enabled; refusing to publish the app.\\n");
+    process.stderr.write("[vds] OPAQUE registration/login are not enabled; refusing to publish the app.\n");
     process.exit(1);
   }
-  process.stdout.write("[vds] New OPAQUE authentication is configured; registration and login are enabled.\\n");
+  process.stdout.write("[vds] New OPAQUE authentication is configured; registration and login are enabled.\n");
 '
 
 # Publish only through HTTPS. The default Hosting Russia hostname must resolve to this VDS.
@@ -201,6 +201,6 @@ printf '%s' "$HTTPS_STATUS" | node --input-type=module -e '
 '
 curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
 
-printf '[vds] DEPLOYMENT_OK https://%s/\\n' "$DOMAIN"
-printf '[vds] Build commit: %s\\n' "$(git rev-parse --short HEAD)"
-printf '[vds] Database: fresh PostgreSQL; imported accounts=0; old D1 archive was not touched.\\n'
+printf '[vds] DEPLOYMENT_OK https://%s/\n' "$DOMAIN"
+printf '[vds] Build commit: %s\n' "$(git rev-parse --short HEAD)"
+printf '[vds] Database: fresh PostgreSQL; imported accounts=0; old D1 archive was not touched.\n'
