@@ -1,0 +1,62 @@
+name: VPS admin access verification
+
+on:
+  push:
+    branches:
+      - ops/vps-ssh-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-admin:
+    name: Verify skyadmin SSH and sudo access
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install SSH helper and verify server fingerprint
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$KEY_FILE"
+          ACTUAL="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}')"
+          EXPECTED="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::SSH host fingerprint mismatch."
+            exit 1
+          fi
+          echo "Provider-confirmed host key matches."
+
+      - name: Log in as skyadmin and verify sudo
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          RESULT="$(sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            skyadmin@"$VPS_HOST" 'id -un; groups; sudo -S -p "" id -u' <<< "$SSHPASS")"
+          printf '%s\n' "$RESULT"
+          if [[ "$(printf '%s\n' "$RESULT" | tail -n 1)" != "0" ]]; then
+            echo "::error::skyadmin login succeeded but sudo verification failed."
+            exit 1
+          fi
+          echo "SKYADMIN_SSH_AND_SUDO=OK"
