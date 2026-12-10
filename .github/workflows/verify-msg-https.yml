@@ -35,7 +35,8 @@ jobs:
           DOMAIN="msg.cobaltinc.ru"
           HEADERS="$RUNNER_TEMP/http-headers.txt"
           CODE="$(curl --silent --show-error --max-time 20 -D "$HEADERS" -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
-          LOCATION="$(awk 'tolower($1) == "location:" {print $2}' "$HEADERS" | tr -d '\\r' | tail -n 1)"
+          LOCATION_RAW="$(awk 'tolower($1) == "location:" {print $2}' "$HEADERS" | tail -n 1)"
+          LOCATION="${LOCATION_RAW%$'\r'}"
           echo "HTTP status: $CODE"
           echo "Location: ${LOCATION:-missing}"
           [[ "$CODE" == "301" || "$CODE" == "308" ]]
