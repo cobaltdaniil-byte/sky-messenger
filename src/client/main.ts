@@ -670,54 +670,82 @@ type DeferredPwaInstallPrompt = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
+type NavigatorWithWebAppInstall = Navigator & { install?: () => Promise<void> };
 
 const pwaInstallPanel = document.querySelector<HTMLElement>("#pwa-install-panel");
 const pwaInstallButton = document.querySelector<HTMLButtonElement>("#pwa-install-button");
 const pwaInstallHelp = document.querySelector<HTMLElement>("#pwa-install-help");
-let deferredPwaInstallPrompt: DeferredPwaInstallPrompt | null = null;
+const navigatorWithWebAppInstall = navigator as NavigatorWithWebAppInstall;
+const supportsWebAppInstall = typeof navigatorWithWebAppInstall.install === "function";
+const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isStandalonePwa = window.matchMedia("(display-mode: standalone)").matches ||
   Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-if (pwaInstallPanel && isStandalonePwa) pwaInstallPanel.hidden = true;
+let deferredPwaInstallPrompt: DeferredPwaInstallPrompt | null = null;
+
+// Android: show our button only after the browser confirms it can display
+// the real, browser-owned install dialog. iPhone uses the supported Home Screen flow.
+if (pwaInstallPanel) {
+  pwaInstallPanel.hidden = isStandalonePwa || (!isAppleMobile && !supportsWebAppInstall);
+}
+if (isAppleMobile && pwaInstallHelp && !isStandalonePwa) {
+  pwaInstallHelp.textContent = "На iPhone: нажми «Поделиться» в Safari, затем «На экран Домой» и «Добавить».";
+  pwaInstallHelp.hidden = false;
+}
 
 window.addEventListener("beforeinstallprompt", (event: Event) => {
   event.preventDefault();
   deferredPwaInstallPrompt = event as DeferredPwaInstallPrompt;
+  if (pwaInstallPanel && !isStandalonePwa) pwaInstallPanel.hidden = false;
 });
 
 function showManualPwaInstallHelp(): void {
   if (!pwaInstallHelp) return;
-  const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   pwaInstallHelp.textContent = isAppleMobile
     ? "На iPhone: открой SKY в Safari, нажми «Поделиться», затем «На экран Домой»."
-    : "Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».";
+    : "В этом браузере нет встроенного окна установки. Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».";
   pwaInstallHelp.hidden = false;
 }
 
 pwaInstallButton?.addEventListener("click", async () => {
-  const installPrompt = deferredPwaInstallPrompt;
-  if (!installPrompt) {
-    showManualPwaInstallHelp();
-    return;
-  }
-
-  deferredPwaInstallPrompt = null;
-  pwaInstallButton.disabled = true;
+  if (pwaInstallButton.getAttribute("aria-disabled") === "true") return;
+  pwaInstallButton.setAttribute("aria-disabled", "true");
   try {
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice.outcome === "accepted") {
+    if (supportsWebAppInstall) {
+      // Call from the click handler so the browser receives the user gesture.
+      await navigatorWithWebAppInstall.install!.call(navigator);
       if (pwaInstallHelp) {
-        pwaInstallHelp.textContent = "SKY добавляется на главный экран.";
+        pwaInstallHelp.textContent = "SKY установлено или уже добавлено на главный экран.";
+        pwaInstallHelp.hidden = false;
+      }
+      pwaInstallPanel?.setAttribute("hidden", "");
+    } else if (deferredPwaInstallPrompt) {
+      const installPrompt = deferredPwaInstallPrompt;
+      deferredPwaInstallPrompt = null;
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        if (pwaInstallHelp) {
+          pwaInstallHelp.textContent = "Подтверди установку SKY в окне браузера. Значок появится на главном экране.";
+          pwaInstallHelp.hidden = false;
+        }
+      } else {
+        showManualPwaInstallHelp();
+      }
+    } else {
+      showManualPwaInstallHelp();
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      if (pwaInstallHelp) {
+        pwaInstallHelp.textContent = "Установка отменена. Её можно запустить ещё раз из меню браузера.";
         pwaInstallHelp.hidden = false;
       }
     } else {
       showManualPwaInstallHelp();
     }
-  } catch {
-    showManualPwaInstallHelp();
   } finally {
-    pwaInstallButton.disabled = false;
+    pwaInstallButton.removeAttribute("aria-disabled");
   }
 });
 
