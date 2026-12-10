@@ -1,0 +1,180 @@
+name: Apply PostgreSQL schema to VDS
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - "server/**"
+      - "migrations/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/vps-apply-postgres-schema.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-postgres-schema
+  cancel-in-progress: false
+
+jobs:
+  apply-schema:
+    name: Apply verified schema to local-only VDS PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate SSH settings
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Invalid VPS hostname."
+            exit 1
+          fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          fi
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the provider-confirmed SSH host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS SSH host identity verified."
+
+      - name: Install Node.js 22 and prepare the isolated migration checkout
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" "GITHUB_SHA='$GITHUB_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+            echo "[vds] Installing supported Node.js 22 runtime..."
+            apt-get update -qq
+            apt-get install -y -qq ca-certificates curl gnupg
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key |
+              gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+            chmod 0644 /etc/apt/keyrings/nodesource.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+              > /etc/apt/sources.list.d/nodesource.list
+            apt-get update -qq
+            apt-get install -y -qq nodejs
+          fi
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1); console.log("[vds] Node.js " + process.versions.node)'
+          npm --version
+
+          APP_DIR=/opt/sky-messenger/vds-migration
+          install -d -o skyapp -g skyapp -m 0750 "$APP_DIR"
+          if [[ ! -d "$APP_DIR/.git" ]]; then
+            rmdir "$APP_DIR" 2>/dev/null || true
+            sudo -u skyapp -H git clone --no-checkout https://github.com/cobaltdaniil-byte/sky-messenger.git "$APP_DIR"
+          fi
+          sudo -u skyapp -H git -C "$APP_DIR" fetch --depth=1 origin "$GITHUB_SHA"
+          sudo -u skyapp -H git -C "$APP_DIR" checkout --force --detach "$GITHUB_SHA"
+          sudo -u skyapp -H git -C "$APP_DIR" reset --hard "$GITHUB_SHA"
+          chown -R skyapp:skyapp "$APP_DIR"
+          echo "[vds] Migration checkout pinned to $GITHUB_SHA"
+          REMOTE
+
+      - name: Apply and verify PostgreSQL schema without changing user data
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          APP_DIR=/opt/sky-messenger/vds-migration
+          DB_ENV=/etc/sky-messenger/database.env
+          test -s "$DB_ENV"
+          test "$(stat -c '%a' "$DB_ENV")" = "640"
+          test "$(stat -c '%U:%G' "$DB_ENV")" = "root:skyapp"
+
+          set -a
+          . "$DB_ENV"
+          set +a
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "[vds] DATABASE_URL is missing in the protected database environment file."
+            exit 1
+          fi
+          case "$DATABASE_URL" in
+            postgresql://sky_messenger:*@127.0.0.1:5432/sky_messenger) ;;
+            *)
+              echo "[vds] Database URL does not match the local SKY PostgreSQL target; refusing."
+              exit 1
+              ;;
+          esac
+
+          cd "$APP_DIR"
+          sudo -u skyapp -H npm install --omit=dev --ignore-scripts --no-audit --no-fund
+          sudo -u skyapp -H env DATABASE_URL="$DATABASE_URL" bash -lc '
+            cd /opt/sky-messenger/vds-migration
+            npm run db:migrate:postgres
+            npm run db:migrate:postgres
+          '
+
+          sudo -u postgres psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'MIGRATIONS=' || count(*) FROM sky_schema_migrations;
+          SELECT 'SECURITY_TRIGGERS=' || count(*) FROM pg_trigger WHERE NOT tgisinternal;
+          SELECT 'ACCOUNTS=' || count(*) FROM accounts;
+          SELECT 'DB_ROLE=' || current_user;
+          SQL
+          REMOTE
+
+          echo "VDS PostgreSQL schema was applied and verified. Existing application data was not imported or overwritten."
