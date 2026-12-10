@@ -1118,6 +1118,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (topAccountId) topAccountId.textContent = "SKY ID " + id;
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
+  if (adminLogoutButton) adminLogoutButton.disabled = false;
   activeAccountRole = role;
   refreshAdminPanelAccess();
   if (adminNavButton) adminNavButton.hidden = role === "user";
