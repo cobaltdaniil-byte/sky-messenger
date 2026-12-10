@@ -23,8 +23,8 @@ jobs:
           set -euo pipefail
           DOMAIN="msg.cobaltinc.ru"
           EXPECTED_IP="194.147.114.241"
-          ANSWERS="$(dig +time=5 +tries=1 @1.1.1.1 +short "$DOMAIN" A | grep -E '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' | sort -u || true)"
-          printf 'DNS A answers: %s\\n' "${ANSWERS:-none}"
+          ANSWERS="$(dig +time=5 +tries=1 @1.1.1.1 +short "$DOMAIN" A | awk -F. 'NF == 4 {print}' | sort -u)"
+          echo "DNS A answers: ${ANSWERS:-none}"
           grep -Fxq "$EXPECTED_IP" <<< "$ANSWERS"
           echo "PUBLIC_DNS_OK"
 
@@ -35,8 +35,9 @@ jobs:
           DOMAIN="msg.cobaltinc.ru"
           HEADERS="$RUNNER_TEMP/http-headers.txt"
           CODE="$(curl --silent --show-error --max-time 20 -D "$HEADERS" -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
-          LOCATION="$(awk 'tolower($1) == "location:" {gsub(/\\r/, "", $2); print $2}' "$HEADERS" | tail -n 1)"
-          printf 'HTTP status: %s\\nLocation: %s\\n' "$CODE" "${LOCATION:-missing}"
+          LOCATION="$(awk 'tolower($1) == "location:" {print $2}' "$HEADERS" | tr -d '\\r' | tail -n 1)"
+          echo "HTTP status: $CODE"
+          echo "Location: ${LOCATION:-missing}"
           [[ "$CODE" == "301" || "$CODE" == "308" ]]
           [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
           echo "HTTP_TO_HTTPS_REDIRECT_OK"
