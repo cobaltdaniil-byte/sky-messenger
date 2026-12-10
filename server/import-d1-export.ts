@@ -276,6 +276,12 @@ async function getImportOrder(client: PoolClient, tableSet: Set<string>): Promis
 }
 
 async function main(): Promise<void> {
+  if (process.env.ALLOW_LEGACY_ACCOUNT_IMPORT !== "1") {
+    throw new Error(
+      "Legacy account import is disabled. A clean SKY installation was selected; " +
+      "do not import the archived Cloudflare accounts."
+    );
+  }
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is required.");
   const dumpPath = process.env.D1_EXPORT_FILE ?? DEFAULT_DUMP;
