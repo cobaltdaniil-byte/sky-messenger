@@ -5173,6 +5173,96 @@ registerForm?.addEventListener("submit", async (event) => {
   }
 });
 
+adminSetupForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!adminSetupAvailable || busy) return;
+
+  const displayName = (adminSetupNameInput?.value ?? "").trim();
+  const login = (adminSetupLoginInput?.value ?? "").trim();
+  const phoneNumber = (adminSetupPhoneInput?.value ?? "").trim();
+  const password = adminSetupPasswordInput?.value ?? "";
+  const ownerBootstrapToken = adminBootstrapTokenInput?.value ?? "";
+
+  if (!displayName || !login || !phoneNumber || !password || !ownerBootstrapToken) {
+    showFormError(adminSetupMessage, "Заполни имя, логин, телефон и пароль. Ссылка первичной настройки должна быть действительной.");
+    return;
+  }
+
+  busy = true;
+  if (adminSetupSubmit) adminSetupSubmit.disabled = true;
+  showFormError(adminSetupMessage, "Проверяем одноразовую настройку и начинаем защищённую регистрацию владельца…");
+
+  try {
+    const pending = await authFlow.beginOwnerRegistration({
+      login,
+      displayName,
+      password,
+      ownerBootstrapToken,
+      phoneSource: "manual",
+      privateProfile: { phoneNumber },
+    });
+
+    if (adminSetupPasswordInput) adminSetupPasswordInput.value = "";
+    if (adminSetupPhoneInput) adminSetupPhoneInput.value = "";
+    if (adminSetupNameInput) adminSetupNameInput.value = "";
+    if (adminSetupLoginInput) adminSetupLoginInput.value = "";
+
+    if (!recoveryRoot) {
+      pending.dispose();
+      throw new Error("Не удалось открыть мастер восстановления.");
+    }
+
+    if (adminSetupPanel) adminSetupPanel.hidden = true;
+    recoveryRoot.hidden = false;
+    activeRecoveryDispose?.();
+    disposePendingRegistration = () => pending.dispose();
+    activeRecoveryDispose = mountRecoverySetup({
+      container: recoveryRoot,
+      onComplete: async (phrase) => {
+        const completed = await pending.complete(phrase);
+        const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
+        accountMasterKey = completed.masterKey;
+        activeAccountPublicId = completed.account.id;
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        adminSetupAvailable = false;
+        if (adminBootstrapTokenInput) adminBootstrapTokenInput.value = "";
+        adminPortalMode = "login";
+        window.history.replaceState(null, "", "/admin");
+        if (recoveryRoot) recoveryRoot.hidden = true;
+        showAccount(completed.account.name, completed.account.id, "Владелец SKY создан", completed.account.role);
+        try {
+          await ensureActiveDevice(completed.account.id, completed.masterKey);
+          setStatus("Первичная настройка завершена. Админ-панель готова. " + rememberMessage, "online");
+        } catch (deviceError) {
+          setStatus(
+            "Владелец создан, но устройство пока не подтверждено: " + publicError(deviceError) + ". " + rememberMessage,
+            "offline",
+          );
+        }
+        void refreshAdminPanel();
+      },
+      onCancel: () => {
+        pending.dispose();
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        if (recoveryRoot) recoveryRoot.hidden = true;
+        if (adminSetupPanel) adminSetupPanel.hidden = false;
+        showFormError(adminSetupMessage, "Настройка отменена. Одноразовая ссылка остаётся доступной до создания владельца.");
+      },
+    });
+  } catch (error) {
+    showFormError(adminSetupMessage, publicError(error));
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    if (adminSetupPanel) adminSetupPanel.hidden = false;
+    pendingCleanup();
+  } finally {
+    busy = false;
+    if (adminSetupSubmit) adminSetupSubmit.disabled = !adminSetupAvailable;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
 function pendingCleanup(): void {
   activeRecoveryDispose?.();
   activeRecoveryDispose = null;
