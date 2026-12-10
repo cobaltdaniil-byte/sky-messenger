@@ -49,7 +49,7 @@ function createProfileDatabase(options = {}) {
             if (this.values[0] === account.public_id) return account;
             return options.targetMissing ? null : target;
           }
-          if (query.includes("SELECT account_uuid, public_id, display_name FROM accounts")) {
+          if (query.includes("SELECT account_uuid, public_id, display_name")) {
             return options.targetMissing ? null : target;
           }
           if (query.includes("AS blocked_by_me")) {
