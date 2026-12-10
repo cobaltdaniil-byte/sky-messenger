@@ -309,3 +309,12 @@ GitHub Actions run `48604769060` завершился успешно. Прогн
 - В `scripts/deploy-vds-app.sh` добавлена предварительная очистка только генерируемого `node_modules`; если путь неожиданно является symlink, deploy останавливается без удаления. Исходники, lockfile, база PostgreSQL и D1 export не затрагиваются.
 - Правка сохранена и branch head проверен: `fb4765dbafc47057286836635268283fdc422c65`.
 - Следующий шаг: обновить checkout под пользователем `skyapp` до последнего `feature/vds-node-migration` и повторить запуск скрипта от root. Если возникнет ошибка, сохранять точный текст и не создавать вручную auth.env/не переключать DNS.
+
+
+## CI-деплой: конфликт двух одновременных npm install (11 декабря 2026)
+
+- GitHub Actions run [48631957144](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48631957144) успешно выполнил SSH-проверки, checkout, применение/проверку PostgreSQL schema. Deploy step установил зависимости, но из-за пересечения с ручным запуском того же deploy script на сервере получил неполное дерево node_modules; далее `npm run db:migrate:postgres` завершился `tsx: not found`.
+- Логи содержат многочисленные tar ENOENT warnings во время npm ci, согласующиеся с одновременной очисткой/установкой одного каталога. Это не ошибка авторизации или схемы БД.
+- Перед ошибкой `tsx` helper `[vds-auth]` сообщил, что новая VDS-only OPAQUE identity была создана в `/etc/sky-messenger/auth.env` с правами root:skyapp 0640. Повторный запуск должен валидировать и переиспользовать её; не ротировать ключи.
+- Исправлено: deploy script теперь использует `flock` для единственного активного deployment и запускает `npm ci --include=dev`, затем проверяет наличие `.bin/tsx` и `.bin/vite`, прежде чем мигрировать БД/собирать PWA.
+- Исправление находится в коммите `6a4c56500446cb6838ff2fe65c5d3dad4f60c15c`; push должен автоматически запустить новый CI deploy. Пока сервис/HTTPS не подтверждены.
