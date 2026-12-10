@@ -1052,6 +1052,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
   activeAccountRole = role;
+  refreshAdminPanelAccess();
   if (adminNavButton) adminNavButton.hidden = role === "user";
   if (role === "user" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
     showMainView("chats");
@@ -2199,7 +2200,9 @@ for (const button of mainNavButtons) {
       showMainView(view);
     } else if (view === "admin" && activeAccountRole !== "user") {
       showMainView("admin");
-      void refreshAdminDashboard();
+      setAdminPanel("overview");
+      refreshAdminPanelAccess();
+      void refreshAdminPanel();
     }
   });
 }
