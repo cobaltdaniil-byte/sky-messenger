@@ -198,13 +198,13 @@ jobs:
           set -euo pipefail
           VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
           VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
-          sshpass -e ssh \\
-            -p "$VPS_SSH_PORT" \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
-            -o PreferredAuthentications=password \\
-            -o PubkeyAuthentication=no \\
-            -o PasswordAuthentication=yes \\
-            -o ConnectTimeout=10 \\
-            -o LogLevel=ERROR \\
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
             root@"$VPS_HOST" 'cd /opt/sky-messenger/vds-migration && bash scripts/deploy-vds-app.sh'
