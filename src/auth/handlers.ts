@@ -39,6 +39,7 @@ interface AccountRow {
   public_id: string;
   display_name: string;
   role: string;
+  admin_role?: "admin" | "moderator" | "support" | null;
   is_verified: number;
   opaque_registration_record?: string;
   password_key_envelope?: string;
@@ -136,7 +137,7 @@ function publicAccount(account: AccountRow) {
   return {
     id: account.public_id,
     name: account.display_name,
-    role: account.role,
+    role: account.role === "owner" ? "owner" : account.admin_role ?? "user",
     verified: account.is_verified === 1,
   };
 }
@@ -768,7 +769,9 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
 
     const account = await db.prepare(`
       SELECT account_uuid, public_id, display_name, role, is_verified,
-             password_key_envelope, recovery_key_envelope, recovery_public_key
+             password_key_envelope, recovery_key_envelope, recovery_public_key,
+             (SELECT r.role FROM account_admin_roles r
+              WHERE r.account_uuid = accounts.account_uuid) AS admin_role
       FROM accounts
       WHERE account_uuid = ?
     `).bind(challenge.account_uuid).first<AccountRow>();
@@ -819,7 +822,8 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
   `).bind(now + SESSION_LIFETIME_SECONDS * 1000, tokenHash, now).run();
 
   const account = await configured.db.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
+    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified,
+      (SELECT r.role FROM account_admin_roles r WHERE r.account_uuid = a.account_uuid) AS admin_role
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
@@ -831,7 +835,13 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
             AND device.revoked_at IS NULL
         )
       )
-  `).bind(tokenHash, now).first<AccountRow>();
+      AND NOT EXISTS (
+        SELECT 1 FROM account_controls control
+        WHERE control.account_uuid = a.account_uuid
+          AND control.status <> 'active'
+          AND (control.expires_at IS NULL OR control.expires_at > ?)
+      )
+  `).bind(tokenHash, now, now).first<AccountRow>();
 
   if (!account) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
   return jsonResponse(
@@ -1043,11 +1053,18 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
 
     const recovered = await db.prepare(`
       SELECT a.account_uuid, a.public_id, a.display_name, a.role,
-             a.is_verified, a.recovery_key_envelope, a.private_profile_envelope
+             a.is_verified, a.recovery_key_envelope, a.private_profile_envelope,
+             (SELECT r.role FROM account_admin_roles r WHERE r.account_uuid = a.account_uuid) AS admin_role
       FROM accounts a
       INNER JOIN sessions s ON s.account_uuid = a.account_uuid
       WHERE a.account_uuid = ? AND s.token_hash = ? AND s.expires_at > ?
-    `).bind(account.account_uuid, sessionHash, now).first<RecoveryAccountRow>();
+        AND NOT EXISTS (
+          SELECT 1 FROM account_controls control
+          WHERE control.account_uuid = a.account_uuid
+            AND control.status <> 'active'
+            AND (control.expires_at IS NULL OR control.expires_at > ?)
+        )
+    `).bind(account.account_uuid, sessionHash, now, now).first<RecoveryAccountRow>();
 
     if (!recovered) {
       return errorResponse(401, "invalid_credentials", "Не удалось восстановить доступ. Проверь логин и recovery phrase.");
@@ -1413,7 +1430,7 @@ export interface AuthenticatedAccount {
   accountUuid: string;
   publicId: string;
   displayName: string;
-  role: "owner" | "user";
+  role: "owner" | "admin" | "moderator" | "support" | "user";
   /** Null only for legacy or not-yet-registered login sessions. */
   deviceId: string | null;
 }
@@ -1428,24 +1445,25 @@ export async function resolveAuthenticatedAccount(
   if (!token) return null;
 
   const tokenHash = await sha256Base64Url(token);
-  const account = await env.DB.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name, a.role, s.device_uuid
-    FROM sessions s
-    INNER JOIN accounts a ON a.account_uuid = s.account_uuid
-    WHERE s.token_hash = ? AND s.expires_at > ?
-      AND (
-        s.device_uuid IS NULL OR EXISTS (
-          SELECT 1 FROM account_devices device
-          WHERE device.device_uuid = s.device_uuid
-            AND device.account_uuid = s.account_uuid
-            AND device.revoked_at IS NULL
-        )
-      )
-  `).bind(tokenHash, Date.now()).first<{
+  const now = Date.now();
+  const account = await env.DB.prepare(
+    "SELECT a.account_uuid, a.public_id, a.display_name, " +
+    "CASE WHEN a.role = 'owner' THEN 'owner' ELSE COALESCE(admin_role.role, 'user') END AS role, " +
+    "s.device_uuid " +
+    "FROM sessions s INNER JOIN accounts a ON a.account_uuid = s.account_uuid " +
+    "LEFT JOIN account_admin_roles admin_role ON admin_role.account_uuid = a.account_uuid " +
+    "WHERE s.token_hash = ? AND s.expires_at > ? " +
+    "AND (s.device_uuid IS NULL OR EXISTS (" +
+      "SELECT 1 FROM account_devices device WHERE device.device_uuid = s.device_uuid " +
+      "AND device.account_uuid = s.account_uuid AND device.revoked_at IS NULL)) " +
+    "AND NOT EXISTS (SELECT 1 FROM account_controls control " +
+      "WHERE control.account_uuid = a.account_uuid AND control.status <> 'active' " +
+      "AND (control.expires_at IS NULL OR control.expires_at > ?))"
+  ).bind(tokenHash, now, now).first<{
     account_uuid: string;
     public_id: string;
     display_name: string;
-    role: "owner" | "user";
+    role: "owner" | "admin" | "moderator" | "support" | "user";
     device_uuid: string | null;
   }>();
 
@@ -1458,4 +1476,3 @@ export async function resolveAuthenticatedAccount(
     deviceId: account.device_uuid,
   };
 }
-
