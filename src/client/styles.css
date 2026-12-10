@@ -4118,3 +4118,63 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
     z-index: 8;
   }
 }
+
+
+/* Mobile auth and recovery forms must remain reachable on short phone viewports. */
+@media (max-width: 760px) {
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  #app {
+    min-height: 100svh;
+  }
+
+  .page-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .auth-card {
+    flex: 0 0 auto;
+    margin-block: auto;
+  }
+
+  body.admin-portal .page-shell {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100dvh;
+    height: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.admin-portal .auth-card {
+    flex: 0 0 auto;
+    margin-block: auto;
+  }
+
+  .page-shell:has(#account-panel:not([hidden])) {
+    display: block;
+    min-height: 100dvh;
+    height: auto;
+    overflow: visible;
+  }
+
+  .auth-card:has(#account-panel:not([hidden])) {
+    height: auto;
+    margin-block: 0;
+  }
+}
