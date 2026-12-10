@@ -2136,6 +2136,7 @@ WHERE conversation_uuid = ?
     `).first<{ installed: number }>();
     const groupFeaturesAvailable = groupSchema?.installed === 3;
     const query = groupFeaturesAvailable ? `
+      SELECT * FROM (
       SELECT c.conversation_uuid, c.kind, c.created_at,
         CASE WHEN c.kind = 'direct' THEN other.public_id ELSE NULL END AS other_public_id,
         CASE WHEN c.kind = 'direct' THEN other.display_name ELSE NULL END AS other_display_name,
@@ -2170,8 +2171,10 @@ WHERE conversation_uuid = ?
         ON group_info.conversation_uuid = c.conversation_uuid
       LEFT JOIN accounts creator ON creator.account_uuid = c.created_by
       WHERE mine.account_uuid = ?
-      ORDER BY COALESCE(latest_message_at, c.created_at) DESC LIMIT 100
+      ) AS conversation_rows
+      ORDER BY COALESCE(latest_message_at, created_at) DESC LIMIT 100
     ` : `
+      SELECT * FROM (
       SELECT c.conversation_uuid, c.kind, c.created_at,
         other.public_id AS other_public_id, other.display_name AS other_display_name,
         NULL AS group_name,
@@ -2201,7 +2204,8 @@ WHERE conversation_uuid = ?
       LEFT JOIN accounts other ON other.account_uuid = theirs.account_uuid
       LEFT JOIN accounts creator ON creator.account_uuid = c.created_by
       WHERE mine.account_uuid = ?
-      ORDER BY COALESCE(latest_message_at, c.created_at) DESC LIMIT 100
+      ) AS conversation_rows
+      ORDER BY COALESCE(latest_message_at, created_at) DESC LIMIT 100
     `;
     const rows = await env.DB.prepare(query)
       .bind(account.accountUuid)
