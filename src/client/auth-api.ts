@@ -190,11 +190,11 @@ async function handleResponse<T>(
     const body = payload && typeof payload === "object"
       ? payload as ApiErrorBody
       : {};
-    throw new AuthApiError(
-      response.status,
-      typeof body.error === "string" ? body.error : "request_failed",
-      typeof body.message === "string" ? body.message : "Не удалось выполнить запрос.",
-    );
+    const errorCode = typeof body.error === "string" ? body.error : "request_failed";
+    const errorMessage = typeof body.message === "string"
+      ? body.message
+      : "Сервер отклонил запрос (HTTP " + response.status + ", код: " + errorCode + ").";
+    throw new AuthApiError(response.status, errorCode, errorMessage);
   }
 
   return parse(payload);
