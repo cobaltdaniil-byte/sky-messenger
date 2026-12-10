@@ -75,9 +75,11 @@ export function bindQuestionPlaceholders(sql: string): string {
 
 function translateSqliteExpressions(sql: string): string {
   let translated = sql
+    // Match SQLite's typeof(BLOB) check before replacing the BLOB type token;
+    // otherwise the literal 'blob' inside the expression would be rewritten too.
+    .replace(/\btypeof\s*\(\s*([A-Za-z_][\w.]*)\s*\)\s*=\s*'blob'/gi, "$1 IS NOT NULL")
     .replace(/\bBLOB\b/gi, "BYTEA")
     .replace(/\bINTEGER\b/gi, "BIGINT")
-    .replace(/\btypeof\s*\(\s*([A-Za-z_][\w.]*)\s*\)\s*=\s*'blob'/gi, "$1 IS NOT NULL")
     .replace(/\b(NEW|OLD)\.([A-Za-z_][\w]*)\s+IS\s+NOT\s+(NEW|OLD)\.([A-Za-z_][\w]*)/gi, "$1.$2 IS DISTINCT FROM $3.$4")
     .replace(/\b(NEW|OLD)\.([A-Za-z_][\w]*)\s+IS\s+(NEW|OLD)\.([A-Za-z_][\w]*)/gi, "$1.$2 IS NOT DISTINCT FROM $3.$4");
 
