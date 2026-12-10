@@ -662,6 +662,13 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
   `).bind(reporter.accountUuid, target.account_uuid, Date.now() - 3_600_000)
     .first<{ report_uuid: string }>();
   if (duplicate) return fail(429, "duplicate_report", "Недавно отправленная жалоба уже находится на рассмотрении.");
+  const recentCount = await env.DB.prepare(`
+    SELECT COUNT(*) AS count FROM abuse_reports
+    WHERE reporter_account_uuid = ? AND created_at >= ?
+  `).bind(reporter.accountUuid, Date.now() - 3_600_000).first<{ count: number }>();
+  if ((recentCount?.count ?? 0) >= 20) {
+    return fail(429, "report_rate_limited", "За час можно отправить не более 20 жалоб.");
+  }
   const reportId = crypto.randomUUID();
   const now = Date.now();
   await env.DB.prepare(`
