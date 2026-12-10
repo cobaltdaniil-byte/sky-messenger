@@ -47,9 +47,20 @@ jobs:
           echo "D1_TABLES_END"
 
           counts_file="$RUNNER_TEMP/sky-d1-counts.json"
+          echo "D1_READ_PROBE_BEGIN"
           npx wrangler d1 execute PREVIEW_DB --remote \
-            --command "SELECT COUNT(*) AS accounts FROM accounts" \
-            --json --config wrangler.preview-migrations.jsonc > "$counts_file"
+            --command "SELECT 1 AS connectivity_check" \
+            --json --config wrangler.preview-migrations.jsonc
+          echo "D1_READ_PROBE_END"
+
+          counts_file="$RUNNER_TEMP/sky-d1-counts.json"
+          if ! npx wrangler d1 execute PREVIEW_DB --remote \
+            --command "SELECT COUNT(*) AS row_count FROM accounts" \
+            --json --config wrangler.preview-migrations.jsonc > "$counts_file" 2> "$RUNNER_TEMP/d1-count-error.txt"; then
+            echo "::error::Cloudflare D1 rejected the read-only accounts count query."
+            sed -n '1,12p' "$RUNNER_TEMP/d1-count-error.txt"
+            exit 1
+          fi
 
           echo "D1_ACCOUNTS_COUNT_BEGIN"
           jq '.' "$counts_file"
