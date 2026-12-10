@@ -1,4 +1,5 @@
 import "./styles.css";
+import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
@@ -417,6 +418,38 @@ app.innerHTML = `
               <p class="privacy-note">При включённом «Запомнить это устройство» неэкспортируемый мастер-ключ хранится локально в IndexedDB. Пароль и recovery-фраза не сохраняются. Используй эту возможность только на личном устройстве: вредоносный код с этого же сайта потенциально может пользоваться доступным приложению ключом.</p>
               <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
             </section>
+
+            <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
+              <div class="admin-heading">
+                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Лимиты Cloudflare, использование ресурсов и остаток квот.</p></div>
+                <button class="small-action" id="admin-refresh" type="button">Обновить</button>
+              </div>
+              <div class="admin-summary-row">
+                <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
+                <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
+                <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+              </div>
+              <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
+              <section class="admin-section" aria-labelledby="admin-workers-title">
+                <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
+                <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+              </section>
+              <section class="admin-section" aria-labelledby="admin-d1-title">
+                <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Прочитанные и записанные строки, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
+                <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
+              </section>
+              <section class="admin-section" aria-labelledby="admin-do-title">
+                <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
+                <div class="admin-metrics-grid" id="admin-do-metrics"></div>
+              </section>
+              <section class="admin-section" aria-labelledby="admin-runtime-title">
+                <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, не являющиеся общей дневной квотой.</p></div></div>
+                <div class="admin-static-limits" id="admin-runtime-limits"></div>
+              </section>
+              <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
+                <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится отдельный read-only токен Cloudflare Analytics.</p>
+              </section>
+            </section>
           </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
@@ -452,6 +485,10 @@ app.innerHTML = `
             <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
               <span>Контакты</span>
+            </button>
+            <button class="bottom-nav-item admin-nav-item" type="button" data-main-nav="admin" aria-label="Админ-панель" hidden>
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
+              <span>Админка</span>
             </button>
             <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
@@ -514,6 +551,21 @@ const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-vi
 const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
 const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tabs");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const adminNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="admin"]');
+const adminRefreshButton = document.querySelector<HTMLButtonElement>("#admin-refresh");
+const adminStatus = document.querySelector<HTMLElement>("#admin-status");
+const adminPlan = document.querySelector<HTMLElement>("#admin-plan");
+const adminAnalyticsState = document.querySelector<HTMLElement>("#admin-analytics-state");
+const adminUpdatedAt = document.querySelector<HTMLElement>("#admin-updated-at");
+const adminWorkersSource = document.querySelector<HTMLElement>("#admin-workers-source");
+const adminD1Source = document.querySelector<HTMLElement>("#admin-d1-source");
+const adminDoSource = document.querySelector<HTMLElement>("#admin-do-source");
+const adminWorkersMetrics = document.querySelector<HTMLElement>("#admin-workers-metrics");
+const adminD1Metrics = document.querySelector<HTMLElement>("#admin-d1-metrics");
+const adminDoMetrics = document.querySelector<HTMLElement>("#admin-do-metrics");
+const adminRuntimeLimits = document.querySelector<HTMLElement>("#admin-runtime-limits");
+const adminNotes = document.querySelector<HTMLElement>("#admin-notes");
+const adminAnalyticsHelp = document.querySelector<HTMLElement>("#admin-analytics-help");
 const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
 const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
 const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
@@ -527,6 +579,8 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
+let activeAccountRole: "owner" | "user" = "user";
+let adminRefreshBusy = false;
 // A just-verified recovery phrase may prepare a local draft beside archived history.
 // This is memory-only and never authorizes MLS delivery before a fresh Welcome.
 let recoveryProofAllowsLocalDrafts = false;
@@ -807,7 +861,7 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
   }
 }
 
-type MainViewName = "chats" | "contacts" | "calls" | "profile";
+type MainViewName = "chats" | "contacts" | "calls" | "profile" | "admin";
 
 function showMainView(name: MainViewName): void {
   const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
@@ -871,7 +925,7 @@ function setAvailability(registration: boolean, authentication: boolean): void {
   }
 }
 
-function showAccount(name: string, id: string, message: string): void {
+function showAccount(name: string, id: string, message: string, role: "owner" | "user" = "user"): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
@@ -883,7 +937,176 @@ function showAccount(name: string, id: string, message: string): void {
   showMainView("chats");
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
+  activeAccountRole = role;
+  if (adminNavButton) adminNavButton.hidden = role !== "owner";
+  if (role !== "owner" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
+    showMainView("chats");
+  }
 }
+
+
+function formatAdminValue(value: number, unit: string): string {
+  const safe = Math.max(0, value);
+  if (unit === "байт") {
+    if (safe >= 1_000_000_000) return (safe / 1_000_000_000).toFixed(2) + " GB";
+    if (safe >= 1_000_000) return (safe / 1_000_000).toFixed(1) + " MB";
+    if (safe >= 1_000) return (safe / 1_000).toFixed(1) + " KB";
+  }
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(safe) + " " + unit;
+}
+function adminMetricCard(metric: AdminMetric): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "admin-metric-card";
+  card.dataset.status = metric.status;
+  const heading = document.createElement("div");
+  heading.className = "admin-metric-heading";
+  const label = document.createElement("strong");
+  label.textContent = metric.label;
+  const period = document.createElement("span");
+  period.textContent = metric.period;
+  heading.append(label, period);
+
+  const values = document.createElement("div");
+  values.className = "admin-metric-values";
+  const used = document.createElement("div");
+  used.className = "admin-metric-used";
+  const usedLabel = document.createElement("span");
+  usedLabel.textContent = "Использовано";
+  const usedValue = document.createElement("strong");
+  usedValue.textContent = metric.used === null ? "Нет данных" : formatAdminValue(metric.used, metric.unit);
+  used.append(usedLabel, usedValue);
+  const remaining = document.createElement("div");
+  remaining.className = "admin-metric-remaining";
+  const remainingLabel = document.createElement("span");
+  remainingLabel.textContent = "Осталось";
+  const remainingValue = document.createElement("strong");
+  remainingValue.textContent = metric.remaining === null
+    ? metric.limit === null ? "Нет общего лимита" : "Не рассчитано"
+    : formatAdminValue(metric.remaining, metric.unit);
+  remaining.append(remainingLabel, remainingValue);
+  values.append(used, remaining);
+  card.append(heading, values);
+
+  if (metric.used !== null && metric.limit !== null && metric.limit > 0) {
+    const progress = document.createElement("div");
+    progress.className = "admin-progress";
+    progress.setAttribute("role", "progressbar");
+    progress.setAttribute("aria-label", metric.label);
+    progress.setAttribute("aria-valuemin", "0");
+    progress.setAttribute("aria-valuemax", "100");
+    const fill = document.createElement("span");
+    const percentage = Math.min(100, Math.max(0, metric.used / metric.limit * 100));
+    fill.style.width = percentage.toFixed(2) + "%";
+    progress.setAttribute("aria-valuenow", percentage.toFixed(1));
+    if (percentage >= 90) progress.dataset.level = "critical";
+    else if (percentage >= 75) progress.dataset.level = "warning";
+    progress.append(fill);
+    card.append(progress);
+  }
+  const limit = document.createElement("p");
+  limit.className = "admin-metric-limit";
+  limit.textContent = metric.limit === null ? "Лимит: не установлен" : "Предел: " + formatAdminValue(metric.limit, metric.unit);
+  card.append(limit);
+  if (metric.note) {
+    const note = document.createElement("p");
+    note.className = "admin-metric-note";
+    note.textContent = metric.note;
+    card.append(note);
+  }
+  return card;
+}
+function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMetric[], group: AdminMetric["group"]): void {
+  if (!container) return;
+  container.replaceChildren();
+  const matches = metrics.filter((metric) => metric.group === group);
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Показатели пока не получены.";
+    container.append(empty);
+    return;
+  }
+  for (const item of matches) container.append(adminMetricCard(item));
+}
+function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
+  if (!adminRuntimeLimits) return;
+  const rows = [
+    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию", "На один вызов"],
+    ["Память одного isolate", "128 MB", "На один isolate"],
+    ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
+    ["Размер одной D1-базы", plan === "free" ? "500 MB" : "10 GB", "На одну базу"],
+    ["Количество D1-баз", plan === "free" ? "10" : "До 100 000 включённых", "На тариф"],
+    ["Классы Durable Objects", plan === "free" ? "100" : "500", "На аккаунт"],
+    ["Хранилище Durable Objects", "5 GB", "На аккаунт"],
+    ["D1 Time Travel", plan === "free" ? "7 дней" : "30 дней", "Глубина восстановления"],
+  ];
+  adminRuntimeLimits.replaceChildren();
+  for (const [label, value, context] of rows) {
+    const row = document.createElement("div");
+    row.className = "admin-runtime-limit";
+    const title = document.createElement("span");
+    title.textContent = label;
+    const amount = document.createElement("strong");
+    amount.textContent = value;
+    const detail = document.createElement("small");
+    detail.textContent = context;
+    row.append(title, amount, detail);
+    adminRuntimeLimits.append(row);
+  }
+}
+function renderAdminDashboard(result: AdminLimitsResult): void {
+  if (adminPlan) adminPlan.textContent = result.plan === "free" ? "Workers Free" : "Workers Paid";
+  if (adminAnalyticsState) {
+    adminAnalyticsState.textContent = result.analyticsConnected
+      ? Object.values(result.sources).every((state) => state === "ready") ? "Подключён" : "Подключён частично"
+      : "Не подключён";
+  }
+  if (adminUpdatedAt) {
+    adminUpdatedAt.textContent = new Date(result.asOf).toLocaleString("ru-RU", {
+      dateStyle: "short", timeStyle: "medium", timeZone: "Europe/Vilnius",
+    }) + " (Вильнюс)";
+  }
+  if (adminWorkersSource) adminWorkersSource.textContent = result.sources.workers === "ready" ? "Данные получены" : "Нет данных";
+  if (adminD1Source) adminD1Source.textContent = result.sources.d1 === "ready" ? "Данные получены" : "Нет данных";
+  if (adminDoSource) adminDoSource.textContent = result.sources.durableObjects === "ready" ? "Данные получены" : "Нет данных";
+  renderAdminMetricGroup(adminWorkersMetrics, result.metrics, "workers");
+  renderAdminMetricGroup(adminD1Metrics, result.metrics, "d1");
+  renderAdminMetricGroup(adminDoMetrics, result.metrics, "durable_objects");
+  renderAdminRuntimeLimits(result.plan);
+  if (adminNotes) {
+    adminNotes.replaceChildren();
+    for (const noteText of result.notes) {
+      const item = document.createElement("li");
+      item.textContent = noteText;
+      adminNotes.append(item);
+    }
+  }
+  if (adminAnalyticsHelp) {
+    adminAnalyticsHelp.textContent = result.analyticsConnected
+      ? "Analytics API подключён. Показатели Cloudflare могут поступать с задержкой."
+      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только право Account Analytics Read; workflow сохранит его как Worker Secret, браузер его не получит.";
+  }
+  if (adminStatus) {
+    adminStatus.textContent = result.analyticsConnected
+      ? "Показатели загружены из Cloudflare Analytics. Для ограничений без счётчика остаток не рассчитывается."
+      : "Пределы тарифа показаны. Фактическое использование появится после подключения read-only Analytics API.";
+  }
+}
+async function refreshAdminDashboard(): Promise<void> {
+  if (activeAccountRole !== "owner" || adminRefreshBusy) return;
+  adminRefreshBusy = true;
+  if (adminRefreshButton) adminRefreshButton.disabled = true;
+  if (adminStatus) adminStatus.textContent = "Запрашиваем Cloudflare Analytics…";
+  try {
+    renderAdminDashboard(await loadAdminLimits());
+  } catch (error) {
+    if (adminStatus) adminStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить лимиты.";
+  } finally {
+    adminRefreshBusy = false;
+    if (adminRefreshButton) adminRefreshButton.disabled = false;
+  }
+}
+adminRefreshButton?.addEventListener("click", () => { void refreshAdminDashboard(); });
 
 function formatDeviceTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
@@ -1102,6 +1325,7 @@ function mountRecoveryEnrollment(
   id: string,
   masterKey: CryptoKey,
   recoveryKeyEnvelope: string,
+  role: "owner" | "user",
 ): void {
   if (!recoveryRoot) {
     setStatus(
@@ -1122,7 +1346,7 @@ function mountRecoveryEnrollment(
     onComplete: async (phrase) => {
       await authFlow.enrollRecoveryPhrase(phrase, masterKey, recoveryKeyEnvelope);
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен");
+      showAccount(name, id, "Вход выполнен", role);
       setStatus(
         "Прежний код восстановления подтверждён. Фраза не отправлялась серверу.",
         "online",
@@ -1130,7 +1354,7 @@ function mountRecoveryEnrollment(
     },
     onCancel: () => {
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен");
+      showAccount(name, id, "Вход выполнен", role);
       setStatus(
         "Recovery phrase не настроена. Аккаунт остаётся доступен, но для включения восстановления потребуется повторный вход.",
         "offline",
@@ -1219,7 +1443,7 @@ async function restoreRememberedSession(): Promise<void> {
 
   accountMasterKey = stored.masterKey;
   activeAccountPublicId = account.id;
-  showAccount(account.name, account.id, "Сессия восстановлена");
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role);
   setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
 
   try {
@@ -1293,6 +1517,9 @@ for (const button of mainNavButtons) {
     const view = button.dataset.mainNav;
     if (view === "chats" || view === "contacts" || view === "calls" || view === "profile") {
       showMainView(view);
+    } else if (view === "admin" && activeAccountRole === "owner") {
+      showMainView("admin");
+      void refreshAdminDashboard();
     }
   });
 }
@@ -3730,7 +3957,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
     const rememberMessage = await persistAccountKeyForDevice(recovered.account.id, recovered.masterKey);
     accountMasterKey = recovered.masterKey;
     activeAccountPublicId = recovered.account.id;
-    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен");
+    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role);
     try {
       await ensureActiveDevice(recovered.account.id, recovered.masterKey);
       setStatus(
@@ -3774,7 +4001,7 @@ loginForm?.addEventListener("submit", async (event) => {
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
     if (passwordInput) passwordInput.value = "";
-    showAccount(result.account.name, result.account.id, "Вход выполнен");
+    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role);
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
       setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено. " + rememberMessage, "online");
@@ -3789,6 +4016,7 @@ loginForm?.addEventListener("submit", async (event) => {
         result.account.id,
         result.masterKey,
         result.recoveryKeyEnvelope,
+        result.account.role,
       );
     }
   } catch (error) {
@@ -3861,7 +4089,7 @@ registerForm?.addEventListener("submit", async (event) => {
         activeAccountPublicId = completed.account.id;
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
-        showAccount(completed.account.name, completed.account.id, "Аккаунт создан");
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role);
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Регистрация завершена, устройство подтверждено. " + rememberMessage, "online");
@@ -3927,6 +4155,8 @@ logoutButton?.addEventListener("click", async () => {
     mlsGroupManager = null;
     accountMasterKey = null;
     activeAccountPublicId = null;
+    activeAccountRole = "user";
+    if (adminNavButton) adminNavButton.hidden = true;
     recoveryProofAllowsLocalDrafts = false;
     activeConversationId = null;
     activeConversation = null;

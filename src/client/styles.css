@@ -3625,3 +3625,55 @@ input::placeholder { color: #a4b5c1; }
     font-size: .64rem;
   }
 }
+
+
+/* Owner-only administration and resource limits. */
+.admin-view { display: grid; gap: 18px; }
+.admin-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.admin-heading h2 { margin: 0; color: #31566d; font-size: 1.35rem; }
+.admin-heading p:not(.eyebrow) { margin: 6px 0 0; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.admin-heading .eyebrow { margin: 0 0 6px; color: #5da8d3; font-size: .67rem; font-weight: 750; letter-spacing: .12em; }
+.admin-heading .small-action { margin: 0; flex: 0 0 auto; }
+.admin-summary-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.admin-summary-card { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid #e3eef5; border-radius: 14px; background: #f9fcff; min-width: 0; }
+.admin-summary-card span { color: var(--muted); font-size: .72rem; }
+.admin-summary-card strong { color: #31566d; font-size: .9rem; overflow-wrap: anywhere; }
+.admin-status { margin: 0; }
+.admin-section { display: grid; gap: 11px; }
+.admin-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.admin-section-heading h3 { margin: 0; color: #31566d; font-size: .98rem; }
+.admin-section-heading p { margin: 4px 0 0; color: var(--muted); font-size: .76rem; line-height: 1.45; }
+.admin-source-state { color: #7893a5; font-size: .7rem; font-weight: 650; white-space: nowrap; }
+.admin-metrics-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.admin-metric-card { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid #e5eef4; border-radius: 14px; background: #fff; }
+.admin-metric-heading { display: grid; gap: 4px; }
+.admin-metric-heading strong { color: #31566d; font-size: .82rem; }
+.admin-metric-heading span { color: #93a8b5; font-size: .68rem; }
+.admin-metric-values { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.admin-metric-values > div { display: grid; gap: 4px; min-width: 0; }
+.admin-metric-values span { color: var(--muted); font-size: .67rem; }
+.admin-metric-values strong { color: #31566d; font-size: .83rem; overflow-wrap: anywhere; }
+.admin-metric-remaining strong { color: #22815d; }
+.admin-metric-card[data-status="not_connected"] .admin-metric-remaining strong,
+.admin-metric-card[data-status="unavailable"] .admin-metric-remaining strong { color: #8096a3; }
+.admin-progress { width: 100%; height: 7px; overflow: hidden; border-radius: 99px; background: #edf4f8; }
+.admin-progress > span { display: block; height: 100%; border-radius: inherit; background: #58b4e5; }
+.admin-progress[data-level="warning"] > span { background: #d3a24b; }
+.admin-progress[data-level="critical"] > span { background: #d46d64; }
+.admin-metric-limit, .admin-metric-note { margin: 0; color: #8398a4; font-size: .68rem; line-height: 1.45; overflow-wrap: anywhere; }
+.admin-static-limits { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.admin-runtime-limit { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; padding: 10px 12px; border: 1px solid #e8f0f5; border-radius: 11px; background: #fbfdff; }
+.admin-runtime-limit span { color: #5e7889; font-size: .73rem; }
+.admin-runtime-limit strong { color: #31566d; font-size: .76rem; text-align: right; }
+.admin-runtime-limit small { grid-column: 1 / -1; color: #9aadb8; font-size: .65rem; }
+.admin-notes-panel { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid #e5eef4; border-radius: 14px; background: #f9fcff; }
+.admin-notes-panel h3 { margin: 0; color: #31566d; font-size: .9rem; }
+.admin-notes-panel ul { margin: 0; padding-left: 18px; color: #738c9c; font-size: .73rem; line-height: 1.55; }
+.admin-notes-panel .privacy-note { margin: 3px 0 0; }
+#main-view-admin[hidden], .admin-nav-item[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .admin-summary-row { grid-template-columns: 1fr; }
+  .admin-metrics-grid, .admin-static-limits { grid-template-columns: 1fr; }
+  .admin-heading { align-items: stretch; flex-direction: column; }
+  .admin-heading .small-action { width: 100%; }
+}
