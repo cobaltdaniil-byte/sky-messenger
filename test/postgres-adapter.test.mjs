@@ -56,11 +56,11 @@ test("SQLite migration conversion preserves binary columns and trigger guards", 
   assert.doesNotMatch(sql, /CREATE TRIGGER IF NOT EXISTS/);
 });
 
-test("all 22 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
+test("all 23 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 22);
+  assert.equal(names.length, 23);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);
