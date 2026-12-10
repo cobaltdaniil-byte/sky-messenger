@@ -23,12 +23,10 @@ async function findAccountByPublicId(
   db: NonNullable<Env["DB"]>,
   publicId: string,
 ): Promise<{ account_uuid: string } | null> {
-  return db.prepare(`
-    SELECT account_uuid FROM accounts WHERE public_id = ?
-    UNION ALL
-    SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = ?
-    LIMIT 1
-  `).bind(publicId, publicId).first<{ account_uuid: string }>();
+  // A retired SKY ID is no longer a public lookup key. Historical aliases remain
+  // private MLS credential identities only, so existing group credentials keep working.
+  return db.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
+    .bind(publicId).first<{ account_uuid: string }>();
 }
 
 const CONTACT_REQUEST_LIMIT = 20;
