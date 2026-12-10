@@ -2671,6 +2671,12 @@ async function runThreeUserPwaMessagingE2E(
     );
     assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false,
       "The group chat must not show technical MLS setup controls");
+    const groupHeaderActions = await pageB.locator(".conversation-header-actions").evaluate((element) => ({
+      hidden: element instanceof HTMLElement && element.hidden,
+      display: getComputedStyle(element).display,
+    }));
+    assert.deepEqual(groupHeaderActions, { hidden: true, display: "none" },
+      "A group conversation must not display inactive call/video controls");
     const groupInfoButton = pageB.locator("#group-info-trigger");
     await groupInfoButton.waitFor({ state: "visible", timeout: 10000 });
     await groupInfoButton.click();
@@ -2748,6 +2754,36 @@ async function runThreeUserPwaMessagingE2E(
     await waitForComposer(pageB);
     await waitForComposer(pageA);
     await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
+    const compactMessageLayout = await pageB.locator("#message-history .message-bubble")
+      .filter({ hasText: "PWA group message B to A after targeted Welcome" })
+      .evaluate((item) => {
+        const body = item.querySelector(".message-body");
+        const meta = item.querySelector(".message-meta-row");
+        if (!(body instanceof HTMLElement) || !(meta instanceof HTMLElement)) return null;
+        const bodyRect = body.getBoundingClientRect();
+        const metaRect = meta.getBoundingClientRect();
+        return {
+          bubbleDisplay: getComputedStyle(item).display,
+          columns: getComputedStyle(item).gridTemplateColumns.trim().split(/\\s+/u).length,
+          metaColumn: getComputedStyle(meta).gridColumn,
+          bodyRight: bodyRect.right,
+          metaLeft: metaRect.left,
+          bodyBottom: bodyRect.bottom,
+          metaBottom: metaRect.bottom,
+          bodyHeight: bodyRect.height,
+        };
+      });
+    assert.ok(compactMessageLayout, "A sent group message must expose its text and compact metadata");
+    assert.equal(compactMessageLayout.bubbleDisplay, "grid");
+    assert.equal(compactMessageLayout.columns, 2,
+      "The message text and timestamp/receipts must occupy two side-by-side grid columns");
+    assert.equal(compactMessageLayout.metaColumn, "2");
+    assert.ok(compactMessageLayout.bodyRight < compactMessageLayout.metaLeft,
+      "Timestamp and delivery checks must sit to the right of the message text");
+    assert.ok(Math.abs(compactMessageLayout.bodyBottom - compactMessageLayout.metaBottom) <= 2,
+      "Timestamp and delivery checks must align with the message text on the same row");
+    assert.ok(compactMessageLayout.bodyHeight < 32,
+      "The short regression message must stay on one text line");
     await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
 
     // Verify that an active conversation becomes a true edge-to-edge phone
