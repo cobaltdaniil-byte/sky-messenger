@@ -21,6 +21,18 @@ types.setTypeParser(20, (value) => {
   return Number.isSafeInteger(parsed) ? parsed : value;
 });
 
+function readSecretEnvironment(name: string): string | undefined {
+  const encoded = process.env[name + "_B64"];
+  if (encoded !== undefined) {
+    const decoded = Buffer.from(encoded, "base64").toString("utf8");
+    if (!decoded || Buffer.from(decoded, "utf8").toString("base64") !== encoded) {
+      throw new Error("Invalid protected authentication configuration: " + name);
+    }
+    return decoded;
+  }
+  return process.env[name];
+}
+
 const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -163,19 +175,20 @@ async function start(): Promise<void> {
   await pool.query("SELECT 1");
 
   const hub = new NodeLiveEventsHub();
+  const opaqueServerSetup = readSecretEnvironment("OPAQUE_SERVER_SETUP");
+  const opaqueDummyRegistrationRecord = readSecretEnvironment("OPAQUE_DUMMY_REGISTRATION_RECORD");
+  const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
+  const ownerBootstrapToken = readSecretEnvironment("OWNER_BOOTSTRAP_TOKEN");
   const env: Env = {
     DB: new PostgresD1Database(pool),
     LIVE_EVENTS: hub.namespace(),
     ASSETS: { fetch: assetsFetch },
     AUTH_ENABLED: process.env.AUTH_ENABLED ?? "false",
-    ...(process.env.OPAQUE_SERVER_SETUP !== undefined
-      ? { OPAQUE_SERVER_SETUP: process.env.OPAQUE_SERVER_SETUP } : {}),
-    ...(process.env.OPAQUE_DUMMY_REGISTRATION_RECORD !== undefined
-      ? { OPAQUE_DUMMY_REGISTRATION_RECORD: process.env.OPAQUE_DUMMY_REGISTRATION_RECORD } : {}),
-    ...(process.env.AUTH_INDEX_SECRET !== undefined
-      ? { AUTH_INDEX_SECRET: process.env.AUTH_INDEX_SECRET } : {}),
-    ...(process.env.OWNER_BOOTSTRAP_TOKEN !== undefined
-      ? { OWNER_BOOTSTRAP_TOKEN: process.env.OWNER_BOOTSTRAP_TOKEN } : {}),
+    ...(opaqueServerSetup !== undefined ? { OPAQUE_SERVER_SETUP: opaqueServerSetup } : {}),
+    ...(opaqueDummyRegistrationRecord !== undefined
+      ? { OPAQUE_DUMMY_REGISTRATION_RECORD: opaqueDummyRegistrationRecord } : {}),
+    ...(authIndexSecret !== undefined ? { AUTH_INDEX_SECRET: authIndexSecret } : {}),
+    ...(ownerBootstrapToken !== undefined ? { OWNER_BOOTSTRAP_TOKEN: ownerBootstrapToken } : {}),
   };
 
   const server = createServer(async (incoming, outgoing) => {
