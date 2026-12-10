@@ -3,7 +3,7 @@ import type { EncryptedEnvelope } from "../auth/validation.js";
 export interface PublicAccount {
   id: string;
   name: string;
-  role: "owner" | "user";
+  role: "owner" | "admin" | "moderator" | "support" | "user";
   verified: boolean;
 }
 
