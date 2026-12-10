@@ -1005,7 +1005,9 @@ function openLiveEventsSocket(): void {
 
     // Reconcile active and background inboxes missed while this browser was offline or asleep.
     void refreshMessenger().then(() => syncBackgroundMlsConversations());
-    if (activeConversation) void syncActiveMlsConversation();
+    if (activeConversation) {
+      void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
+    }
   });
 
   socket.addEventListener("message", (message) => {
@@ -1074,8 +1076,7 @@ function openLiveEventsSocket(): void {
           if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
             await messengerRefresh;
           }
-          await syncActiveMlsConversation();
-          if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
+          await runAutomaticMlsConversationSetup(value.conversationId as string);
         })();
       } else {
         void messengerRefresh.then(() => syncBackgroundMlsConversation(value.conversationId as string));
@@ -3737,6 +3738,8 @@ function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): stri
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
+const mlsSyncRetryTimers = new Map<string, number>();
+const mlsSyncRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
 let mlsInvitationBusy = false;
@@ -3774,7 +3777,7 @@ function flushPendingActiveMlsSync(): void {
   if (activeConversationId !== pendingConversationId || !activeConversation) return;
   queueMicrotask(() => {
     if (activeConversationId === pendingConversationId && !mlsSendBusy && !mlsInvitationBusy) {
-      void syncActiveMlsConversation();
+      void runAutomaticMlsConversationSetup(pendingConversationId);
     }
   });
 }
@@ -4528,8 +4531,10 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       automaticGroupInvitationInFlight.delete(attemptKey);
     }
   } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
-      mlsSetupStatus.textContent = "Не удалось подготовить защищённое подключение: " + publicError(error);
+    console.warn("[SKY] Background MLS KeyPackage lookup failed:", publicError(error));
+    if (activeConversationId === conversation.conversation_uuid &&
+        isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
     }
   } finally {
     mlsPackageListBusy = false;
@@ -4564,8 +4569,9 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
       mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
     }
   } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid) {
-      mlsSetupStatus.textContent = "Не удалось автоматически подключить устройство: " + publicError(error);
+    console.warn("[SKY] Background MLS KeyPackage publication failed:", publicError(error));
+    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     mlsKeyPackagePublishBusy = false;
@@ -4844,54 +4850,15 @@ function syncBackgroundMlsConversations(): void {
   }
 }
 
-function renderMlsHistoryNotice(message: string, retryable: boolean): void {
-  if (!messageHistory) return;
-  const previous = messageHistory.querySelector("#mls-history-notice");
-  previous?.remove();
-  if (activeMlsRenderedFingerprint === "__loading__") {
-    messageHistory.replaceChildren();
-  }
-  const notice = document.createElement("div");
-  notice.id = "mls-history-notice";
-  notice.className = "message-placeholder";
-  appendText(notice, "p", message, "item-meta");
-  if (retryable) {
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "small-action";
-    retry.textContent = "Повторить загрузку";
-    retry.addEventListener("click", () => {
-      retry.disabled = true;
-      retry.textContent = "Повторяем…";
-      renderMlsHistoryNotice("Повторяем загрузку защищённой истории…", false);
-      void syncActiveMlsConversation();
-    }, { once: true });
-    notice.append(retry);
-  }
-  messageHistory.append(notice);
-  activeMlsRenderedFingerprint = "__history_notice__";
-}
-
 async function syncActiveMlsConversation(): Promise<void> {
   await mlsSyncRunner.run(async () => {
     const manager = mlsGroupManager;
     const conversation = activeConversation;
     if (!conversation || !activeConversationId ||
         document.visibilityState !== "visible") return;
-    if (!manager) {
-      renderMlsHistoryNotice(
-        "Защищённое устройство не подключено. Выйди из аккаунта и войди снова, чтобы повторить его регистрацию.",
-        false,
-      );
-      return;
-    }
-    if (!mlsSetupStatus) {
-      renderMlsHistoryNotice("Не удалось запустить защищённую синхронизацию истории. Перезагрузи SKY и повтори попытку.", true);
-      return;
-    }
+    if (!manager || !mlsSetupStatus) return;
     if (mlsSyncBusy) {
       pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
-      renderMlsHistoryNotice("Синхронизация уже выполняется. История появится автоматически после её завершения.", false);
       return;
     }
     if (mlsSendBusy || mlsInvitationBusy) {
@@ -4903,15 +4870,6 @@ async function syncActiveMlsConversation(): Promise<void> {
     mlsSyncBusy = true;
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
-    const historyLoadWatchdog = window.setTimeout(() => {
-      if (activeConversationId === conversation.conversation_uuid &&
-          activeMlsRenderedFingerprint === "__loading__") {
-        renderMlsHistoryNotice(
-          "Загрузка истории занимает больше времени обычного. Проверь соединение и нажми «Повторить загрузку».",
-          true,
-        );
-      }
-    }, 12_000);
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
@@ -4999,8 +4957,9 @@ async function syncActiveMlsConversation(): Promise<void> {
           renderMlsMessages(displayMessages, authorsByDeliveryId);
         }
       } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
+        // Keep the conversation visually empty while the internal MLS handshake
+        // is completing; protocol state is never rendered as chat content.
         messageHistory.replaceChildren();
-        appendText(messageHistory, "p", "Готовим чат. Сообщения появятся автоматически после подключения участников.", "empty-state");
         activeMlsRenderedFingerprint = "__not-joined__";
       }
       const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
@@ -5052,12 +5011,12 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
-        const message = "Не удалось загрузить защищённую историю: " + publicError(error);
-        mlsSetupStatus.textContent = message;
-        renderMlsHistoryNotice(message, true);
+        console.warn("[SKY] Background MLS synchronization failed:", publicError(error));
+        if (isRetryableMlsOutboxError(error)) {
+          scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+        }
       }
     } finally {
-      window.clearTimeout(historyLoadWatchdog);
       for (const message of synced?.messages ?? []) {
         message.message.fill(0);
         message.authenticatedData.fill(0);
@@ -5074,6 +5033,64 @@ async function syncActiveMlsConversation(): Promise<void> {
     }
   
   });
+}
+
+function clearMlsConversationSyncRetry(conversationId: string): void {
+  const timer = mlsSyncRetryTimers.get(conversationId);
+  if (timer !== undefined) window.clearTimeout(timer);
+  mlsSyncRetryTimers.delete(conversationId);
+  mlsSyncRetrySchedules.delete(conversationId);
+}
+
+function scheduleMlsConversationSyncRetry(conversationId: string): void {
+  const oldTimer = mlsSyncRetryTimers.get(conversationId);
+  if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+  mlsSyncRetryTimers.delete(conversationId);
+  const previous = mlsSyncRetrySchedules.get(conversationId);
+  const attempt = (previous?.attempt ?? 0) + 1;
+  const delay = Math.min(1_500 * (2 ** Math.min(attempt - 1, 5)), 30_000);
+  mlsSyncRetrySchedules.set(conversationId, { attempt, retryAt: Date.now() + delay });
+  const timer = window.setTimeout(() => {
+    mlsSyncRetryTimers.delete(conversationId);
+    if (!navigator.onLine || document.visibilityState !== "visible" ||
+        activeConversationId !== conversationId || !activeConversation) return;
+    void runAutomaticMlsConversationSetup(conversationId);
+  }, delay);
+  mlsSyncRetryTimers.set(conversationId, timer);
+}
+
+function retryDueMlsConversationSyncs(): void {
+  if (!navigator.onLine || document.visibilityState !== "visible" || !activeConversation) return;
+  const now = Date.now();
+  for (const [conversationId, schedule] of mlsSyncRetrySchedules) {
+    if (schedule.retryAt > now || activeConversationId !== conversationId) continue;
+    const timer = mlsSyncRetryTimers.get(conversationId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    mlsSyncRetryTimers.delete(conversationId);
+    void runAutomaticMlsConversationSetup(conversationId);
+  }
+}
+
+/** Runs the direct-chat MLS handshake and recovery entirely in the background. */
+async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {
+  const conversation = activeConversation;
+  if (!conversation || activeConversationId !== conversationId ||
+      !isActiveConversationViewVisible()) return;
+
+  await syncActiveMlsConversation();
+  if (activeConversationId !== conversationId || activeConversation !== conversation ||
+      mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
+      mlsKeyPackagePublishBusy) return;
+
+  if (activeMlsJoined) {
+    clearMlsConversationSyncRetry(conversationId);
+    return;
+  }
+  if (activeInvitationRole === "recipient") {
+    await publishActiveMlsKeyPackage();
+  } else if (activeInvitationRole === "initiator") {
+    await refreshAvailableMlsKeyPackages();
+  }
 }
 
 function conversationInitials(value: string): string {
@@ -5367,23 +5384,12 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
   if (archivedMessages.length > 0) {
     renderMlsMessages(mergeMlsConversationMessages([], archivedMessages));
-  } else {
-    appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
   }
   await Promise.all([
     conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
   ]);
-  // Restore/sync the group state first. Only devices that have not joined need
-  // a KeyPackage publication or a new direct-chat invitation.
-  await syncActiveMlsConversation();
-  if (activeConversationId !== conversation.conversation_uuid) return;
-  if (!activeMlsJoined) {
-    if (activeInvitationRole === "recipient") {
-      await publishActiveMlsKeyPackage();
-    } else if (activeInvitationRole === "initiator") {
-      await refreshAvailableMlsKeyPackages();
-    }
-  }
+  // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
+  await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -5394,7 +5400,10 @@ document.addEventListener("visibilitychange", () => {
     // suspended the page, without adding a periodic D1 poll.
     void refreshMessenger().then(() => {
       syncBackgroundMlsConversations();
-      if (activeConversation) void syncActiveMlsConversation();
+      if (activeConversation) {
+        void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
+      }
+      retryDueMlsConversationSyncs();
     });
   } else {
     openLiveEventsSocket();
@@ -5413,6 +5422,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   // The WebSocket open handler performs one catch-up sync after reconnect.
   openLiveEventsSocket();
+  retryDueMlsConversationSyncs();
 });
 
 window.addEventListener("pagehide", () => {
