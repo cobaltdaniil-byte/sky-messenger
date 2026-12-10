@@ -1701,7 +1701,8 @@ function refreshAdminPanelAccess(): void {
     const panel = button.dataset.adminPanel;
     button.hidden =
       (panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
-      (panel === "resources" && activeAccountRole !== "owner");
+      (panel === "resources" && activeAccountRole !== "owner") ||
+      (panel === "audit" && activeAccountRole === "support");
   }
   if (adminBotForm) adminBotForm.hidden = activeAccountRole !== "owner" && activeAccountRole !== "admin";
 }
