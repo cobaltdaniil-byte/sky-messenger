@@ -2595,7 +2595,7 @@ async function runThreeUserPwaMessagingE2E(
     );
     assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false,
       "The group chat must not show technical MLS setup controls");
-    const groupInfoButton = pageB.locator("#group-info-toggle");
+    const groupInfoButton = pageB.locator("#group-info-trigger");
     await groupInfoButton.waitFor({ state: "visible", timeout: 10000 });
     await groupInfoButton.click();
     await pageB.locator("#group-members-panel").waitFor({ state: "visible", timeout: 10000 });
@@ -2955,7 +2955,7 @@ async function runThreeUserPwaMessagingE2E(
     );
     assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false,
       "The third invitee must not see technical MLS setup controls");
-    const thirdInviteeGroupInfo = pageC.locator("#group-info-toggle");
+    const thirdInviteeGroupInfo = pageC.locator("#group-info-trigger");
     await thirdInviteeGroupInfo.waitFor({ state: "visible", timeout: 10000 });
     await thirdInviteeGroupInfo.click();
     await pageC.waitForFunction(
