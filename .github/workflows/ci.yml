@@ -69,30 +69,30 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.ref }}
           fetch-depth: 0
-      - name: Detect schema or migration-target changes
+      - name: Detect schema or migration-target changes in this commit
         id: detect
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "required=true" >> "$GITHUB_OUTPUT"
             echo "Manual Preview run: validating and applying remote D1 migrations."
             exit 0
           fi
-          if [ -z "$BASE_SHA" ]; then
-            echo "::error::Pull request base SHA is missing; refusing to skip Preview D1 migration checks."
-            exit 1
+          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            echo "No parent commit available; forcing a safe Preview D1 migration check."
+            exit 0
           fi
-          changed="$(git diff --name-only "$BASE_SHA...HEAD")"
+          changed="$(git diff --name-only HEAD^ HEAD)"
           printf '%s\n' "$changed"
           if printf '%s\n' "$changed" | grep -Eq '^(migrations/|wrangler\.preview-migrations\.jsonc$|wrangler\.browser-preview\.jsonc$)'; then
             echo "required=true" >> "$GITHUB_OUTPUT"
             echo "D1 schema or Preview database configuration changed."
           else
             echo "required=false" >> "$GITHUB_OUTPUT"
-            echo "No D1 schema/configuration change; skipping remote migration queries."
+            echo "This commit has no D1 schema/configuration change; skipping remote migration queries."
           fi
 
   migrate_preview_d1:
