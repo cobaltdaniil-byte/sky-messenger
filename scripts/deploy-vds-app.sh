@@ -14,6 +14,9 @@ fail() {
   exit 1
 }
 
+node --check "$APP_DIR/scripts/provision-vds-auth.mjs"
+bash -n "$APP_DIR/scripts/deploy-vds-app.sh"
+
 [[ "${EUID}" -eq 0 ]] || fail "Run this deployment script as root."
 [[ "$PWD" == "$APP_DIR" ]] || fail "Unexpected checkout directory; refusing to deploy."
 [[ -s "$DB_ENV" ]] || fail "The protected PostgreSQL environment file is missing."
