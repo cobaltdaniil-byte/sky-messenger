@@ -34,6 +34,32 @@ jobs:
           mkdir -p "$work"
           AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
 
+          # Read-only workers.dev route discovery. This does not deploy or change any Worker.
+          account_subdomain="$work/account-subdomain.json"
+          code="$(curl --silent --show-error -w '%{http_code}' -o "$account_subdomain" "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/workers/subdomain")"
+          if [[ "$code" == "200" ]] && jq -e '.success == true' "$account_subdomain" >/dev/null; then
+            subdomain="$(jq -r '.result.subdomain // empty' "$account_subdomain")"
+            echo "WORKERS_DEV_ACCOUNT_SUBDOMAIN=$subdomain"
+            for worker in sky-messenger sky-messenger-pr-1; do
+              route="$work/$worker-subdomain.json"
+              route_code="$(curl --silent --show-error -w '%{http_code}' -o "$route" "${AUTH[@]}" \
+                "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/subdomain")"
+              if [[ "$route_code" == "200" ]] && jq -e '.success == true' "$route" >/dev/null; then
+                enabled="$(jq -r '.result.enabled // false' "$route")"
+                previews="$(jq -r '.result.previews_enabled // false' "$route")"
+                echo "WORKER_ROUTE worker=$worker enabled=$enabled previews_enabled=$previews"
+                if [[ -n "$subdomain" ]]; then
+                  echo "WORKER_URL worker=$worker url=https://$worker.$subdomain.workers.dev"
+                fi
+              else
+                echo "WORKER_ROUTE worker=$worker unavailable_http=$route_code"
+              fi
+            done
+          else
+            echo "WORKERS_DEV_ACCOUNT_SUBDOMAIN_UNAVAILABLE http=$code"
+          fi
+
           d1="$work/d1.json"
           code="$(curl --silent --show-error -w '%{http_code}' -o "$d1" "${AUTH[@]}" \
             "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100&page=1")"
