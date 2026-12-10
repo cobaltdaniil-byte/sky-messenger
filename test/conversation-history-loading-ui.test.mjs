@@ -12,6 +12,10 @@ test("MLS setup stays invisible and automatically resumes the direct-chat handsh
   assert.match(source, /function runAutomaticMlsConversationSetup\(conversationId: string\)/);
   assert.match(source, /await syncActiveMlsConversation\(\);[\s\S]*?await publishActiveMlsKeyPackage\(\);/);
   assert.match(source, /await refreshAvailableMlsKeyPackages\(\);/);
+  assert.match(source, /function canQueueDirectConversationMessage/);
+  assert.match(source, /activeConversation\?\.kind === "direct"[\s\S]*?activeInvitationRole !== null[\s\S]*?archiveAllowsDraft/);
+  assert.doesNotMatch(source, /function canQueueRecoveredDirectMessage/);
+  assert.match(source, /pendingMlsDraftSendConversationId = conversationId[\s\S]*?Отправим сообщение автоматически после подключения/);
   assert.match(source, /void runAutomaticMlsConversationSetup\(activeConversation\.conversation_uuid\)/);
   assert.match(source, /Background MLS synchronization failed/);
   assert.match(source, /Background MLS invitation failed/);
