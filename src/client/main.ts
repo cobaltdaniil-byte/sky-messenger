@@ -1451,38 +1451,42 @@ function renderAdminUsers(users: AdminUser[]): void {
         user.status === "active" ? "small-action danger-action" : "small-action",
       ));
 
-      const roleSelect = document.createElement("select");
-      roleSelect.className = "admin-inline-select";
-      for (const [value, label] of [
-        ["user", "Обычный пользователь"], ["admin", "Администратор"],
-        ["moderator", "Модератор"], ["support", "Поддержка"],
-      ]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        roleSelect.append(option);
+      if (activeAccountRole === "owner") {
+        const roleSelect = document.createElement("select");
+        roleSelect.className = "admin-inline-select";
+        for (const [value, label] of [
+          ["user", "Обычный пользователь"], ["admin", "Администратор"],
+          ["moderator", "Модератор"], ["support", "Поддержка"],
+        ]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          roleSelect.append(option);
+        }
+        roleSelect.value = user.role === "owner" ? "user" : user.role;
+        roleSelect.disabled = user.role === "owner";
+        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+          await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
+        }));
       }
-      roleSelect.value = user.role === "owner" ? "user" : user.role;
-      roleSelect.disabled = user.role === "owner";
-      actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
-        await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
-      }));
     }
 
-    actions.append(adminActionButton("Устройства", async () => {
-      const existing = card.querySelector<HTMLElement>(".admin-device-detail");
-      if (existing) { existing.remove(); return; }
-      const detail = document.createElement("div");
-      detail.className = "admin-device-detail";
-      detail.textContent = "Загружаем устройства…";
-      card.append(detail);
-      try {
-        const result = await adminConsoleApi.devices(user.id);
-        renderAdminDeviceList(detail, result.devices, user.id);
-      } catch (error) {
-        detail.textContent = error instanceof Error ? error.message : "Не удалось загрузить устройства.";
-      }
-    }));
+    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support") {
+      actions.append(adminActionButton("Устройства", async () => {
+        const existing = card.querySelector<HTMLElement>(".admin-device-detail");
+        if (existing) { existing.remove(); return; }
+        const detail = document.createElement("div");
+        detail.className = "admin-device-detail";
+        detail.textContent = "Загружаем устройства…";
+        card.append(detail);
+        try {
+          const result = await adminConsoleApi.devices(user.id);
+          renderAdminDeviceList(detail, result.devices, user.id);
+        } catch (error) {
+          detail.textContent = error instanceof Error ? error.message : "Не удалось загрузить устройства.";
+        }
+      }));
+    }
     card.append(actions);
     adminUsersList.append(card);
   }
