@@ -1602,6 +1602,7 @@ let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
+const groupMemberSelections = new Map<string, string>();
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -1613,7 +1614,18 @@ function updateGroupMemberAddSubmitState(): void {
   groupMemberAddSubmit.disabled = !canInvite || groupMemberAddBusy || !hasSelectedContact;
 }
 
-groupMemberAddSelect?.addEventListener("change", updateGroupMemberAddSubmitState);
+groupMemberAddSelect?.addEventListener("change", () => {
+  const conversationId = activeConversationId;
+  if (conversationId && groupMemberAddSelect) {
+    const selectedMemberPublicId = groupMemberAddSelect.value;
+    if (selectedMemberPublicId) {
+      groupMemberSelections.set(conversationId, selectedMemberPublicId);
+    } else {
+      groupMemberSelections.delete(conversationId);
+    }
+  }
+  updateGroupMemberAddSubmitState();
+});
 
 interface PendingGroupCreation {
   conversationId: string;
@@ -2890,7 +2902,8 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (groupMemberAddSelect) {
       // Preserve a selection made just before this event-driven roster refresh
       // completed so it cannot reset the required select before submit.
-      const selectedMemberPublicId = groupMemberAddSelect.value;
+      const selectedMemberPublicId =
+        groupMemberSelections.get(conversationId) || groupMemberAddSelect.value;
       groupMemberAddSelect.replaceChildren();
       const placeholder = document.createElement("option");
       placeholder.value = "";
@@ -2908,6 +2921,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       if (availableContacts.some((contact) =>
         contact.other_public_id === selectedMemberPublicId)) {
         groupMemberAddSelect.value = selectedMemberPublicId;
+        groupMemberSelections.set(conversationId, selectedMemberPublicId);
+      } else {
+        groupMemberSelections.delete(conversationId);
       }
       groupMemberAddSelect.disabled = !canInvite || availableContacts.length === 0 || groupMemberAddBusy;
       updateGroupMemberAddSubmitState();
@@ -3098,6 +3114,8 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
       conversation.conversation_uuid,
       memberPublicId,
     );
+    groupMemberSelections.delete(conversation.conversation_uuid);
+    if (groupMemberAddSelect) groupMemberAddSelect.value = "";
     if (groupMembersStatus) {
       groupMembersStatus.textContent = result.status === "joined"
         ? "Этот участник уже в группе."
