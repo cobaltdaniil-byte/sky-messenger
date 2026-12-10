@@ -4178,3 +4178,38 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
     margin-block: 0;
   }
 }
+
+
+/* Mobile overflow: let the document grow on login, registration and recovery screens. */
+@media (max-width: 760px) {
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  #app {
+    width: 100%;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    margin-block: auto;
+  }
+}
