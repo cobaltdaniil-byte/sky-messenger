@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the additive SKY admin-console and public-ID alias migrations in SQLite."""
+"""Exercise the SKY admin-console, public-ID alias and one-time owner-role migrations in SQLite."""
 from pathlib import Path
 import sqlite3
 
@@ -13,6 +13,7 @@ for name in (
     "0012_device_bound_sessions.sql",
     "0020_admin_console.sql",
     "0021_public_id_aliases.sql",
+    "0022_admin_owner_role_and_bootstrap_grantor.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -34,8 +35,20 @@ def account(account_uuid: str, public_id: str, *, owner: bool = False) -> None:
         ),
     )
 
-account("owner-account", "1", owner=True)
+account("owner-account", "483920175")
 account("user-account", "123456789")
+
+# The platform owner is a normal nine-digit account with a separate, one-time owner grant.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('owner-account', 'owner', NULL, 5, 5)
+    """
+)
+assert connection.execute(
+    "SELECT role, granted_by_account_uuid FROM account_admin_roles WHERE account_uuid = 'owner-account'"
+).fetchone() == ("owner", None)
 
 # Owner can assign a scoped role; role is not stored in the account's owner/user invariant.
 connection.execute(
