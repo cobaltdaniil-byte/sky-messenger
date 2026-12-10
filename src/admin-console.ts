@@ -222,8 +222,14 @@ async function getAccount(db: D1Database, accountUuid: string): Promise<{
   account_uuid: string; public_id: string; role: string; is_verified: number;
 } | null> {
   return db.prepare(`
-    SELECT account_uuid, public_id, role, is_verified
-    FROM accounts WHERE account_uuid = ?
+    SELECT account.account_uuid, account.public_id,
+      CASE WHEN account.role = 'owner' THEN 'owner'
+           ELSE COALESCE(admin_role.role, account.role) END AS role,
+      account.is_verified
+    FROM accounts account
+    LEFT JOIN account_admin_roles admin_role
+      ON admin_role.account_uuid = account.account_uuid
+    WHERE account.account_uuid = ?
   `).bind(accountUuid).first();
 }
 
