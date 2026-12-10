@@ -1380,6 +1380,7 @@ WHERE conversation_uuid = ?
             `).bind(account.accountUuid, conversationId).all<{
               public_id: string;
               display_name: string;
+              identity_public_ids_json: string;
               role: "owner" | "member";
               status: "joined" | "pending" | "not_joined";
             }>();
