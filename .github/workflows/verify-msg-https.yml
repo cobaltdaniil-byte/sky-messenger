@@ -15,7 +15,7 @@ jobs:
   verify:
     name: Verify public DNS, HTTPS certificate and HTTP redirect
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check public DNS points to the VDS
         shell: bash
@@ -95,6 +95,51 @@ jobs:
             process.exit(1);
           }
           console.log("NO_INSECURE_HTTP_RESOURCE_REQUESTS_FOUND");
+          NODE
+      - name: Run a real browser mixed-content scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/sky-playwright"
+          npm install --prefix "$PLAYWRIGHT_DIR" --no-audit --no-fund playwright
+          "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$PLAYWRIGHT_DIR/node_modules" node <<'NODE'
+          const { chromium } = require("playwright");
+          (async () => {
+            const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+            const context = await browser.newContext();
+            const page = await context.newPage();
+            const insecureRequests = new Set();
+            const mixedContentMessages = new Set();
+            page.on("request", request => {
+              const url = request.url();
+              if (/^(http|ws):\\/\\//i.test(url)) insecureRequests.add(url);
+            });
+            page.on("websocket", socket => {
+              if (socket.url().startsWith("ws://")) insecureRequests.add(socket.url());
+            });
+            page.on("console", message => {
+              if (/mixed content|insecure content|was loaded over an insecure/i.test(message.text())) {
+                mixedContentMessages.add(message.text());
+              }
+            });
+            page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR:", error.message));
+            await page.goto("https://msg.cobaltinc.ru/", { waitUntil: "domcontentloaded", timeout: 45000 });
+            await page.waitForTimeout(7000);
+            console.log("Browser final URL:", page.url());
+            console.log("Browser page title:", await page.title());
+            if (insecureRequests.size || mixedContentMessages.size) {
+              console.error("BROWSER_MIXED_CONTENT_FOUND");
+              for (const url of insecureRequests) console.error("INSECURE_REQUEST:", url);
+              for (const message of mixedContentMessages) console.error("MIXED_CONTENT_CONSOLE:", message);
+              process.exitCode = 1;
+            } else {
+              console.log("BROWSER_MIXED_CONTENT_SCAN_OK");
+              console.log("No HTTP/WS subresource requests or mixed-content console warnings observed.");
+            }
+            await context.close();
+            await browser.close();
+          })().catch(error => { console.error(error); process.exitCode = 1; });
           NODE
       - name: Verify registration and authentication API over HTTPS
         shell: bash
