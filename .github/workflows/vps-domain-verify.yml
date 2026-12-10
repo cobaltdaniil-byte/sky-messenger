@@ -1,0 +1,102 @@
+name: VPS domain verification
+
+on:
+  push:
+    branches:
+      - ops/vps-admin-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-domain:
+    name: Verify domain points to the existing VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate connection settings
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::VPS_SSH_PORT is invalid."
+            exit 1
+          fi
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+          fi
+          echo "Connection settings validated."
+
+      - name: Resolve domain and verify SSH host identity
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="240073.msk.web.highserver.ru"
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          getent ahostsv4 "$VPS_HOST" >/dev/null
+          echo "DNS_RESOLUTION=OK"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          timeout 15s ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::The domain does not present the previously verified VPS SSH identity."
+            echo "Observed fingerprint: $ACTUAL_FP"
+            exit 1
+          fi
+          echo "SSH_HOST_IDENTITY=VERIFIED"
+          echo "KNOWN_HOSTS_FILE=$KEY_FILE" >> "$GITHUB_ENV"
+
+      - name: Connect as root and inspect current setup
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="240073.msk.web.highserver.ru"
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" \
+            'set -eu
+             echo "ROOT_LOGIN=OK"
+             echo "HOSTNAME=$(hostname)"
+             echo "--- OS ---"
+             . /etc/os-release
+             echo "$PRETTY_NAME"
+             echo "--- CORE SERVICES ---"
+             printf "postgresql="; systemctl is-active postgresql || true
+             printf "fail2ban="; systemctl is-active fail2ban || true
+             printf "ssh="; systemctl is-active ssh || systemctl is-active sshd || true
+             echo "--- ACCOUNTS ---"
+             id skyadmin
+             id skyapp
+             echo "--- DATABASE ---"
+             sudo -u postgres psql -Atqc "SELECT datname FROM pg_database WHERE datname='''sky_messenger'''"
+             echo "--- APPLICATION DIRECTORY ---"
+             if test -d /opt/sky-messenger; then echo "/opt/sky-messenger exists"; else echo "application directory missing"; fi
+             echo "--- FIREWALL ---"
+             ufw status | sed -n "1,8p"
+            '
+          echo "VPS_DOMAIN_CHECK=SUCCESS"
