@@ -4586,3 +4586,43 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
     display: none !important;
   }
 }
+
+/* Installed PWA: keep long sign-in, registration and recovery screens scrollable
+   inside the standalone window, even when the document itself cannot scroll. */
+@media (display-mode: standalone) and (max-width: 760px) {
+  html,
+  body {
+    width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden !important;
+  }
+
+  #app {
+    width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    display: block !important;
+    width: 100%;
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    width: min(100%, 456px);
+    height: auto !important;
+    min-height: max-content;
+    margin: 0 auto;
+  }
+}
