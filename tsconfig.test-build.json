@@ -6,6 +6,9 @@
     "outDir": ".test-build",
     "rootDir": "."
   },
-  "include": ["src/**/*.ts"],
+  "include": [
+    "src/**/*.ts",
+    "server/**/*.ts"
+  ],
   "exclude": []
 }
