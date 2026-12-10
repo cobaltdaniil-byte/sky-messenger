@@ -576,7 +576,7 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
-let activeAccountRole: "owner" | "user" = "user";
+let activeAccountRole: "owner" | "admin" | "moderator" | "support" | "user" = "user";
 let adminRefreshBusy = false;
 // A just-verified recovery phrase may prepare a local draft beside archived history.
 // This is memory-only and never authorizes MLS delivery before a fresh Welcome.
@@ -923,7 +923,7 @@ function setAvailability(registration: boolean, authentication: boolean): void {
   }
 }
 
-function showAccount(name: string, id: string, message: string, role: "owner" | "user" = "user"): void {
+function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user"): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
@@ -936,8 +936,8 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
   activeAccountRole = role;
-  if (adminNavButton) adminNavButton.hidden = role !== "owner";
-  if (role !== "owner" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
+  if (adminNavButton) adminNavButton.hidden = role === "user";
+  if (role === "user" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
     showMainView("chats");
   }
 }
@@ -1526,7 +1526,7 @@ for (const button of mainNavButtons) {
     const view = button.dataset.mainNav;
     if (view === "chats" || view === "contacts" || view === "calls" || view === "profile") {
       showMainView(view);
-    } else if (view === "admin" && activeAccountRole === "owner") {
+    } else if (view === "admin" && activeAccountRole !== "user") {
       showMainView("admin");
       void refreshAdminDashboard();
     }
