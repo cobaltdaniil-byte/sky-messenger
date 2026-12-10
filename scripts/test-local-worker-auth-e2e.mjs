@@ -2791,7 +2791,7 @@ async function runThreeUserPwaMessagingE2E(
         name: row.querySelector(".message-author")?.textContent?.trim() ?? "",
         avatar: row.querySelector(".message-author-avatar")?.textContent?.trim() ?? "",
         borderRadius: row.querySelector(".message-author-avatar")
-          ? getComputedStyle(row.querySelector(".message-author-avatar")!).borderRadius
+          ? getComputedStyle(row.querySelector(".message-author-avatar")).borderRadius
           : "",
       }));
     assert.equal(ownGroupAuthor.name, "SKY Local Owner",
