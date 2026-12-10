@@ -105,10 +105,40 @@
 ## Проверка существующих публичных Cloudflare URL (10 декабря 2026)
 
 - Worker `sky-messenger` публично отвечает `HTTP 200` по адресу `https://sky-messenger.sky-messenger.workers.dev`, но `/api/v1/status` сообщает `registration=false`, `authentication=false`, `privateMessaging=false`, `endToEndEncryption=false`. Это только открывающаяся оболочка/статические файлы, не готовый мессенджер.
-- Worker `sky-messenger-pr-1` публично отвечает `HTTP 200` по адресу `https://sky-messenger-pr-1.sky-messenger.workers.dev`; статус API сообщает `registration=true`, `authentication=true`, `privateMessaging=true`, но `endToEndEncryption=false`. Его binding DB указывает на старую preview D1-базу с 3 существующими аккаунтами. Не использовать эту preview-базу для новой регистрации или реального общения.
+- Worker `sky-messenger-pr-1` публично отвечает `HTTP 200` по адресу `https://sky-messenger-pr-1.sky-messenger.workers.dev`; статус API сообщает `registration=true`, `authentication=true`, `privateMessaging=true`, а поле `endToEndEncryption=false`. Его binding DB указывает на preview D1-базу с 3 существующими аккаунтами. Само значение status-флага `endToEndEncryption=false` не является end-to-end тестом всей функциональности и не опровергает пользовательскую проверку работоспособности сайта. Пользователь подтвердил, что именно этот адрес был последней присланной ему версией и что она работала. Не объявлять этот адрес нерабочим только по status JSON.
 - Оба адреса проверены из GitHub Actions run [48622332294](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48622332294), а не из собственного VDS.
 - Публичный VDS URL пока не подтверждён: Node API не установлен как активная systemd-служба, нет подтверждённого Nginx/HTTPS reverse proxy; серверный код по умолчанию слушает loopback `127.0.0.1:3000`. До проверки реального HTTPS health endpoint нельзя выдавать VDS hostname как ссылку приложения.
 - Для чистой установки на VDS потребуется создать новую пустую базу/использовать существующую пустую схему, сформировать новую OPAQUE-конфигурацию, включить auth только после закрепления публичного OPAQUE key в клиентской сборке, собрать PWA и поднять Node API + reverse proxy + systemd. Регистрация и вход в текущей ветке остаются fail-closed, пока эти параметры не настроены.
+## Журнал: восстановление правильной рабочей ссылки и исправление неверной оценки (10 декабря 2026)
+
+### 1. Что сообщил пользователь
+
+- Пользователь повторно прислал адрес `https://sky-messenger-pr-1.sky-messenger.workers.dev/` и подтвердил: это последняя версия, ранее отправленная ему ассистентом, и она уже была полностью рабочей по его фактическому тестированию.
+- Пользователь указал на ошибку: ассистент назвал её «preview/тестовой» и заявил, что вход/регистрация отключены. Это было неверное обобщение и не должно повторяться.
+
+### 2. Что подтверждено технически
+
+- GitHub Actions run [48622332294](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48622332294) выполнил read-only проверку Cloudflare Workers routes.
+- Для аккаунта Cloudflare найден workers.dev subdomain `sky-messenger`; маршруты `sky-messenger` и `sky-messenger-pr-1` включены (`enabled=true`, `previews_enabled=true`).
+- Указанный пользователем адрес `https://sky-messenger-pr-1.sky-messenger.workers.dev/` возвращает `HTTP 200`; `/api/v1/status` также возвращает `HTTP 200` и сообщает `registration=true`, `authentication=true`, `privateMessaging=true`, `endToEndEncryption=false`.
+- Основной адрес `https://sky-messenger.sky-messenger.workers.dev/` тоже отвечает `HTTP 200`, но его статус API имеет `registration=false`, `authentication=false`, `privateMessaging=false`. Это другая конфигурация, не та версия, которую указал пользователь.
+- В комментарии Cloudflare GitHub App к PR #1 есть ещё один deployment receipt: статус `Deployed`, preview URL `https://1247bfd3-sky-messenger.sky-messenger.workers.dev`, commit `8afccad`, обновлён `2026-12-10T16:22:27Z`. Это отдельный адрес preview deployment; не подменять им адрес, присланный пользователем, без проверки.
+- Status endpoint отражает набор серверных feature flags; он не заменяет браузерную проверку полного пользовательского сценария. Значение `endToEndEncryption=false` нужно отдельно расследовать и не использовать как единственное основание объявлять ранее проверенную пользователем версию нерабочей.
+
+### 3. Ошибка ассистента и правило на будущее
+
+- Ассистент ошибочно подменил точную пользовательскую ссылку двумя адресами workers.dev и сделал вывод, что пользовательская версия не готова. Пользователь правомерно указал на это расхождение.
+- Рабочим ориентиром для текущего разговора является точный URL, который пользователь прислал: `https://sky-messenger-pr-1.sky-messenger.workers.dev/`.
+- Не менять, не пересоздавать и не деплоить поверх `sky-messenger-pr-1` без отдельного согласования. Сначала исследовать существующий успешный deployment, его commit и bindings.
+- Не менять `main`, `feature/account-registration`, PR #1, Cloudflare production Worker или DNS в рамках VDS-подготовки.
+
+### 4. Журнал GitHub изменений в рамках текущего диалога
+
+- В `feature/vds-node-migration` подготовлены PostgreSQL импортёр и тестовый фикстурный сценарий; CI run [48617652925](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48617652925) прошёл успешно на изолированной тестовой PostgreSQL. Реальные D1-данные на VDS не импортировались.
+- По прямой просьбе пользователя направление изменено на чистую установку без переноса старых аккаунтов и переписок. Архив D1 остаётся на VDS и в Cloudflare, не удаляется.
+- В migration-ветке включена защита от случайного импорта прежних аккаунтов: `server/import-d1-export.ts` требует явный `ALLOW_LEGACY_ACCOUNT_IMPORT=1`; `scripts/import-d1-on-vds.sh` отключён. Исключение `ALLOW_LEGACY_ACCOUNT_IMPORT=1` добавлено только в CI для тестовой fixture.
+- Эти изменения не были опубликованы в `sky-messenger-pr-1` и не должны менять указанную пользователем рабочую Cloudflare-версию.
+- Последний известный commit migration-ветки до этой записи нужно сверять с GitHub branch HEAD; все дальнейшие действия фиксировать в этом же журнале сразу после их выполнения, с commit SHA и результатом проверки.
 ## Что подтверждено на VDS
 
 - Ubuntu Server 26.04.1 LTS.
