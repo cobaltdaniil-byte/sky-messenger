@@ -70,7 +70,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 21, "all 21 migrations must be applied");
+            assert.equal(migrations.rowCount, 22, "all 22 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -91,7 +91,7 @@ jobs:
                 )
             `);
             assert.equal(required.rowCount, 14, "critical account, MLS, backup and admin tables must exist");
-            console.log("PostgreSQL schema verified: 21 migrations, 46 security triggers, 14 critical tables.");
+            console.log("PostgreSQL schema verified: 22 migrations, 46 security triggers, 14 critical tables.");
           } finally {
             await pool.end();
           }
