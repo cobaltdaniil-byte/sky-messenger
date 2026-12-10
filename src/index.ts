@@ -4,6 +4,7 @@ import { handleMessagingRequest } from "./messaging.js";
 import { handleDeviceRequest } from "./devices.js";
 import { handleMlsRequest } from "./mls/handlers.js";
 import { handleMlsTransportRequest } from "./mls/transport.js";
+import { handleAdminRequest } from "./admin.js";
 import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
 import {
   authenticationConfigured,
@@ -110,6 +111,9 @@ export default {
         },
       });
     }
+
+    const adminResponse = await handleAdminRequest(request, url, env);
+    if (adminResponse) return adminResponse;
 
     const liveEventsResponse = await handleLiveEventsRequest(request, url, env);
     if (liveEventsResponse) return liveEventsResponse;

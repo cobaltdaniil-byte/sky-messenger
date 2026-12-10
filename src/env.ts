@@ -34,4 +34,7 @@ export interface Env {
   AUTH_INDEX_SECRET?: string;
   OWNER_BOOTSTRAP_TOKEN?: string;
   AUTH_ENABLED?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_PLAN?: "free" | "paid";
+  CLOUDFLARE_ANALYTICS_API_TOKEN?: string;
 }

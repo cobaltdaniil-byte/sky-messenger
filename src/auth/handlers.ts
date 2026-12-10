@@ -1400,6 +1400,7 @@ export interface AuthenticatedAccount {
   accountUuid: string;
   publicId: string;
   displayName: string;
+  role: "owner" | "user";
   /** Null only for legacy or not-yet-registered login sessions. */
   deviceId: string | null;
 }
@@ -1415,7 +1416,7 @@ export async function resolveAuthenticatedAccount(
 
   const tokenHash = await sha256Base64Url(token);
   const account = await env.DB.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name, s.device_uuid
+    SELECT a.account_uuid, a.public_id, a.display_name, a.role, s.device_uuid
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
@@ -1431,6 +1432,7 @@ export async function resolveAuthenticatedAccount(
     account_uuid: string;
     public_id: string;
     display_name: string;
+    role: "owner" | "user";
     device_uuid: string | null;
   }>();
 
@@ -1439,6 +1441,7 @@ export async function resolveAuthenticatedAccount(
     accountUuid: account.account_uuid,
     publicId: account.public_id,
     displayName: account.display_name,
+    role: account.role,
     deviceId: account.device_uuid,
   };
 }

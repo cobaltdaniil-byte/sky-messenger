@@ -203,6 +203,15 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
+      - name: Provision read-only Analytics token for the owner panel
+        if: ${{ secrets.CLOUDFLARE_ANALYTICS_API_TOKEN != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "34840354b98b0f4caf4017be274a15f2"
+          CLOUDFLARE_ANALYTICS_API_TOKEN: ${{ secrets.CLOUDFLARE_ANALYTICS_API_TOKEN }}
+        run: |
+          printf '%s' "$CLOUDFLARE_ANALYTICS_API_TOKEN" |
+            npx wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN --config wrangler.browser-preview.jsonc
       - name: Provision isolated Preview OPAQUE identity (one time)
         id: preview-auth
         env:

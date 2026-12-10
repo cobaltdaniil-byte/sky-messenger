@@ -25,7 +25,9 @@
   ],
   "vars": {
     "AUTH_ENABLED": "true",
-    "OPAQUE_SERVER_PUBLIC_KEY": "vJYk807n_cNtRn3-5uD_LUzYBovaKJ_oNmRf1cSl0CM"
+    "OPAQUE_SERVER_PUBLIC_KEY": "vJYk807n_cNtRn3-5uD_LUzYBovaKJ_oNmRf1cSl0CM",
+    "CLOUDFLARE_ACCOUNT_ID": "34840354b98b0f4caf4017be274a15f2",
+    "CLOUDFLARE_PLAN": "free"
   },
   "durable_objects": {
     "bindings": [
