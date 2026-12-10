@@ -1326,67 +1326,80 @@ export async function handleAuthRequest(
 
   const endpoint = url.pathname.slice(AUTH_PREFIX.length);
 
-  if (endpoint === "registration/start") {
-    return request.method === "POST"
-      ? startRegistration(request, env)
-      : methodNotAllowed("POST");
-  }
+  try {
+    if (endpoint === "registration/start") {
+      return request.method === "POST"
+        ? await startRegistration(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "registration/finish") {
-    return request.method === "POST"
-      ? finishRegistration(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "registration/finish") {
+      return request.method === "POST"
+        ? await finishRegistration(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "login/start") {
-    return request.method === "POST"
-      ? startLogin(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "login/start") {
+      return request.method === "POST"
+        ? await startLogin(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "login/finish") {
-    return request.method === "POST"
-      ? finishLogin(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "login/finish") {
+      return request.method === "POST"
+        ? await finishLogin(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "recovery/start") {
-    return request.method === "POST"
-      ? startRecovery(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "recovery/start") {
+      return request.method === "POST"
+        ? await startRecovery(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "recovery/finish") {
-    return request.method === "POST"
-      ? finishRecovery(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "recovery/finish") {
+      return request.method === "POST"
+        ? await finishRecovery(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "recovery/enroll/start") {
-    return request.method === "POST"
-      ? startRecoveryEnrollment(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "recovery/enroll/start") {
+      return request.method === "POST"
+        ? await startRecoveryEnrollment(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "recovery/enroll/finish") {
-    return request.method === "POST"
-      ? finishRecoveryEnrollment(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "recovery/enroll/finish") {
+      return request.method === "POST"
+        ? await finishRecoveryEnrollment(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  if (endpoint === "me") {
-    return request.method === "GET"
-      ? getCurrentAccount(request, env)
-      : methodNotAllowed("GET");
-  }
+    if (endpoint === "me") {
+      return request.method === "GET"
+        ? await getCurrentAccount(request, env)
+        : methodNotAllowed("GET");
+    }
 
-  if (endpoint === "logout") {
-    return request.method === "POST"
-      ? logout(request, env)
-      : methodNotAllowed("POST");
-  }
+    if (endpoint === "logout") {
+      return request.method === "POST"
+        ? await logout(request, env)
+        : methodNotAllowed("POST");
+    }
 
-  return errorResponse(404, "not_found", "Маршрут авторизации не найден.");
+    return errorResponse(404, "not_found", "Маршрут авторизации не найден.");
+  } catch (error) {
+    // Do not turn temporary D1/Worker failures into an opaque HTML 500.
+    // Log the endpoint and a bounded diagnostic, never request bodies/secrets.
+    const name = error instanceof Error ? error.name : "UnknownError";
+    const detail = error instanceof Error ? error.message.slice(0, 240) : "unknown failure";
+    console.error("[SKY auth] unhandled route failure", endpoint, name, detail);
+    return errorResponse(
+      503,
+      "auth_service_unavailable",
+      "Сервис авторизации временно недоступен. Попробуй ещё раз через минуту.",
+    );
+  }
 }
 
 export function authenticationConfigured(env: Env): boolean {
