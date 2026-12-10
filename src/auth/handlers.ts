@@ -632,7 +632,13 @@ async function startLogin(request: Request, env: Env): Promise<Response> {
     SELECT account_uuid, opaque_registration_record
     FROM accounts
     WHERE login_digest = ?
-  `).bind(loginDigest).first<{
+      AND NOT EXISTS (
+        SELECT 1 FROM account_controls control
+        WHERE control.account_uuid = accounts.account_uuid
+          AND control.status <> 'active'
+          AND (control.expires_at IS NULL OR control.expires_at > ?)
+      )
+  `).bind(loginDigest, Date.now()).first<{
     account_uuid: string;
     opaque_registration_record: string;
   }>();
