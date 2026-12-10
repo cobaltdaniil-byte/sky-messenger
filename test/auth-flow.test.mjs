@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAuthFlow, AuthFlowError } from "../.test-build/src/client/auth-flow.js";
 
-const account = { id: "1", name: "SKY Owner", role: "owner", verified: true };
+const account = { id: "483920175", name: "SKY Owner", role: "owner", verified: true };
 const envelope = { version: 1, salt: "s".repeat(22), nonce: "n".repeat(16), ciphertext: "c".repeat(48) };
 const accountKeyMaterial = {
   masterKey: { id: "non-extractable-test-key" },
@@ -101,7 +101,7 @@ test("registration prepares envelopes locally and sends only ticket, record and 
   const flow = createAuthFlow({
     api: {
       getStatus: async () => readyStatus(),
-      startRegistration: async (input) => {
+      startOwnerRegistration: async (input) => {
         assert.equal(input.ownerBootstrapToken, "bootstrap-token");
         assert.equal(input.registrationRequest, "registration-request");
         return {
@@ -112,7 +112,7 @@ test("registration prepares envelopes locally and sends only ticket, record and 
           expiresInSeconds: 600,
         };
       },
-      finishRegistration: async (input) => {
+      finishOwnerRegistration: async (input) => {
         finishPayload = input;
         return { ok: true, account, message: "created" };
       },
@@ -140,7 +140,7 @@ test("registration prepares envelopes locally and sends only ticket, record and 
   assert.equal(pending.firstAccountSetup, true);
   const completed = await pending.complete("twelve secret words");
 
-  assert.equal(completed.account.id, "1");
+  assert.equal(completed.account.id, "483920175");
   assert.equal(completed.masterKey, accountKeyMaterial.masterKey);
   assert.equal(suppliedPhrase, "twelve secret words");
   assert.deepEqual(Object.keys(finishPayload).sort(), [
@@ -194,7 +194,7 @@ test("registration reuses the same generated envelopes after a transient server 
 
   await assert.rejects(() => pending.complete("valid recovery phrase"));
   const completed = await pending.complete("valid recovery phrase");
-  assert.equal(completed.account.id, "1");
+  assert.equal(completed.account.id, "483920175");
   assert.equal(prepareCount, 1);
   assert.equal(finishCount, 2);
 });
@@ -252,7 +252,7 @@ test("login is gated by server feature status and unwraps the password envelope 
   });
 
   const result = await flow.login({ login: "sky-owner", password: "password" });
-  assert.equal(result.account.id, "1");
+  assert.equal(result.account.id, "483920175");
   assert.equal(result.masterKey, accountKeyMaterial.masterKey);
   assert.equal(result.recoveryKeyEnvelope, serializedEnvelope);
   assert.equal(result.recoveryConfigured, false);
