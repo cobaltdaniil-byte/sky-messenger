@@ -58,11 +58,50 @@ jobs:
             npm run check
           fi
 
+  detect_preview_migration_changes:
+    name: Detect whether Preview D1 migrations are required
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.detect.outputs.required }}
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          fetch-depth: 0
+      - name: Detect schema or migration-target changes
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            echo "Manual Preview run: validating and applying remote D1 migrations."
+            exit 0
+          fi
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::Pull request base SHA is missing; refusing to skip Preview D1 migration checks."
+            exit 1
+          fi
+          changed="$(git diff --name-only "$BASE_SHA...HEAD")"
+          printf '%s\\n' "$changed"
+          if printf '%s\\n' "$changed" | grep -Eq '^(migrations/|wrangler\\.preview-migrations\\.jsonc$|wrangler\\.browser-preview\\.jsonc$)'; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            echo "D1 schema or Preview database configuration changed."
+          else
+            echo "required=false" >> "$GITHUB_OUTPUT"
+            echo "No D1 schema/configuration change; skipping remote migration queries."
+          fi
+
   migrate_preview_d1:
     name: Apply migrations to isolated Preview D1
-    # Keep the isolated Preview D1 schema current before deploying its Worker.
-    # Wrangler applies only migrations not yet recorded in this dedicated database.
+    needs: detect_preview_migration_changes
+    # Remote D1 queries are necessary only when migrations or the Preview DB
+    # target configuration changed. Code-only releases do not touch D1 here.
     if: >-
+      needs.detect_preview_migration_changes.outputs.required == 'true' &&
       github.repository == 'cobaltdaniil-byte/sky-messenger' &&
       (
         (github.event_name == 'pull_request' &&
@@ -123,7 +162,7 @@ jobs:
           npx wrangler d1 migrations list PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
 
   deploy_preview:
-    needs: [purge_public_bootstrap_artifacts, migrate_preview_d1]
+    needs: [detect_preview_migration_changes, purge_public_bootstrap_artifacts, migrate_preview_d1]
     name: Deploy isolated browser Worker and verify URL
     # Never deploy Worker code until its matching schema migrations have succeeded.
     permissions:
@@ -131,6 +170,13 @@ jobs:
     # The target is the separately named sky-messenger-pr-1 Worker.
     # This never deploys the production Worker or changes main.
     if: >-
+      always() &&
+      needs.detect_preview_migration_changes.result == 'success' &&
+      needs.purge_public_bootstrap_artifacts.result == 'success' &&
+      (
+        needs.detect_preview_migration_changes.outputs.required != 'true' ||
+        needs.migrate_preview_d1.result == 'success'
+      ) &&
       github.repository == 'cobaltdaniil-byte/sky-messenger' &&
       (
         (github.event_name == 'pull_request' &&

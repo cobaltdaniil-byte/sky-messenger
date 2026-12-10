@@ -3652,9 +3652,17 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
 }
 
 document.addEventListener("visibilitychange", () => {
-  // Retain the live connection in the background. If the browser suspends it,
-  // reconnect on resume; the WebSocket open handler catches up from the inbox.
-  if (document.visibilityState === "visible") openLiveEventsSocket();
+  if (document.visibilityState !== "visible") return;
+  if (liveSocket?.readyState === WebSocket.OPEN) {
+    // A one-time resume reconciliation covers messages missed while the OS
+    // suspended the page, without adding a periodic D1 poll.
+    void refreshMessenger().then(() => {
+      syncBackgroundMlsConversations();
+      if (activeConversation) void syncActiveMlsConversation();
+    });
+  } else {
+    openLiveEventsSocket();
+  }
 });
 
 window.addEventListener("pageshow", () => {
