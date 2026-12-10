@@ -378,6 +378,24 @@ app.innerHTML = `
               <div id="contact-list" class="messenger-list contact-list" aria-live="polite">
                 <p class="empty-state">Загружаем контакты…</p>
               </div>
+              <section class="user-report-panel" aria-labelledby="user-report-title">
+                <h3 id="user-report-title">Пожаловаться на пользователя</h3>
+                <p>Жалоба отправляется модераторам. Не прикладывай секретные ключи или содержимое личной переписки.</p>
+                <form id="user-report-form" class="user-report-form">
+                  <label for="user-report-sky-id">SKY ID пользователя</label>
+                  <input id="user-report-sky-id" inputmode="numeric" maxlength="9" required placeholder="123456789" />
+                  <label for="user-report-category">Причина</label>
+                  <select id="user-report-category" required>
+                    <option value="spam">Спам</option><option value="harassment">Оскорбления или травля</option>
+                    <option value="impersonation">Выдаёт себя за другого</option><option value="scam">Мошенничество</option>
+                    <option value="inappropriate">Недопустимое поведение</option><option value="other">Другое</option>
+                  </select>
+                  <label for="user-report-details">Описание</label>
+                  <textarea id="user-report-details" rows="3" maxlength="2000" minlength="10" required placeholder="Опиши ситуацию (10–2000 символов)"></textarea>
+                  <button class="small-action" type="submit">Отправить жалобу</button>
+                </form>
+                <p class="form-message" id="user-report-status" role="status" aria-live="polite"></p>
+              </section>
             </section>
 
             <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
@@ -2212,6 +2230,11 @@ const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form")
 const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
+const userReportForm = document.querySelector<HTMLFormElement>("#user-report-form");
+const userReportSkyId = document.querySelector<HTMLInputElement>("#user-report-sky-id");
+const userReportCategory = document.querySelector<HTMLSelectElement>("#user-report-category");
+const userReportDetails = document.querySelector<HTMLTextAreaElement>("#user-report-details");
+const userReportStatus = document.querySelector<HTMLElement>("#user-report-status");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
 const groupCategoryButton = document.querySelector<HTMLButtonElement>('#chat-category-tabs [data-chat-category="groups"]');
 const groupRailButton = document.querySelector<HTMLButtonElement>("[data-rail-groups]");
