@@ -7,6 +7,8 @@ import {
 import { toBase64Url } from "../auth/encoding.js";
 import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import type { ActiveDeviceSession } from "./device-registration.js";
+
+const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 import { decodeMlsWireMessage, encodeMlsWireMessage } from "./mls-wire.js";
 
 export type MlsPacketType = "proposal" | "commit" | "welcome" | "application";
@@ -347,7 +349,7 @@ export function createMlsTransportApi(
 
       let response: Response;
       try {
-        response = await fetcher("/api/v1/mls/key-packages", {
+        response = await fetcher(KEY_PACKAGE_PATH, {
           method: "POST",
           cache: "no-store",
           credentials: "same-origin",

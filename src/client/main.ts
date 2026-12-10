@@ -937,7 +937,7 @@ let activeAdminPanel = "overview";
 let recoveryProofAllowsLocalDrafts = false;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
-let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
+let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts" | "getAvailableKeyPackageCount"> | null = null;
 let activeMlsReadReceiptFingerprint = "";
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
