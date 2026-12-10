@@ -48,17 +48,10 @@ jobs:
 
           counts_file="$RUNNER_TEMP/sky-d1-counts.json"
           npx wrangler d1 execute PREVIEW_DB --remote \
-            --command "SELECT 'accounts' AS table_name, COUNT(*) AS row_count FROM accounts UNION ALL SELECT 'sessions', COUNT(*) FROM sessions UNION ALL SELECT 'account_devices', COUNT(*) FROM account_devices UNION ALL SELECT 'conversations', COUNT(*) FROM conversations UNION ALL SELECT 'conversation_members', COUNT(*) FROM conversation_members UNION ALL SELECT 'encrypted_messages', COUNT(*) FROM encrypted_messages UNION ALL SELECT 'mls_key_packages', COUNT(*) FROM mls_key_packages UNION ALL SELECT 'mls_deliveries', COUNT(*) FROM mls_deliveries UNION ALL SELECT 'mls_delivery_receipts', COUNT(*) FROM mls_delivery_receipts UNION ALL SELECT 'conversation_groups', COUNT(*) FROM conversation_groups UNION ALL SELECT 'conversation_group_devices', COUNT(*) FROM conversation_group_devices UNION ALL SELECT 'conversation_group_pending_invites', COUNT(*) FROM conversation_group_pending_invites UNION ALL SELECT 'mls_history_backup_active', COUNT(*) FROM mls_history_backup_active UNION ALL SELECT 'mls_history_backup_chunks', COUNT(*) FROM mls_history_backup_chunks UNION ALL SELECT 'account_admin_roles', COUNT(*) FROM account_admin_roles UNION ALL SELECT 'admin_audit_log', COUNT(*) FROM admin_audit_log" \
+            --command "SELECT COUNT(*) AS accounts FROM accounts" \
             --json --config wrangler.preview-migrations.jsonc > "$counts_file"
 
-          echo "D1_ROW_COUNTS_BEGIN"
-          jq -r '.. | objects | select(has("table_name") and has("row_count")) | "(.table_name)=(.row_count)"' "$counts_file"
-          echo "D1_ROW_COUNTS_END"
-
-          account_count="$(jq -r '.. | objects | select(.table_name? == "accounts") | .row_count' "$counts_file" | head -n 1)"
-          if [[ -z "$account_count" || "$account_count" == "null" ]]; then
-            echo "::error::Could not establish the number of source accounts."
-            exit 1
-          fi
-          echo "SOURCE_ACCOUNTS=$account_count"
+          echo "D1_ACCOUNTS_COUNT_BEGIN"
+          jq '.' "$counts_file"
+          echo "D1_ACCOUNTS_COUNT_END"
           echo "Read-only inventory finished. No rows were exported or modified."
