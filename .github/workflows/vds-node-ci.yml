@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At <<'SQL'
+          RESULT="$(psql "$DATABASE_URL" -qAt -v ON_ERROR_STOP=1 <<'PGSQL'
           BEGIN;
           INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
           VALUES ('sky-rate-limit-regression-test', 'register-start', 1, 1)
@@ -130,16 +130,12 @@ jobs:
           ON CONFLICT(subject_hash, action, window_start)
           DO UPDATE SET hits = auth_rate_limits.hits + 1
           WHERE auth_rate_limits.hits < 3;
-          DO $
-          BEGIN
-            IF (SELECT hits FROM auth_rate_limits WHERE subject_hash = 'sky-rate-limit-regression-test') <> 3 THEN
-              RAISE EXCEPTION 'auth rate-limit upsert did not enforce the three-hit cap';
-            END IF;
-          END $;
+          SELECT hits FROM auth_rate_limits WHERE subject_hash = 'sky-rate-limit-regression-test';
           ROLLBACK;
-          SQL
+          PGSQL
+          )"
+          [[ "$RESULT" == "3" ]] || { echo "rate-limit upsert expected 3 hits, got: $RESULT"; exit 1; }
           echo "PostgreSQL auth rate-limit upsert verified: increments and maximum cap work."
-          SQL
       - name: Preflight D1 snapshot without modifying PostgreSQL
         shell: bash
         run: |
