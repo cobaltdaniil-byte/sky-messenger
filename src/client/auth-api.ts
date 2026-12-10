@@ -28,7 +28,6 @@ export interface RegistrationStartInput {
   login: string;
   displayName: string;
   registrationRequest: string;
-  ownerBootstrapToken?: string;
 }
 
 export interface RegistrationStartResult {
