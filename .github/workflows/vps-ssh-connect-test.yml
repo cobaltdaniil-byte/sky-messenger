@@ -1,0 +1,97 @@
+name: VPS SSH connection test
+
+on:
+  push:
+    branches:
+      - ops/vps-ssh-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ssh-readonly-test:
+    name: Connect to VPS and inspect system
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate secrets and install SSH password helper
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_HOST" || -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_HOST or VPS_ROOT_PASSWORD is missing in GitHub Actions secrets."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::VPS_HOST must be a hostname or IP address."
+            exit 1
+          fi
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::VPS_SSH_PORT is invalid."
+            exit 1
+          fi
+          echo "::add-mask::$VPS_HOST"
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+          fi
+          echo "Connection settings validated."
+
+      - name: Connect using SSH and run read-only checks
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ERROR_FILE="$RUNNER_TEMP/ssh-keyscan-errors"
+
+          # First-use host-key pinning: the key returned by this host is used
+          # for this SSH session. It has not been independently checked via VNC.
+          if ! timeout 12s ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$KEY_FILE" 2> "$ERROR_FILE"; then
+            echo "::error::Could not obtain the VPS SSH host key."
+            exit 1
+          fi
+          if [[ ! -s "$KEY_FILE" ]]; then
+            echo "::error::No SSH host key was returned."
+            exit 1
+          fi
+
+          echo "Pinned SSH host fingerprint for this run:"
+          ssh-keygen -lf "$KEY_FILE" -E sha256
+
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KEY_FILE" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" \
+            'set -eu
+             echo "ROOT_LOGIN=OK"
+             echo "--- OS ---"
+             cat /etc/os-release
+             echo "--- KERNEL ---"
+             uname -srmo
+             echo "--- CPU ---"
+             nproc
+             echo "--- MEMORY ---"
+             free -h
+             echo "--- ROOT DISK ---"
+             df -h /
+             echo "--- SSH SERVICE ---"
+             systemctl is-active ssh || systemctl is-active sshd || true
+            '
+          echo "SSH login succeeded. Only read-only system checks were run."
