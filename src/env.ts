@@ -25,6 +25,43 @@ export interface DurableObjectNamespace {
   get(id: unknown): DurableObjectStub;
 }
 
+export interface RuntimeUsageCounters {
+  requests: number;
+  httpRequestBytes: number;
+  httpResponseBytes: number;
+  websocketInBytes: number;
+  websocketOutBytes: number;
+  clientErrors: number;
+  serverErrors: number;
+  durationMsTotal: number;
+  durationMsMax: number;
+}
+
+export interface RuntimeMetricsSnapshot {
+  ok: true;
+  asOf: string;
+  dayStartAt: number;
+  today: RuntimeUsageCounters;
+  lifetime: RuntimeUsageCounters;
+  process: {
+    startedAt: number;
+    uptimeSeconds: number;
+    cpuUserMs: number;
+    cpuSystemMs: number;
+    memoryRssBytes: number;
+  };
+  database: {
+    activeConnections: number;
+    idleConnections: number;
+    waitingConnections: number;
+    maxConnections: number;
+  };
+}
+
+export interface RuntimeMetricsBinding {
+  snapshot(): Promise<RuntimeMetricsSnapshot>;
+}
+
 export interface Env {
   ASSETS?: AssetsBinding;
   DB?: D1Database;
@@ -37,4 +74,5 @@ export interface Env {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_PLAN?: "free" | "paid";
   CLOUDFLARE_ANALYTICS_API_TOKEN?: string;
+  RUNTIME_METRICS?: RuntimeMetricsBinding;
 }
