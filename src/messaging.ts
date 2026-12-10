@@ -1,7 +1,7 @@
 import type { Env } from "./env.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { isEncryptedEnvelope, readJsonObject } from "./auth/validation.js";
-import { keyedDigest, randomToken } from "./auth/encoding.js";
+import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
 import { publishLiveEvent } from "./live-events.js";
 
 const API = "/api/v1/";
@@ -33,18 +33,14 @@ const CONTACT_REQUEST_LIMIT = 20;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
 async function consumeContactRequestRateLimit(
-  request: Request,
+  accountUuid: string,
   env: Env,
   action: "contact-request" | "contact-lookup" | "direct-chat" | "contact-block" = "contact-request",
 ): Promise<boolean> {
-  const secret = env.AUTH_INDEX_SECRET;
-  if (!secret || !env.DB) throw new Error("contact_rate_limit_not_configured");
-  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const subjectHash = await keyedDigest(
-    secret,
-    "sky-rate-limit-v1",
-    "contact-request:" + ip,
-  );
+  if (!env.DB) throw new Error("contact_rate_limit_database_unavailable");
+  // These endpoints require an authenticated account, so a stable account-scoped
+  // bucket is more reliable than trusting proxy IP headers or a separate IP secret.
+  const subjectHash = await sha256Base64Url("sky-contact-rate-limit-v1:" + accountUuid);
   const now = Date.now();
   const windowStart = Math.floor(now / RATE_LIMIT_WINDOW_MS) * RATE_LIMIT_WINDOW_MS;
   const result = await env.DB.prepare(`
@@ -152,7 +148,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!validId(publicId)) return json({ error: "invalid_public_id" }, 400);
     let allowed: boolean;
     try {
-      allowed = await consumeContactRequestRateLimit(request, env, "contact-lookup");
+      allowed = await consumeContactRequestRateLimit(account.accountUuid, env, "contact-lookup");
     } catch {
       return json({ error: "rate_limit_unavailable", message: "Поиск пользователей временно недоступен." }, 503);
     }
@@ -233,7 +229,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
     let allowed: boolean;
     try {
-      allowed = await consumeContactRequestRateLimit(request, env, "direct-chat");
+      allowed = await consumeContactRequestRateLimit(account.accountUuid, env, "direct-chat");
     } catch {
       return json({ error: "rate_limit_unavailable", message: "Создание переписки временно недоступно." }, 503);
     }
@@ -374,7 +370,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (path === "contacts/block") {
       let allowed: boolean;
       try {
-        allowed = await consumeContactRequestRateLimit(request, env, "contact-block");
+        allowed = await consumeContactRequestRateLimit(account.accountUuid, env, "contact-block");
       } catch {
         return json({ error: "rate_limit_unavailable", message: "Блокировка временно недоступна." }, 503);
       }
@@ -430,7 +426,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
     let allowed: boolean;
     try {
-      allowed = await consumeContactRequestRateLimit(request, env);
+      allowed = await consumeContactRequestRateLimit(account.accountUuid, env);
     } catch {
       return json({ error: "rate_limit_unavailable", message: "Поиск контактов временно недоступен." }, 503);
     }

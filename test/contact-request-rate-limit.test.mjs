@@ -71,7 +71,7 @@ function requestFrom(ip) {
 
 test("contact requests are rate limited per client IP before looking up another Sky ID", async () => {
   const db = createRateLimitDatabase();
-  const env = { DB: db.DB, AUTH_INDEX_SECRET: "contact-rate-limit-test-secret" };
+  const env = { DB: db.DB };
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const response = await worker.fetch(requestFrom("203.0.113.10"), env);

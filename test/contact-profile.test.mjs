@@ -98,7 +98,7 @@ function request(path, method = "GET", body) {
   });
 }
 
-const env = (db) => ({ DB: db, AUTH_INDEX_SECRET: "profile-test-secret" });
+const env = (db) => ({ DB: db });
 
 test("public contact profile exposes only display name, SKY ID and public relationship flags", async () => {
   const db = createProfileDatabase({ isContact: true, conversationId: "conversation-existing" });
