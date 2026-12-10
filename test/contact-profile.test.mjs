@@ -16,7 +16,7 @@ function createProfileDatabase(options = {}) {
   };
   const target = {
     account_uuid: "account-b",
-    public_id: "222222222",
+    public_id: options.targetPublicId ?? "222222222",
     display_name: "Target User",
     is_verified: 1,
     // These private fields must never be selected or exposed by the profile route.
@@ -47,7 +47,8 @@ function createProfileDatabase(options = {}) {
           if (query.includes("FROM sessions")) return account;
           if (query.includes("SELECT account_uuid, public_id, display_name, is_verified")) {
             if (this.values[0] === account.public_id) return account;
-            return options.targetMissing ? null : target;
+            if (options.targetMissing || this.values[0] !== target.public_id) return null;
+            return target;
           }
           if (query.includes("SELECT account_uuid, public_id, display_name")) {
             return options.targetMissing ? null : target;
@@ -117,6 +118,19 @@ test("public contact profile exposes only display name, SKY ID and public relati
   assert.equal(JSON.stringify(body).includes("+10000000000"), false);
   assert.equal(JSON.stringify(body).includes("private-login-digest"), false);
   assert.equal(db.queries.some((query) => query.includes("phone_number") || query.includes("login_digest")), false);
+});
+
+
+test("public profile lookup accepts the new nine-digit SKY ID assigned by admin", async () => {
+  const db = createProfileDatabase({ targetPublicId: "999999999" });
+  const response = await worker.fetch(
+    request("/api/v1/contacts/profile?publicId=999999999"),
+    env(db),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.profile.publicId, "999999999");
+  assert.equal(body.profile.displayName, "Target User");
 });
 
 test("profile lookup rejects self, unknown and malformed SKY IDs", async () => {

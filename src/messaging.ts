@@ -47,14 +47,20 @@ async function consumeContactRequestRateLimit(
     INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
     VALUES (?, ?, ?, 1)
     ON CONFLICT(subject_hash, action, window_start)
-    DO UPDATE SET hits = hits + 1
-    WHERE hits < ?
+    DO UPDATE SET hits = auth_rate_limits.hits + 1
+    WHERE auth_rate_limits.hits < ?
   `).bind(subjectHash, action, windowStart, CONTACT_REQUEST_LIMIT).run();
 
+  // Housekeeping must never make an otherwise valid profile lookup unavailable.
+  // Run it only once per hour and treat cleanup failures as non-fatal.
   if (windowStart % 3_600_000 === 0) {
-    await env.DB.prepare(
-      "DELETE FROM auth_rate_limits WHERE window_start < ?",
-    ).bind(windowStart - 86_400_000).run();
+    try {
+      await env.DB.prepare(
+        "DELETE FROM auth_rate_limits WHERE window_start < ?",
+      ).bind(windowStart - 86_400_000).run();
+    } catch {
+      // A later request can retry cleanup; the rate-limit decision is already stored.
+    }
   }
 
   return result.meta.changes === 1;

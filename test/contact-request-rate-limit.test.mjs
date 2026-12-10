@@ -6,7 +6,7 @@ const ORIGIN = "https://sky-messenger.test";
 const SESSION_COOKIE = "__Host-sky_session";
 const TOKEN = "r".repeat(43);
 
-function createRateLimitDatabase() {
+function createRateLimitDatabase(options = {}) {
   const buckets = new Map();
   let accountLookups = 0;
   let insertedRequests = 0;
@@ -34,6 +34,10 @@ function createRateLimitDatabase() {
                 return null;
               },
               async run() {
+                if (query.includes("DELETE FROM auth_rate_limits")) {
+                  if (options.failCleanup) throw new Error("cleanup temporarily unavailable");
+                  return { meta: { changes: 0 } };
+                }
                 if (query.includes("INSERT INTO auth_rate_limits")) {
                   const [subjectHash, action, windowStart, maximum] = values;
                   const key = [subjectHash, action, windowStart].join(":");
@@ -94,4 +98,18 @@ test("authenticated contact requests do not depend on the IP hashing secret", as
   assert.equal(response.status, 201);
   assert.equal(db.accountLookups, 1);
   assert.equal(db.insertedRequests, 1);
+});
+
+test("hourly rate-limit cleanup failure does not block contact requests", async () => {
+  const db = createRateLimitDatabase({ failCleanup: true });
+  const originalNow = Date.now;
+  Date.now = () => 1_800_000_000_000; // exact UTC hour boundary
+  try {
+    const response = await worker.fetch(requestFrom("203.0.113.44"), { DB: db.DB });
+    assert.equal(response.status, 201);
+    assert.equal(db.accountLookups, 1);
+    assert.equal(db.insertedRequests, 1);
+  } finally {
+    Date.now = originalNow;
+  }
 });
