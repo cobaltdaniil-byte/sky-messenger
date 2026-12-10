@@ -25,7 +25,23 @@ jobs:
   verify:
     name: Node backend, PostgreSQL conversion and PWA build
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: sky-vds-ci-only
+          POSTGRES_DB: sky_messenger_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sky_messenger_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:sky-vds-ci-only@127.0.0.1:5432/sky_messenger_test
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,5 +55,45 @@ jobs:
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
         run: npm test
+      - name: Apply all 21 migrations to real PostgreSQL
+        run: npm run db:migrate:postgres
+      - name: Verify migrations and trigger invariants are installed
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { Pool } from "pg";
+          const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+          try {
+            const migrations = await pool.query(
+              "SELECT version FROM sky_schema_migrations ORDER BY version"
+            );
+            assert.equal(migrations.rowCount, 21, "all 21 migrations must be applied");
+            const triggers = await pool.query(
+              "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
+            );
+            assert.equal(triggers.rows[0]?.count, 46, "all 46 application security triggers must exist");
+            const required = await pool.query(`
+              SELECT table_name
+              FROM information_schema.tables
+              WHERE table_schema = current_schema()
+                AND table_type = 'BASE TABLE'
+                AND table_name IN (
+                  'accounts', 'sessions', 'account_devices',
+                  'encrypted_messages', 'mls_key_packages', 'mls_deliveries',
+                  'conversation_group_devices', 'conversation_group_pending_invites',
+                  'mls_device_revocation_coordinators',
+                  'mls_group_member_removal_coordinators',
+                  'mls_history_backup_active', 'mls_history_backup_chunks',
+                  'account_admin_roles', 'managed_bots'
+                )
+            `);
+            assert.equal(required.rowCount, 14, "critical account, MLS, backup and admin tables must exist");
+            console.log("PostgreSQL schema verified: 21 migrations, 46 security triggers, 14 critical tables.");
+          } finally {
+            await pool.end();
+          }
+          NODE
+      - name: Verify migration runner is idempotent
+        run: npm run db:migrate:postgres
       - name: Build PWA assets
         run: npm run build
