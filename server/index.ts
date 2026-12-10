@@ -10,6 +10,7 @@ import { originIsAllowed, resolveAuthenticatedAccount } from "../src/auth/handle
 import type { Env } from "../src/env.js";
 import { NodeLiveEventsHub } from "./live-events.js";
 import { PostgresD1Database } from "./postgres-d1-adapter.js";
+import { RuntimeMetricsCollector } from "./runtime-metrics.js";
 
 const HOST = process.env.HOST ?? "127.0.0.1";
 const PORT = Number(process.env.PORT ?? "3000");
@@ -60,7 +61,7 @@ function nodeHeadersToWeb(headers: IncomingMessage["headers"]): Headers {
   return result;
 }
 
-async function toWebRequest(request: IncomingMessage): Promise<Request> {
+async function toWebRequest(request: IncomingMessage): Promise<{ request: Request; bodyBytes: number }> {
   const headers = nodeHeadersToWeb(request.headers);
   const forwardedProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const protocol = forwardedProto === "https" ? "https" : "http";
@@ -89,23 +90,27 @@ async function toWebRequest(request: IncomingMessage): Promise<Request> {
     }
   }
 
-  return new Request(url, {
-    method,
-    headers,
-    ...(body ? { body } : {}),
-    redirect: "manual",
-  });
+  return {
+    request: new Request(url, {
+      method,
+      headers,
+      ...(body ? { body } : {}),
+      redirect: "manual",
+    }),
+    bodyBytes: body?.byteLength ?? 0,
+  };
 }
 
-async function sendNodeResponse(response: Response, target: ServerResponse): Promise<void> {
+async function sendNodeResponse(response: Response, target: ServerResponse): Promise<number> {
   target.statusCode = response.status;
   response.headers.forEach((value, key) => target.setHeader(key, value));
   if (response.body === null) {
     target.end();
-    return;
+    return 0;
   }
   const body = await response.arrayBuffer();
   target.end(Buffer.from(body));
+  return body.byteLength;
 }
 
 async function assetsFetch(request: Request): Promise<Response> {
@@ -174,7 +179,10 @@ async function start(): Promise<void> {
   });
   await pool.query("SELECT 1");
 
-  const hub = new NodeLiveEventsHub();
+  const runtimeMetrics = new RuntimeMetricsCollector(pool);
+  const hub = new NodeLiveEventsHub((incomingBytes, outgoingBytes) => {
+    runtimeMetrics.recordWebSocketTraffic(incomingBytes, outgoingBytes);
+  });
   const opaqueServerSetup = readSecretEnvironment("OPAQUE_SERVER_SETUP");
   const opaqueDummyRegistrationRecord = readSecretEnvironment("OPAQUE_DUMMY_REGISTRATION_RECORD");
   const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
@@ -182,6 +190,7 @@ async function start(): Promise<void> {
   const env: Env = {
     DB: new PostgresD1Database(pool),
     LIVE_EVENTS: hub.namespace(),
+    RUNTIME_METRICS: runtimeMetrics,
     ASSETS: { fetch: assetsFetch },
     AUTH_ENABLED: process.env.AUTH_ENABLED ?? "false",
     ...(opaqueServerSetup !== undefined ? { OPAQUE_SERVER_SETUP: opaqueServerSetup } : {}),
@@ -192,14 +201,19 @@ async function start(): Promise<void> {
   };
 
   const server = createServer(async (incoming, outgoing) => {
+    const started = performance.now();
+    let requestBytes = 0;
     try {
-      const request = await toWebRequest(incoming);
+      const converted = await toWebRequest(incoming);
+      requestBytes = converted.bodyBytes;
+      const request = converted.request;
+      let response: Response;
       if (new URL(request.url).pathname === "/health") {
         const dbCheck = await pool.query<{ accounts_table: string | null }>(
           "SELECT to_regclass('public.accounts') AS accounts_table",
         );
         const ready = Boolean(dbCheck.rows[0]?.accounts_table);
-        const health = Response.json({
+        response = Response.json({
           ok: ready,
           service: "sky-messenger-api",
           stage: "vds-postgresql",
@@ -207,19 +221,19 @@ async function start(): Promise<void> {
           databaseSchemaReady: ready,
           liveEventsConfigured: true,
         }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
-        await sendNodeResponse(health, outgoing);
-        return;
+      } else {
+        response = await app.fetch(request, env);
       }
-
-      const response = await app.fetch(request, env);
-      await sendNodeResponse(response, outgoing);
+      const outputBytes = await sendNodeResponse(response, outgoing);
+      runtimeMetrics.recordRequest(requestBytes, outputBytes, response.status, performance.now() - started);
     } catch (error) {
       const tooLarge = error instanceof Error && error.message === "request_body_too_large";
       const response = Response.json(
         { error: tooLarge ? "payload_too_large" : "internal_error" },
         { status: tooLarge ? 413 : 500, headers: { "Cache-Control": "no-store" } },
       );
-      await sendNodeResponse(response, outgoing);
+      const outputBytes = await sendNodeResponse(response, outgoing);
+      runtimeMetrics.recordRequest(requestBytes, outputBytes, response.status, performance.now() - started);
     }
   });
 
@@ -227,7 +241,8 @@ async function start(): Promise<void> {
   server.on("upgrade", (incoming, socket, head) => {
     void (async () => {
       try {
-        const request = await toWebRequest(incoming);
+        const converted = await toWebRequest(incoming);
+        const request = converted.request;
         const url = new URL(request.url);
         if (url.pathname !== "/api/v1/live") {
           rejectUpgrade(socket, 404, "Not found");
@@ -273,6 +288,7 @@ async function start(): Promise<void> {
     server.close();
     hub.closeAll();
     webSockets.close();
+    await runtimeMetrics.close();
     await pool.end();
   };
   process.once("SIGTERM", () => { void shutdown(); });
