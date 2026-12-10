@@ -1,0 +1,70 @@
+name: Verify public VDS HTTPS
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/verify-msg-https.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify public DNS, HTTPS certificate and HTTP redirect
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public DNS points to the VDS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          EXPECTED_IP="194.147.114.241"
+          ANSWERS="$(dig +time=5 +tries=1 @1.1.1.1 +short "$DOMAIN" A | grep -E '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' | sort -u || true)"
+          printf 'DNS A answers: %s\\n' "${ANSWERS:-none}"
+          grep -Fxq "$EXPECTED_IP" <<< "$ANSWERS"
+          echo "PUBLIC_DNS_OK"
+
+      - name: Check HTTP permanently redirects to HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          HEADERS="$RUNNER_TEMP/http-headers.txt"
+          CODE="$(curl --silent --show-error --max-time 20 -D "$HEADERS" -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
+          LOCATION="$(awk 'tolower($1) == "location:" {gsub(/\\r/, "", $2); print $2}' "$HEADERS" | tail -n 1)"
+          printf 'HTTP status: %s\\nLocation: %s\\n' "$CODE" "${LOCATION:-missing}"
+          [[ "$CODE" == "301" || "$CODE" == "308" ]]
+          [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
+          echo "HTTP_TO_HTTPS_REDIRECT_OK"
+
+      - name: Verify certificate trust, hostname and HTTPS health
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          timeout 20 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/health" >/dev/null
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/" >/dev/null
+          echo "HTTPS_CERTIFICATE_AND_HEALTH_OK"
+
+      - name: Verify registration and authentication API over HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/v1/status" |
+            node --input-type=module -e '
+              let input = "";
+              for await (const chunk of process.stdin) input += chunk;
+              const status = JSON.parse(input);
+              if (status.authenticationConfigured !== true ||
+                  status.features?.registration !== true ||
+                  status.features?.authentication !== true) {
+                throw new Error("Authentication/registration is not enabled");
+              }
+              console.log("HTTPS_AUTH_AND_REGISTRATION_OK");
+            '
