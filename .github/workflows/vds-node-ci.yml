@@ -6,6 +6,14 @@ on:
       - feature/vds-node-migration
     paths:
       - "server/**"
+      - "src/**"
+      - "migrations/**"
+      - "scripts/check_migration.py"
+      - "scripts/check_admin_migration.py"
+      - "test/**"
+      - "index.html"
+      - "vite.config.ts"
+      - ".github/workflows/vds-node-ci.yml"
       - "test/postgres-adapter.test.mjs"
       - "test/fixtures/**"
       - "package.json"
