@@ -3722,9 +3722,164 @@ input::placeholder { color: #a4b5c1; }
 .admin-notes-panel ul { margin: 0; padding-left: 18px; color: #738c9c; font-size: .73rem; line-height: 1.55; }
 .admin-notes-panel .privacy-note { margin: 3px 0 0; }
 #main-view-admin[hidden], .admin-nav-item[hidden] { display: none !important; }
+
+/* Full SKY owner console */
+.admin-tabs {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 3px 1px 8px;
+  scrollbar-width: thin;
+}
+.admin-tabs button {
+  flex: 0 0 auto;
+  min-height: 37px;
+  padding: 8px 13px;
+  border: 1px solid #e1edf5;
+  border-radius: 999px;
+  color: #527186;
+  background: #fff;
+  font-size: .75rem;
+  font-weight: 700;
+}
+.admin-tabs button.is-active {
+  border-color: #b6dcf3;
+  color: #087fc5;
+  background: #e8f5fe;
+}
+.admin-console-panel { display: grid; align-content: start; gap: 14px; min-width: 0; }
+.admin-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.admin-stats-grid article {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e3eef5;
+  border-radius: 14px;
+  background: #fff;
+}
+.admin-stats-grid span { color: #7893a5; font-size: .72rem; }
+.admin-stats-grid strong { color: #254a65; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.admin-stats-grid small { color: #91a5b1; font-size: .66rem; }
+.admin-table-toolbar { display: flex; gap: 8px; }
+.admin-table-toolbar input, .admin-inline-input, .admin-inline-select,
+.admin-bot-form input, .admin-bot-form select, .user-report-form input,
+.user-report-form select, .user-report-form textarea {
+  min-width: 0;
+  border: 1px solid #dceaf3;
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #25465e;
+  background: #fff;
+  font: inherit;
+  font-size: .82rem;
+}
+.admin-table-toolbar input { flex: 1 1 auto; }
+.admin-user-list, .admin-report-list, .admin-bot-list, .admin-audit-list,
+.admin-device-list { display: grid; gap: 10px; min-width: 0; }
+.admin-user-card, .admin-report-card, .admin-bot-card,
+.admin-audit-row, .admin-device-row {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 13px 15px;
+  border: 1px solid #e2edf4;
+  border-radius: 14px;
+  background: #fff;
+}
+.admin-user-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.admin-user-heading > div { display: grid; gap: 3px; min-width: 0; }
+.admin-user-heading strong, .admin-audit-row strong { color: #31566d; font-size: .85rem; overflow-wrap: anywhere; }
+.admin-user-heading span:not(.admin-status-chip) { color: #6c8799; font-size: .73rem; }
+.admin-status-chip {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #4b7c98;
+  background: #edf6fc;
+  font-size: .66rem;
+  font-weight: 750;
+}
+.admin-user-facts, .admin-user-reason, .admin-report-card p, .admin-bot-card p {
+  margin: 0;
+  color: #728b9a;
+  font-size: .75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.admin-user-reason { color: #a16d3b; }
+.admin-user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.admin-user-actions .small-action { margin: 0; }
+.admin-inline-input { flex: 0 1 150px; }
+.admin-inline-select { max-width: 220px; }
+.danger-action { border-color: #efd2d2 !important; color: #a64b51 !important; }
+.admin-device-detail { display: grid; gap: 8px; }
+.admin-device-row { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.admin-device-row > div { display: grid; gap: 4px; min-width: 0; }
+.admin-device-row strong { color: #31566d; font-size: .73rem; overflow-wrap: anywhere; }
+.admin-device-row small, .admin-audit-row small, .admin-audit-row span,
+.admin-report-card small, .admin-bot-card small { color: #879ca9; font-size: .67rem; overflow-wrap: anywhere; }
+.admin-report-card > p { white-space: pre-wrap; }
+.admin-bot-form, .user-report-form { display: grid; gap: 9px; }
+.admin-bot-form label, .user-report-form label {
+  display: grid;
+  gap: 5px;
+  color: #587589;
+  font-size: .74rem;
+  font-weight: 650;
+}
+.admin-bot-form select[multiple] { min-height: 110px; }
+.admin-bot-form .small-action, .user-report-form .small-action { justify-self: start; }
+.admin-bot-token {
+  display: grid;
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid #dbeaf3;
+  border-radius: 12px;
+  background: #f7fbfe;
+}
+.admin-bot-token p { margin: 0; color: #617f91; font-size: .75rem; }
+.admin-bot-token code { padding: 8px; border-radius: 8px; background: #edf5fa; overflow-wrap: anywhere; }
+.admin-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.admin-role-grid article {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid #e2edf4;
+  border-radius: 13px;
+  background: #fff;
+}
+.admin-role-grid strong { color: #31566d; font-size: .83rem; }
+.admin-role-grid p { margin: 0; color: #728b9a; font-size: .73rem; line-height: 1.5; }
+.admin-audit-row { grid-template-columns: minmax(0,1fr) auto; align-items: start; }
+.admin-audit-row strong, .admin-audit-row span { grid-column: 1; }
+.admin-audit-row small { grid-column: 2; text-align: right; }
+.user-report-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 15px;
+  border: 1px solid #e4eef5;
+  border-radius: 15px;
+  background: #f9fcff;
+}
+.user-report-panel h3 { margin: 0; color: #31566d; font-size: .95rem; }
+.user-report-panel > p { margin: 0; color: #8196a3; font-size: .73rem; line-height: 1.45; }
+#main-view-admin [hidden] { display: none !important; }
 @media (max-width: 640px) {
   .admin-summary-row { grid-template-columns: 1fr; }
   .admin-metrics-grid, .admin-static-limits { grid-template-columns: 1fr; }
   .admin-heading { align-items: stretch; flex-direction: column; }
   .admin-heading .small-action { width: 100%; }
+  .admin-stats-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .admin-role-grid { grid-template-columns: 1fr; }
+  .admin-table-toolbar { flex-direction: column; }
+  .admin-table-toolbar .small-action { width: 100%; }
+  .admin-user-heading { align-items: flex-start; }
+  .admin-audit-row { grid-template-columns: minmax(0,1fr); }
+  .admin-audit-row small { grid-column: 1; text-align: left; }
 }
