@@ -978,7 +978,9 @@ function adminMetricCard(metric: AdminMetric): HTMLElement {
   const remaining = document.createElement("div");
   remaining.className = "admin-metric-remaining";
   const remainingLabel = document.createElement("span");
-  remainingLabel.textContent = "Осталось";
+  remainingLabel.textContent = metric.limitKind === "included"
+    ? "Осталось до платного объёма"
+    : "Осталось";
   const remainingValue = document.createElement("strong");
   remainingValue.textContent = metric.remaining === null
     ? metric.limit === null ? "Нет общего лимита" : "Не рассчитано"
@@ -1005,7 +1007,9 @@ function adminMetricCard(metric: AdminMetric): HTMLElement {
   }
   const limit = document.createElement("p");
   limit.className = "admin-metric-limit";
-  limit.textContent = metric.limit === null ? "Лимит: не установлен" : "Предел: " + formatAdminValue(metric.limit, metric.unit);
+  limit.textContent = metric.limit === null
+    ? "Лимит: не установлен"
+    : (metric.limitKind === "included" ? "Включено: " : "Предел: ") + formatAdminValue(metric.limit, metric.unit);
   card.append(limit);
   if (metric.note) {
     const note = document.createElement("p");
@@ -1031,13 +1035,16 @@ function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMet
 function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
   if (!adminRuntimeLimits) return;
   const rows: Array<[string, string, string]> = [
-    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию", "На один вызов"],
+    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию · максимум 5 мин", "На один вызов"],
     ["Память одного isolate", "128 MB", "На один isolate"],
     ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
+    ["D1-запросов из одного Worker-вызова", plan === "free" ? "50" : "1 000", "На один вызов"],
     ["Размер одной D1-базы", plan === "free" ? "500 MB" : "10 GB", "На одну базу"],
-    ["Количество D1-баз", plan === "free" ? "10" : "До 100 000 включённых", "На тариф"],
+    ["Хранилище D1 всего", plan === "free" ? "5 GB" : "1 TB", "Технический максимум аккаунта"],
+    ["Количество D1-баз", plan === "free" ? "10" : "1 000 000", "Технический максимум аккаунта"],
     ["Классы Durable Objects", plan === "free" ? "100" : "500", "На аккаунт"],
-    ["Хранилище Durable Objects", "5 GB", "На аккаунт"],
+    ["Хранилище Durable Objects", plan === "free" ? "5 GB" : "Без общего лимита", "На аккаунт"],
+    ["Хранилище одного Durable Object", plan === "free" ? "1 GB" : "10 GB", "На один объект"],
     ["D1 Time Travel", plan === "free" ? "7 дней" : "30 дней", "Глубина восстановления"],
   ];
   adminRuntimeLimits.replaceChildren();
@@ -1067,7 +1074,11 @@ function renderAdminDashboard(result: AdminLimitsResult): void {
     }) + " (Вильнюс)";
   }
   if (adminWorkersSource) adminWorkersSource.textContent = result.sources.workers === "ready" ? "Данные получены" : "Нет данных";
-  if (adminD1Source) adminD1Source.textContent = result.sources.d1 === "ready" ? "Данные получены" : "Нет данных";
+  if (adminD1Source) {
+    adminD1Source.textContent = result.sources.d1 === "ready"
+      ? "Данные получены"
+      : result.sources.d1 === "partial" ? "Данные частично" : "Нет данных";
+  }
   if (adminDoSource) adminDoSource.textContent = result.sources.durableObjects === "ready" ? "Данные получены" : "Нет данных";
   renderAdminMetricGroup(adminWorkersMetrics, result.metrics, "workers");
   renderAdminMetricGroup(adminD1Metrics, result.metrics, "d1");
@@ -1084,7 +1095,7 @@ function renderAdminDashboard(result: AdminLimitsResult): void {
   if (adminAnalyticsHelp) {
     adminAnalyticsHelp.textContent = result.analyticsConnected
       ? "Analytics API подключён. Показатели Cloudflare могут поступать с задержкой."
-      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только право Account Analytics Read; workflow сохранит его как Worker Secret, браузер его не получит.";
+      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только права Account Analytics Read и D1 Metadata Read; workflow сохранит его как Worker Secret, браузер его не получит.";
   }
   if (adminStatus) {
     adminStatus.textContent = result.analyticsConnected

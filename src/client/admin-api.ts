@@ -1,5 +1,5 @@
 export type AdminMetricGroup = "workers" | "d1" | "durable_objects";
-export type AdminMetricStatus = "ready" | "not_connected" | "unavailable";
+export type AdminMetricStatus = "ready" | "partial" | "not_connected" | "unavailable";
 export interface AdminMetric {
   key: string;
   label: string;
@@ -10,6 +10,7 @@ export interface AdminMetric {
   unit: string;
   period: string;
   status: AdminMetricStatus;
+  limitKind: "hard" | "included";
   note?: string;
 }
 export interface AdminLimitsResult {

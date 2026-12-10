@@ -67,6 +67,12 @@ test("admin limits endpoint returns configured limits without inventing usage", 
   assert.equal(reads.limit, 5_000_000);
   assert.equal(reads.used, null);
   assert.equal(reads.remaining, null);
+  const databaseCount = body.metrics.find((item) => item.key === "d1_databases");
+  assert.equal(databaseCount.limit, 10);
+  assert.equal(databaseCount.limitKind, "hard");
+  const d1Queries = body.metrics.find((item) => item.key === "d1_queries_per_invocation");
+  assert.equal(d1Queries.limit, 50);
+  assert.equal(d1Queries.status, "ready");
 });
 
 test("admin limits endpoint blocks a foreign Origin", async () => {
