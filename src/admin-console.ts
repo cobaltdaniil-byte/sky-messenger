@@ -242,6 +242,7 @@ async function updateUser(
     return fail(403, "owner_protected", "Аккаунт владельца нельзя изменять из панели.");
   }
   const changed: string[] = [];
+  const auditDetails: Record<string, unknown> = { targetSkyId: target.public_id };
 
   if ("displayName" in body) {
     if (!can(actor, "users:manage")) return fail(403, "permission_denied", "Нет прав для изменения профиля.");
@@ -276,6 +277,8 @@ async function updateUser(
       await db.prepare("UPDATE accounts SET public_id = ? WHERE account_uuid = ? AND is_owner = 0")
         .bind(skyId, accountUuid).run();
       changed.push("sky_id");
+      auditDetails.previousSkyId = target.public_id;
+      auditDetails.newSkyId = skyId;
     }
   }
 
@@ -285,6 +288,7 @@ async function updateUser(
     await db.prepare("UPDATE accounts SET is_verified = ? WHERE account_uuid = ? AND is_owner = 0")
       .bind(body.verified ? 1 : 0, accountUuid).run();
     changed.push("verification");
+    auditDetails.verified = body.verified;
   }
 
   if ("status" in body) {
@@ -321,6 +325,9 @@ async function updateUser(
       await db.prepare("DELETE FROM sessions WHERE account_uuid = ?").bind(accountUuid).run();
     }
     changed.push("account_status");
+    auditDetails.status = status;
+    auditDetails.reason = reason;
+    auditDetails.expiresAt = expiresAt;
   }
 
   if ("adminRole" in body) {
@@ -347,10 +354,14 @@ async function updateUser(
       `).bind(accountUuid, adminRole, actor.accountUuid, Date.now(), Date.now()).run();
     }
     changed.push("admin_role");
+    auditDetails.adminRole = adminRole;
   }
 
   if (changed.length === 0) return fail(400, "no_changes", "Не указаны изменения для сохранения.");
-  await audit(db, actor, "user.updated", "account", accountUuid, { changed });
+  await audit(db, actor, "user.updated", "account", accountUuid, {
+    changed,
+    ...auditDetails,
+  });
   return json({ ok: true, accountId: accountUuid, changed });
 }
 
@@ -408,7 +419,11 @@ async function revokeDevice(
   const result = await db.prepare(`
     UPDATE account_devices SET revoked_at = ?
     WHERE account_uuid = ? AND device_uuid = ? AND revoked_at IS NULL
-  `).bind(revokedAt, accountUuid, deviceUuid).run();
+      AND (
+        SELECT COUNT(*) FROM account_devices active_device
+        WHERE active_device.account_uuid = ? AND active_device.revoked_at IS NULL
+      ) > 1
+  `).bind(revokedAt, accountUuid, deviceUuid, accountUuid).run();
   if (result.meta.changes !== 1) return fail(409, "device_revoke_conflict", "Устройство уже изменило статус.");
   await db.prepare("DELETE FROM mls_key_packages WHERE account_uuid = ? AND device_uuid = ?")
     .bind(accountUuid, deviceUuid).run();
