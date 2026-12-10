@@ -1529,7 +1529,8 @@ function renderAdminReports(reports: AdminReport[]): void {
       note.textContent = "Комментарий модератора: " + report.resolutionNote;
       card.append(note);
     }
-    if (report.status === "new" || report.status === "reviewing") {
+    if ((report.status === "new" || report.status === "reviewing") &&
+        activeAccountRole !== "support") {
       const actions = document.createElement("div");
       actions.className = "admin-user-actions";
       const resolution = document.createElement("input");
