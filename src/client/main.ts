@@ -2151,6 +2151,35 @@ async function restoreRememberedSession(): Promise<void> {
   }
 }
 
+const SESSION_LEASE_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
+let sessionLeaseRefreshInFlight = false;
+let lastSessionLeaseRefreshAt = 0;
+
+async function refreshSessionLease(): Promise<void> {
+  if (!accountMasterKey || !activeAccountPublicId || sessionLeaseRefreshInFlight) return;
+  if (Date.now() - lastSessionLeaseRefreshAt < 5 * 60 * 1000) return;
+
+  sessionLeaseRefreshInFlight = true;
+  try {
+    await authApi.getCurrentAccount();
+    lastSessionLeaseRefreshAt = Date.now();
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+    if (status === 401) {
+      setStatus("Серверная сессия завершена или отозвана. Войди снова, чтобы продолжить.", "locked");
+    }
+  } finally {
+    sessionLeaseRefreshInFlight = false;
+  }
+}
+
+// The server renews the HttpOnly cookie and its matching database expiry together.
+window.setInterval(() => {
+  void refreshSessionLease();
+}, SESSION_LEASE_REFRESH_INTERVAL_MS);
+
 function prepareAdminLoginPortal(): void {
   if (adminPortalMode !== "login") return;
   document.body.classList.add("admin-portal");
@@ -4835,6 +4864,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  void refreshSessionLease();
   if (liveSocket?.readyState === WebSocket.OPEN) {
     // A one-time resume reconciliation covers messages missed while the OS
     // suspended the page, without adding a periodic D1 poll.
@@ -4848,6 +4878,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("pageshow", () => {
+  void refreshSessionLease();
   openLiveEventsSocket();
 });
 
