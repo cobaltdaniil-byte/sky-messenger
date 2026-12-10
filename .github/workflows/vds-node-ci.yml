@@ -104,6 +104,7 @@ jobs:
           FIXTURE_SHA="$(sha256sum "$FIXTURE" | awk '{print $1}')"
           export D1_EXPORT_FILE="$FIXTURE"
           export D1_IMPORT_EXPECTED_SHA256="$FIXTURE_SHA"
+          export ALLOW_LEGACY_ACCOUNT_IMPORT=1
           export D1_IMPORT_DRY_RUN=1
           npm run db:import:d1
       - name: Test guarded D1 import, binary preservation and idempotent re-run
@@ -114,6 +115,7 @@ jobs:
           FIXTURE_SHA="$(sha256sum "$FIXTURE" | awk '{print $1}')"
           export D1_EXPORT_FILE="$FIXTURE"
           export D1_IMPORT_EXPECTED_SHA256="$FIXTURE_SHA"
+          export ALLOW_LEGACY_ACCOUNT_IMPORT=1
           npm run db:import:d1
           npm run db:import:d1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At <<'SQL'
