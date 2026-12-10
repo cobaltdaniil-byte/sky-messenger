@@ -23,6 +23,20 @@
       "migrations_dir": "../migrations"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_EVENTS",
+        "class_name": "LiveEventsDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-live-events",
+      "new_sqlite_classes": ["LiveEventsDurableObject"]
+    }
+  ],
   "secrets": {
     "required": [
       "OPAQUE_SERVER_SETUP",
