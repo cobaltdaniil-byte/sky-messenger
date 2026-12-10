@@ -82,8 +82,17 @@ jobs:
             echo "WORKER_SETTINGS name=$worker available=true"
             jq -r --arg worker "$worker" '
               .result.bindings[]?
-              | select(.type == "d1")
-              | "WORKER_D1 worker=" + $worker + " binding=" + .name + " database_id=" + (.id // "unknown")
+              | "WORKER_BINDING worker=" + $worker
+                + " type=" + (.type // "unknown")
+                + " name=" + (.name // "unknown")
+                + (if .type == "d1" then " database_id=" + (.id // "unknown") else "" end)
+                + (if .type == "durable_object_namespace" then " class_name=" + (.class_name // "unknown") else "" end)
+                + (if .type == "kv_namespace" or .type == "r2_bucket" then " resource_id=" + (.namespace_id // .id // .bucket_name // "unknown") else "" end)
+            ' "$settings"
+            jq -r --arg worker "$worker" '
+              "WORKER_SETTING_SUMMARY worker=" + $worker
+                + " binding_count=" + ((.result.bindings // []) | length | tostring)
+                + " variable_names=" + ([.result.vars[]?.name] | join(","))
             ' "$settings"
           done
 
