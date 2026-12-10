@@ -35,6 +35,7 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 async function consumeContactRequestRateLimit(
   request: Request,
   env: Env,
+  action: "contact-request" | "contact-lookup" | "direct-chat" | "contact-block" = "contact-request",
 ): Promise<boolean> {
   const secret = env.AUTH_INDEX_SECRET;
   if (!secret || !env.DB) throw new Error("contact_rate_limit_not_configured");
@@ -48,11 +49,11 @@ async function consumeContactRequestRateLimit(
   const windowStart = Math.floor(now / RATE_LIMIT_WINDOW_MS) * RATE_LIMIT_WINDOW_MS;
   const result = await env.DB.prepare(`
     INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
-    VALUES (?, 'contact-request', ?, 1)
+    VALUES (?, ?, ?, 1)
     ON CONFLICT(subject_hash, action, window_start)
     DO UPDATE SET hits = hits + 1
     WHERE hits < ?
-  `).bind(subjectHash, windowStart, CONTACT_REQUEST_LIMIT).run();
+  `).bind(subjectHash, action, windowStart, CONTACT_REQUEST_LIMIT).run();
 
   if (windowStart % 3_600_000 === 0) {
     await env.DB.prepare(
@@ -68,6 +69,45 @@ async function member(env: Env, conversation: string, account: string): Promise<
     "SELECT 1 AS ok FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
   ).bind(conversation, account).first<{ ok: number }>();
   return Boolean(row);
+}
+
+async function isContactPairBlocked(
+  db: NonNullable<Env["DB"]>,
+  firstAccountUuid: string,
+  secondAccountUuid: string,
+): Promise<boolean> {
+  const row = await db.prepare(`
+    SELECT 1 AS blocked
+    FROM contact_requests
+    WHERE status = 'blocked'
+      AND (
+        (requester_uuid = ? AND recipient_uuid = ?)
+        OR (requester_uuid = ? AND recipient_uuid = ?)
+      )
+    LIMIT 1
+  `).bind(firstAccountUuid, secondAccountUuid, secondAccountUuid, firstAccountUuid)
+    .first<{ blocked: number }>();
+  return Boolean(row);
+}
+
+async function isDirectConversationBlocked(
+  db: NonNullable<Env["DB"]>,
+  conversationId: string,
+  accountUuid: string,
+): Promise<boolean> {
+  const peer = await db.prepare(`
+    SELECT peer.account_uuid
+    FROM conversations conversation
+    JOIN conversation_members mine
+      ON mine.conversation_uuid = conversation.conversation_uuid
+     AND mine.account_uuid = ?
+    JOIN conversation_members peer
+      ON peer.conversation_uuid = conversation.conversation_uuid
+     AND peer.account_uuid <> mine.account_uuid
+    WHERE conversation.conversation_uuid = ? AND conversation.kind = 'direct'
+    LIMIT 1
+  `).bind(accountUuid, conversationId).first<{ account_uuid: string }>();
+  return peer ? isContactPairBlocked(db, accountUuid, peer.account_uuid) : false;
 }
 
 async function groupAdminRolesAvailable(env: Env): Promise<boolean> {
@@ -106,6 +146,283 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (!account) return json({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
 
   const path = url.pathname.slice(API.length);
+  if (path === "contacts/profile") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const publicId = (url.searchParams.get("publicId") ?? "").trim();
+    if (!validId(publicId)) return json({ error: "invalid_public_id" }, 400);
+    let allowed: boolean;
+    try {
+      allowed = await consumeContactRequestRateLimit(request, env, "contact-lookup");
+    } catch {
+      return json({ error: "rate_limit_unavailable", message: "Поиск пользователей временно недоступен." }, 503);
+    }
+    if (!allowed) {
+      return json({ error: "rate_limited", message: "Слишком много поисков. Повтори попытку через минуту." }, 429);
+    }
+    const profile = await env.DB.prepare(`
+      SELECT account_uuid, public_id, display_name, is_verified
+      FROM accounts
+      WHERE public_id = ?
+      LIMIT 1
+    `).bind(publicId).first<{
+      account_uuid: string;
+      public_id: string;
+      display_name: string;
+      is_verified: number;
+    }>();
+    if (!profile) return json({ error: "account_not_found", message: "Пользователь с таким SKY ID не найден." }, 404);
+    if (profile.account_uuid === account.accountUuid) {
+      return json({ error: "self_contact", message: "Это твой собственный SKY ID." }, 400);
+    }
+    const relation = await env.DB.prepare(`
+      SELECT
+        EXISTS(
+          SELECT 1 FROM contact_requests
+          WHERE requester_uuid = ? AND recipient_uuid = ? AND status = 'blocked'
+        ) AS blocked_by_me,
+        EXISTS(
+          SELECT 1 FROM contact_requests
+          WHERE requester_uuid = ? AND recipient_uuid = ? AND status = 'blocked'
+        ) AS blocked_by_them,
+        EXISTS(
+          SELECT 1 FROM contact_requests
+          WHERE status = 'accepted'
+            AND (
+              (requester_uuid = ? AND recipient_uuid = ?)
+              OR (requester_uuid = ? AND recipient_uuid = ?)
+            )
+        ) AS is_contact
+    `).bind(
+      account.accountUuid, profile.account_uuid,
+      profile.account_uuid, account.accountUuid,
+      account.accountUuid, profile.account_uuid,
+      profile.account_uuid, account.accountUuid,
+    ).first<{ blocked_by_me: number; blocked_by_them: number; is_contact: number }>();
+    const existing = await env.DB.prepare(`
+      SELECT conversation.conversation_uuid
+      FROM conversations conversation
+      JOIN conversation_members mine
+        ON mine.conversation_uuid = conversation.conversation_uuid
+       AND mine.account_uuid = ?
+      JOIN conversation_members peer
+        ON peer.conversation_uuid = conversation.conversation_uuid
+       AND peer.account_uuid = ?
+      WHERE conversation.kind = 'direct'
+      LIMIT 1
+    `).bind(account.accountUuid, profile.account_uuid)
+      .first<{ conversation_uuid: string }>();
+
+    // This is the complete public profile contract. Phone numbers, login names,
+    // recovery data and private profile envelopes are never included here.
+    return json({
+      profile: {
+        publicId: profile.public_id,
+        displayName: profile.display_name,
+        verified: profile.is_verified === 1,
+        isContact: relation?.is_contact === 1,
+        blockedByMe: relation?.blocked_by_me === 1,
+        blockedByThem: relation?.blocked_by_them === 1,
+        conversationId: existing?.conversation_uuid ?? null,
+      },
+    });
+  }
+
+  if (path === "contacts/open") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readJsonObject(request, 4096);
+    if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
+    let allowed: boolean;
+    try {
+      allowed = await consumeContactRequestRateLimit(request, env, "direct-chat");
+    } catch {
+      return json({ error: "rate_limit_unavailable", message: "Создание переписки временно недоступно." }, 503);
+    }
+    if (!allowed) {
+      return json({ error: "rate_limited", message: "Слишком много новых переписок. Повтори попытку через минуту." }, 429);
+    }
+    const target = await env.DB.prepare(`
+      SELECT account_uuid, public_id, display_name
+      FROM accounts
+      WHERE public_id = ?
+      LIMIT 1
+    `).bind(body.publicId).first<{
+      account_uuid: string;
+      public_id: string;
+      display_name: string;
+    }>();
+    if (!target) return json({ error: "account_not_found", message: "Пользователь с таким SKY ID не найден." }, 404);
+    if (target.account_uuid === account.accountUuid) {
+      return json({ error: "self_contact", message: "Нельзя открыть переписку с самим собой." }, 400);
+    }
+    if (await isContactPairBlocked(env.DB, account.accountUuid, target.account_uuid)) {
+      return json({ error: "contact_blocked", message: "Нельзя начать переписку: один из пользователей заблокировал другого." }, 403);
+    }
+
+    const now = Date.now();
+    const directKey = [account.accountUuid, target.account_uuid].sort().join(":");
+    const conversationId = uuid();
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO conversations (conversation_uuid, kind, direct_key, created_by, created_at)
+        VALUES (?, 'direct', ?, ?, ?)
+        ON CONFLICT(direct_key) DO NOTHING
+      `).bind(conversationId, directKey, account.accountUuid, now),
+      env.DB.prepare(`
+        UPDATE contact_requests SET status = 'accepted', updated_at = ?
+        WHERE status = 'pending'
+          AND (
+            (requester_uuid = ? AND recipient_uuid = ?)
+            OR (requester_uuid = ? AND recipient_uuid = ?)
+          )
+      `).bind(
+        now, account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+      ),
+      env.DB.prepare(`
+        INSERT INTO contact_requests (requester_uuid, recipient_uuid, status, created_at, updated_at)
+        SELECT ?, ?, 'accepted', ?, ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM contact_requests
+          WHERE status = 'blocked'
+            AND (
+              (requester_uuid = ? AND recipient_uuid = ?)
+              OR (requester_uuid = ? AND recipient_uuid = ?)
+            )
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'accepted'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+        ON CONFLICT(requester_uuid, recipient_uuid) DO NOTHING
+      `).bind(
+        account.accountUuid, target.account_uuid, now, now,
+        account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+        account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+      ),
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+        SELECT conversation_uuid, ?, ?
+        FROM conversations
+        WHERE direct_key = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'blocked'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+      `).bind(
+        account.accountUuid, now, directKey,
+        account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+      ),
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+        SELECT conversation_uuid, ?, ?
+        FROM conversations
+        WHERE direct_key = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM contact_requests
+            WHERE status = 'blocked'
+              AND (
+                (requester_uuid = ? AND recipient_uuid = ?)
+                OR (requester_uuid = ? AND recipient_uuid = ?)
+              )
+          )
+      `).bind(
+        target.account_uuid, now, directKey,
+        account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+      ),
+    ]);
+
+    if (await isContactPairBlocked(env.DB, account.accountUuid, target.account_uuid)) {
+      return json({ error: "contact_blocked", message: "Пользователь заблокировал переписку." }, 403);
+    }
+    const conversation = await env.DB.prepare(
+      "SELECT conversation_uuid FROM conversations WHERE direct_key = ?",
+    ).bind(directKey).first<{ conversation_uuid: string }>();
+    if (!conversation) return json({ error: "conversation_create_failed" }, 500);
+
+    await publishLiveEvent(env, [target.account_uuid, account.accountUuid], {
+      type: "conversation.changed",
+      conversationId: conversation.conversation_uuid,
+      createdAt: now,
+    });
+    return json({
+      ok: true,
+      conversationId: conversation.conversation_uuid,
+      profile: { publicId: target.public_id, displayName: target.display_name },
+    }, 201);
+  }
+
+  if (path === "contacts/block" || path === "contacts/unblock" || path === "contacts/delete") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readJsonObject(request, 4096);
+    if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
+    const target = await findAccountByPublicId(env.DB, body.publicId);
+    if (!target) return json({ error: "account_not_found", message: "Пользователь не найден." }, 404);
+    if (target.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
+
+    if (path === "contacts/block") {
+      let allowed: boolean;
+      try {
+        allowed = await consumeContactRequestRateLimit(request, env, "contact-block");
+      } catch {
+        return json({ error: "rate_limit_unavailable", message: "Блокировка временно недоступна." }, 503);
+      }
+      if (!allowed) return json({ error: "rate_limited", message: "Слишком много действий. Повтори позже." }, 429);
+      const now = Date.now();
+      await env.DB.prepare(`
+        INSERT INTO contact_requests (requester_uuid, recipient_uuid, status, created_at, updated_at)
+        VALUES (?, ?, 'blocked', ?, ?)
+        ON CONFLICT(requester_uuid, recipient_uuid)
+        DO UPDATE SET status = 'blocked', updated_at = excluded.updated_at
+      `).bind(account.accountUuid, target.account_uuid, now, now).run();
+    } else if (path === "contacts/unblock") {
+      await env.DB.prepare(`
+        DELETE FROM contact_requests
+        WHERE requester_uuid = ? AND recipient_uuid = ? AND status = 'blocked'
+      `).bind(account.accountUuid, target.account_uuid).run();
+    } else {
+      // Removing a contact does not erase the conversation or its encrypted history.
+      // A block is a separate choice and is therefore deliberately preserved.
+      await env.DB.prepare(`
+        DELETE FROM contact_requests
+        WHERE status <> 'blocked'
+          AND (
+            (requester_uuid = ? AND recipient_uuid = ?)
+            OR (requester_uuid = ? AND recipient_uuid = ?)
+          )
+      `).bind(
+        account.accountUuid, target.account_uuid,
+        target.account_uuid, account.accountUuid,
+      ).run();
+    }
+
+    await publishLiveEvent(env, [target.account_uuid, account.accountUuid], {
+      type: "conversation.changed",
+      conversationId: null,
+      createdAt: Date.now(),
+    });
+    return json({
+      ok: true,
+      blocked: path === "contacts/block"
+        ? true
+        : path === "contacts/unblock"
+          ? false
+          : undefined,
+      deleted: path === "contacts/delete",
+    });
+  }
+
   if (path === "contacts/request") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
@@ -127,6 +444,9 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     const target = await findAccountByPublicId(env.DB, body.publicId);
     if (!target) return json({ error: "account_not_found" }, 404);
     if (target.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
+    if (await isContactPairBlocked(env.DB, account.accountUuid, target.account_uuid)) {
+      return json({ error: "contact_blocked", message: "Нельзя отправить запрос: один из пользователей заблокировал другого." }, 403);
+    }
     const now = Date.now();
     await env.DB.prepare(`
       INSERT INTO contact_requests (requester_uuid, recipient_uuid, status, created_at, updated_at)
@@ -193,6 +513,9 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!body || typeof body.publicId !== "string") return json({ error: "invalid_request" }, 400);
     const requester = await findAccountByPublicId(env.DB, body.publicId);
     if (!requester) return json({ error: "account_not_found" }, 404);
+    if (await isContactPairBlocked(env.DB, account.accountUuid, requester.account_uuid)) {
+      return json({ error: "contact_blocked", message: "Этот пользователь заблокирован." }, 403);
+    }
     const now = Date.now();
     const directKey = [account.accountUuid, requester.account_uuid].sort().join(":");
     const conversationId = uuid();
@@ -1937,6 +2260,9 @@ WHERE conversation_uuid = ?
       return json({ messages: rows.results.reverse() });
     }
     if (request.method === "POST") {
+      if (await isDirectConversationBlocked(env.DB, conversationId, account.accountUuid)) {
+        return json({ error: "contact_blocked", message: "Отправка сообщений заблокирована." }, 403);
+      }
       const body = await readJsonObject(request, 128 * 1024);
       if (!body || typeof body.clientMessageId !== "string" ||
         !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId) ||

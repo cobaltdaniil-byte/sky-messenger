@@ -4660,3 +4660,340 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
 }
 body.admin-portal .pwa-install-panel { display: none !important; }
 
+
+
+/* SKY profile card and contact search dialogs. */
+.sky-dialog {
+  width: min(460px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: min(88dvh, 760px);
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 22px;
+  color: #28495e;
+  background: transparent;
+  box-shadow: 0 24px 80px rgba(21, 64, 91, .24);
+}
+.sky-dialog::backdrop {
+  background: rgba(17, 44, 64, .38);
+  backdrop-filter: blur(5px);
+}
+.sky-dialog-card,
+.profile-dialog-card {
+  display: grid;
+  gap: 14px;
+  max-height: min(88dvh, 760px);
+  padding: 21px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #e3eef6;
+  border-radius: 22px;
+  background: #fff;
+  -webkit-overflow-scrolling: touch;
+}
+.sky-dialog-header,
+.profile-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sky-dialog-header h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  color: #294c63;
+}
+.sky-dialog-header .eyebrow {
+  margin: 0 0 3px;
+  color: #7d9aab;
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.sky-dialog-copy {
+  margin: 0;
+  color: #758c9b;
+  font-size: .83rem;
+  line-height: 1.5;
+}
+.sky-dialog-card label {
+  color: #42637a;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.contact-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+}
+.contact-search-row input {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #dce8f1;
+  border-radius: 11px;
+  color: #294c63;
+  background: #fbfdff;
+  font-size: 16px;
+}
+.dialog-close-button,
+.profile-menu-trigger {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #e3edf4;
+  border-radius: 11px;
+  color: #618095;
+  background: #f7fbfe;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+.profile-dialog-card { gap: 16px; padding: 17px 19px 19px; }
+.profile-dialog-header { gap: 8px; }
+.profile-dialog-label,
+.profile-detail-caption {
+  color: #84a1b3;
+  font-size: .65rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+.profile-menu-anchor { position: relative; margin-left: auto; }
+.profile-menu-trigger svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
+}
+.profile-actions-menu {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 7px);
+  right: 0;
+  display: grid;
+  width: 220px;
+  padding: 6px;
+  border: 1px solid #e2edf4;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 12px 35px rgba(32, 75, 100, .18);
+}
+.profile-actions-menu[hidden] { display: none; }
+.profile-actions-menu button {
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  color: #36586e;
+  background: transparent;
+  text-align: left;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.profile-actions-menu button:hover { background: #f0f8fd; }
+.profile-actions-menu .profile-report-action { color: #b25555; }
+.profile-identity {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 6px 0 1px;
+  text-align: center;
+}
+.profile-large-avatar {
+  display: grid;
+  width: 92px;
+  height: 92px;
+  margin-bottom: 4px;
+  place-items: center;
+  border: 4px solid #e5f4fd;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #72c4f1, #168fd4);
+  box-shadow: 0 9px 24px rgba(22, 143, 212, .18);
+  font-size: 1.65rem;
+  font-weight: 800;
+}
+.profile-identity h2 {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #28495e;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+.profile-id-line {
+  margin: 0;
+  color: #7b94a4;
+  font-size: .8rem;
+}
+.profile-id-line strong { color: #2587bf; letter-spacing: .04em; }
+.profile-verified {
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #147cad;
+  background: #eaf7fe;
+  font-size: .69rem;
+  font-weight: 750;
+}
+.profile-alias-note {
+  margin: 0;
+  color: #92a4b0;
+  font-size: .68rem;
+}
+.profile-primary-actions {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 8px;
+}
+.profile-primary-button,
+.profile-secondary-button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 66px;
+  padding: 8px 5px;
+  border: 1px solid #dcecf6;
+  border-radius: 13px;
+  color: #1687c5;
+  background: #f0f8fe;
+  font-size: .72rem;
+  font-weight: 750;
+}
+.profile-primary-button svg,
+.profile-secondary-button svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.profile-primary-button { border-color: #168fd4; color: #fff; background: #168fd4; }
+.profile-secondary-button:disabled {
+  border-color: #edf2f6;
+  color: #a7b7c1;
+  background: #f8fafc;
+  cursor: not-allowed;
+}
+.profile-detail-section {
+  display: grid;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid #e6f0f6;
+  border-radius: 15px;
+  background: #fbfdff;
+}
+.profile-id-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.profile-id-copy > div { display: grid; gap: 3px; }
+.profile-id-copy strong { color: #315a73; font-size: .96rem; letter-spacing: .06em; }
+.profile-copy-button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid #d8eaf5;
+  border-radius: 9px;
+  color: #1687c5;
+  background: #fff;
+  font-size: .7rem;
+  font-weight: 700;
+}
+.profile-qr-panel {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding-top: 11px;
+  border-top: 1px solid #eaf1f6;
+  text-align: center;
+}
+.profile-qr-code {
+  display: grid;
+  width: 154px;
+  height: 154px;
+  padding: 8px;
+  place-items: center;
+  border: 1px solid #e5eef4;
+  border-radius: 12px;
+  background: #fff;
+}
+.profile-qr-code svg { display: block; width: 100%; height: 100%; }
+.profile-qr-panel strong { color: #42657b; font-size: .76rem; }
+.profile-qr-panel p {
+  margin: 0;
+  color: #8ca0ac;
+  font-size: .67rem;
+}
+.profile-media-section {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #e6f0f6;
+  border-radius: 15px;
+}
+.profile-media-section > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.profile-media-section h3 { margin: 0; color: #365a70; font-size: .83rem; }
+.profile-media-section span { color: #91a5b1; font-size: .65rem; }
+.profile-media-section p { margin: 0; color: #8b9eaa; font-size: .72rem; line-height: 1.45; }
+.profile-dialog-status:empty { display: none; }
+.add-contact-button {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  margin-left: auto;
+  place-items: center;
+  border: 1px solid #dcecf6;
+  border-radius: 12px;
+  color: #168fd4;
+  background: #f0f8fe;
+  box-shadow: 0 3px 10px rgba(22, 143, 212, .06);
+}
+.add-contact-button svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.chat-sidebar .main-view-heading { align-items: center; }
+.chat-sidebar .main-view-heading > div { min-width: 0; }
+@media (max-width: 760px) {
+  .sky-dialog {
+    width: calc(100vw - 18px);
+    max-width: calc(100vw - 18px);
+    max-height: calc(100dvh - 24px);
+    margin: auto;
+    border-radius: 19px;
+  }
+  .sky-dialog-card,
+  .profile-dialog-card {
+    max-height: calc(100dvh - 24px);
+    padding: 16px;
+    border-radius: 19px;
+  }
+  .profile-large-avatar { width: 82px; height: 82px; }
+  .profile-primary-actions { gap: 6px; }
+  .profile-primary-button,
+  .profile-secondary-button { min-height: 62px; font-size: .68rem; }
+  .profile-qr-code { width: 144px; height: 144px; }
+  .add-contact-button { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; }
+}
+
+/* Settings are reachable near the top of the desktop navigation rail. */
+@media (min-width: 761px) {
+  .rail-nav-spacer { display: none !important; }
+}

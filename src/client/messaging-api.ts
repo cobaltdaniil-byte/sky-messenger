@@ -8,6 +8,16 @@ export interface ContactEntry {
   direction: "incoming" | "outgoing";
 }
 
+export interface ContactProfile {
+  publicId: string;
+  displayName: string;
+  verified: boolean;
+  isContact: boolean;
+  blockedByMe: boolean;
+  blockedByThem: boolean;
+  conversationId: string | null;
+}
+
 export interface ConversationEntry {
   conversation_uuid: string;
   kind: "direct" | "group";
@@ -147,6 +157,32 @@ export const messagingApi = {
   async contacts(): Promise<ContactEntry[]> {
     const result = await request<{ contacts: ContactEntry[] }>("/api/v1/contacts");
     return result.contacts;
+  },
+  async profile(publicId: string): Promise<ContactProfile> {
+    const result = await request<{ profile: ContactProfile }>(
+      "/api/v1/contacts/profile?publicId=" + encodeURIComponent(publicId),
+    );
+    return result.profile;
+  },
+  async openDirect(publicId: string): Promise<{ conversationId: string }> {
+    return request("/api/v1/contacts/open", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async blockContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/block", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async unblockContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/unblock", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async deleteContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/delete", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
   },
   async requestContact(publicId: string): Promise<void> {
     await request("/api/v1/contacts/request", { method: "POST", body: JSON.stringify({ publicId }) });

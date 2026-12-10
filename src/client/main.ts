@@ -19,13 +19,14 @@ import { deviceRegistration, type ActiveDeviceSession } from "./device-registrat
 import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
-import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
+import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
+import { renderQrCodeSvg } from "./qr-code.js";
 import { mlsStateVault } from "./mls-vault.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
@@ -215,6 +216,10 @@ app.innerHTML = `
                   <h2>Чаты</h2>
                   <p>Личные и групповые переписки</p>
                 </div>
+                <button class="add-contact-button" id="contact-add-open" type="button"
+                  aria-label="Найти контакт по SKY ID" title="Добавить контакт">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
                 <button class="small-action group-create-toggle" id="group-create-toggle"
                   type="button" aria-expanded="false" aria-controls="group-create-form"
                   disabled hidden>Создать группу</button>
@@ -611,6 +616,10 @@ app.innerHTML = `
               <span>Чаты</span>
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
             </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
+              <span>Настройки</span>
+            </button>
             <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
               <span>Группы</span>
@@ -627,7 +636,6 @@ app.innerHTML = `
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
               <span>Боты</span>
             </button>
-            <span class="rail-nav-spacer" aria-hidden="true"></span>
             <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
               <span>Контакты</span>
@@ -635,10 +643,6 @@ app.innerHTML = `
             <button class="bottom-nav-item admin-nav-item" type="button" data-main-nav="admin" aria-label="Админ-панель" hidden>
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
               <span>Админка</span>
-            </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
-              <span>Настройки</span>
             </button>
           </nav>
         </div>
@@ -664,6 +668,86 @@ if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar)
 
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
 const tabList = document.querySelector<HTMLElement>(".tab-list");
+const contactSearchDialog = document.createElement("dialog");
+contactSearchDialog.id = "contact-search-dialog";
+contactSearchDialog.className = "sky-dialog contact-search-dialog";
+contactSearchDialog.innerHTML = `
+  <form id="contact-search-form" class="sky-dialog-card">
+    <header class="sky-dialog-header">
+      <div><p class="eyebrow">НОВЫЙ КОНТАКТ</p><h2>Найти по SKY ID</h2></div>
+      <button class="dialog-close-button" type="button" data-close-search aria-label="Закрыть">×</button>
+    </header>
+    <p class="sky-dialog-copy">Введи девятизначный SKY ID пользователя. Номер телефона и имя для поиска не нужны.</p>
+    <label for="contact-search-public-id">SKY ID</label>
+    <div class="contact-search-row">
+      <input id="contact-search-public-id" inputmode="numeric" maxlength="9"
+        autocomplete="off" placeholder="Например, 123456789" required />
+      <button class="install-button" id="contact-search-submit" type="submit">Найти</button>
+    </div>
+    <p class="form-message" id="contact-search-status" role="status" aria-live="polite"></p>
+  </form>`;
+const contactProfileDialog = document.createElement("dialog");
+contactProfileDialog.id = "contact-profile-dialog";
+contactProfileDialog.className = "sky-dialog contact-profile-dialog";
+contactProfileDialog.innerHTML = `
+  <section class="profile-dialog-card" aria-labelledby="contact-profile-name">
+    <header class="profile-dialog-header">
+      <span class="profile-dialog-label">ПРОФИЛЬ SKY</span>
+      <div class="profile-menu-anchor">
+        <button class="profile-menu-trigger" id="profile-menu-trigger" type="button"
+          aria-label="Действия с контактом" aria-expanded="false" aria-controls="profile-actions-menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+        </button>
+        <div class="profile-actions-menu" id="profile-actions-menu" hidden>
+          <button type="button" data-profile-action="share">Поделиться контактом</button>
+          <button type="button" data-profile-action="block">Заблокировать</button>
+          <button type="button" data-profile-action="edit">Изменить контакт</button>
+          <button type="button" data-profile-action="delete">Удалить контакт</button>
+          <button type="button" class="profile-report-action" data-profile-action="report">Пожаловаться</button>
+        </div>
+      </div>
+      <button class="dialog-close-button" type="button" data-close-profile aria-label="Закрыть">×</button>
+    </header>
+    <div class="profile-identity">
+      <div class="profile-large-avatar" id="contact-profile-avatar" aria-hidden="true">SK</div>
+      <h2 id="contact-profile-name">Пользователь SKY</h2>
+      <p class="profile-id-line">SKY ID <strong id="contact-profile-id"></strong></p>
+      <span class="profile-verified" id="contact-profile-verified" hidden>✓ Подтверждённый аккаунт</span>
+      <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
+    </div>
+    <div class="profile-primary-actions">
+      <button class="profile-primary-button" id="contact-profile-message" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg>
+        <span>Написать</span>
+      </button>
+      <button class="profile-secondary-button" type="button" disabled title="Голосовые звонки пока не подключены">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
+        <span>Звонок</span>
+      </button>
+      <button class="profile-secondary-button" type="button" disabled title="Видеозвонки пока не подключены">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+        <span>Видео</span>
+      </button>
+    </div>
+    <section class="profile-detail-section">
+      <div class="profile-id-copy">
+        <div><span class="profile-detail-caption">SKY ID</span><strong id="contact-profile-id-copy"></strong></div>
+        <button type="button" class="profile-copy-button" id="contact-profile-copy-id">Копировать</button>
+      </div>
+      <div class="profile-qr-panel">
+        <div class="profile-qr-code" id="contact-profile-qr-code"></div>
+        <strong>QR-код профиля</strong>
+        <p>Отсканируй, чтобы открыть этот профиль в SKY.</p>
+      </div>
+    </section>
+    <section class="profile-media-section">
+      <div><h3>Фото и видео</h3><span>Общие медиа</span></div>
+      <p>Здесь появятся фотографии и видео из переписки после подключения отправки медиафайлов.</p>
+    </section>
+    <p class="form-message profile-dialog-status" id="contact-profile-status" role="status" aria-live="polite"></p>
+  </section>`;
+app.append(contactSearchDialog, contactProfileDialog);
+
 const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
 
 type DeferredPwaInstallPrompt = Event & {
@@ -1242,6 +1326,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
     void refreshAdminPanel();
   } else {
     showMainView("chats");
+    void openSharedProfileLink();
   }
 }
 
@@ -2431,6 +2516,25 @@ const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form")
 const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
+const contactAddOpenButton = document.querySelector<HTMLButtonElement>("#contact-add-open");
+const contactSearchForm = document.querySelector<HTMLFormElement>("#contact-search-form");
+const contactSearchInput = document.querySelector<HTMLInputElement>("#contact-search-public-id");
+const contactSearchSubmit = document.querySelector<HTMLButtonElement>("#contact-search-submit");
+const contactSearchStatus = document.querySelector<HTMLElement>("#contact-search-status");
+const contactProfileStatus = document.querySelector<HTMLElement>("#contact-profile-status");
+const contactProfileName = document.querySelector<HTMLElement>("#contact-profile-name");
+const contactProfileAvatar = document.querySelector<HTMLElement>("#contact-profile-avatar");
+const contactProfileId = document.querySelector<HTMLElement>("#contact-profile-id");
+const contactProfileIdCopy = document.querySelector<HTMLElement>("#contact-profile-id-copy");
+const contactProfileQr = document.querySelector<HTMLElement>("#contact-profile-qr-code");
+const contactProfileVerified = document.querySelector<HTMLElement>("#contact-profile-verified");
+const contactProfileAliasNote = document.querySelector<HTMLElement>("#contact-profile-alias-note");
+const contactProfileMessageButton = document.querySelector<HTMLButtonElement>("#contact-profile-message");
+const profileMenuTrigger = document.querySelector<HTMLButtonElement>("#profile-menu-trigger");
+const profileActionsMenu = document.querySelector<HTMLElement>("#profile-actions-menu");
+let activeContactProfile: ContactProfile | null = null;
+let sharedProfileLinkHandled = false;
+
 const userReportForm = document.querySelector<HTMLFormElement>("#user-report-form");
 const userReportSkyId = document.querySelector<HTMLInputElement>("#user-report-sky-id");
 const userReportCategory = document.querySelector<HTMLSelectElement>("#user-report-category");
@@ -2888,6 +2992,255 @@ async function refreshMessenger(): Promise<void> {
   }
 }
 
+
+function contactLabelsStorageKey(): string {
+  return "sky.contact-labels:" + (activeAccountPublicId ?? "guest");
+}
+
+function readContactLabels(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(contactLabelsStorageKey());
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([id, name]) =>
+        /^(1|[0-9]{9})$/.test(id) && typeof name === "string" && name.length <= 64,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function getContactDisplayName(publicId: string | null, fallback: string): string {
+  if (!publicId) return fallback;
+  return readContactLabels()[publicId] || fallback;
+}
+
+function renderContactProfile(profile: ContactProfile): void {
+  if (!contactProfileName || !contactProfileId || !contactProfileQr ||
+      !contactProfileAvatar || !contactProfileStatus) return;
+  const alias = readContactLabels()[profile.publicId] ?? "";
+  const displayName = alias || profile.displayName || "Пользователь SKY";
+  contactProfileName.textContent = displayName;
+  contactProfileAvatar.textContent = conversationInitials(displayName);
+  contactProfileId.textContent = profile.publicId;
+  if (contactProfileIdCopy) contactProfileIdCopy.textContent = profile.publicId;
+  if (contactProfileVerified) contactProfileVerified.hidden = !profile.verified;
+  if (contactProfileAliasNote) contactProfileAliasNote.hidden = !alias;
+  const profileUrl = new URL(window.location.origin + "/");
+  profileUrl.searchParams.set("sky", profile.publicId);
+  contactProfileQr.innerHTML = renderQrCodeSvg(profileUrl.toString());
+  contactProfileStatus.textContent = "";
+  const blockAction = profileActionsMenu?.querySelector<HTMLButtonElement>('[data-profile-action="block"]');
+  if (blockAction) {
+    blockAction.textContent = profile.blockedByMe ? "Разблокировать" : "Заблокировать";
+  }
+}
+
+async function showContactProfile(publicId: string): Promise<void> {
+  if (!/^(1|[0-9]{9})$/.test(publicId)) throw new Error("SKY ID должен содержать 9 цифр.");
+  if (contactProfileStatus) contactProfileStatus.textContent = "Ищем пользователя…";
+  const profile = await messagingApi.profile(publicId);
+  activeContactProfile = profile;
+  renderContactProfile(profile);
+  if (!contactProfileDialog.open) contactProfileDialog.showModal();
+  profileActionsMenu?.setAttribute("hidden", "");
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+}
+
+function openContactSearch(prefill = ""): void {
+  if (!contactSearchDialog.open) contactSearchDialog.showModal();
+  if (contactSearchInput) {
+    contactSearchInput.value = prefill;
+    contactSearchInput.focus();
+    contactSearchInput.select();
+  }
+  if (contactSearchStatus) contactSearchStatus.textContent = "";
+}
+
+async function openSharedProfileLink(): Promise<void> {
+  if (!accountMasterKey || adminPortalMode === "login" || sharedProfileLinkHandled) return;
+  const publicId = new URLSearchParams(window.location.search).get("sky");
+  if (!publicId || !/^(1|[0-9]{9})$/.test(publicId)) return;
+  sharedProfileLinkHandled = true;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("sky");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    await showContactProfile(publicId);
+  } catch (error) {
+    openContactSearch(publicId);
+    if (contactSearchStatus) contactSearchStatus.textContent = publicError(error);
+  }
+}
+
+async function openDirectConversationWithProfile(): Promise<void> {
+  const profile = activeContactProfile;
+  if (!profile || busy) return;
+  busy = true;
+  if (contactProfileMessageButton) contactProfileMessageButton.disabled = true;
+  if (contactProfileStatus) contactProfileStatus.textContent = "Открываем личную переписку…";
+  try {
+    const result = await messagingApi.openDirect(profile.publicId);
+    await refreshMessenger();
+    const conversation = loadedConversations.find(
+      (item) => item.conversation_uuid === result.conversationId,
+    );
+    if (!conversation) throw new Error("Переписка создана, но пока не появилась в списке. Обнови список чатов.");
+    contactProfileDialog.close();
+    showMainView("chats");
+    setActiveChatCategory("all");
+    await openConversation(conversation);
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  } finally {
+    busy = false;
+    if (contactProfileMessageButton) contactProfileMessageButton.disabled = false;
+  }
+}
+
+async function copyProfileText(value: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    if (contactProfileStatus) contactProfileStatus.textContent = "Скопировано.";
+  } catch {
+    if (contactProfileStatus) contactProfileStatus.textContent = value;
+  }
+}
+
+contactAddOpenButton?.addEventListener("click", () => openContactSearch());
+document.querySelector<HTMLButtonElement>("[data-close-search]")?.addEventListener("click", () => {
+  contactSearchDialog.close();
+});
+document.querySelector<HTMLButtonElement>("[data-close-profile]")?.addEventListener("click", () => {
+  contactProfileDialog.close();
+});
+contactSearchDialog.addEventListener("click", (event) => {
+  if (event.target === contactSearchDialog) contactSearchDialog.close();
+});
+contactProfileDialog.addEventListener("click", (event) => {
+  if (event.target === contactProfileDialog) contactProfileDialog.close();
+});
+contactSearchForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const publicId = contactSearchInput?.value.trim() ?? "";
+  if (!/^(1|[0-9]{9})$/.test(publicId)) {
+    if (contactSearchStatus) contactSearchStatus.textContent = "Введи SKY ID из 9 цифр.";
+    return;
+  }
+  if (contactSearchSubmit) contactSearchSubmit.disabled = true;
+  if (contactSearchStatus) contactSearchStatus.textContent = "Ищем пользователя…";
+  try {
+    await showContactProfile(publicId);
+    contactSearchDialog.close();
+  } catch (error) {
+    if (contactSearchStatus) contactSearchStatus.textContent = publicError(error);
+  } finally {
+    if (contactSearchSubmit) contactSearchSubmit.disabled = false;
+  }
+});
+contactProfileMessageButton?.addEventListener("click", () => {
+  void openDirectConversationWithProfile();
+});
+document.querySelector<HTMLButtonElement>("#contact-profile-copy-id")?.addEventListener("click", () => {
+  if (activeContactProfile) void copyProfileText(activeContactProfile.publicId);
+});
+
+profileMenuTrigger?.addEventListener("click", () => {
+  if (!profileActionsMenu) return;
+  const hidden = profileActionsMenu.hidden;
+  profileActionsMenu.hidden = !hidden;
+  profileMenuTrigger?.setAttribute("aria-expanded", String(hidden));
+});
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element) || target.closest(".profile-menu-anchor")) return;
+  if (profileActionsMenu) profileActionsMenu.hidden = true;
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+});
+profileActionsMenu?.addEventListener("click", async (event) => {
+  const target = event.target;
+  if (!(target instanceof Element) || !activeContactProfile) return;
+  const action = target.closest<HTMLButtonElement>("[data-profile-action]")?.dataset.profileAction;
+  if (!action) return;
+  const profile = activeContactProfile;
+  profileActionsMenu.hidden = true;
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+  try {
+    if (action === "share") {
+      const url = new URL(window.location.origin + "/");
+      url.searchParams.set("sky", profile.publicId);
+      const text = "Добавь меня в SKY. Мой SKY ID: " + profile.publicId;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: "Контакт SKY", text, url: url.toString() });
+          if (contactProfileStatus) contactProfileStatus.textContent = "Контакт передан.";
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "AbortError")) {
+            await copyProfileText(text + "\n" + url.toString());
+          }
+        }
+      } else {
+        await copyProfileText(text + "\n" + url.toString());
+      }
+    } else if (action === "block") {
+      if (profile.blockedByMe) {
+        await messagingApi.unblockContact(profile.publicId);
+      } else {
+        if (!window.confirm("Заблокировать пользователя " + profile.publicId + "? Он не сможет отправлять тебе сообщения.")) return;
+        await messagingApi.blockContact(profile.publicId);
+      }
+      activeContactProfile = await messagingApi.profile(profile.publicId);
+      renderedContactsFingerprint = null;
+      renderContactProfile(activeContactProfile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent =
+        activeContactProfile.blockedByMe ? "Пользователь заблокирован." : "Блокировка снята.";
+    } else if (action === "edit") {
+      const current = readContactLabels()[profile.publicId] ?? profile.displayName;
+      const value = window.prompt("Имя этого контакта на твоём устройстве:", current);
+      if (value === null) return;
+      const alias = value.trim().slice(0, 64);
+      const labels = readContactLabels();
+      if (alias && alias !== profile.displayName) labels[profile.publicId] = alias;
+      else delete labels[profile.publicId];
+      try {
+        localStorage.setItem(contactLabelsStorageKey(), JSON.stringify(labels));
+      } catch {
+        throw new Error("Браузер не разрешил сохранить имя контакта на этом устройстве.");
+      }
+      activeContactProfile = profile;
+      renderedContactsFingerprint = null;
+      renderContactProfile(profile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent = alias
+        ? "Имя контакта изменено только у тебя."
+        : "Отображение имени восстановлено.";
+    } else if (action === "delete") {
+      if (!window.confirm("Удалить " + profile.publicId + " из контактов? Переписка и история сообщений останутся.")) return;
+      await messagingApi.deleteContact(profile.publicId);
+      const labels = readContactLabels();
+      delete labels[profile.publicId];
+      try { localStorage.setItem(contactLabelsStorageKey(), JSON.stringify(labels)); } catch { /* local alias cleanup is optional */ }
+      activeContactProfile = await messagingApi.profile(profile.publicId);
+      renderContactProfile(activeContactProfile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent = "Контакт удалён. История переписки сохранена.";
+    } else if (action === "report") {
+      if (userReportSkyId) userReportSkyId.value = profile.publicId;
+      if (userReportDetails) userReportDetails.value = "Прошу проверить профиль пользователя SKY ID " + profile.publicId + ".";
+      if (userReportCategory) userReportCategory.value = "other";
+      contactProfileDialog.close();
+      showMainView("contacts");
+      userReportForm?.scrollIntoView({ behavior: "smooth", block: "start" });
+      userReportDetails?.focus();
+    }
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  }
+});
+
 let renderedContactsFingerprint: string | null = null;
 
 function renderContacts(contacts: ContactEntry[]): void {
@@ -2905,7 +3258,7 @@ function renderContacts(contacts: ContactEntry[]): void {
   for (const contact of contacts) {
     const item = document.createElement("div");
     item.className = "messenger-item";
-    const name = contact.other_display_name || "Пользователь SKY";
+    const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
     appendText(item, "strong", name);
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
     const addAction = (
@@ -2927,6 +3280,8 @@ function renderContacts(contacts: ContactEntry[]): void {
         }
       });
     };
+
+    addAction("Открыть профиль", () => showContactProfile(contact.other_public_id), "Профиль открыт.");
 
     if (contact.status === "pending" && contact.direction === "incoming") {
       appendText(item, "span", "Входящий запрос", "item-meta");
@@ -3250,7 +3605,7 @@ function renderConversations(conversations: ConversationEntry[]): void {
     const isGroup = conversation.kind === "group";
     const title = isGroup
       ? conversation.group_name || "Группа"
-      : conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`;
+      : getContactDisplayName(conversation.other_public_id, conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`);
     const subtitle = isGroup
       ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
       : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
@@ -5010,23 +5365,17 @@ window.addEventListener("pagehide", () => {
 
 contactForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!accountMasterKey || !contactInput || busy) return;
+  if (!accountMasterKey || !contactInput) return;
   const publicId = contactInput.value.trim();
   if (!/^(1|[0-9]{9})$/.test(publicId)) {
     if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
     return;
   }
-  busy = true;
-  if (contactMessage) contactMessage.textContent = "Отправляем запрос…";
   try {
-    await messagingApi.requestContact(publicId);
-    contactInput.value = "";
-    if (contactMessage) contactMessage.textContent = "Запрос отправлен.";
-    await refreshMessenger();
+    await showContactProfile(publicId);
+    if (contactMessage) contactMessage.textContent = "";
   } catch (error) {
     if (contactMessage) contactMessage.textContent = publicError(error);
-  } finally {
-    busy = false;
   }
 });
 

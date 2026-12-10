@@ -35,8 +35,8 @@ function createRateLimitDatabase() {
               },
               async run() {
                 if (query.includes("INSERT INTO auth_rate_limits")) {
-                  const [subjectHash, windowStart, maximum] = values;
-                  const key = [subjectHash, "contact-request", windowStart].join(":");
+                  const [subjectHash, action, windowStart, maximum] = values;
+                  const key = [subjectHash, action, windowStart].join(":");
                   const hits = buckets.get(key) ?? 0;
                   if (hits >= maximum) return { meta: { changes: 0 } };
                   buckets.set(key, hits + 1);

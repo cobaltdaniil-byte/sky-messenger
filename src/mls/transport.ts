@@ -175,6 +175,38 @@ async function isConversationMember(
   return Boolean(row);
 }
 
+async function isDirectConversationBlocked(
+  db: D1Database,
+  conversationId: string,
+  accountUuid: string,
+): Promise<boolean> {
+  const peer = await db.prepare(`
+    SELECT peer.account_uuid
+    FROM conversations conversation
+    JOIN conversation_members mine
+      ON mine.conversation_uuid = conversation.conversation_uuid
+     AND mine.account_uuid = ?
+    JOIN conversation_members peer
+      ON peer.conversation_uuid = conversation.conversation_uuid
+     AND peer.account_uuid <> mine.account_uuid
+    WHERE conversation.conversation_uuid = ? AND conversation.kind = 'direct'
+    LIMIT 1
+  `).bind(accountUuid, conversationId).first<{ account_uuid: string }>();
+  if (!peer) return false;
+  const blocked = await db.prepare(`
+    SELECT 1 AS blocked
+    FROM contact_requests
+    WHERE status = 'blocked'
+      AND (
+        (requester_uuid = ? AND recipient_uuid = ?)
+        OR (requester_uuid = ? AND recipient_uuid = ?)
+      )
+    LIMIT 1
+  `).bind(accountUuid, peer.account_uuid, peer.account_uuid, accountUuid)
+    .first<{ blocked: number }>();
+  return Boolean(blocked);
+}
+
 async function consumeRateLimit(
   db: D1Database,
   accountUuid: string,
@@ -928,6 +960,9 @@ async function sendDelivery(
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
     return json({ error: "conversation_not_found" }, 404);
+  }
+  if (await isDirectConversationBlocked(db, conversationId, account.accountUuid)) {
+    return json({ error: "contact_blocked", message: "Отправка защищённых сообщений заблокирована." }, 403);
   }
   if (!isBinaryRequest(request)) return json({ error: "content_type_must_be_octet_stream" }, 415);
 
