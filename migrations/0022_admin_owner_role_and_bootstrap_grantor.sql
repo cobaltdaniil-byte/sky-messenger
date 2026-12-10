@@ -8,7 +8,12 @@ CREATE TABLE account_admin_roles_replacement (
   granted_by_account_uuid TEXT REFERENCES accounts(account_uuid),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  CHECK (granted_by_account_uuid IS NULL OR account_uuid <> granted_by_account_uuid)
+  CHECK (
+    (role = 'owner' AND granted_by_account_uuid IS NULL)
+    OR
+    (role <> 'owner' AND granted_by_account_uuid IS NOT NULL
+      AND account_uuid <> granted_by_account_uuid)
+  )
 );
 
 INSERT INTO account_admin_roles_replacement (
@@ -22,3 +27,6 @@ ALTER TABLE account_admin_roles_replacement RENAME TO account_admin_roles;
 
 CREATE INDEX IF NOT EXISTS account_admin_roles_role
   ON account_admin_roles(role, created_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS account_admin_roles_single_owner
+  ON account_admin_roles(role) WHERE role = 'owner';
