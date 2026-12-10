@@ -7,6 +7,7 @@ on:
     paths:
       - "server/**"
       - "test/postgres-adapter.test.mjs"
+      - "test/fixtures/**"
       - "package.json"
       - "tsconfig.json"
       - "tsconfig.test-build.json"
