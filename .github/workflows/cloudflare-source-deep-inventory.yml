@@ -98,4 +98,20 @@ jobs:
             ' "$settings"
           done
 
+          # Publicly verify the existing pages and sanitized API status (no writes).
+          if [[ -n "${subdomain:-}" ]]; then
+            for worker in sky-messenger sky-messenger-pr-1; do
+              base="https://$worker.$subdomain.workers.dev"
+              page="$work/$worker-page.txt"
+              page_code="$(curl --silent --show-error --location --max-time 15 -w '%{http_code}' -o "$page" "$base/")" || page_code="000"
+              echo "PUBLIC_PAGE worker=$worker http=$page_code"
+              status="$work/$worker-status.json"
+              status_code="$(curl --silent --show-error --max-time 15 -w '%{http_code}' -o "$status" "$base/api/v1/status")" || status_code="000"
+              echo "PUBLIC_STATUS worker=$worker http=$status_code"
+              if [[ "$status_code" == "200" ]] && jq -e 'type == "object"' "$status" >/dev/null 2>&1; then
+                jq -c '{service, apiVersion, stage, authenticationConfigured, features}' "$status"
+              fi
+            done
+          fi
+
           echo "Inventory contains binding metadata only. No secret values or user rows were read."
