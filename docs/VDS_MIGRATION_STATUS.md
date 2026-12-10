@@ -291,3 +291,12 @@ GitHub Actions run `48604769060` завершился успешно. Прогн
 - В workflow `.github/workflows/vps-apply-postgres-schema.yml` добавлен deploy step после schema guard, SSH использует уже существующие секреты/закреплённый fingerprint; добавлен `workflow_dispatch` для ручного запуска из Actions. DNS перед выпуском сертификата проверяется на `240073.msk.web.highserver.ru` → `194.147.114.241`; если запись не совпадает, скрипт не выдаёт фиктивную HTTPS-ссылку.
 - Добавлены предварительные `node --check` и `bash -n` для deployment helpers. Автоматический запуск workflow для последних коммитов в доступном списке Actions пока не обнаружен; рабочая ветка содержит код, но фактическое развёртывание ещё не запускалось.
 - Новые изменения не затрагивают `main`, Cloudflare Preview/production, DNS или старый D1. APK остаётся этапом 23.
+
+
+## Исправление запуска deploy script под владельцем checkout (11 декабря 2026)
+
+- Первый ручной `git fetch` от root на `/opt/sky-messenger/vds-migration` завершился стандартной защитой Git `detected dubious ownership`: каталог принадлежит `skyapp`. Никаких файлов/веток этим отказом не изменено.
+- Инструкцию безопасного обновления следует выполнять Git-командами от `skyapp` (`sudo -u skyapp -H git -C ...`), затем запускать deployment script из root shell.
+- Code review deploy helper выявил неподдерживаемый аргумент `-H` у `runuser` в командах сборки. Исправлено на `sudo -u skyapp -H -- bash -lc`, чтобы npm install/build и PostgreSQL migrations выполнялись от непривилегированного пользователя приложения.
+- Исправление сохранено отдельным GitHub commit; deployment и генерация новой авторизации на VDS ещё не запускались. Не добавлять рабочую папку в глобальный `safe.directory`.
+- Источник old D1 export продолжает иметь `system_state.owner_claimed=1`, но он относится только к неиспользуемому архиву; при выбранной чистой установке он не импортируется и не влияет на свежую PostgreSQL.
