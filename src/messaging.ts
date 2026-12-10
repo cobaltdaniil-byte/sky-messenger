@@ -19,6 +19,18 @@ const validId = (v: unknown): v is string => typeof v === "string" && (v === "1"
 const validUuid = (v: unknown): v is string => typeof v === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 
+async function findAccountByPublicId(
+  db: NonNullable<Env["DB"]>,
+  publicId: string,
+): Promise<{ account_uuid: string } | null> {
+  return db.prepare(`
+    SELECT account_uuid FROM accounts WHERE public_id = ?
+    UNION ALL
+    SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = ?
+    LIMIT 1
+  `).bind(publicId, publicId).first<{ account_uuid: string }>();
+}
+
 const CONTACT_REQUEST_LIMIT = 20;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
@@ -114,8 +126,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       }, 429);
     }
 
-    const target = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
-      .bind(body.publicId).first<{ account_uuid: string }>();
+    const target = await findAccountByPublicId(env.DB, body.publicId);
     if (!target) return json({ error: "account_not_found" }, 404);
     if (target.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
     const now = Date.now();
@@ -136,8 +147,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
     if (!body || !validId(body.publicId)) return json({ error: "invalid_public_id" }, 400);
-    const peer = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
-      .bind(body.publicId).first<{ account_uuid: string }>();
+    const peer = await findAccountByPublicId(env.DB, body.publicId);
     if (!peer) return json({ error: "account_not_found" }, 404);
     if (peer.account_uuid === account.accountUuid) return json({ error: "self_contact" }, 400);
 
@@ -183,8 +193,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     const body = await readJsonObject(request, 4096);
     if (!body || typeof body.publicId !== "string") return json({ error: "invalid_request" }, 400);
-    const requester = await env.DB.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
-      .bind(body.publicId).first<{ account_uuid: string }>();
+    const requester = await findAccountByPublicId(env.DB, body.publicId);
     if (!requester) return json({ error: "account_not_found" }, 404);
     const now = Date.now();
     const directKey = [account.accountUuid, requester.account_uuid].sort().join(":");
@@ -243,9 +252,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
 
     const conversationId = body.conversationId.toLowerCase();
-    const invitee = await env.DB.prepare(
-      "SELECT account_uuid FROM accounts WHERE public_id = ?",
-    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    const invitee = await findAccountByPublicId(env.DB, body.memberPublicId);
     if (!invitee) return json({ error: "group_invitee_not_found" }, 404);
     if (invitee.account_uuid === account.accountUuid) {
       return json({ error: "group_cannot_invite_self" }, 400);
@@ -966,9 +973,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       return json({ error: "group_creator_device_required", message: "Назначать администраторов может только исходное устройство создателя группы." }, 403);
     }
 
-    const target = await env.DB.prepare(
-      "SELECT account_uuid FROM accounts WHERE public_id = ?",
-    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    const target = await findAccountByPublicId(env.DB, body.memberPublicId);
     if (!target) return json({ error: "group_member_not_found" }, 404);
     if (target.account_uuid === account.accountUuid) {
       return json({ error: "group_owner_role_implicit", message: "Создатель группы уже имеет полный доступ." }, 400);
@@ -1434,9 +1439,7 @@ WHERE conversation_uuid = ?
       if (!body || Object.keys(body).length !== 1 || !validId(body.memberPublicId)) {
         return json({ error: "invalid_group_member_request", message: "Укажи корректный SKY ID участника." }, 400);
       }
-      const invitee = await env.DB.prepare(
-        "SELECT account_uuid FROM accounts WHERE public_id = ?",
-      ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+      const invitee = await findAccountByPublicId(env.DB, body.memberPublicId);
       if (!invitee) {
         return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
       }
