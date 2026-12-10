@@ -5,6 +5,7 @@ import { handleDeviceRequest } from "./devices.js";
 import { handleMlsRequest } from "./mls/handlers.js";
 import { handleMlsTransportRequest } from "./mls/transport.js";
 import { handleAdminRequest } from "./admin.js";
+import { handleAdminConsoleRequest } from "./admin-console.js";
 import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
 import {
   authenticationConfigured,
@@ -111,6 +112,9 @@ export default {
         },
       });
     }
+
+    const adminConsoleResponse = await handleAdminConsoleRequest(request, url, env);
+    if (adminConsoleResponse) return adminConsoleResponse;
 
     const adminResponse = await handleAdminRequest(request, url, env);
     if (adminResponse) return adminResponse;
