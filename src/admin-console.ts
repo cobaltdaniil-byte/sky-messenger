@@ -655,12 +655,17 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
   if (!body) return fail(400, "invalid_request", "Проверь данные жалобы.");
   const targetSkyId = typeof body.targetSkyId === "string" ? body.targetSkyId.trim() : "";
   const category = body.category;
-  const details = typeof body.details === "string" ? body.details.trim() : "";
+  const allowedCategories = ["spam", "harassment", "impersonation", "scam", "inappropriate", "other"] as const;
   if (!SKY_ID_PATTERN.test(targetSkyId) ||
-      !["spam", "harassment", "impersonation", "scam", "inappropriate", "other"].includes(String(category)) ||
-      details.length < 10 || details.length > 2000) {
+      typeof category !== "string" ||
+      !allowedCategories.includes(category as typeof allowedCategories[number])) {
     return fail(400, "invalid_report", "Укажи SKY ID, категорию и описание от 10 до 2000 символов.");
   }
+  const details = typeof body.details === "string" ? body.details.trim() : "";
+  if (details.length < 10 || details.length > 2000) {
+    return fail(400, "invalid_report", "Описание жалобы должно содержать от 10 до 2000 символов.");
+  }
+  const safeCategory = category as typeof allowedCategories[number];
   const target = await env.DB.prepare(`
     SELECT account_uuid FROM accounts WHERE public_id = ?
     UNION ALL
@@ -691,9 +696,9 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
       report_uuid, reporter_account_uuid, target_account_uuid, category,
       details, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, 'new', ?, ?)
-  `).bind(reportId, reporter.accountUuid, target.account_uuid, category, details, now, now).run();
+  `).bind(reportId, reporter.accountUuid, target.account_uuid, safeCategory, details, now, now).run();
   await audit(env.DB, reporter, "report.submitted", "report", reportId, {
-    targetSkyId, category,
+    targetSkyId, category: safeCategory,
   });
   return json({ ok: true, reportId, message: "Жалоба отправлена модераторам." }, 201);
 }
