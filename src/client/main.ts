@@ -69,6 +69,15 @@ app.innerHTML = `
         <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
       </header>
 
+      <div class="install-panel pwa-install-panel" id="pwa-install-panel">
+        <div>
+          <strong>SKY всегда под рукой</strong>
+          <p>Установи приложение на главный экран телефона.</p>
+        </div>
+        <button class="install-button" id="pwa-install-button" type="button">Скачать приложение</button>
+        <p class="pwa-install-help" id="pwa-install-help" role="status" aria-live="polite" hidden></p>
+      </div>
+
       <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
         <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
         <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
@@ -656,6 +665,67 @@ if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar)
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
 const tabList = document.querySelector<HTMLElement>(".tab-list");
 const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
+
+type DeferredPwaInstallPrompt = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
+
+const pwaInstallPanel = document.querySelector<HTMLElement>("#pwa-install-panel");
+const pwaInstallButton = document.querySelector<HTMLButtonElement>("#pwa-install-button");
+const pwaInstallHelp = document.querySelector<HTMLElement>("#pwa-install-help");
+let deferredPwaInstallPrompt: DeferredPwaInstallPrompt | null = null;
+const isStandalonePwa = window.matchMedia("(display-mode: standalone)").matches ||
+  Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+if (pwaInstallPanel && isStandalonePwa) pwaInstallPanel.hidden = true;
+
+window.addEventListener("beforeinstallprompt", (event: Event) => {
+  event.preventDefault();
+  deferredPwaInstallPrompt = event as DeferredPwaInstallPrompt;
+});
+
+function showManualPwaInstallHelp(): void {
+  if (!pwaInstallHelp) return;
+  const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  pwaInstallHelp.textContent = isAppleMobile
+    ? "На iPhone: открой SKY в Safari, нажми «Поделиться», затем «На экран Домой»."
+    : "Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».";
+  pwaInstallHelp.hidden = false;
+}
+
+pwaInstallButton?.addEventListener("click", async () => {
+  const installPrompt = deferredPwaInstallPrompt;
+  if (!installPrompt) {
+    showManualPwaInstallHelp();
+    return;
+  }
+
+  deferredPwaInstallPrompt = null;
+  pwaInstallButton.disabled = true;
+  try {
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === "accepted") {
+      if (pwaInstallHelp) {
+        pwaInstallHelp.textContent = "SKY добавляется на главный экран.";
+        pwaInstallHelp.hidden = false;
+      }
+    } else {
+      showManualPwaInstallHelp();
+    }
+  } catch {
+    showManualPwaInstallHelp();
+  } finally {
+    pwaInstallButton.disabled = false;
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredPwaInstallPrompt = null;
+  if (pwaInstallPanel) pwaInstallPanel.hidden = true;
+});
+
 const panels = {
   login: document.querySelector<HTMLElement>("#panel-login"),
   register: document.querySelector<HTMLElement>("#panel-register"),
