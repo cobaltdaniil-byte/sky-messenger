@@ -318,3 +318,15 @@ GitHub Actions run `48604769060` завершился успешно. Прогн
 - Перед ошибкой `tsx` helper `[vds-auth]` сообщил, что новая VDS-only OPAQUE identity была создана в `/etc/sky-messenger/auth.env` с правами root:skyapp 0640. Повторный запуск должен валидировать и переиспользовать её; не ротировать ключи.
 - Исправлено: deploy script теперь использует `flock` для единственного активного deployment и запускает `npm ci --include=dev`, затем проверяет наличие `.bin/tsx` и `.bin/vite`, прежде чем мигрировать БД/собирать PWA.
 - Исправление находится в коммите `6a4c56500446cb6838ff2fe65c5d3dad4f60c15c`; push должен автоматически запустить новый CI deploy. Пока сервис/HTTPS не подтверждены.
+
+
+## Первый успешный полный запуск SKY Messenger на VDS (11 декабря 2026)
+
+- GitHub Actions run `48632720365` завершился `success`: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48632720365
+- На VDS подтверждены PostgreSQL migrations=21, security triggers=46, accounts=0. Старый D1 archive не импортировался и не изменялся.
+- В protected `/etc/sky-messenger/auth.env` созданная ранее новая OPAQUE identity была проверена и переиспользована без ротации. `/api/v1/status` подтвердил `authenticationConfigured=true`, `features.registration=true`, `features.authentication=true`.
+- `npm ci --include=dev` завершился, Vite собрал PWA в `dist`, systemd запустил Node API, `/health` ответил успешно; Nginx настроен, Certbot успешно выпустил Let's Encrypt сертификат для `240073.msk.web.highserver.ru` (срок до 10 марта 2027 г.).
+- В конце deployment script выполнил успешные curl-проверки HTTPS `/health`, `/api/v1/status` и `/` и напечатал `DEPLOYMENT_OK https://240073.msk.web.highserver.ru/`.
+- Рабочая VDS-ссылка после подтверждения изнутри сервера: https://240073.msk.web.highserver.ru/ . Встроенный веб-fetch ChatGPT не смог открыть этот хост, но сам deploy job успешно сделал HTTPS curl-проверки с VDS; при необходимости отдельно перепроверить из обычного браузера.
+- Обсуждается более удобный адрес `msg.cobaltinc.ru`. Для него нужен отдельный DNS A record `msg -> 194.147.114.241`. Корневые A/MX/TXT/NS-записи домена не менять. Если DNS обслуживается Cloudflare, на этапе получения сертификата запись должна быть DNS-only (proxy off), потому что автоматическая проверка ожидает публичный A именно на IP VDS. После того как A-запись опубликована, переключить DEPLOY_DOMAIN и Nginx/certificate на `msg.cobaltinc.ru`, не отключая рабочий VDS service.
+- В `git rev-parse` диагностическом echo в конце job остался harmless `dubious ownership` warning; deployment всё равно имел итог success и HTTPS curl checks прошли. Исправить диагностику SHA отдельно, не менять сервис из-за этого предупреждения.
