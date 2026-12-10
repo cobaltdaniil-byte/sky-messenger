@@ -158,17 +158,69 @@ printf '%s' "$STATUS_JSON" | node --input-type=module -e '
   process.stdout.write("[vds] New OPAQUE authentication is configured; registration and login are enabled.\n");
 '
 
-# Publish only through HTTPS. The default Hosting Russia hostname must resolve to this VDS.
-DNS_IPV4="$(getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u || true)"
-if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
-  printf '[vds] Node app is running locally, but %s does not resolve to %s.\n' "$DOMAIN" "$EXPECTED_IPV4" >&2
-  printf '[vds] DNS answers: %s\n' "${DNS_IPV4:-none}" >&2
-  fail "HTTPS is not configured because the host DNS does not point to this VDS."
-fi
-
+# Publish only through HTTPS. Query public recursive resolvers directly because /etc/hosts
+# may map the server's own hostname to 127.0.1.1 and override getent's answer.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx certbot python3-certbot-nginx curl
+apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils
+DNS_IPV4="$( { dig +time=3 +tries=1 @1.1.1.1 +short "$DOMAIN" A; dig +time=3 +tries=1 @8.8.8.8 +short "$DOMAIN" A; } | grep -E '^[0-9]+(\\.[0-9]+){3}cat > "$NGINX_SITE" <<'NGINX'
+server {
+    listen 80;
+    listen [::]:80;
+    server_name 240073.msk.web.highserver.ru;
+
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+NGINX
+ln -sfn "$NGINX_SITE" /etc/nginx/sites-enabled/sky-messenger
+nginx -t
+systemctl enable --now nginx
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw allow 'Nginx Full' >/dev/null
+fi
+
+if [[ -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
+  certbot renew --cert-name "$DOMAIN" --quiet
+else
+  certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email --redirect -d "$DOMAIN"
+fi
+systemctl reload nginx
+
+curl --silent --show-error --fail "https://$DOMAIN/health" >/dev/null
+HTTPS_STATUS="$(curl --silent --show-error --fail "https://$DOMAIN/api/v1/status")"
+printf '%s' "$HTTPS_STATUS" | node --input-type=module -e '
+  let body = "";
+  for await (const chunk of process.stdin) body += chunk;
+  const status = JSON.parse(body);
+  if (status.authenticationConfigured !== true ||
+      status.features?.registration !== true ||
+      status.features?.authentication !== true) process.exit(1);
+'
+curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
+
+printf '[vds] DEPLOYMENT_OK https://%s/\n' "$DOMAIN"
+printf '[vds] Build commit: %s\n' "$(git rev-parse --short HEAD)"
+printf '[vds] Database: fresh PostgreSQL; imported accounts=0; old D1 archive was not touched.\n'
+ | sort -u || true)"
+if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
+  printf '[vds] Node app is running locally, but public DNS does not point %s to %s.\\n' "$DOMAIN" "$EXPECTED_IPV4" >&2
+  printf '[vds] Public DNS answers: %s\\n' "${DNS_IPV4:-none}" >&2
+  fail "HTTPS is not configured because public DNS does not point to this VDS."
+fi
+
 cat > "$NGINX_SITE" <<'NGINX'
 server {
     listen 80;
