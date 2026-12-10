@@ -1,5 +1,4 @@
 import "./styles.css";
-import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
 import {
   adminConsoleApi,
   submitUserReport,
@@ -8,6 +7,7 @@ import {
   type AdminReport,
   type AdminAuditEvent,
   type AdminBot,
+  type AdminRuntimeMetrics,
 } from "./admin-console-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
@@ -551,32 +551,21 @@ app.innerHTML = `
               </section>
 
               <section class="admin-console-panel" data-admin-content="resources" id="admin-console-resources" hidden>
-                <div class="admin-summary-row">
-                  <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
-                  <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
-                  <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+                <div class="admin-section-heading">
+                  <div><h3>Использование VDS</h3><p>Фактические запросы, трафик, нагрузка Node.js и PostgreSQL.</p></div>
+                  <button class="small-action" id="admin-runtime-refresh" type="button">Обновить</button>
                 </div>
-                <section class="admin-section" aria-labelledby="admin-workers-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+                <div class="admin-summary-row">
+                  <div class="admin-summary-card"><span>HTTP-запросы сегодня</span><strong id="admin-runtime-today-requests">—</strong></div>
+                  <div class="admin-summary-card"><span>Трафик сегодня</span><strong id="admin-runtime-today-traffic">—</strong></div>
+                  <div class="admin-summary-card"><span>Время работы процесса</span><strong id="admin-runtime-uptime">—</strong></div>
+                </div>
+                <section class="admin-section" aria-labelledby="admin-runtime-usage-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-runtime-usage-title">Счётчики сервера</h3><p>Сегодня и за всё время сбора статистики.</p></div><span class="admin-source-state" id="admin-runtime-source">Ожидает данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-runtime-metrics"><p class="empty-state">Загружаем статистику…</p></div>
                 </section>
-                <section class="admin-section" aria-labelledby="admin-d1-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Чтение, запись, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
-                </section>
-                <section class="admin-section" aria-labelledby="admin-do-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-do-metrics"></div>
-                </section>
-                <section class="admin-section" aria-labelledby="admin-runtime-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, а не общая дневная квота.</p></div></div>
-                  <div class="admin-static-limits" id="admin-runtime-limits"></div>
-                </section>
-                <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
-                  <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится read-only токен Cloudflare Analytics.</p>
-                </section>
-              </section>
-            </section>
+                <p class="privacy-note">Трафик учитывает тела HTTP-запросов и ответов, а также WebSocket-пакеты. Заголовки и расходы TCP/TLS сюда не входят. Содержимое сообщений не сохраняется.</p>
+              </section>            </section>
           </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
@@ -708,18 +697,12 @@ const adminBotPermissions = document.querySelector<HTMLSelectElement>("#admin-bo
 const adminBotStatus = document.querySelector<HTMLElement>("#admin-bot-status");
 const adminBotToken = document.querySelector<HTMLElement>("#admin-bot-token");
 const adminStatus = document.querySelector<HTMLElement>("#admin-status");
-const adminPlan = document.querySelector<HTMLElement>("#admin-plan");
-const adminAnalyticsState = document.querySelector<HTMLElement>("#admin-analytics-state");
-const adminUpdatedAt = document.querySelector<HTMLElement>("#admin-updated-at");
-const adminWorkersSource = document.querySelector<HTMLElement>("#admin-workers-source");
-const adminD1Source = document.querySelector<HTMLElement>("#admin-d1-source");
-const adminDoSource = document.querySelector<HTMLElement>("#admin-do-source");
-const adminWorkersMetrics = document.querySelector<HTMLElement>("#admin-workers-metrics");
-const adminD1Metrics = document.querySelector<HTMLElement>("#admin-d1-metrics");
-const adminDoMetrics = document.querySelector<HTMLElement>("#admin-do-metrics");
-const adminRuntimeLimits = document.querySelector<HTMLElement>("#admin-runtime-limits");
-const adminNotes = document.querySelector<HTMLElement>("#admin-notes");
-const adminAnalyticsHelp = document.querySelector<HTMLElement>("#admin-analytics-help");
+const adminRuntimeRefreshButton = document.querySelector<HTMLButtonElement>("#admin-runtime-refresh");
+const adminRuntimeGrid = document.querySelector<HTMLElement>("#admin-runtime-metrics");
+const adminRuntimeTodayRequests = document.querySelector<HTMLElement>("#admin-runtime-today-requests");
+const adminRuntimeTodayTraffic = document.querySelector<HTMLElement>("#admin-runtime-today-traffic");
+const adminRuntimeUptime = document.querySelector<HTMLElement>("#admin-runtime-uptime");
+const adminRuntimeSource = document.querySelector<HTMLElement>("#admin-runtime-source");
 const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
 const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
 const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
@@ -1128,177 +1111,93 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
 }
 
 
-function formatAdminValue(value: number, unit: string): string {
-  const safe = Math.max(0, value);
-  if (unit === "байт") {
-    if (safe >= 1_000_000_000) return (safe / 1_000_000_000).toFixed(2) + " GB";
-    if (safe >= 1_000_000) return (safe / 1_000_000).toFixed(1) + " MB";
-    if (safe >= 1_000) return (safe / 1_000).toFixed(1) + " KB";
+function formatRuntimeBytes(value: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = Math.max(0, value);
+  let unitIndex = 0;
+  while (amount >= 1024 && unitIndex < units.length - 1) {
+    amount /= 1024;
+    unitIndex += 1;
   }
-  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(safe) + " " + unit;
+  return new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: unitIndex === 0 ? 0 : 2,
+  }).format(amount) + " " + units[unitIndex];
 }
-function adminMetricCard(metric: AdminMetric): HTMLElement {
+
+function formatRuntimeDuration(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(value / 86_400);
+  const hours = Math.floor((value % 86_400) / 3_600);
+  const minutes = Math.floor((value % 3_600) / 60);
+  if (days) return days + " дн. " + hours + " ч.";
+  if (hours) return hours + " ч. " + minutes + " мин.";
+  return minutes + " мин. " + (value % 60) + " сек.";
+}
+
+function createRuntimeMetric(label: string, value: string, note: string): HTMLElement {
   const card = document.createElement("article");
   card.className = "admin-metric-card";
-  card.dataset.status = metric.status;
   const heading = document.createElement("div");
   heading.className = "admin-metric-heading";
-  const label = document.createElement("strong");
-  label.textContent = metric.label;
-  const period = document.createElement("span");
-  period.textContent = metric.period;
-  heading.append(label, period);
-
-  const values = document.createElement("div");
-  values.className = "admin-metric-values";
+  const title = document.createElement("strong");
+  title.textContent = label;
+  heading.append(title);
   const used = document.createElement("div");
   used.className = "admin-metric-used";
-  const usedLabel = document.createElement("span");
-  usedLabel.textContent = "Использовано";
-  const usedValue = document.createElement("strong");
-  usedValue.textContent = metric.used === null ? "Нет данных" : formatAdminValue(metric.used, metric.unit);
-  used.append(usedLabel, usedValue);
-  const remaining = document.createElement("div");
-  remaining.className = "admin-metric-remaining";
-  const remainingLabel = document.createElement("span");
-  remainingLabel.textContent = metric.limitKind === "included"
-    ? "Осталось до платного объёма"
-    : "Осталось";
-  const remainingValue = document.createElement("strong");
-  remainingValue.textContent = metric.remaining === null
-    ? metric.limit === null ? "Нет общего лимита" : "Не рассчитано"
-    : formatAdminValue(metric.remaining, metric.unit);
-  remaining.append(remainingLabel, remainingValue);
-  values.append(used, remaining);
-  card.append(heading, values);
-
-  if (metric.used !== null && metric.limit !== null && metric.limit > 0) {
-    const progress = document.createElement("div");
-    progress.className = "admin-progress";
-    progress.setAttribute("role", "progressbar");
-    progress.setAttribute("aria-label", metric.label);
-    progress.setAttribute("aria-valuemin", "0");
-    progress.setAttribute("aria-valuemax", "100");
-    const fill = document.createElement("span");
-    const percentage = Math.min(100, Math.max(0, metric.used / metric.limit * 100));
-    fill.style.width = percentage.toFixed(2) + "%";
-    progress.setAttribute("aria-valuenow", percentage.toFixed(1));
-    if (percentage >= 90) progress.dataset.level = "critical";
-    else if (percentage >= 75) progress.dataset.level = "warning";
-    progress.append(fill);
-    card.append(progress);
-  }
-  const limit = document.createElement("p");
-  limit.className = "admin-metric-limit";
-  limit.textContent = metric.limit === null
-    ? "Лимит: не установлен"
-    : (metric.limitKind === "included" ? "Включено: " : "Предел: ") + formatAdminValue(metric.limit, metric.unit);
-  card.append(limit);
-  if (metric.note) {
-    const note = document.createElement("p");
-    note.className = "admin-metric-note";
-    note.textContent = metric.note;
-    card.append(note);
-  }
+  const amount = document.createElement("strong");
+  amount.textContent = value;
+  used.append(amount);
+  const detail = document.createElement("p");
+  detail.className = "admin-metric-note";
+  detail.textContent = note;
+  card.append(heading, used, detail);
   return card;
 }
-function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMetric[], group: AdminMetric["group"]): void {
-  if (!container) return;
-  container.replaceChildren();
-  const matches = metrics.filter((metric) => metric.group === group);
-  if (!matches.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty-state";
-    empty.textContent = "Показатели пока не получены.";
-    container.append(empty);
-    return;
-  }
-  for (const item of matches) container.append(adminMetricCard(item));
-}
-function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
-  if (!adminRuntimeLimits) return;
-  const rows: Array<[string, string, string]> = [
-    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию · максимум 5 мин", "На один вызов"],
-    ["Память одного isolate", "128 MB", "На один isolate"],
-    ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
-    ["D1-запросов из одного Worker-вызова", plan === "free" ? "50" : "1 000", "На один вызов"],
-    ["Размер одной D1-базы", plan === "free" ? "500 MB" : "10 GB", "На одну базу"],
-    ["Хранилище D1 всего", plan === "free" ? "5 GB" : "1 TB", "Технический максимум аккаунта"],
-    ["Количество D1-баз", plan === "free" ? "10" : "1 000 000", "Технический максимум аккаунта"],
-    ["Классы Durable Objects", plan === "free" ? "100" : "500", "На аккаунт"],
-    ["Хранилище Durable Objects", plan === "free" ? "5 GB" : "Без общего лимита", "На аккаунт"],
-    ["Хранилище одного Durable Object", plan === "free" ? "1 GB" : "10 GB", "На один объект"],
-    ["D1 Time Travel", plan === "free" ? "7 дней" : "30 дней", "Глубина восстановления"],
+
+function renderAdminRuntimeMetrics(result: AdminRuntimeMetrics): void {
+  if (!adminRuntimeGrid) return;
+  const number = (value: number) => new Intl.NumberFormat("ru-RU").format(Math.max(0, value));
+  const incomingToday = result.today.httpRequestBytes + result.today.websocketInBytes;
+  const outgoingToday = result.today.httpResponseBytes + result.today.websocketOutBytes;
+  const incomingAll = result.lifetime.httpRequestBytes + result.lifetime.websocketInBytes;
+  const outgoingAll = result.lifetime.httpResponseBytes + result.lifetime.websocketOutBytes;
+  const averageToday = result.today.requests > 0
+    ? Math.round(result.today.durationMsTotal / result.today.requests) : 0;
+  const averageAll = result.lifetime.requests > 0
+    ? Math.round(result.lifetime.durationMsTotal / result.lifetime.requests) : 0;
+  const metrics: Array<[string, string, string]> = [
+    ["Запросы сегодня", number(result.today.requests), "Обработано приложением"],
+    ["Запросы за всё время", number(result.lifetime.requests), "С начала постоянного сбора статистики"],
+    ["Входящий трафик сегодня", formatRuntimeBytes(incomingToday), "HTTP + WebSocket"],
+    ["Исходящий трафик сегодня", formatRuntimeBytes(outgoingToday), "HTTP + WebSocket"],
+    ["Трафик за всё время", formatRuntimeBytes(incomingAll + outgoingAll), "Входящий и исходящий вместе"],
+    ["Ошибки сегодня", number(result.today.clientErrors) + " / " + number(result.today.serverErrors), "Коды 4xx / 5xx"],
+    ["Среднее время ответа", averageToday + " мс", "Сегодня · максимум " + number(result.today.durationMsMax) + " мс"],
+    ["Среднее время за всё время", averageAll + " мс", "За весь период"],
+    ["PostgreSQL", number(result.database.activeConnections) + " активных", number(result.database.idleConnections) + " свободных · " + number(result.database.waitingConnections) + " ожидают · максимум " + number(result.database.maxConnections)],
+    ["Память Node.js", formatRuntimeBytes(result.process.memoryRssBytes), "Текущий RSS процесса"],
+    ["CPU процесса", formatRuntimeDuration((result.process.cpuUserMs + result.process.cpuSystemMs) / 1000), "Суммарное CPU-время с запуска"],
+    ["Время работы", formatRuntimeDuration(result.process.uptimeSeconds), "Старт: " + adminDate(result.process.startedAt)],
   ];
-  adminRuntimeLimits.replaceChildren();
-  for (const [label, value, context] of rows) {
-    const row = document.createElement("div");
-    row.className = "admin-runtime-limit";
-    const title = document.createElement("span");
-    title.textContent = label;
-    const amount = document.createElement("strong");
-    amount.textContent = value;
-    const detail = document.createElement("small");
-    detail.textContent = context;
-    row.append(title, amount, detail);
-    adminRuntimeLimits.append(row);
+  adminRuntimeGrid.replaceChildren(...metrics.map(([label, value, note]) =>
+    createRuntimeMetric(label, value, note),
+  ));
+  if (adminRuntimeTodayRequests) adminRuntimeTodayRequests.textContent = number(result.today.requests);
+  if (adminRuntimeTodayTraffic) {
+    adminRuntimeTodayTraffic.textContent = formatRuntimeBytes(incomingToday + outgoingToday);
+  }
+  if (adminRuntimeUptime) adminRuntimeUptime.textContent = formatRuntimeDuration(result.process.uptimeSeconds);
+  if (adminRuntimeSource) {
+    adminRuntimeSource.textContent = "Обновлено " + new Date(result.asOf).toLocaleTimeString("ru-RU");
   }
 }
-function renderAdminDashboard(result: AdminLimitsResult): void {
-  if (adminPlan) adminPlan.textContent = result.plan === "free" ? "Workers Free" : "Workers Paid";
-  if (adminAnalyticsState) {
-    adminAnalyticsState.textContent = result.analyticsConnected
-      ? Object.values(result.sources).every((state) => state === "ready") ? "Подключён" : "Подключён частично"
-      : "Не подключён";
-  }
-  if (adminUpdatedAt) {
-    adminUpdatedAt.textContent = new Date(result.asOf).toLocaleString("ru-RU", {
-      dateStyle: "short", timeStyle: "medium", timeZone: "Europe/Vilnius",
-    }) + " (Вильнюс)";
-  }
-  if (adminWorkersSource) adminWorkersSource.textContent = result.sources.workers === "ready" ? "Данные получены" : "Нет данных";
-  if (adminD1Source) {
-    adminD1Source.textContent = result.sources.d1 === "ready"
-      ? "Данные получены"
-      : result.sources.d1 === "partial" ? "Данные частично" : "Нет данных";
-  }
-  if (adminDoSource) adminDoSource.textContent = result.sources.durableObjects === "ready" ? "Данные получены" : "Нет данных";
-  renderAdminMetricGroup(adminWorkersMetrics, result.metrics, "workers");
-  renderAdminMetricGroup(adminD1Metrics, result.metrics, "d1");
-  renderAdminMetricGroup(adminDoMetrics, result.metrics, "durable_objects");
-  renderAdminRuntimeLimits(result.plan);
-  if (adminNotes) {
-    adminNotes.replaceChildren();
-    for (const noteText of result.notes) {
-      const item = document.createElement("li");
-      item.textContent = noteText;
-      adminNotes.append(item);
-    }
-  }
-  if (adminAnalyticsHelp) {
-    adminAnalyticsHelp.textContent = result.analyticsConnected
-      ? "Analytics API подключён. Показатели Cloudflare могут поступать с задержкой."
-      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только права Account Analytics Read и D1 Metadata Read; workflow сохранит его как Worker Secret, браузер его не получит.";
-  }
-  if (adminStatus) {
-    adminStatus.textContent = result.analyticsConnected
-      ? "Показатели загружены из Cloudflare Analytics. Для ограничений без счётчика остаток не рассчитывается."
-      : "Пределы тарифа показаны. Фактическое использование появится после подключения read-only Analytics API.";
-  }
-}
-async function refreshAdminDashboard(): Promise<void> {
-  if (activeAccountRole !== "owner" || adminRefreshBusy) return;
-  adminRefreshBusy = true;
-  if (adminRefreshButton) adminRefreshButton.disabled = true;
-  if (adminStatus) adminStatus.textContent = "Запрашиваем Cloudflare Analytics…";
-  try {
-    renderAdminDashboard(await loadAdminLimits());
-  } catch (error) {
-    if (adminStatus) adminStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить лимиты.";
-  } finally {
-    adminRefreshBusy = false;
-    if (adminRefreshButton) adminRefreshButton.disabled = false;
-  }
+
+async function refreshAdminRuntimeMetrics(): Promise<void> {
+  if (!adminRuntimeGrid) return;
+  adminRuntimeGrid.textContent = "Загружаем статистику VDS…";
+  const result = await adminConsoleApi.runtime();
+  renderAdminRuntimeMetrics(result);
+  adminSetStatus("Статистика VDS обновлена · " + adminDate(Date.parse(result.asOf)));
 }
 
 function adminSetStatus(message: string, isError = false): void {
@@ -1773,7 +1672,7 @@ async function refreshAdminPanel(): Promise<void> {
       case "bots": await refreshAdminBots(); break;
       case "audit": await refreshAdminAudit(); break;
       case "resources":
-        if (activeAccountRole === "owner") await refreshAdminDashboard();
+        if (activeAccountRole === "owner") await refreshAdminRuntimeMetrics();
         break;
       case "roles": adminSetStatus("Роли проверяются сервером при каждом запросе."); break;
       default: setAdminPanel("overview"); await refreshAdminOverview();
@@ -1798,6 +1697,10 @@ for (const button of adminPanelButtons) {
 }
 
 adminRefreshButton?.addEventListener("click", () => { void refreshAdminPanel(); });
+adminRuntimeRefreshButton?.addEventListener("click", () => {
+  void refreshAdminRuntimeMetrics().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось обновить статистику VDS.", true));
+});
 adminUsersRefreshButton?.addEventListener("click", () => {
   void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
     adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить пользователей.", true));
