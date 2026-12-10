@@ -2784,7 +2784,45 @@ async function runThreeUserPwaMessagingE2E(
       "Timestamp and delivery checks must align with the message text on the same row");
     assert.ok(compactMessageLayout.bodyHeight < 32,
       "The short regression message must stay on one text line");
+    const ownGroupAuthor = await pageB.locator("#message-history .message-bubble")
+      .filter({ hasText: "PWA group message B to A after targeted Welcome" })
+      .locator(".message-author-row")
+      .evaluate((row) => ({
+        name: row.querySelector(".message-author")?.textContent?.trim() ?? "",
+        avatar: row.querySelector(".message-author-avatar")?.textContent?.trim() ?? "",
+        borderRadius: row.querySelector(".message-author-avatar")
+          ? getComputedStyle(row.querySelector(".message-author-avatar")!).borderRadius
+          : "",
+      }));
+    assert.equal(ownGroupAuthor.name, "SKY Local Owner",
+      "A group message must show the real display name of its sender");
+    assert.equal(ownGroupAuthor.avatar, "SL");
+    assert.equal(ownGroupAuthor.borderRadius, "50%",
+      "A group sender avatar must be circular");
+
     await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
+    const inboundGroupAuthor = await pageB.locator("#message-history .message-bubble")
+      .filter({ hasText: "PWA group reply A to B after targeted Welcome" })
+      .evaluate((item) => {
+        const row = item.querySelector(".message-author-row");
+        const avatar = row?.querySelector(".message-author-avatar");
+        const body = item.querySelector(".message-body");
+        const rowRect = row?.getBoundingClientRect();
+        const bodyRect = body?.getBoundingClientRect();
+        return {
+          name: row?.querySelector(".message-author")?.textContent?.trim() ?? "",
+          avatar: avatar?.textContent?.trim() ?? "",
+          borderRadius: avatar ? getComputedStyle(avatar).borderRadius : "",
+          rowBottom: rowRect?.bottom ?? -1,
+          bodyTop: bodyRect?.top ?? -1,
+        };
+      });
+    assert.equal(inboundGroupAuthor.name, "SKY Local User",
+      "An incoming group message must resolve the sender from the authenticated MLS leaf identity");
+    assert.equal(inboundGroupAuthor.avatar, "SL");
+    assert.equal(inboundGroupAuthor.borderRadius, "50%");
+    assert.ok(inboundGroupAuthor.bodyTop >= inboundGroupAuthor.rowBottom,
+      "The message text must appear below the sender avatar and name");
 
     // Verify that an active conversation becomes a true edge-to-edge phone
     // screen, then returns to the side-by-side Telegram Web workspace on desktop.
