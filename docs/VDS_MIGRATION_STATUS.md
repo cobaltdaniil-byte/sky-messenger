@@ -339,3 +339,15 @@ GitHub Actions run `48604769060` завершился успешно. Прогн
 - После push workflow должен обновить текущую VDS установку, переиспользовать сохранённую OPAQUE identity (без генерации новой), пересобрать PWA, настроить Nginx и выпустить/применить отдельный Let's Encrypt сертификат для msg.cobaltinc.ru. Старый адрес Hosting Russia не удалять и предыдущий сертификат оставить до проверки нового имени.
 - Коммит с переключением: `0b55efb8a65ec8248ecd64d412da02f4aa01f0fa`. Состояние DNS и итог нового deploy ещё предстоит подтвердить через workflow и HTTPS probes.
 - В панели DNS не менять другие записи домена. Если включено Cloudflare proxy, публичные A-ответы будут адресами Cloudflare, не origin; текущий workflow ждёт DNS-only A=`194.147.114.241`.
+
+
+## Успешное включение HTTPS для msg.cobaltinc.ru (11 декабря 2026)
+
+- Пользователь сообщил, что A-запись `msg.cobaltinc.ru` создана.
+- GitHub Actions run `48633701967` завершился `success`: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48633701967
+- Публичные резолверы DNS подтвердили адрес VDS; Node/PWA повторно собраны и развёрнуты без импорта старых аккаунтов. PostgreSQL: 21 миграция, 46 security-триггеров, accounts=0.
+- API `/api/v1/status` подтвердил `authenticationConfigured=true`, registration=true, authentication=true; локальный `/health` ответил.
+- Certbot получил Let's Encrypt сертификат для `msg.cobaltinc.ru`, сохранил `/etc/letsencrypt/live/msg.cobaltinc.ru/fullchain.pem`, настроил автоматическое продление; сертификат истекает 10 марта 2027 г. Nginx применил сертификат. В логе: `Congratulations! You have successfully enabled HTTPS on https://msg.cobaltinc.ru`.
+- Deployment script завершился строкой `DEPLOYMENT_OK https://msg.cobaltinc.ru/` после успешных HTTPS curl-проверок `/health`, `/api/v1/status` и `/`.
+- Текущая рабочая пользовательская ссылка: https://msg.cobaltinc.ru/
+- Безобидное предупреждение только в финальной диагностике SHA: root не читает git рабочую папку skyapp из-за safe.directory; основная установка/HTTPS проверки уже прошли и job завершился success. Не менять глобальную Git-конфигурацию ради этой диагностической строки.
