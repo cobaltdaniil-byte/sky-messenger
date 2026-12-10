@@ -3123,6 +3123,28 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
 
+    // Do not start the Welcome-ack deadline while the invitee is still finishing
+    // its asynchronous group-open/KeyPackage publication. First prove that the
+    // creator can see a package owned by the exact invited account and device.
+    await pageB.waitForFunction(
+      async ({ conversationId, memberPublicId, deviceId }) => {
+        const response = await fetch(
+          "/api/v1/conversations/" + conversationId + "/mls/key-packages?limit=20",
+          { cache: "no-store" },
+        );
+        if (!response.ok) return false;
+        const payload = await response.json();
+        return payload.keyPackages?.some((item) =>
+          item.ownerPublicId === memberPublicId && item.deviceId === deviceId) === true;
+      },
+      {
+        conversationId: firstGroupConversationId,
+        memberPublicId: accountCId,
+        deviceId: inviteeCurrentDevice.id,
+      },
+      { timeout: 30000, polling: 500 },
+    );
+
     await pageB.waitForFunction(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
