@@ -662,6 +662,13 @@ const panels = {
   recoveryInfo: document.querySelector<HTMLElement>("#panel-recovery-info"),
 };
 
+// Hide the desktop auth tabs immediately on phones/touch-first devices,
+// including when the browser requests a desktop-width viewport.
+if (tabList && mobileAuthLayout.matches) {
+  tabList.hidden = true;
+  tabList.style.setProperty("display", "none", "important");
+}
+
 const loginForm = document.querySelector<HTMLFormElement>("#login-form");
 const registerForm = document.querySelector<HTMLFormElement>("#register-form");
 const adminSetupPanel = document.querySelector<HTMLElement>("#panel-admin-setup");
