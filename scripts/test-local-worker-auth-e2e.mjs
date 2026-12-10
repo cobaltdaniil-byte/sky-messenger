@@ -3412,6 +3412,16 @@ async function main() {
         database_id: databaseId,
         migrations_dir: "../../migrations",
       }],
+      durable_objects: {
+        bindings: [{
+          name: "LIVE_EVENTS",
+          class_name: "LiveEventsDurableObject",
+        }],
+      },
+      migrations: [{
+        tag: "v1-live-events",
+        new_sqlite_classes: ["LiveEventsDurableObject"],
+      }],
       secrets: {
         required: [
           "OPAQUE_SERVER_SETUP",
@@ -3458,6 +3468,16 @@ async function main() {
       "--port", String(port),
       "--log-level", "error",
     ], baseUrl);
+    const localHealthResponse = await fetch(baseUrl + "/health");
+    if (!localHealthResponse.ok) {
+      throw new Error("Local Worker health check failed before browser E2E: HTTP " + localHealthResponse.status);
+    }
+    const localHealth = await localHealthResponse.json();
+    assert.equal(
+      localHealth.liveEventsConfigured,
+      true,
+      "The browser E2E Worker must bind the device-scoped LIVE_EVENTS Durable Object",
+    );
 
     ownerClient = createAuthClient(baseUrl, serverPublicKey);
     secondClient = createAuthClient(baseUrl, serverPublicKey);
