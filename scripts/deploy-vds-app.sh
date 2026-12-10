@@ -250,5 +250,6 @@ printf '%s' "$HTTPS_STATUS" | node --input-type=module -e '
 curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
 
 printf '[vds] DEPLOYMENT_OK https://%s/\n' "$DOMAIN"
-printf '[vds] Build commit: %s\n' "$(git rev-parse --short HEAD)"
-printf '[vds] Database: fresh PostgreSQL; imported accounts=0; old D1 archive was not touched.\n'
+BUILD_COMMIT="$(git -c safe.directory="$APP_DIR" -C "$APP_DIR" rev-parse --short HEAD)"
+printf '[vds] Build commit: %s\n' "$BUILD_COMMIT"
+printf '[vds] Database: PostgreSQL data preserved; no D1 snapshot imported.\n'
