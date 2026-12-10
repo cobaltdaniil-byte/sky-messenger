@@ -1,0 +1,115 @@
+name: VPS base preparation
+
+on:
+  push:
+    branches:
+      - ops/vps-ssh-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-base:
+    name: Install PostgreSQL and server security tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate secrets and install SSH helper
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_HOST" || -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_HOST or VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::VPS_HOST must be a hostname or IP address."
+            exit 1
+          fi
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::VPS_SSH_PORT is invalid."
+            exit 1
+          fi
+          echo "::add-mask::$VPS_HOST"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify provider-confirmed SSH host fingerprint
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$KEY_FILE"
+          ACTUAL="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}')"
+          EXPECTED="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::SSH host fingerprint mismatch. Refusing to send credentials."
+            exit 1
+          fi
+          echo "SSH host fingerprint verified against Hosting Russia panel."
+
+      - name: Install base server packages
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_PORT" ]]; then VPS_SSH_PORT=22; fi
+
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          echo "[1/5] Installing system packages..."
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            postgresql postgresql-contrib \
+            ufw fail2ban unattended-upgrades \
+            ca-certificates curl git jq rsync
+
+          echo "[2/5] Enabling PostgreSQL..."
+          systemctl enable --now postgresql
+
+          echo "[3/5] Restricting PostgreSQL to localhost..."
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET listen_addresses = '127.0.0.1,::1';"
+          systemctl restart postgresql
+
+          echo "[4/5] Enabling security services..."
+          systemctl enable --now fail2ban
+          systemctl enable --now unattended-upgrades
+
+          echo "[5/5] Verifying installed services..."
+          systemctl is-active postgresql
+          systemctl is-active fail2ban
+          systemctl is-active unattended-upgrades
+
+          echo "--- PostgreSQL version ---"
+          sudo -u postgres psql -tAc "SELECT version();"
+          echo "--- PostgreSQL listening sockets (must be loopback only) ---"
+          ss -lntp | grep ':5432' || true
+          echo "--- Disk space ---"
+          df -h /
+          REMOTE
+
+          echo "Base packages installed. No application data or database tables were changed."
