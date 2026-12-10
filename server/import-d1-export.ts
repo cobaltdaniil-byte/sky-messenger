@@ -280,6 +280,7 @@ async function main(): Promise<void> {
   if (!connectionString) throw new Error("DATABASE_URL is required.");
   const dumpPath = process.env.D1_EXPORT_FILE ?? DEFAULT_DUMP;
   const expectedSha = process.env.D1_IMPORT_EXPECTED_SHA256 ?? "";
+  const dryRun = process.env.D1_IMPORT_DRY_RUN === "1";
   if (!/^[a-f0-9]{64}$/i.test(expectedSha)) {
     throw new Error("D1_IMPORT_EXPECTED_SHA256 must pin the verified source dump.");
   }
@@ -320,11 +321,17 @@ async function main(): Promise<void> {
     await client.query("BEGIN");
     transaction = true;
     await client.query("SELECT pg_advisory_xact_lock($1)", [LOCK_ID]);
-    await client.query(
-      "CREATE TABLE IF NOT EXISTS sky_data_imports (" +
-      "import_key TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, imported_at BIGINT NOT NULL, " +
-      "total_rows BIGINT NOT NULL, table_counts_json TEXT NOT NULL)",
+    const markerExistsResult = await client.query<{ exists: boolean }>(
+      "SELECT to_regclass(current_schema() || '.sky_data_imports') IS NOT NULL AS exists",
     );
+    const markerExists = markerExistsResult.rows[0]?.exists === true;
+    if (!dryRun && !markerExists) {
+      await client.query(
+        "CREATE TABLE sky_data_imports (" +
+        "import_key TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, imported_at BIGINT NOT NULL, " +
+        "total_rows BIGINT NOT NULL, table_counts_json TEXT NOT NULL)",
+      );
+    }
 
     const columnsResult = await client.query<PgColumn>(
       "SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default, is_identity " +
@@ -357,10 +364,12 @@ async function main(): Promise<void> {
       }
     }
 
-    const prior = await client.query<{ source_sha256: string }>(
-      "SELECT source_sha256 FROM sky_data_imports WHERE import_key = $1",
-      [IMPORT_KEY],
-    );
+    const prior = markerExists
+      ? await client.query<{ source_sha256: string }>(
+          "SELECT source_sha256 FROM sky_data_imports WHERE import_key = $1",
+          [IMPORT_KEY],
+        )
+      : { rows: [] as Array<{ source_sha256: string }> };
 
     if (prior.rows.length > 0) {
       if (prior.rows[0]!.source_sha256 !== actualSha) {
@@ -368,7 +377,11 @@ async function main(): Promise<void> {
       }
       await verifyImportedRows(client, sourceTables, targetColumns);
       console.log("[d1-import] The pinned D1 dump was already imported and all source rows still match.");
-      await client.query("COMMIT");
+      if (dryRun) {
+        await client.query("ROLLBACK");
+      } else {
+        await client.query("COMMIT");
+      }
       transaction = false;
       return;
     }
@@ -400,6 +413,28 @@ async function main(): Promise<void> {
     for (const table of sourceTables) {
       sourceCounts[table.name] = table.rows.length;
       totalRows += table.rows.length;
+      const metadata = targetColumns.get(table.name)!;
+      const selectedColumns = table.columns.map((name) =>
+        metadata.find((column) => column.column_name === name)!,
+      );
+      for (const row of table.rows) {
+        row.forEach((cell, index) => {
+          convertForPostgres(cell, selectedColumns[index]!);
+        });
+      }
+    }
+
+    if (dryRun) {
+      const summary = Object.entries(sourceCounts)
+        .map(([name, count]) => name + "=" + count)
+        .join(", ");
+      console.log("[d1-import] dry-run passed; tables=" + sourceTables.length +
+        ", rows=" + totalRows + ", import_order=" + importOrder.join(" -> "));
+      console.log("[d1-import] source_counts: " + summary);
+      console.log("[d1-import] database unchanged; transaction rolled back.");
+      await client.query("ROLLBACK");
+      transaction = false;
+      return;
     }
 
     for (const tableName of importOrder) {
