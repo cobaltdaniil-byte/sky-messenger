@@ -283,6 +283,22 @@ class MemoryTransportDb {
           return db.groupDevices.has(values[0] + ":" + values[1] + ":" + values[2])
             ? { ok: 1 } : null;
         }
+        if (sql.includes("SELECT device_uuid FROM account_devices") &&
+            sql.includes("revoked_at IS NULL") && sql.includes("account_uuid = ?")) {
+          const device = db.devices.get(values[0]) ??
+            (db.device?.deviceId === values[0] ? db.device : null);
+          return device && device.accountUuid === values[1] && device.active
+            ? { device_uuid: device.deviceId }
+            : null;
+        }
+        if (sql.includes("SELECT COUNT(*) AS available FROM mls_key_packages")) {
+          const [accountUuid, requestedDeviceId, now] = values;
+          const available = [...db.packages.values()].filter((item) =>
+            item.accountUuid === accountUuid && item.deviceId === requestedDeviceId &&
+            item.claimedAt === null && item.expiresAt > now
+          ).length;
+          return { available };
+        }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {
           const device = db.devices.get(values[0]) ??
             (db.device?.deviceId === values[0] ? db.device : null);
@@ -1125,6 +1141,36 @@ test("group member removal claim is restricted to the original creator device an
     targetDevice.session.signatureKeyPair.signKey.fill(0);
     secondTargetDevice.session.signatureKeyPair.signKey.fill(0);
   }
+});
+
+test("a registered device can count only its own unclaimed, unexpired MLS KeyPackages", async () => {
+  const db = new MemoryTransportDb();
+  const ownerDevice = await makeRegisteredTestDevice(account, deviceId);
+  activateTestDevice(db, account, ownerDevice);
+  const now = Date.now();
+  db.packages.set("available-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: null, expiresAt: now + 60_000,
+  });
+  db.packages.set("claimed-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: now - 1, expiresAt: now + 60_000,
+  });
+  db.packages.set("expired-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: null, expiresAt: now - 1,
+  });
+  db.packages.set("other-device", {
+    accountUuid: account.accountUuid, deviceId: "123e4567-e89b-42d3-a456-426614174099",
+    claimedAt: null, expiresAt: now + 60_000,
+  });
+
+  const request = makeRequest(KEY_PACKAGE_PATH, {
+    headers: { "X-SKY-Device-ID": deviceId },
+  });
+  const response = await handleMlsTransportRequest(
+    request, new URL(request.url), { DB: db },
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { availableCount: 1 });
 });
 
 test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {

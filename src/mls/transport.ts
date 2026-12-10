@@ -334,6 +334,33 @@ async function requireAccount(request: Request, env: Env): Promise<
   return { account, db: env.DB };
 }
 
+async function getAvailableKeyPackageCount(
+  request: Request,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const deviceId = request.headers.get("X-SKY-Device-ID");
+  if (!isUuid(deviceId)) return json({ error: "invalid_device_id" }, 400);
+
+  const device = await db.prepare(`
+    SELECT device_uuid
+    FROM account_devices
+    WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+  `).bind(deviceId, account.accountUuid).first<{ device_uuid: string }>();
+  if (!device) return json({ error: "device_not_active" }, 403);
+
+  const now = Date.now();
+  const row = await db.prepare(`
+    SELECT COUNT(*) AS available
+    FROM mls_key_packages
+    WHERE account_uuid = ? AND device_uuid = ?
+      AND claimed_at IS NULL AND expires_at > ?
+  `).bind(account.accountUuid, deviceId, now).first<{ available: number }>();
+
+  return json({ availableCount: Number(row?.available ?? 0) });
+}
+
 async function publishKeyPackage(
   request: Request,
   account: Account,
@@ -594,6 +621,7 @@ async function claimKeyPackage(
   packageId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -642,6 +670,7 @@ async function claimKeyPackage(
   const row = await db.prepare(`
     SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at,
       a.public_id AS owner_public_id,
+      kp.account_uuid AS owner_account_uuid,
       kp.device_uuid,
       device.signing_key_fingerprint,
       device.signing_public_key
@@ -662,6 +691,16 @@ async function claimKeyPackage(
   const payload = asBytes(row.payload);
   if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
     return json({ error: "key_package_storage_invalid" }, 503);
+  }
+
+  try {
+    await publishLiveEvent(env, [String(row.owner_account_uuid)], {
+      type: "conversation.changed",
+      conversationId: null,
+      createdAt: now,
+    });
+  } catch {
+    // The durable package count is reconciled again on the owner's next login.
   }
 
   return json({
@@ -2391,13 +2430,17 @@ export async function handleMlsTransportRequest(
   if ("response" in authenticated) return authenticated.response;
   const { account, db } = authenticated;
 
-  if (isPublish) return publishKeyPackage(request, account, db, env);
+  if (isPublish) {
+    return request.method === "GET"
+      ? getAvailableKeyPackageCount(request, account, db)
+      : publishKeyPackage(request, account, db, env);
+  }
 
   if (listPackages && isUuid(listPackages[1])) {
     return listKeyPackages(request, listPackages[1], account, db, url);
   }
   if (claimPackage && isUuid(claimPackage[1]) && isUuid(claimPackage[2])) {
-    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db);
+    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db, env);
   }
   if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
     return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);

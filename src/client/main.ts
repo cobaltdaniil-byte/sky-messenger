@@ -953,6 +953,29 @@ let livePongTimeout: number | null = null;
 let liveRetryDelay = 1000;
 let liveStopped = true;
 let liveAccountPublicId: string | null = null;
+let mlsKeyPackagePoolBusy = false;
+const MLS_KEY_PACKAGE_POOL_TARGET = 8;
+
+async function replenishMlsKeyPackagePool(): Promise<void> {
+  const session = activeDeviceSession;
+  const manager = mlsGroupManager;
+  const transport = activeMlsReceiptTransport;
+  if (!session || !manager || !transport || mlsKeyPackagePoolBusy) return;
+
+  mlsKeyPackagePoolBusy = true;
+  try {
+    let available = await transport.getAvailableKeyPackageCount(session);
+    while (available < MLS_KEY_PACKAGE_POOL_TARGET) {
+      if (session !== activeDeviceSession || manager !== mlsGroupManager) return;
+      await manager.publishKeyPackage(crypto.randomUUID());
+      available += 1;
+    }
+  } catch (error) {
+    console.warn("[SKY] Background MLS KeyPackage pool replenishment failed:", publicError(error));
+  } finally {
+    mlsKeyPackagePoolBusy = false;
+  }
+}
 
 function clearLiveSocketTimers(): void {
   if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
@@ -1003,6 +1026,8 @@ function openLiveEventsSocket(): void {
       }
     }, 25_000);
 
+    // Keep an account-wide stock of device-bound KeyPackages ready before a chat is opened.
+    void replenishMlsKeyPackagePool();
     // Reconcile active and background inboxes missed while this browser was offline or asleep.
     void refreshMessenger().then(() => syncBackgroundMlsConversations());
     if (activeConversation) {
@@ -1025,6 +1050,14 @@ function openLiveEventsSocket(): void {
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
          value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
+
+    if (value.type === "conversation.changed" && value.conversationId === null) {
+      // The server emits this account-wide invalidation after another member
+      // consumes one of our pre-published KeyPackages.
+      void replenishMlsKeyPackagePool();
+      void refreshMessenger();
+      return;
+    }
 
     if (value.type === "receipt.updated") {
       if (typeof value.conversationId === "string" &&
@@ -1148,6 +1181,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
+  // Publish a small stock of signed, device-bound KeyPackages as soon as the
+  // account device is ready. The peer never needs to open a conversation first.
+  void replenishMlsKeyPackagePool();
   await refreshDeviceManagement();
 
   let localRestoredCount: number | null = null;

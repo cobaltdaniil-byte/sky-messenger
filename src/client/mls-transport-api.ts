@@ -75,6 +75,7 @@ export interface PolledMlsDelivery {
 }
 
 export interface MlsTransportApi {
+  getAvailableKeyPackageCount(session: ActiveDeviceSession): Promise<number>;
   publishKeyPackage(
     packageId: string,
     session: ActiveDeviceSession,
@@ -308,6 +309,25 @@ export function createMlsTransportApi(
     }
   }
   return {
+    async getAvailableKeyPackageCount(session) {
+      const response = await fetcher(KEY_PACKAGE_PATH, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "X-SKY-Device-ID": session.deviceId,
+        },
+      });
+      const payload = await readJson(response);
+      if (typeof payload.availableCount !== "number" ||
+          !Number.isSafeInteger(payload.availableCount) ||
+          payload.availableCount < 0 || payload.availableCount > 20) {
+        throw new Error("MLS KeyPackage pool count response is malformed");
+      }
+      return payload.availableCount;
+    },
+
     async publishKeyPackage(packageId, session, publicPackage) {
       if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
       const bytes = encodeMlsWireMessage({
