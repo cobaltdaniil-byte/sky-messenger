@@ -46,6 +46,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Validate the one-command VDS import script
+        run: bash -n scripts/import-d1-on-vds.sh
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
