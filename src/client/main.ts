@@ -2240,6 +2240,7 @@ function prepareAdminLoginPortal(): void {
   if (heading) heading.textContent = "Вход в админ-панель";
   if (description) description.textContent = "Войди с учётной записью владельца или администратора SKY.";
   if (loginButton) loginButton.textContent = "Войти в админ-панель";
+  panels.login?.querySelector<HTMLButtonElement>('[data-tab="recoveryInfo"]')?.setAttribute("hidden", "");
   if (loginMessage) loginMessage.textContent = "";
 }
 
