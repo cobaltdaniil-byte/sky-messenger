@@ -56,6 +56,13 @@ SQL
 
 printf '[vds] Clean PostgreSQL database confirmed; no user rows will be imported.\n'
 
+# npm ci can fail while cleaning a stale or mixed-owner dependency tree.
+# node_modules is generated output only; remove that directory, never source files or PostgreSQL data.
+if [[ -L "$APP_DIR/node_modules" ]]; then
+  fail "node_modules is a symlink; refusing to remove an unexpected path."
+fi
+rm -rf -- "$APP_DIR/node_modules"
+
 # Install the complete lockfile dependency set because this release must build its own pinned PWA.
 sudo -u skyapp -H -- bash -lc '
   set -euo pipefail
