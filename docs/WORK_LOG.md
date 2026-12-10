@@ -1815,3 +1815,12 @@
 - GitHub accepted commit 2869fa7bc64f490f5d32f8433eb9da31f0ece4ac (fix(ui): keep message timestamps and receipts aligned with message text). The branch head and updated CSS blob were read back from GitHub and matched the committed change.
 - CI for the new commit: PR run 48578776386 was in_progress at the last check; no passing result is claimed yet. The prior run 48505307308 was on parent SHA 83ec678... and failed the three-user group-invitation E2E: the pending invitation remained at waiting_for_key_package after the test expected the targeted Commit/Welcome transition. That failure predates the CSS commit and is a separate group-invitation E2E issue.
 - Next: check the current PR run for 2869fa7...; if it fails, inspect the exact failing step before making any additional change. Do not remove group membership or cryptographic controls based only on CSS symptoms. Do not create the Android APK before roadmap stage 22.
+
+## 2026-12-10 — Hide inactive call controls in group headers
+
+- Follow-up inspection of the conversation header found two disabled voice/video call placeholder buttons still visible in group chats. They are not functional features and conflict with the requested plain group-conversation view.
+- Updated src/client/main.ts to hide the conversation-header actions container only when opening a group conversation; it is restored for direct conversations. Membership/details access and the MLS background flow were not modified.
+- Updated src/client/styles.css with an explicit hidden-state rule so the group header action container remains hidden despite its flex layout.
+- GitHub commits: 589f49dc79e23f9c7b3098f6cd93f27e722c9ae9 (main.ts) and 219ceb8e33c563f63ac743c5fcbae4a94633586c (styles.css). Both files were fetched back from GitHub; the feature branch head was confirmed as 219ceb8e33c563f63ac743c5fcbae4a94633586c.
+- The new PR workflow run 48579195240 was in_progress on intermediate commit 589f49... when checked. A completed result for the final CSS commit 219ceb... had not yet appeared. No test pass is claimed.
+- No group-member management, MLS cryptographic control, transport, delivery, receipt behavior, main branch, production service, or APK was changed.
