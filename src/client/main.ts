@@ -42,6 +42,12 @@ import {
 const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
 let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? null;
 
+type AdminPortalMode = "login" | "setup" | null;
+let adminPortalMode: AdminPortalMode = window.location.pathname === "/admin"
+  ? "login"
+  : window.location.pathname === "/admin/setup" ? "setup" : null;
+let adminSetupAvailable = false;
+
 const app = document.querySelector<HTMLElement>("#app");
 
 if (!app) {
@@ -98,6 +104,26 @@ app.innerHTML = `
           <button class="primary-button" id="register-submit" type="submit" disabled>Регистрация временно отключена</button>
           <p class="form-message" id="register-message" role="status" aria-live="polite"></p>
         </form>
+      </section>
+
+      <section id="panel-admin-setup" class="form-panel admin-portal-card" hidden>
+        <p class="eyebrow">ЗАЩИЩЁННАЯ НАСТРОЙКА</p>
+        <h2>Создание владельца SKY</h2>
+        <p class="section-copy">Одноразовая регистрация главного администратора. После завершения этот адрес автоматически закроется.</p>
+        <form id="admin-setup-form" autocomplete="on">
+          <label for="admin-register-name">Имя</label>
+          <input id="admin-register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
+          <label for="admin-register-login">Логин</label>
+          <input id="admin-register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
+          <label for="admin-register-phone">Номер телефона</label>
+          <input id="admin-register-phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" placeholder="+7..." required />
+          <label for="admin-register-password">Пароль</label>
+          <input id="admin-register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
+          <input id="admin-bootstrap-token" name="admin-bootstrap-token" type="hidden" />
+          <button class="primary-button" id="admin-setup-submit" type="submit">Создать администратора</button>
+          <p class="form-message" id="admin-setup-message" role="status" aria-live="polite"></p>
+        </form>
+        <a class="admin-portal-link" href="/admin">Уже есть аккаунт? Войти в админ-панель</a>
       </section>
 
       <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
