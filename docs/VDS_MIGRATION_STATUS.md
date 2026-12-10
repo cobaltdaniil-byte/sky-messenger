@@ -102,6 +102,13 @@
 - Клиентская регистрация и вход закрыты, пока не настроены новые `OPAQUE_SERVER_SETUP`, `OPAQUE_DUMMY_REGISTRATION_RECORD`, `AUTH_INDEX_SECRET`, `OWNER_BOOTSTRAP_TOKEN` и build-time `VITE_OPAQUE_SERVER_PUBLIC_KEY`. Эти ключи должны быть одной согласованной новой пары/набором для пустой базы; старые значения не копируются и в чат не передаются.
 - Проверенные CI runs подтверждают компиляцию и тестовый импорт в отдельной временной PostgreSQL базе, но не подтверждают публичный запуск приложения на Hosting Russia.
 - Публичный URL VDS ещё не подтверждён: ранее использовавшийся hostname `240073.msk.web.highserver.ru` не был доступен в проверке из текущего окружения. Не сообщать его как работающий URL до реального HTTP/HTTPS health-check.
+## Проверка существующих публичных Cloudflare URL (10 декабря 2026)
+
+- Worker `sky-messenger` публично отвечает `HTTP 200` по адресу `https://sky-messenger.sky-messenger.workers.dev`, но `/api/v1/status` сообщает `registration=false`, `authentication=false`, `privateMessaging=false`, `endToEndEncryption=false`. Это только открывающаяся оболочка/статические файлы, не готовый мессенджер.
+- Worker `sky-messenger-pr-1` публично отвечает `HTTP 200` по адресу `https://sky-messenger-pr-1.sky-messenger.workers.dev`; статус API сообщает `registration=true`, `authentication=true`, `privateMessaging=true`, но `endToEndEncryption=false`. Его binding DB указывает на старую preview D1-базу с 3 существующими аккаунтами. Не использовать эту preview-базу для новой регистрации или реального общения.
+- Оба адреса проверены из GitHub Actions run [48622332294](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48622332294), а не из собственного VDS.
+- Публичный VDS URL пока не подтверждён: Node API не установлен как активная systemd-служба, нет подтверждённого Nginx/HTTPS reverse proxy; серверный код по умолчанию слушает loopback `127.0.0.1:3000`. До проверки реального HTTPS health endpoint нельзя выдавать VDS hostname как ссылку приложения.
+- Для чистой установки на VDS потребуется создать новую пустую базу/использовать существующую пустую схему, сформировать новую OPAQUE-конфигурацию, включить auth только после закрепления публичного OPAQUE key в клиентской сборке, собрать PWA и поднять Node API + reverse proxy + systemd. Регистрация и вход в текущей ветке остаются fail-closed, пока эти параметры не настроены.
 ## Что подтверждено на VDS
 
 - Ubuntu Server 26.04.1 LTS.
