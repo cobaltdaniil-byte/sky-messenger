@@ -57,7 +57,7 @@ SQL
 printf '[vds] Clean PostgreSQL database confirmed; no user rows will be imported.\n'
 
 # Install the complete lockfile dependency set because this release must build its own pinned PWA.
-runuser -u skyapp -H -- bash -lc '
+sudo -u skyapp -H -- bash -lc '
   set -euo pipefail
   cd /opt/sky-messenger/vds-migration
   npm ci --no-audit --no-fund
@@ -70,7 +70,7 @@ node "$APP_DIR/scripts/provision-vds-auth.mjs"
 [[ "$(stat -c '%U:%G' "$AUTH_ENV")" == "root:skyapp" ]] || fail "auth.env must be owned by root:skyapp."
 
 # Apply migrations idempotently and compile the client with the public key for this exact OPAQUE server identity.
-runuser -u skyapp -H -- bash -lc '
+sudo -u skyapp -H -- bash -lc '
   set -euo pipefail
   cd /opt/sky-messenger/vds-migration
   set -a
