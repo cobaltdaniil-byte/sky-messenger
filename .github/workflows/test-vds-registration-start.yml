@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: 22
       - name: Install OPAQUE client dependency
-        run: npm ci --ignore-scripts
+        run: npm install --ignore-scripts
 
       - name: Call the real registration endpoint with a disposable OPAQUE request
         id: registration
