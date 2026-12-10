@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+echo "[sky-migration] Disabled: a clean SKY installation was selected."
+echo "[sky-migration] The archived Cloudflare account data will not be imported."
+exit 1
+
+
 APP_DIR="/opt/sky-messenger/vds-migration"
 APP_COMMIT="ca28b8f896cc057829589a407afeeb679083f517"
 DUMP_FILE="/opt/sky-messenger/private-migration-inbox/sky-messenger-d1-export.sql"
