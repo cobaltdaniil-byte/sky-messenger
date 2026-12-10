@@ -160,7 +160,8 @@ function expectBoolean(record: Record<string, unknown>, key: string): boolean {
 function parseAccount(value: unknown): PublicAccount {
   const account = asRecord(value);
   const role = account.role;
-  if (role !== "owner" && role !== "user") {
+  if (role !== "owner" && role !== "admin" && role !== "moderator" &&
+      role !== "support" && role !== "user") {
     throw new Error("Invalid API response: account role");
   }
   return {
