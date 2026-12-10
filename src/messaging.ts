@@ -1319,6 +1319,11 @@ WHERE conversation_uuid = ?
         const memberRowsPromise = adminRolesAvailable
           ? env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                COALESCE((
+                  SELECT json_group_array(alias.alias_public_id)
+                  FROM account_public_id_aliases alias
+                  WHERE alias.account_uuid = account.account_uuid
+                ), '[]') AS identity_public_ids_json,
                 CASE
                   WHEN account.account_uuid = ? THEN 'owner'
                   WHEN admin.account_uuid IS NOT NULL THEN 'admin'
@@ -1345,11 +1350,17 @@ WHERE conversation_uuid = ?
             `).bind(account.accountUuid, conversationId).all<{
               public_id: string;
               display_name: string;
+              identity_public_ids_json: string;
               role: "owner" | "admin" | "member";
               status: "joined" | "pending" | "not_joined";
             }>()
           : env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                COALESCE((
+                  SELECT json_group_array(alias.alias_public_id)
+                  FROM account_public_id_aliases alias
+                  WHERE alias.account_uuid = account.account_uuid
+                ), '[]') AS identity_public_ids_json,
                 CASE WHEN account.account_uuid = ? THEN 'owner' ELSE 'member' END AS role,
                 CASE
                   WHEN joined.account_uuid IS NOT NULL THEN 'joined'
@@ -1412,7 +1423,20 @@ WHERE conversation_uuid = ?
           conversationId,
           groupName: group.group_name,
           description: group.description,
-          members: memberRows.results,
+          members: memberRows.results.map((row) => {
+            let identityPublicIds: string[] = [];
+            try {
+              const parsed: unknown = JSON.parse(row.identity_public_ids_json);
+              if (Array.isArray(parsed)) {
+                identityPublicIds = parsed.filter(
+                  (value): value is string => typeof value === "string" && /^[0-9]{9}$/u.test(value),
+                );
+              }
+            } catch {
+              // No aliases means the current public ID remains usable.
+            }
+            return { ...row, identity_public_ids: identityPublicIds };
+          }),
           pendingInvite: pendingInvite ? {
             publicId: pendingInvite.public_id,
             displayName: pendingInvite.display_name,
