@@ -653,6 +653,15 @@ const panels = {
 
 const loginForm = document.querySelector<HTMLFormElement>("#login-form");
 const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const adminSetupPanel = document.querySelector<HTMLElement>("#panel-admin-setup");
+const adminSetupForm = document.querySelector<HTMLFormElement>("#admin-setup-form");
+const adminSetupNameInput = document.querySelector<HTMLInputElement>("#admin-register-name");
+const adminSetupLoginInput = document.querySelector<HTMLInputElement>("#admin-register-login");
+const adminSetupPhoneInput = document.querySelector<HTMLInputElement>("#admin-register-phone");
+const adminSetupPasswordInput = document.querySelector<HTMLInputElement>("#admin-register-password");
+const adminBootstrapTokenInput = document.querySelector<HTMLInputElement>("#admin-bootstrap-token");
+const adminSetupSubmit = document.querySelector<HTMLButtonElement>("#admin-setup-submit");
+const adminSetupMessage = document.querySelector<HTMLElement>("#admin-setup-message");
 const recoveryForm = document.querySelector<HTMLFormElement>("#recovery-form");
 const recoveryButton = document.querySelector<HTMLButtonElement>("#recovery-submit");
 const recoveryMessage = document.querySelector<HTMLElement>("#recovery-message");
