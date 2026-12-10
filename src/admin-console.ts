@@ -2,6 +2,7 @@ import type { Env, D1Database } from "./env.js";
 import { randomToken, sha256Base64Url } from "./auth/encoding.js";
 import { normalizeDisplayName, readJsonObject } from "./auth/validation.js";
 import { originIsAllowed, resolveAuthenticatedAccount, type AuthenticatedAccount } from "./auth/handlers.js";
+import { publishLiveEvent } from "./live-events.js";
 
 const PREFIX = "/api/v1/admin/console";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -238,6 +239,7 @@ async function updateUser(
   db: D1Database,
   actor: AuthenticatedAccount,
   accountUuid: string,
+  env: Env,
 ): Promise<Response> {
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const body = await readJsonObject(request, 16 * 1024);
@@ -248,6 +250,7 @@ async function updateUser(
     return fail(403, "owner_protected", "Аккаунт владельца нельзя изменять из панели.");
   }
   const changed: string[] = [];
+  let previousSkyId: string | null = null;
   const auditDetails: Record<string, unknown> = { targetSkyId: target.public_id };
 
   if ("displayName" in body) {
@@ -283,6 +286,7 @@ async function updateUser(
       await db.prepare("UPDATE accounts SET public_id = ? WHERE account_uuid = ? AND is_owner = 0")
         .bind(skyId, accountUuid).run();
       changed.push("sky_id");
+      previousSkyId = target.public_id;
       auditDetails.previousSkyId = target.public_id;
       auditDetails.newSkyId = skyId;
     }
@@ -368,6 +372,22 @@ async function updateUser(
     changed,
     ...auditDetails,
   });
+  if (previousSkyId !== null) {
+    try {
+      const friends = await db.prepare(`
+        SELECT CASE WHEN requester_uuid = ? THEN recipient_uuid ELSE requester_uuid END AS account_uuid
+        FROM contact_requests
+        WHERE status = 'accepted' AND (requester_uuid = ? OR recipient_uuid = ?)
+      `).bind(accountUuid, accountUuid, accountUuid).all<{ account_uuid: string }>();
+      await publishLiveEvent(env, (friends.results ?? []).map((row) => row.account_uuid), {
+        type: "conversation.changed",
+        conversationId: null,
+        createdAt: Date.now(),
+      });
+    } catch {
+      // The persisted change remains valid; clients receive the new ID on their next refresh.
+    }
+  }
   return json({ ok: true, accountId: accountUuid, changed });
 }
 
@@ -723,6 +743,7 @@ export async function handleAdminConsoleRequest(
   const path = url.pathname.slice(PREFIX.length).replace(/\/$/u, "");
   const permission: Permission =
     path === "/overview" ? "stats:read" :
+    path === "/runtime" ? "stats:read" :
     path === "/users" ? (request.method === "GET" ? "users:read" : "users:manage") :
     /^\/users\/[0-9a-f-]+$/iu.test(path) && request.method === "PATCH" ? "users:manage" :
     path.startsWith("/users/") ? "users:read" :
@@ -736,6 +757,10 @@ export async function handleAdminConsoleRequest(
   const { db, actor } = authorized.context;
 
   if (path === "/overview" && request.method === "GET") return overview(db);
+  if (path === "/runtime" && request.method === "GET") {
+    if (!env.RUNTIME_METRICS) return fail(503, "runtime_metrics_unavailable", "Метрики VDS пока не подключены.");
+    return json(await env.RUNTIME_METRICS.snapshot());
+  }
   if (path === "/users" && request.method === "GET") return listUsers(db, url);
 
   const devicesMatch = path.match(/^\/users\/([0-9a-f-]+)\/devices$/iu);
@@ -749,7 +774,7 @@ export async function handleAdminConsoleRequest(
     return revokeDevice(db, actor, revokeMatch[1]!, revokeMatch[2]!);
   }
   const userMatch = path.match(/^\/users\/([0-9a-f-]+)$/iu);
-  if (userMatch && request.method === "PATCH") return updateUser(request, db, actor, userMatch[1]!);
+  if (userMatch && request.method === "PATCH") return updateUser(request, db, actor, userMatch[1]!, env);
 
   if (path === "/reports" && request.method === "GET") {
     if (!can(actor, "reports:read")) return fail(403, "permission_denied", "Нет прав на просмотр жалоб.");
