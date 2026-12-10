@@ -696,6 +696,7 @@ const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-vi
 const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
 const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tabs");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const adminLogoutButton = document.querySelector<HTMLButtonElement>("#admin-logout-button");
 const adminNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="admin"]');
 const adminRefreshButton = document.querySelector<HTMLButtonElement>("#admin-refresh");
 const adminPanelButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-admin-panel]")];
@@ -5195,84 +5196,96 @@ function pendingCleanup(): void {
   if (recoveryRoot) recoveryRoot.hidden = true;
 }
 
-logoutButton?.addEventListener("click", async () => {
+async function logoutFromCurrentAccount(): Promise<void> {
   if (busy || historyBackupBusy) return;
   busy = true;
   if (logoutButton) logoutButton.disabled = true;
-  let serverRevoked = false;
+  if (adminLogoutButton) adminLogoutButton.disabled = true;
+
   let rememberedKeyRemoved = false;
   const accountToForget = activeAccountPublicId ?? activeDeviceSession?.accountPublicId ?? null;
+
+  // A logout is only complete after the server has revoked the cookie-backed session.
+  // On network failure, keep the current account and its local key intact so the user
+  // can retry rather than silently leaving a still-valid server session behind.
   try {
     await authApi.logout();
-    serverRevoked = true;
-  } catch {
-    // The local key is still cleared, but server-side revocation is not confirmed.
-  } finally {
-    if (accountToForget) {
-      try {
-        await accountKeyStore.remove(accountToForget);
-        rememberedKeyRemoved = true;
-      } catch {
-        // Keep the final status honest if IndexedDB could not remove the key.
-      }
-    }
-    stopLiveEvents();
-    activeMlsReceiptTransport = null;
-    activeMlsReadReceiptFingerprint = "";
-    updateUnreadChatBadge(0);
-    activeDeviceSession?.dispose();
-    activeDeviceSession = null;
-    mlsGroupManager = null;
-    accountMasterKey = null;
-    activeAccountPublicId = null;
-    activeAccountRole = "user";
-    if (adminNavButton) adminNavButton.hidden = true;
-    recoveryProofAllowsLocalDrafts = false;
-    activeConversationId = null;
-    activeConversation = null;
-    activeMlsRenderedFingerprint = "";
-    activeMlsOutboundMessageIds = [];
-    activeMlsReceiptSummaryCache.clear();
-    backgroundMlsInboxCursors.clear();
-    backgroundMlsSyncInFlight.clear();
-
-    mlsOutboxRetrySchedules.clear();
-  clearAllMlsOutboxRetryTimers();
-
-    mlsOutboxRetryInFlight.clear();
-    pendingRejoinKeyPackagesPublished.clear();
-    publishedMlsKeyPackages.clear();
-    automaticGroupInvitationInFlight.clear();
-    automaticGroupInvitationRetryAt.clear();
-    pendingGroupInviteCheckedAt.clear();
-    activeInvitationRole = null;
-    activeMlsInboxCursor = undefined;
-    updateMlsComposerAvailability(false);
-    if (conversationPreview) conversationPreview.hidden = true;
-    if (chatEmptyPanel) chatEmptyPanel.hidden = false;
-    messengerApp?.classList.remove("has-open-conversation");
-    if (contactList) contactList.replaceChildren();
-    if (conversationList) conversationList.replaceChildren();
-    if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
-    if (deviceManagementList) deviceManagementList.replaceChildren();
-    if (deviceManagementStatus) deviceManagementStatus.textContent = "";
-    if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
-    clearRestoredHistoryMessages();
-    if (historyBackupStatus) historyBackupStatus.textContent = "";
-    updateHistoryBackupControls();
+  } catch (error) {
     busy = false;
-    showTab("login");
+    if (logoutButton) logoutButton.disabled = false;
+    if (adminLogoutButton) adminLogoutButton.disabled = false;
     setStatus(
-      serverRevoked && rememberedKeyRemoved
-        ? "Сервер подтвердил завершение сессии. Сохранённый ключ удалён из этого браузера."
-        : serverRevoked
-          ? "Серверная сессия завершена, но локальный ключ не удалось гарантированно удалить. Очисти данные сайта в настройках браузера."
-          : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
-      serverRevoked && rememberedKeyRemoved ? "locked" : "offline",
+      "Не удалось связаться с сервером. Сессия не завершена — проверь соединение и нажми «Выйти» ещё раз. " + publicError(error),
+      "offline",
     );
-    setAvailability(canRegister, canLogin);
+    return;
   }
-});
+
+  if (accountToForget) {
+    try {
+      await accountKeyStore.remove(accountToForget);
+      rememberedKeyRemoved = true;
+    } catch {
+      // The server cookie and session are already revoked; report local cleanup separately.
+    }
+  }
+
+  stopLiveEvents();
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
+  updateUnreadChatBadge(0);
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  mlsGroupManager = null;
+  accountMasterKey = null;
+  activeAccountPublicId = null;
+  activeAccountRole = "user";
+  if (adminNavButton) adminNavButton.hidden = true;
+  recoveryProofAllowsLocalDrafts = false;
+  activeConversationId = null;
+  activeConversation = null;
+  activeMlsRenderedFingerprint = "";
+  activeMlsOutboundMessageIds = [];
+  activeMlsReceiptSummaryCache.clear();
+  backgroundMlsInboxCursors.clear();
+  backgroundMlsSyncInFlight.clear();
+
+  mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
+  mlsOutboxRetryInFlight.clear();
+  pendingRejoinKeyPackagesPublished.clear();
+  publishedMlsKeyPackages.clear();
+  automaticGroupInvitationInFlight.clear();
+  automaticGroupInvitationRetryAt.clear();
+  pendingGroupInviteCheckedAt.clear();
+  activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
+  updateMlsComposerAvailability(false);
+  if (conversationPreview) conversationPreview.hidden = true;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+  messengerApp?.classList.remove("has-open-conversation");
+  if (contactList) contactList.replaceChildren();
+  if (conversationList) conversationList.replaceChildren();
+  if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+  if (deviceManagementList) deviceManagementList.replaceChildren();
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "";
+  if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
+  clearRestoredHistoryMessages();
+  if (historyBackupStatus) historyBackupStatus.textContent = "";
+  updateHistoryBackupControls();
+  busy = false;
+  showTab("login");
+  setStatus(
+    rememberedKeyRemoved
+      ? "Сервер подтвердил выход. Сохранённый ключ удалён из этого браузера."
+      : "Серверная сессия завершена. Локальный ключ не удалось гарантированно удалить — очисти данные сайта в настройках браузера.",
+    rememberedKeyRemoved ? "locked" : "offline",
+  );
+  setAvailability(canRegister, canLogin);
+}
+
+logoutButton?.addEventListener("click", () => { void logoutFromCurrentAccount(); });
+adminLogoutButton?.addEventListener("click", () => { void logoutFromCurrentAccount(); });
 
 window.addEventListener("pagehide", () => {
   pendingCleanup();
