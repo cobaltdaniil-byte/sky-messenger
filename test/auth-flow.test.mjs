@@ -128,7 +128,7 @@ test("registration prepares envelopes locally and sends only ticket, record and 
     },
   });
 
-  const pending = await flow.beginRegistration({
+  const pending = await flow.beginOwnerRegistration({
     login: "sky-owner",
     displayName: "Owner",
     password: "password",
