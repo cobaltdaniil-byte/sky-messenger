@@ -3,14 +3,18 @@
 Date: 2026-12-10
 Branch: `ops/vps-admin-fix`
 Base code branch: `feature/account-registration`
-Production status: unchanged; no merge or deployment was performed.
+Production status: unchanged; no merge or production deployment was performed.
 
 ## Confirmed access
 
 - Hosting provider: Hosting Russia.
-- Provider-panel SSH ED25519 fingerprint was compared with the fingerprint returned to GitHub Actions and matched exactly:
+- VDS hostname: `240073.msk.web.highserver.ru`.
+- The domain resolved successfully from GitHub Actions.
+- The domain's SSH ED25519 fingerprint was compared with the fingerprint shown in the Hosting Russia control panel and matched exactly:
   `SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8`.
-- GitHub Actions authenticated to the VDS over SSH as `root` using the existing Actions secret.
+- GitHub Actions authenticated to the VDS through this domain as `root` using the existing Actions secret.
+- The VDS reported hostname `240073`; this confirms the domain points to the already prepared server.
+- Read-only domain verification workflow succeeded: GitHub Actions run `48600100818`.
 - Root SSH access remained functional after enabling the firewall.
 
 ## VDS hardware and operating system
@@ -37,6 +41,7 @@ Production status: unchanged; no merge or deployment was performed.
 
 - The `skyadmin` Linux account was created and added to the sudo group.
 - Its password setup did not pass the subsequent SSH login test. Do not rely on `skyadmin` access yet.
+- An automated password-repair workflow was not created; no password reset was performed.
 - Root SSH access was deliberately left enabled. Do not disable it until a separate administrator login is verified.
 - No persistent SSH private key has been installed or saved as a GitHub Actions secret.
 - The root password Actions secret has not been deleted.
@@ -47,10 +52,20 @@ The current SKY code is a Cloudflare Worker using the D1 prepared-statement API 
 
 No SQLite/D1 migrations were applied to PostgreSQL. The current migrations and SQL must be deliberately ported and tested; the Durable Object/WebSocket lifecycle also needs a VDS-compatible implementation. No production Worker, production D1 database, DNS, or Cloudflare configuration was changed.
 
+## Application validation checkpoint
+
+- Current `feature/account-registration` head at inspection: `8afccad998ba95f4f50d53aeaa8e5fa85a99ce7d`.
+- Latest CI run inspected: `48591777888` (failed).
+- Unit tests passed: 257/257.
+- Targeted local Chromium PWA E2E passed.
+- Three-user Chromium PWA E2E failed in the same-device group re-invitation scenario: after the invitee published a fresh KeyPackage and the creator claimed it, the pending invitation remained `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`.
+- This group invitation flow must be diagnosed and fixed; the security-sensitive test must not be disabled or weakened before deployment.
+
 ## Next steps
 
-1. Correct and verify a non-root administrator login; provision a persistent SSH key and only then consider disabling root/password login.
-2. Keep PostgreSQL local-only; create application schema only after the D1-to-PostgreSQL port is designed and tested.
-3. Build the Node-compatible SKY server adapter for PostgreSQL and persistent WebSocket delivery.
-4. Add backup/restore and service monitoring before moving any real account or message data.
+1. Diagnose and fix the same-device MLS group re-invitation flow on the feature branch; rerun the full CI.
+2. Design and implement the VDS Node server adapter for PostgreSQL and persistent WebSocket delivery. Do not copy the Cloudflare Worker source to the VDS unchanged.
+3. Port the D1 schema/migrations and SQL deliberately; validate clean install, upgrade, backup, and restore.
+4. Keep PostgreSQL local-only; keep the VDS staging service isolated while the app adapter is tested.
 5. Keep existing Cloudflare production service unchanged until staging parity and end-to-end checks pass.
+6. Resolve and verify a non-root administrator login and provision a persistent SSH key before considering disabling root/password SSH login.
