@@ -1134,6 +1134,19 @@ input::placeholder { color: #a4b5c1; }
   gap: 4px;
   min-width: 0;
 }
+.conversation-heading-copy.is-interactive {
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.conversation-heading-copy.is-interactive:hover h3 {
+  color: #2388c0;
+}
+.conversation-heading-copy.is-interactive:focus-visible {
+  outline: 3px solid rgba(22,143,212,.18);
+  outline-offset: 2px;
+}
 .conversation-heading-copy h3 {
   overflow: hidden;
   margin: 0;
