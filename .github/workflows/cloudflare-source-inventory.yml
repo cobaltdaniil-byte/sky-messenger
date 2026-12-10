@@ -35,7 +35,7 @@ jobs:
           TOKEN="$CLOUDFLARE_MIGRATION_API_TOKEN"
           ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
           DATABASE_ID="d751f63c-7e41-44ea-984e-986937988773"
-          ENDPOINT="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/d1/database/$DATABASE_ID/query"
+          ENDPOINT="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/d1/database/$DATABASE_ID/raw"
           OUT="$RUNNER_TEMP/sky-d1-count.json"
           AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
 
@@ -52,7 +52,7 @@ jobs:
               return 0
             fi
             local count
-            count="$(jq -r '.result[0].results[0].row_count // 0' "$OUT")"
+            count="$(jq -r '.result[0].results.rows[0][0] // 0' "$OUT")"
             echo "D1_TABLE table=$table rows=$count"
           }
 
