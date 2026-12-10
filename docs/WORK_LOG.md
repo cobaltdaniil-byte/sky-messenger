@@ -1799,3 +1799,9 @@
 - The HttpOnly session cookie and D1 session now use a 400-day lifetime instead of 14 days. When the application is reopened, `GET /api/v1/auth/me` extends the valid session and refreshes the cookie. Explicit logout still revokes the D1 session and deletes the locally remembered key.
 - Updated the browser E2E to verify there is no opt-in checkbox, registration and password login automatically remember the device, reload restores the account, logout removes the key/cookie, and the session cookie lasts at least a year.
 - Changes are confined to `feature/account-registration`; no main/production changes and no PR merge.
+
+## 2026-12-10 — Group chat simplification and inline message metadata
+
+- Group conversation headers no longer expose the group-management button or open the membership panel; the conversation remains a straightforward messaging view. MLS setup and key-package controls remain hidden and are handled automatically in the background.
+- Message bubbles now render the text and compact timestamp/delivery receipts in the same inline flow. Short messages keep everything on one line; long messages wrap naturally while the timestamp and receipts stay together at the end. Group sender labels remain on a separate line above the message.
+- Changes are isolated to the feature branch. No transport, delivery, receipt, production, main branch, or APK behavior was changed.
