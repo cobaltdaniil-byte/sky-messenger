@@ -1001,6 +1001,18 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 }
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
+  if (adminPortalMode === "setup") return;
+  if (adminPortalMode === "login") {
+    if (name !== "login") return;
+    if (tabList) tabList.hidden = true;
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    if (accountPanel) accountPanel.hidden = true;
+    for (const [panelName, panel] of Object.entries(panels)) {
+      if (panel) panel.hidden = panelName !== "login";
+    }
+    return;
+  }
+
   if (tabList) tabList.hidden = false;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
@@ -1085,19 +1097,32 @@ function setAvailability(registration: boolean, authentication: boolean): void {
 function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user"): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
+
+  if (adminPortalMode === "login" && role === "user") {
+    if (accountPanel) accountPanel.hidden = true;
+    if (panels.login) panels.login.hidden = false;
+    showFormError(loginMessage, "У этого аккаунта нет доступа к админ-панели. Войди под учётной записью администратора.");
+    return;
+  }
+
   if (accountPanel) accountPanel.hidden = false;
   if (accountHeading) accountHeading.textContent = message;
   if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
   if (topAccountName) topAccountName.textContent = name;
   if (topAccountId) topAccountId.textContent = "SKY ID " + id;
-  showMainView("chats");
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
   activeAccountRole = role;
   refreshAdminPanelAccess();
   if (adminNavButton) adminNavButton.hidden = role === "user";
-  if (role === "user" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
+
+  if (adminPortalMode === "login") {
+    showMainView("admin");
+    setAdminPanel("overview");
+    void refreshAdminPanel();
+  } else {
     showMainView("chats");
   }
 }
@@ -2128,6 +2153,7 @@ async function persistAccountKeyForDevice(
 }
 
 async function restoreRememberedSession(): Promise<void> {
+  if (adminPortalMode === "setup") return;
   let account: Awaited<ReturnType<typeof authApi.getCurrentAccount>>;
   try {
     account = await authApi.getCurrentAccount();
@@ -2137,6 +2163,12 @@ async function restoreRememberedSession(): Promise<void> {
       : undefined;
     if (status === 401 || status === 503) return;
     setStatus("Не удалось проверить сохранённую серверную сессию: " + publicError(error), "offline");
+    return;
+  }
+
+  if (adminPortalMode === "login" && account.role === "user") {
+    showFormError(loginMessage, "У этого аккаунта нет доступа к админ-панели. Войди под учётной записью администратора.");
+    setStatus("Для входа в админ-панель нужны права администратора.", "locked");
     return;
   }
 
@@ -2186,7 +2218,12 @@ async function restoreRememberedSession(): Promise<void> {
       "offline",
     );
   }
-  await refreshMessenger();
+  if (adminPortalMode === "login") {
+    setStatus("Администратор вошёл. Загружаем панель управления…", "online");
+    void refreshAdminPanel();
+  } else {
+    await refreshMessenger();
+  }
 }
 
 function prepareAdminLoginPortal(): void {
