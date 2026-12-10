@@ -183,65 +183,6 @@ async function loadD1Inventory(token: string, accountId: string): Promise<D1Inve
   };
 }
 
-interface D1DatabaseApiItem {
-  uuid?: string;
-  name?: string;
-  file_size?: number;
-}
-
-interface D1DatabaseApiResponse {
-  success?: boolean;
-  result?: D1DatabaseApiItem[];
-  result_info?: { total_count?: number; page?: number; per_page?: number };
-}
-
-interface D1Inventory {
-  count: number;
-  totalBytes: number | null;
-  largestDatabaseBytes: number | null;
-}
-
-async function loadD1Inventory(token: string, accountId: string): Promise<D1Inventory> {
-  const databases: D1DatabaseApiItem[] = [];
-  let totalCount: number | null = null;
-  const pageSize = 10_000;
-  for (let page = 1; page <= 100; page += 1) {
-    const url = new URL(
-      `${CLOUDFLARE_API_URL}/accounts/${encodeURIComponent(accountId)}/d1/database`,
-    );
-    url.searchParams.set("fields", "uuid,name,file_size");
-    url.searchParams.set("per_page", String(pageSize));
-    url.searchParams.set("page", String(page));
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Authorization: "Bearer " + token,
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(12_000),
-    });
-    const body = await response.json().catch(() => null) as D1DatabaseApiResponse | null;
-    if (!response.ok || !body?.success || !Array.isArray(body.result)) {
-      throw new Error("Cloudflare D1 metadata API request failed");
-    }
-    databases.push(...body.result);
-    totalCount = numberValue(body.result_info?.total_count) ?? totalCount;
-    if (body.result.length < pageSize ||
-        (totalCount !== null && databases.length >= totalCount)) break;
-  }
-
-  const sizes = databases.map((database) => numberValue(database.file_size));
-  const allSizesKnown = sizes.every((size) => size !== null);
-  const knownSizes = sizes.filter((size): size is number => size !== null);
-  return {
-    count: totalCount ?? databases.length,
-    totalBytes: allSizesKnown ? knownSizes.reduce((total, size) => total + size, 0) : null,
-    largestDatabaseBytes: databases.length === 0
-      ? 0
-      : knownSizes.length === databases.length ? Math.max(...knownSizes) : null,
-  };
-}
-
 async function graphql<T>(
   token: string,
   accountId: string,
