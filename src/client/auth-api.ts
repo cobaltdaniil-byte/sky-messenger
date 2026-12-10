@@ -280,6 +280,42 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
       });
     },
 
+    async getAdminRegistrationStatus(): Promise<{ available: boolean }> {
+      return get("/api/v1/auth/admin-registration/status", (value) => {
+        const body = asRecord(value);
+        return { available: expectBoolean(body, "available") };
+      });
+    },
+
+    startOwnerRegistration(input: RegistrationStartInput & { ownerBootstrapToken: string }): Promise<RegistrationStartResult> {
+      return post("/api/v1/auth/admin-registration/start", input, (value) => {
+        const body = asRecord(value);
+        const expiresInSeconds = body.expiresInSeconds;
+        if (typeof expiresInSeconds !== "number" || !Number.isFinite(expiresInSeconds)) {
+          throw new Error("Invalid API response: expiresInSeconds");
+        }
+        return {
+          registrationTicket: expectString(body, "registrationTicket"),
+          registrationResponse: expectString(body, "registrationResponse"),
+          serverStaticPublicKey: expectString(body, "serverStaticPublicKey"),
+          firstAccountSetup: expectBoolean(body, "firstAccountSetup"),
+          expiresInSeconds,
+        };
+      });
+    },
+
+    finishOwnerRegistration(input: RegistrationFinishInput): Promise<RegistrationFinishResult> {
+      return post("/api/v1/auth/admin-registration/finish", input, (value) => {
+        const body = asRecord(value);
+        if (body.ok !== true) throw new Error("Invalid API response: ok");
+        return {
+          ok: true,
+          account: parseAccount(body.account),
+          message: expectString(body, "message"),
+        };
+      });
+    },
+
     finishRegistration(input: RegistrationFinishInput): Promise<RegistrationFinishResult> {
       return post("/api/v1/auth/registration/finish", input, (value) => {
         const body = asRecord(value);
