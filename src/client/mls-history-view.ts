@@ -236,7 +236,7 @@ export function renderMlsConversationMessages(
       const avatar = document.createElement("span");
       avatar.className = "message-author-avatar";
       avatar.setAttribute("aria-hidden", "true");
-      const initials = authorName.trim().split(/\\s+/u).filter(Boolean)
+      const initials = authorName.trim().split(/\s+/u).filter(Boolean)
         .slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
       avatar.textContent = initials.toLocaleUpperCase() || "SK";
       const author = document.createElement("strong");
