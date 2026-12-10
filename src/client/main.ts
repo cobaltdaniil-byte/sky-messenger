@@ -1709,6 +1709,7 @@ const conversationPreview = document.querySelector<HTMLElement>("#conversation-p
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
 const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
 const conversationAvatar = document.querySelector<HTMLElement>("#conversation-avatar");
+const conversationHeaderActions = document.querySelector<HTMLElement>(".conversation-header-actions");
 const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
 const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
 const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
@@ -3920,6 +3921,8 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       : direction === "incoming" ? "initiator"
         : direction === "outgoing" ? "recipient" : null;
   }
+  // Group chats stay focused on the conversation: call/video placeholders are not shown there.
+  if (conversationHeaderActions) conversationHeaderActions.hidden = conversation.kind === "group";
   // MLS KeyPackage publication is an internal device task, never a user action.
   if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsPublishButton) mlsPublishButton.hidden = true;
