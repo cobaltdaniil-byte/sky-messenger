@@ -69,35 +69,29 @@ function requestFrom(ip) {
   });
 }
 
-test("contact requests are rate limited per client IP before looking up another Sky ID", async () => {
+test("contact requests are rate limited per authenticated account, regardless of proxy IP", async () => {
   const db = createRateLimitDatabase();
   const env = { DB: db.DB };
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const response = await worker.fetch(requestFrom("203.0.113.10"), env);
+    const ip = attempt % 2 === 0 ? "203.0.113.10" : "203.0.113.11";
+    const response = await worker.fetch(requestFrom(ip), env);
     assert.equal(response.status, 201, "request " + (attempt + 1));
   }
 
-  const limited = await worker.fetch(requestFrom("203.0.113.10"), env);
+  const limited = await worker.fetch(requestFrom("203.0.113.12"), env);
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).error, "rate_limited");
 
   // The rejected request is stopped before account lookup and DB insert.
   assert.equal(db.accountLookups, 20);
   assert.equal(db.insertedRequests, 20);
-
-  // A different source IP has a separate keyed bucket.
-  const otherIp = await worker.fetch(requestFrom("203.0.113.11"), env);
-  assert.equal(otherIp.status, 201);
-  assert.equal(db.accountLookups, 21);
-  assert.equal(db.insertedRequests, 21);
 });
 
-test("contact requests fail closed when the keyed rate-limit secret is unavailable", async () => {
+test("authenticated contact requests do not depend on the IP hashing secret", async () => {
   const db = createRateLimitDatabase();
   const response = await worker.fetch(requestFrom("203.0.113.12"), { DB: db.DB });
-  assert.equal(response.status, 503);
-  assert.equal((await response.json()).error, "rate_limit_unavailable");
-  assert.equal(db.accountLookups, 0);
-  assert.equal(db.insertedRequests, 0);
+  assert.equal(response.status, 201);
+  assert.equal(db.accountLookups, 1);
+  assert.equal(db.insertedRequests, 1);
 });
