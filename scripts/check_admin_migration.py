@@ -14,6 +14,7 @@ for name in (
     "0020_admin_console.sql",
     "0021_public_id_aliases.sql",
     "0022_admin_owner_role_and_bootstrap_grantor.sql",
+    "0023_runtime_usage_hourly.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -133,6 +134,14 @@ assert connection.execute(
     """
 ).fetchone() == ("user-account",)
 
+# Prior SKY IDs are no longer public lookup keys; the account UUID remains stable.
+assert connection.execute(
+    "SELECT account_uuid FROM accounts WHERE public_id = '123456789'"
+).fetchone() is None
+assert connection.execute(
+    "SELECT account_uuid FROM accounts WHERE public_id = '987654321'"
+).fetchone() == ("user-account",)
+
 try:
     connection.execute(
         "INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at) VALUES ('987654321', 'owner-account', 70)"
@@ -173,4 +182,18 @@ connection.execute(
 )
 assert connection.execute("SELECT COUNT(*) FROM sessions WHERE token_hash = 'session-hash'").fetchone() == (0,)
 
-print("SKY admin console and legacy SKY ID alias migration checks passed.")
+# Runtime statistics store aggregate values only, never HTTP or message payloads.
+connection.execute(
+    """
+    INSERT INTO runtime_usage_hourly (
+      hour_start, requests, http_request_bytes, http_response_bytes,
+      websocket_in_bytes, websocket_out_bytes, client_errors, server_errors,
+      duration_ms_total, duration_ms_max, updated_at
+    ) VALUES (1800000000000, 4, 100, 250, 30, 60, 1, 0, 80, 35, 1800000000100)
+    """
+)
+assert connection.execute(
+    "SELECT requests, http_request_bytes, http_response_bytes FROM runtime_usage_hourly"
+).fetchone() == (4, 100, 250)
+
+print("SKY admin console, ID rotation and runtime usage migration checks passed.")
