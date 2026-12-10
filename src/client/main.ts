@@ -459,20 +459,36 @@ app.innerHTML = `
             </section>
 
             <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
-              <div class="admin-heading">
-                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
-                <button class="small-action" id="admin-refresh" type="button">Обновить</button>
-              </div>
-              <div class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
-                <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true">Обзор</button>
-                <button type="button" data-admin-panel="users" role="tab" aria-selected="false">Пользователи</button>
-                <button type="button" data-admin-panel="reports" role="tab" aria-selected="false">Жалобы</button>
-                <button type="button" data-admin-panel="bots" role="tab" aria-selected="false">Боты</button>
-                <button type="button" data-admin-panel="roles" role="tab" aria-selected="false">Роли и права</button>
-                <button type="button" data-admin-panel="audit" role="tab" aria-selected="false">Журнал действий</button>
-                <button type="button" data-admin-panel="resources" role="tab" aria-selected="false">Ресурсы</button>
-              </div>
-              <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
+              <div class="admin-layout">
+                <aside class="admin-sidebar" aria-label="Навигация по админ-панели">
+                  <div class="admin-sidebar-brand">
+                    <span class="admin-sidebar-mark" aria-hidden="true">S</span>
+                    <span class="admin-sidebar-brand-copy"><strong>SKY</strong><small>Управление</small></span>
+                  </div>
+                  <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
+                    <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true"><span class="admin-nav-glyph">◫</span><span>Обзор</span></button>
+                    <button type="button" data-admin-panel="reports" role="tab" aria-selected="false"><span class="admin-nav-glyph">⚑</span><span>Жалобы</span></button>
+                    <button type="button" data-admin-panel="users" role="tab" aria-selected="false"><span class="admin-nav-glyph">♙</span><span>Пользователи</span></button>
+                    <button type="button" data-admin-panel="bots" role="tab" aria-selected="false"><span class="admin-nav-glyph">⌘</span><span>Боты</span></button>
+                    <button type="button" data-admin-panel="roles" role="tab" aria-selected="false"><span class="admin-nav-glyph">◇</span><span>Роли и права</span></button>
+                    <button type="button" data-admin-panel="audit" role="tab" aria-selected="false"><span class="admin-nav-glyph">≡</span><span>Журнал действий</span></button>
+                    <button type="button" data-admin-panel="resources" role="tab" aria-selected="false"><span class="admin-nav-glyph">▥</span><span>Ресурсы</span></button>
+                  </nav>
+                  <div class="admin-sidebar-footer">
+                    <p>Сессия администратора активна</p>
+                    <button class="admin-logout-button" id="admin-logout-button" type="button">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
+                      <span>Выйти</span>
+                    </button>
+                  </div>
+                </aside>
+                <div class="admin-content-column">
+                  <div class="admin-heading">
+                    <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
+                    <button class="small-action" id="admin-refresh" type="button">Обновить</button>
+                  </div>
+                  <div class="admin-content-scroll">
+                    <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
 
               <section class="admin-console-panel" data-admin-content="overview" id="admin-console-overview">
                 <div class="admin-stats-grid" id="admin-stats-grid">
@@ -565,7 +581,11 @@ app.innerHTML = `
                   <div class="admin-metrics-grid" id="admin-runtime-metrics"><p class="empty-state">Загружаем статистику…</p></div>
                 </section>
                 <p class="privacy-note">Трафик учитывает тела HTTP-запросов и ответов, а также WebSocket-пакеты. Заголовки и расходы TCP/TLS сюда не входят. Содержимое сообщений не сохраняется.</p>
-              </section>            </section>
+              </section>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
