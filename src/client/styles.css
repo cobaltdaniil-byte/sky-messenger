@@ -3412,13 +3412,42 @@ input::placeholder { color: #a4b5c1; }
   color: #6c8499;
   line-height: 1.1;
 }
+.message-author-row {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 5px;
+}
+.message-author-avatar {
+  display: grid;
+  flex: 0 0 27px;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border-radius: 50%;
+  color: #176fa8;
+  background: #e2f1fc;
+  font-size: .66rem;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+}
+.message-bubble.is-mine .message-author-avatar {
+  color: #145f91;
+  background: #c4e6fa;
+}
 .message-author {
   display: block;
-  grid-column: 1 / -1;
-  margin-bottom: 3px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
   color: #2388c0;
-  font-size: .71rem;
+  font-size: .75rem;
   font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .message-bubble.is-mine .message-author { color: #1677b4; }
 .message-time {
@@ -3554,6 +3583,8 @@ input::placeholder { color: #a4b5c1; }
     border-radius: 15px 15px 5px 15px;
   }
   .message-body { font-size: .92rem; }
+  .message-author-avatar { flex-basis: 24px; width: 24px; height: 24px; }
+  .message-author { font-size: .69rem; }
   #mls-message-form {
     grid-template-columns: minmax(0,1fr) 46px;
     padding: 8px 10px max(9px, env(safe-area-inset-bottom));
