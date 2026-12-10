@@ -45,9 +45,12 @@ export interface BeginRegistrationInput {
   login: string;
   displayName: string;
   password: string;
-  ownerBootstrapToken?: string;
   phoneSource: "manual" | "android_hint";
   privateProfile: Record<string, unknown>;
+}
+
+export interface BeginOwnerRegistrationInput extends BeginRegistrationInput {
+  ownerBootstrapToken: string;
 }
 
 export interface CompletedRegistration {
@@ -274,18 +277,20 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
     ...overrides,
   };
 
-  return {
-    async beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
+  const beginRegistration = async (
+    input: BeginRegistrationInput,
+    ownerBootstrapToken?: string,
+  ): Promise<PendingRegistration> => {
       requirePinnedClient(dependencies);
       await requireFeature(dependencies, "registration");
 
       const opaqueStart = await dependencies.opaque.startRegistration(input.password);
-      const serverStart = input.ownerBootstrapToken
+      const serverStart = ownerBootstrapToken
         ? await dependencies.api.startOwnerRegistration({
             login: input.login,
             displayName: input.displayName,
             registrationRequest: opaqueStart.registrationRequest,
-            ownerBootstrapToken: input.ownerBootstrapToken,
+            ownerBootstrapToken: ownerBootstrapToken,
           })
         : await dependencies.api.startRegistration({
             login: input.login,
@@ -363,7 +368,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
               recoveryPublicKey: keyMaterial.recoveryPublicKey,
               phoneSource: input.phoneSource,
             };
-            const result = input.ownerBootstrapToken
+            const result = ownerBootstrapToken
               ? await dependencies.api.finishOwnerRegistration(finishInput)
               : await dependencies.api.finishRegistration(finishInput);
 
@@ -382,6 +387,15 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
 
         dispose,
       };
+    };
+
+  return {
+    beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
+      return beginRegistration(input);
+    },
+
+    beginOwnerRegistration(input: BeginOwnerRegistrationInput): Promise<PendingRegistration> {
+      return beginRegistration(input, input.ownerBootstrapToken);
     },
 
     async login(input: LoginInput): Promise<AuthenticatedClient> {
