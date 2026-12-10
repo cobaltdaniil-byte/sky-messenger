@@ -1,5 +1,13 @@
 import "./styles.css";
 import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
+import {
+  adminConsoleApi,
+  type AdminUser,
+  type AdminDevice,
+  type AdminReport,
+  type AdminAuditEvent,
+  type AdminBot,
+} from "./admin-console-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
@@ -638,6 +646,24 @@ const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tab
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
 const adminNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="admin"]');
 const adminRefreshButton = document.querySelector<HTMLButtonElement>("#admin-refresh");
+const adminPanelButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-admin-panel]")];
+const adminPanelContents = [...document.querySelectorAll<HTMLElement>("[data-admin-content]")];
+const adminUserSearch = document.querySelector<HTMLInputElement>("#admin-user-search");
+const adminUserSearchButton = document.querySelector<HTMLButtonElement>("#admin-user-search-button");
+const adminUsersRefreshButton = document.querySelector<HTMLButtonElement>("#admin-users-refresh");
+const adminUsersList = document.querySelector<HTMLElement>("#admin-users-list");
+const adminReportsList = document.querySelector<HTMLElement>("#admin-reports-list");
+const adminReportFilter = document.querySelector<HTMLSelectElement>("#admin-report-filter");
+const adminAuditList = document.querySelector<HTMLElement>("#admin-audit-list");
+const adminAuditRefreshButton = document.querySelector<HTMLButtonElement>("#admin-audit-refresh");
+const adminBotsList = document.querySelector<HTMLElement>("#admin-bots-list");
+const adminBotForm = document.querySelector<HTMLFormElement>("#admin-bot-form");
+const adminBotName = document.querySelector<HTMLInputElement>("#admin-bot-name");
+const adminBotDescription = document.querySelector<HTMLInputElement>("#admin-bot-description");
+const adminBotCommands = document.querySelector<HTMLInputElement>("#admin-bot-commands");
+const adminBotPermissions = document.querySelector<HTMLSelectElement>("#admin-bot-permissions");
+const adminBotStatus = document.querySelector<HTMLElement>("#admin-bot-status");
+const adminBotToken = document.querySelector<HTMLElement>("#admin-bot-token");
 const adminStatus = document.querySelector<HTMLElement>("#admin-status");
 const adminPlan = document.querySelector<HTMLElement>("#admin-plan");
 const adminAnalyticsState = document.querySelector<HTMLElement>("#admin-analytics-state");
@@ -666,6 +692,8 @@ let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
 let activeAccountRole: "owner" | "admin" | "moderator" | "support" | "user" = "user";
 let adminRefreshBusy = false;
+let adminConsoleBusy = false;
+let activeAdminPanel = "overview";
 // A just-verified recovery phrase may prepare a local draft beside archived history.
 // This is memory-only and never authorizes MLS delivery before a fresh Welcome.
 let recoveryProofAllowsLocalDrafts = false;
