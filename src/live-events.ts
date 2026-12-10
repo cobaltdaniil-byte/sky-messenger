@@ -1,5 +1,80 @@
 import type { Env } from "./env.js";
 
+const LIVE_FANOUT_LOOKUP_BATCH_SIZE = 80;
+
+type ActiveDeviceRow = {
+  account_uuid: string;
+  device_uuid: string;
+};
+
+async function activeDevicesForAccounts(
+  db: NonNullable<Env["DB"]>,
+  accountUuids: readonly string[],
+  now: number,
+): Promise<LiveEventDeviceTarget[]> {
+  const active: LiveEventDeviceTarget[] = [];
+  for (let offset = 0; offset < accountUuids.length; offset += LIVE_FANOUT_LOOKUP_BATCH_SIZE) {
+    const chunk = accountUuids.slice(offset, offset + LIVE_FANOUT_LOOKUP_BATCH_SIZE);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => "?").join(", ");
+    try {
+      const rows = await db.prepare(`
+        SELECT DISTINCT device.account_uuid, device.device_uuid
+        FROM account_devices device
+        INNER JOIN sessions session
+          ON session.device_uuid = device.device_uuid
+         AND session.account_uuid = device.account_uuid
+        WHERE device.account_uuid IN (${placeholders})
+          AND device.revoked_at IS NULL
+          AND session.expires_at > ?
+      `).bind(...chunk, now).all<ActiveDeviceRow>();
+      active.push(...rows.results.map((row) => ({
+        accountUuid: row.account_uuid,
+        deviceId: row.device_uuid,
+      })));
+    } catch {
+      // A failed chunk does not block notifications for other chunks.
+    }
+  }
+  return active;
+}
+
+async function activeTargetsForDevices(
+  db: NonNullable<Env["DB"]>,
+  targets: readonly LiveEventDeviceTarget[],
+  now: number,
+): Promise<LiveEventDeviceTarget[]> {
+  const requested = new Map(
+    targets.map((target) => [target.accountUuid + ":" + target.deviceId, target]),
+  );
+  const active: LiveEventDeviceTarget[] = [];
+  const deviceIds = [...new Set(targets.map((target) => target.deviceId))];
+  for (let offset = 0; offset < deviceIds.length; offset += LIVE_FANOUT_LOOKUP_BATCH_SIZE) {
+    const chunk = deviceIds.slice(offset, offset + LIVE_FANOUT_LOOKUP_BATCH_SIZE);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => "?").join(", ");
+    try {
+      const rows = await db.prepare(`
+        SELECT DISTINCT device.account_uuid, device.device_uuid
+        FROM account_devices device
+        INNER JOIN sessions session
+          ON session.device_uuid = device.device_uuid
+         AND session.account_uuid = device.account_uuid
+        WHERE device.device_uuid IN (${placeholders})
+          AND device.revoked_at IS NULL
+          AND session.expires_at > ?
+      `).bind(...chunk, now).all<ActiveDeviceRow>();
+      for (const row of rows.results) {
+        const target = requested.get(row.account_uuid + ":" + row.device_uuid);
+        if (target) active.push(target);
+      }
+    } catch {
+      // A failed chunk does not block notifications for other chunks.
+    }
+  }
+  return active;
+}
+
 export interface SkyLiveEvent {
   type: "message.created" | "conversation.changed" | "receipt.updated";
   conversationId: string | null;
@@ -158,29 +233,12 @@ export async function publishLiveEventToDevices(
     }
   }
 
-  const activeTargets = await Promise.all([...uniqueTargets.values()].map(async (target) => {
-    try {
-      const active = await db.prepare(`
-        SELECT 1 AS active
-        FROM account_devices device
-        INNER JOIN sessions session
-          ON session.device_uuid = device.device_uuid
-         AND session.account_uuid = device.account_uuid
-        WHERE device.account_uuid = ?
-          AND device.device_uuid = ?
-          AND device.revoked_at IS NULL
-          AND session.expires_at > ?
-        LIMIT 1
-      `).bind(target.accountUuid, target.deviceId, Date.now()).first<{ active: number }>();
-      return active ? target : null;
-    } catch {
-      return null;
-    }
-  }));
-
-  await sendLiveEvents(namespace, activeTargets.filter(
-    (target): target is LiveEventDeviceTarget => target !== null,
-  ), event);
+  const activeTargets = await activeTargetsForDevices(
+    db,
+    [...uniqueTargets.values()],
+    Date.now(),
+  );
+  await sendLiveEvents(namespace, activeTargets, event);
 }
 
 export async function publishLiveEvent(
@@ -192,25 +250,6 @@ export async function publishLiveEvent(
   const db = env.DB;
   if (!namespace || !db || accountUuids.length === 0) return;
   const uniqueAccounts = [...new Set(accountUuids.filter((id) => typeof id === "string" && id.length > 0))];
-  const targets = await Promise.all(uniqueAccounts.map(async (accountUuid) => {
-    try {
-      const devices = await db.prepare(`
-        SELECT DISTINCT device.device_uuid
-        FROM account_devices device
-        INNER JOIN sessions session
-          ON session.device_uuid = device.device_uuid
-         AND session.account_uuid = device.account_uuid
-        WHERE device.account_uuid = ?
-          AND device.revoked_at IS NULL
-          AND session.expires_at > ?
-      `).bind(accountUuid, Date.now()).all<{ device_uuid: string }>();
-      return devices.results.map((device) => ({
-        accountUuid,
-        deviceId: device.device_uuid,
-      }));
-    } catch {
-      return [];
-    }
-  }));
-  await sendLiveEvents(namespace, targets.flat(), event);
+  const targets = await activeDevicesForAccounts(db, uniqueAccounts, Date.now());
+  await sendLiveEvents(namespace, targets, event);
 }
