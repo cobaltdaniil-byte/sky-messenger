@@ -196,7 +196,7 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
       admin_role.role AS admin_role,
       COALESCE(control.status, 'active') AS status,
       control.reason,
-      CASE WHEN control.expires_at <= ? THEN NULL ELSE control.expires_at END AS expires_at,
+      control.expires_at AS expires_at,
       (SELECT COUNT(*) FROM account_devices device
         WHERE device.account_uuid = account.account_uuid AND device.revoked_at IS NULL) AS active_devices,
       (SELECT MAX(device.last_seen_at) FROM account_devices device
@@ -206,10 +206,14 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
     LEFT JOIN account_controls control ON control.account_uuid = account.account_uuid
     WHERE (? = '' OR account.public_id LIKE ? ESCAPE '\\'
       OR account.display_name LIKE ? ESCAPE '\\'
-      OR account.account_uuid = ?)
+      OR account.account_uuid = ?
+      OR EXISTS (
+        SELECT 1 FROM account_public_id_aliases alias
+        WHERE alias.account_uuid = account.account_uuid AND alias.alias_public_id = ?
+      ))
     ORDER BY account.created_at DESC
     LIMIT ?
-  `).bind(now, query, pattern, pattern, query, limit).all<UserRow>();
+  `).bind(now, query, pattern, pattern, query, query, limit).all<UserRow>();
   const users = (result.results ?? []).map((row) => publicUser(row, now));
   return json({ ok: true, users, limit, query });
 }
@@ -234,12 +238,13 @@ async function updateUser(
   if (!body) return fail(400, "invalid_request", "Проверь данные запроса.");
   const target = await getAccount(db, accountUuid);
   if (!target) return fail(404, "account_not_found", "Аккаунт не найден.");
-  if (target.role === "owner" && actor.accountUuid !== target.account_uuid) {
+  if (target.role === "owner") {
     return fail(403, "owner_protected", "Аккаунт владельца нельзя изменять из панели.");
   }
   const changed: string[] = [];
 
   if ("displayName" in body) {
+    if (!can(actor, "users:manage")) return fail(403, "permission_denied", "Нет прав для изменения профиля.");
     const displayName = normalizeDisplayName(body.displayName);
     if (!displayName) return fail(400, "invalid_display_name", "Имя должно содержать от 1 до 48 символов.");
     await db.prepare("UPDATE accounts SET display_name = ? WHERE account_uuid = ?")
@@ -250,7 +255,7 @@ async function updateUser(
   if ("skyId" in body) {
     if (!can(actor, "ids:manage")) return fail(403, "permission_denied", "Нет прав для смены SKY ID.");
     const skyId = typeof body.skyId === "string" ? body.skyId.trim() : "";
-    if (!SKY_ID_PATTERN.test(skyId) || skyId === "100000000") {
+    if (!SKY_ID_PATTERN.test(skyId)) {
       return fail(400, "invalid_sky_id", "SKY ID должен состоять из девяти цифр.");
     }
     if (target.role === "owner") return fail(403, "owner_id_locked", "SKY ID владельца закреплён.");
@@ -381,6 +386,9 @@ async function revokeDevice(
   if (!UUID_PATTERN.test(accountUuid) || !UUID_PATTERN.test(deviceUuid)) {
     return fail(400, "invalid_device_id", "Некорректный ID аккаунта или устройства.");
   }
+  const ownerTarget = await getAccount(db, accountUuid);
+  if (!ownerTarget) return fail(404, "account_not_found", "Аккаунт не найден.");
+  if (ownerTarget.role === "owner") return fail(403, "owner_device_protected", "Устройства владельца защищены.");
   const target = await db.prepare(`
     SELECT device_uuid, created_at, revoked_at
     FROM account_devices WHERE account_uuid = ? AND device_uuid = ?
@@ -673,6 +681,7 @@ export async function handleAdminConsoleRequest(
   const permission: Permission =
     path === "/overview" ? "stats:read" :
     path === "/users" ? (request.method === "GET" ? "users:read" : "users:manage") :
+    /^\\/users\\/[0-9a-f-]+$/iu.test(path) && request.method === "PATCH" ? "users:manage" :
     path.startsWith("/users/") ? "users:read" :
     path === "/reports" ? "reports:read" :
     path.startsWith("/reports/") ? "reports:manage" :
