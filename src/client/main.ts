@@ -3813,10 +3813,13 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   groupDetailsExpanded = false;
   groupMembersRequestSequence += 1;
   if (groupMembersPanel) groupMembersPanel.hidden = true;
+  // Group conversations stay focused on messaging; membership and MLS
+  // maintenance controls are not exposed in the conversation header.
   if (groupInfoToggle) {
-    groupInfoToggle.hidden = conversation.kind !== "group";
+    groupInfoToggle.hidden = true;
     groupInfoToggle.setAttribute("aria-expanded", "false");
   }
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
   activeMlsInboxCursor = backgroundMlsInboxCursors.get(conversation.conversation_uuid);
   const direction = conversation.other_public_id
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
