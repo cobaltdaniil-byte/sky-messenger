@@ -1454,10 +1454,11 @@ function renderAdminUsers(users: AdminUser[]): void {
       if (activeAccountRole === "owner") {
         const roleSelect = document.createElement("select");
         roleSelect.className = "admin-inline-select";
-        for (const [value, label] of [
+        const roleOptions: Array<[string, string]> = [
           ["user", "Обычный пользователь"], ["admin", "Администратор"],
           ["moderator", "Модератор"], ["support", "Поддержка"],
-        ]) {
+        ];
+        for (const [value, label] of roleOptions) {
           const option = document.createElement("option");
           option.value = value;
           option.textContent = label;
@@ -2031,7 +2032,7 @@ function mountRecoveryEnrollment(
   id: string,
   masterKey: CryptoKey,
   recoveryKeyEnvelope: string,
-  role: "owner" | "user",
+  role: "owner" | "admin" | "moderator" | "support" | "user",
 ): void {
   if (!recoveryRoot) {
     setStatus(
@@ -4076,7 +4077,7 @@ function renderMlsMessages(
     // Sender labels add no value in a one-to-one conversation: bubble side
     // already communicates who wrote each message.
     showAuthorLabels: activeConversation?.kind === "group",
-    authorsByDeliveryId,
+    ...(authorsByDeliveryId ? { authorsByDeliveryId } : {}),
   });
   activeMlsRenderedFingerprint =
     mlsMessagesFingerprint(messages) + "::authors:" + groupAuthorFingerprint(authorsByDeliveryId);
