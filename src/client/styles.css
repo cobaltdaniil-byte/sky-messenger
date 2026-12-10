@@ -3916,3 +3916,111 @@ input::placeholder { color: #a4b5c1; }
     overflow: hidden !important;
   }
 }
+
+
+/* Dedicated administrator portal: standalone sign-in and one-time owner setup. */
+body.admin-portal .page-shell {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: max(24px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
+}
+
+body.admin-portal .auth-card {
+  width: min(100%, 480px);
+  padding: 30px clamp(20px, 5vw, 36px);
+}
+
+body.admin-portal .tab-list {
+  display: none !important;
+}
+
+body.admin-portal #panel-login,
+body.admin-portal #panel-admin-setup {
+  width: 100%;
+  margin: 0;
+}
+
+body.admin-portal #panel-admin-setup h2,
+body.admin-portal #panel-login h2 {
+  margin-top: 0;
+  color: #284f67;
+}
+
+body.admin-portal #admin-setup-form {
+  display: grid;
+  gap: 9px;
+}
+
+body.admin-portal #admin-setup-form label {
+  color: #45677c;
+  font-size: .84rem;
+  font-weight: 650;
+}
+
+body.admin-portal #admin-setup-form input,
+body.admin-portal #panel-login input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #dceaf3;
+  border-radius: 12px;
+  background: #fbfdff;
+}
+
+body.admin-portal #admin-setup-submit {
+  width: 100%;
+  margin-top: 8px;
+}
+
+body.admin-portal .admin-portal-link {
+  display: inline-block;
+  margin-top: 18px;
+  color: #168fd4;
+  font-size: .84rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+body.admin-portal .admin-portal-link:hover {
+  text-decoration: underline;
+}
+
+body.admin-portal #panel-login[hidden],
+body.admin-portal #panel-admin-setup[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  body.admin-portal .page-shell {
+    min-height: 100dvh;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
+  }
+
+  body.admin-portal .auth-card {
+    padding: 24px 18px;
+    border-radius: 22px;
+  }
+}
+
+/* Once authenticated, the admin portal uses the same full-screen management workspace. */
+body.admin-portal:has(#account-panel:not([hidden])) .page-shell {
+  display: block;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .auth-card {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
