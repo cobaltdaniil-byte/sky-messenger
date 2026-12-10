@@ -147,6 +147,7 @@ class MemoryTransportDb {
     ]);
     this.device = null;
     this.devices = new Map();
+    this.liveSessions = new Map();
     this.nonces = new Map();
     this.packages = new Map();
     this.deliveries = new Map();
@@ -391,6 +392,44 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("FROM conversations conversation") &&
+            sql.includes("INNER JOIN conversation_members mine") &&
+            sql.includes("INNER JOIN conversation_members peer") &&
+            sql.includes("conversation.kind = 'direct'")) {
+          const [senderAccountUuid] = values;
+          const conversationIds = new Set(
+            [...db.members]
+              .filter((entry) => entry.endsWith(":" + senderAccountUuid))
+              .map((entry) => entry.slice(0, entry.lastIndexOf(":"))),
+          );
+          const results = [];
+          for (const id of conversationIds) {
+            if (db.groupConversations.has(id)) continue;
+            for (const entry of db.members) {
+              if (!entry.startsWith(id + ":")) continue;
+              const peerAccountUuid = entry.slice(id.length + 1);
+              if (peerAccountUuid !== senderAccountUuid) {
+                results.push({ account_uuid: peerAccountUuid, conversation_uuid: id });
+              }
+            }
+          }
+          return { results };
+        }
+        if (sql.includes("FROM account_devices device") &&
+            sql.includes("INNER JOIN sessions session") &&
+            sql.includes("WHERE device.account_uuid IN")) {
+          const now = values[values.length - 1];
+          const accountUuids = new Set(values.slice(0, -1));
+          return {
+            results: [...db.devices.values()]
+              .filter((device) => accountUuids.has(device.accountUuid) &&
+                device.active && (db.liveSessions.get(device.deviceId) ?? 0) > now)
+              .map((device) => ({
+                account_uuid: device.accountUuid,
+                device_uuid: device.deviceId,
+              })),
+          };
+        }
         if (sql.includes("AS unread_count") && sql.includes("FROM mls_deliveries d")) {
           const [senderUuid, now, memberAccount, deliveredAccount, readAccount] = values;
           const counts = new Map();
@@ -1172,6 +1211,69 @@ test("KeyPackage publishing requires an active registered device and a valid Ed2
   );
   assert.equal(changedResponse.status, 409);
   assert.deepEqual(db.packages.get(packageId).payload, payload);
+});
+
+test("publishing a direct-chat KeyPackage notifies the other active conversation member", async () => {
+  const db = new MemoryTransportDb();
+  const peerAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Peer",
+  };
+  const senderDeviceId = deviceId;
+  const peerDeviceId = "123e4567-e89b-42d3-a456-426614174003";
+  const peerDevice = await makeRegisteredTestDevice(peerAccount, peerDeviceId);
+  const signing = await makeDevice();
+  db.currentAccount = account;
+  db.device = {
+    deviceId: senderDeviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  db.devices.set(peerDeviceId, peerDevice.device);
+  db.liveSessions.set(peerDeviceId, Date.now() + 60_000);
+
+  const notifications = [];
+  const env = {
+    DB: db,
+    LIVE_EVENTS: {
+      idFromName: (name) => name,
+      get: (name) => ({
+        async fetch(request) {
+          notifications.push({ room: name, event: await request.json() });
+          return Response.json({ ok: true, delivered: 1 });
+        },
+      }),
+    },
+  };
+  const payload = Uint8Array.from([9, 8, 7, 6]);
+  const signed = await attestationFor(signing.privateKey, payload);
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": senderDeviceId,
+      "X-SKY-Attestation": signed.signature,
+    },
+    body: payload,
+  });
+
+  try {
+    const response = await handleMlsTransportRequest(request, new URL(request.url), env);
+    assert.equal(response.status, 201);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].room, peerAccount.accountUuid + ":" + peerDeviceId);
+    assert.deepEqual(
+      { ...notifications[0].event, createdAt: 0 },
+      { type: "conversation.changed", conversationId, createdAt: 0 },
+    );
+    assert.ok(notifications[0].event.createdAt > 0);
+  } finally {
+    signing.privateKey.fill(0);
+    peerDevice.session.dispose();
+  }
 });
 
 test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {

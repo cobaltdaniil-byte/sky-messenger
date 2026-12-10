@@ -458,8 +458,39 @@ async function publishKeyPackage(
       }),
     ));
   } catch {
-    // KeyPackage publication is durable. A later client reconciliation will
-    // recover if the live notification cannot be sent.
+    // Group invitation notification is best-effort; the durable invitation
+    // remains available to the creator device on its next reconciliation.
+  }
+
+  // A direct-chat initiator waits for the recipient's first KeyPackage before
+  // creating the MLS Commit + Welcome. Notify the other members when that
+  // package is published so their active chat can discover it immediately.
+  // This is an invalidation event only; it contains no key or message material.
+  try {
+    const directPeers = await db.prepare(`
+      SELECT DISTINCT peer.account_uuid, mine.conversation_uuid
+      FROM conversations conversation
+      INNER JOIN conversation_members mine
+        ON mine.conversation_uuid = conversation.conversation_uuid
+       AND mine.account_uuid = ?
+      INNER JOIN conversation_members peer
+        ON peer.conversation_uuid = conversation.conversation_uuid
+       AND peer.account_uuid <> mine.account_uuid
+      WHERE conversation.kind = 'direct'
+    `).bind(account.accountUuid).all<{
+      account_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(directPeers.results.map((peer) =>
+      publishLiveEvent(env, [peer.account_uuid], {
+        type: "conversation.changed",
+        conversationId: peer.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // KeyPackage publication is durable. Reopening the direct chat also
+    // discovers an already-published package if live delivery is unavailable.
   }
 
   return json({ ok: true, packageId, digest, createdAt: now, expiresAt }, 201);
