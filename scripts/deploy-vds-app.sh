@@ -152,14 +152,13 @@ if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
   fail "HTTPS is not configured because public DNS does not point to this VDS."
 fi
 
+# Temporary HTTP-only vhost is used solely for the initial ACME HTTP-01 challenge.
 cat > "$NGINX_SITE" <<'NGINX'
 server {
     listen 80;
     listen [::]:80;
     server_name msg.cobaltinc.ru;
-
     client_max_body_size 10m;
-
     location / {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
@@ -181,12 +180,62 @@ if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; the
   ufw allow 'Nginx Full' >/dev/null
 fi
 
-if [[ -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
-  certbot renew --cert-name "$DOMAIN" --quiet
+if [[ ! -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" || ! -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem" ]]; then
+  certbot certonly --nginx --non-interactive --agree-tos --register-unsafely-without-email -d "$DOMAIN"
 else
-  certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email --redirect -d "$DOMAIN"
+  certbot renew --cert-name "$DOMAIN" --quiet
 fi
+[[ -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]] || fail "Let's Encrypt fullchain certificate is missing."
+[[ -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem" ]] || fail "Let's Encrypt private key is missing."
+
+# Always restore the complete HTTPS vhost after certbot renew. Do not rely on
+# certbot renew to recreate Nginx SSL listeners after this file is replaced.
+cat > "$NGINX_SITE" <<'NGINX'
+server {
+    listen 80;
+    listen [::]:80;
+    server_name msg.cobaltinc.ru;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name msg.cobaltinc.ru;
+
+    ssl_certificate /etc/letsencrypt/live/msg.cobaltinc.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/msg.cobaltinc.ru/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SKYSSL:10m;
+    ssl_session_tickets off;
+
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+NGINX
+nginx -t
 systemctl reload nginx
+
+install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+cat > /etc/letsencrypt/renewal-hooks/deploy/reload-sky-nginx.sh <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+systemctl reload nginx
+HOOK
+chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/reload-sky-nginx.sh
 
 curl --silent --show-error --fail "https://$DOMAIN/health" >/dev/null
 HTTPS_STATUS="$(curl --silent --show-error --fail "https://$DOMAIN/api/v1/status")"
