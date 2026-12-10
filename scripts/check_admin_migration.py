@@ -144,8 +144,8 @@ connection.execute(
       signing_key_fingerprint, created_at, last_seen_at
     ) VALUES (
       '40000000-0000-4000-8000-000000000001',
-      'user-account', 'A' || substr(zeroblob(32), 1, 42),
-      'B' || substr(zeroblob(32), 1, 42), 1, 1
+      'user-account', 'A' || printf('%042d', 0),
+      'B' || printf('%042d', 0), 1, 1
     )
     """
 )
