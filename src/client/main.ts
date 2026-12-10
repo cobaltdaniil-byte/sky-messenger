@@ -2,6 +2,7 @@ import "./styles.css";
 import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
 import {
   adminConsoleApi,
+  submitUserReport,
   type AdminUser,
   type AdminDevice,
   type AdminReport,
@@ -4822,6 +4823,30 @@ contactForm?.addEventListener("submit", async (event) => {
     await refreshMessenger();
   } catch (error) {
     if (contactMessage) contactMessage.textContent = publicError(error);
+  } finally {
+    busy = false;
+  }
+});
+
+userReportForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!userReportSkyId || !userReportCategory || !userReportDetails || !userReportStatus || busy) return;
+  const targetSkyId = userReportSkyId.value.trim();
+  const details = userReportDetails.value.trim();
+  const category = userReportCategory.value as
+    "spam" | "harassment" | "impersonation" | "scam" | "inappropriate" | "other";
+  if (!/^[0-9]{9}$/u.test(targetSkyId) || details.length < 10 || details.length > 2000) {
+    userReportStatus.textContent = "Проверь SKY ID и описание жалобы (10–2000 символов).";
+    return;
+  }
+  busy = true;
+  userReportStatus.textContent = "Отправляем жалобу…";
+  try {
+    const result = await submitUserReport({ targetSkyId, category, details });
+    userReportStatus.textContent = result.message;
+    userReportForm.reset();
+  } catch (error) {
+    userReportStatus.textContent = publicError(error);
   } finally {
     busy = false;
   }
