@@ -229,6 +229,27 @@ async function getImportOrder(client: PoolClient, tableSet: Set<string>): Promis
     }
   }
 
+  const triggerDependencies: Array<[string, string]> = [
+    ["mls_deliveries", "conversation_members"],
+    ["mls_delivery_receipts", "conversation_members"],
+    ["mls_device_delivery_receipts", "conversation_members"],
+    ["mls_device_revocation_coordinators", "conversation_members"],
+    ["mls_device_revocation_coordinators", "account_devices"],
+    ["conversation_groups", "conversation_members"],
+    ["conversation_group_pending_invites", "conversation_members"],
+    ["conversation_group_devices", "conversation_group_pending_invites"],
+    ["conversation_group_devices", "mls_device_delivery_receipts"],
+    ["mls_group_member_removal_coordinators", "conversation_group_devices"],
+    ["mls_group_member_removal_coordinators", "conversation_members"],
+    ["conversation_group_invite_links", "conversation_group_devices"],
+    ["conversation_group_join_requests", "conversation_members"],
+  ];
+  for (const [child, parent] of triggerDependencies) {
+    if (dependencies.has(child) && dependencies.has(parent)) {
+      dependencies.get(child)!.add(parent);
+    }
+  }
+
   const order: string[] = [];
   const ready = [...dependencies.entries()]
     .filter(([, parents]) => parents.size === 0)
