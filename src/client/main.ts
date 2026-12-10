@@ -418,33 +418,121 @@ app.innerHTML = `
 
             <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
               <div class="admin-heading">
-                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Лимиты Cloudflare, использование ресурсов и остаток квот.</p></div>
+                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
                 <button class="small-action" id="admin-refresh" type="button">Обновить</button>
               </div>
-              <div class="admin-summary-row">
-                <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
-                <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
-                <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+              <div class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
+                <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true">Обзор</button>
+                <button type="button" data-admin-panel="users" role="tab" aria-selected="false">Пользователи</button>
+                <button type="button" data-admin-panel="reports" role="tab" aria-selected="false">Жалобы</button>
+                <button type="button" data-admin-panel="bots" role="tab" aria-selected="false">Боты</button>
+                <button type="button" data-admin-panel="roles" role="tab" aria-selected="false">Роли и права</button>
+                <button type="button" data-admin-panel="audit" role="tab" aria-selected="false">Журнал действий</button>
+                <button type="button" data-admin-panel="resources" role="tab" aria-selected="false">Ресурсы</button>
               </div>
               <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
-              <section class="admin-section" aria-labelledby="admin-workers-title">
-                <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
-                <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+
+              <section class="admin-console-panel" data-admin-content="overview" id="admin-console-overview">
+                <div class="admin-stats-grid" id="admin-stats-grid">
+                  <article><span>Аккаунты</span><strong id="admin-stat-accounts">—</strong><small id="admin-stat-signups">Регистрации: —</small></article>
+                  <article><span>Верифицированы</span><strong id="admin-stat-verified">—</strong><small id="admin-stat-unverified">Ожидают: —</small></article>
+                  <article><span>Устройства</span><strong id="admin-stat-devices">—</strong><small>Активные зарегистрированные</small></article>
+                  <article><span>Группы</span><strong id="admin-stat-groups">—</strong><small>Групповые переписки</small></article>
+                  <article><span>Жалобы</span><strong id="admin-stat-reports">—</strong><small id="admin-stat-open-reports">Открытые: —</small></article>
+                  <article><span>Ограничения</span><strong id="admin-stat-restricted">—</strong><small>Блокировки и приостановки</small></article>
+                  <article><span>Боты</span><strong id="admin-stat-bots">—</strong><small id="admin-stat-active-bots">Активные: —</small></article>
+                  <article><span>Администраторы</span><strong id="admin-stat-admins">—</strong><small>Назначенные роли</small></article>
+                </div>
+                <p class="privacy-note">Админка показывает только метаданные аккаунтов и системные события. Сервер не предоставляет доступ к текстам, ключам или содержимому E2EE-переписок.</p>
               </section>
-              <section class="admin-section" aria-labelledby="admin-d1-title">
-                <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Прочитанные и записанные строки, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
-                <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
+
+              <section class="admin-console-panel" data-admin-content="users" id="admin-console-users" hidden>
+                <div class="admin-section-heading">
+                  <div><h3>Пользователи SKY</h3><p>Поиск по SKY ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
+                  <button class="small-action" id="admin-users-refresh" type="button">Обновить</button>
+                </div>
+                <div class="admin-table-toolbar">
+                  <input id="admin-user-search" type="search" maxlength="80" placeholder="Например, 483920175 или имя" aria-label="Поиск пользователей" />
+                  <button class="small-action" id="admin-user-search-button" type="button">Найти</button>
+                </div>
+                <div class="admin-user-list" id="admin-users-list"><p class="empty-state">Выполни поиск пользователей.</p></div>
               </section>
-              <section class="admin-section" aria-labelledby="admin-do-title">
-                <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
-                <div class="admin-metrics-grid" id="admin-do-metrics"></div>
+
+              <section class="admin-console-panel" data-admin-content="reports" id="admin-console-reports" hidden>
+                <div class="admin-section-heading">
+                  <div><h3>Жалобы пользователей</h3><p>Разбор обращений без просмотра содержимого зашифрованных переписок.</p></div>
+                  <select id="admin-report-filter" aria-label="Фильтр жалоб">
+                    <option value="">Все статусы</option><option value="new">Новые</option>
+                    <option value="reviewing">На рассмотрении</option><option value="resolved">Решены</option><option value="rejected">Отклонены</option>
+                  </select>
+                </div>
+                <div class="admin-report-list" id="admin-reports-list"><p class="empty-state">Жалобы пока не загружены.</p></div>
               </section>
-              <section class="admin-section" aria-labelledby="admin-runtime-title">
-                <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, не являющиеся общей дневной квотой.</p></div></div>
-                <div class="admin-static-limits" id="admin-runtime-limits"></div>
+
+              <section class="admin-console-panel" data-admin-content="bots" id="admin-console-bots" hidden>
+                <div class="admin-section-heading"><div><h3>Каталог ботов</h3><p>Создание и модерация ботов. Новые боты по умолчанию выключены.</p></div></div>
+                <form class="admin-bot-form" id="admin-bot-form">
+                  <label>Название бота<input id="admin-bot-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
+                  <label>Описание<input id="admin-bot-description" maxlength="500" placeholder="Что умеет этот бот" /></label>
+                  <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
+                  <label>Разрешения
+                    <select id="admin-bot-permissions" multiple size="4" aria-label="Разрешения бота">
+                      <option value="messages:read">Чтение сообщений</option>
+                      <option value="messages:send">Отправка сообщений</option>
+                      <option value="groups:read">Просмотр групп</option>
+                      <option value="contacts:read">Просмотр контактов</option>
+                    </select>
+                  </label>
+                  <button class="small-action" type="submit" id="admin-bot-create">Создать выключенного бота</button>
+                </form>
+                <p class="form-message" id="admin-bot-status" role="status" aria-live="polite"></p>
+                <div class="admin-bot-token" id="admin-bot-token" hidden></div>
+                <div class="admin-bot-list" id="admin-bots-list"><p class="empty-state">Боты пока не загружены.</p></div>
               </section>
-              <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
-                <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится отдельный read-only токен Cloudflare Analytics.</p>
+
+              <section class="admin-console-panel" data-admin-content="roles" id="admin-console-roles" hidden>
+                <div class="admin-section-heading"><div><h3>Роли и разрешения</h3><p>Владелец имеет полный доступ. Административные роли назначаются только владельцем.</p></div></div>
+                <div class="admin-role-grid">
+                  <article><strong>Владелец</strong><p>Полный доступ, назначение ролей, настройки безопасности, аудит и управление всеми разделами.</p></article>
+                  <article><strong>Администратор</strong><p>Пользователи, SKY ID, верификация, блокировки, устройства, жалобы, статистика, боты и аудит. Не может назначать владельцев или других администраторов.</p></article>
+                  <article><strong>Модератор</strong><p>Просмотр пользователей, проверка аккаунтов, обработка жалоб, статистика и журнал действий.</p></article>
+                  <article><strong>Поддержка</strong><p>Просмотр аккаунтов, зарегистрированных устройств и обращений. Без блокировок и изменения идентификаторов.</p></article>
+                </div>
+                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API.</p>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="audit" id="admin-console-audit" hidden>
+                <div class="admin-section-heading"><div><h3>Журнал действий</h3><p>Кто, когда и над каким объектом выполнил административное действие.</p></div>
+                  <button class="small-action" id="admin-audit-refresh" type="button">Обновить</button>
+                </div>
+                <div class="admin-audit-list" id="admin-audit-list"><p class="empty-state">Журнал пока не загружен.</p></div>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="resources" id="admin-console-resources" hidden>
+                <div class="admin-summary-row">
+                  <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
+                  <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
+                  <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+                </div>
+                <section class="admin-section" aria-labelledby="admin-workers-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-d1-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Чтение, запись, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-do-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-do-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-runtime-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, а не общая дневная квота.</p></div></div>
+                  <div class="admin-static-limits" id="admin-runtime-limits"></div>
+                </section>
+                <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
+                  <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится read-only токен Cloudflare Analytics.</p>
+                </section>
               </section>
             </section>
           </div>
