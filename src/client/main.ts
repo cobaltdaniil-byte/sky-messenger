@@ -542,6 +542,7 @@ let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>()
 
 let liveSocket: WebSocket | null = null;
 let liveReconnectTimer: number | null = null;
+let liveConnectTimeout: number | null = null;
 let liveHeartbeatTimer: number | null = null;
 let livePongTimeout: number | null = null;
 let liveRetryDelay = 1000;
@@ -550,9 +551,11 @@ let liveAccountPublicId: string | null = null;
 
 function clearLiveSocketTimers(): void {
   if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
+  if (liveConnectTimeout !== null) window.clearTimeout(liveConnectTimeout);
   if (liveHeartbeatTimer !== null) window.clearInterval(liveHeartbeatTimer);
   if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
   liveReconnectTimer = null;
+  liveConnectTimeout = null;
   liveHeartbeatTimer = null;
   livePongTimeout = null;
 }
@@ -566,8 +569,17 @@ function openLiveEventsSocket(): void {
   endpoint.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(endpoint);
   liveSocket = socket;
+  // A stalled handshake must not leave the messenger permanently disconnected.
+  liveConnectTimeout = window.setTimeout(() => {
+    liveConnectTimeout = null;
+    if (liveSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+      socket.close(4000, "Live connection timed out");
+    }
+  }, 15_000);
 
   socket.addEventListener("open", () => {
+    if (liveConnectTimeout !== null) window.clearTimeout(liveConnectTimeout);
+    liveConnectTimeout = null;
     if (liveSocket !== socket || liveStopped) {
       socket.close(1000, "Session changed");
       return;
@@ -614,6 +626,27 @@ function openLiveEventsSocket(): void {
         void refreshActiveMlsMessageReceipts();
       }
       return;
+    }
+
+    // The event already carries the conversation and timestamp. Update ordering
+    // locally rather than re-reading the whole conversation list from D1.
+    if (value.type === "message.created" &&
+        typeof value.conversationId === "string" &&
+        typeof value.createdAt === "number" && Number.isSafeInteger(value.createdAt)) {
+      const updatedConversation = loadedConversations.find(
+        (conversation) => conversation.conversation_uuid === value.conversationId,
+      );
+      if (updatedConversation) {
+        updatedConversation.latest_message_at = Math.max(
+          updatedConversation.latest_message_at ?? updatedConversation.created_at,
+          value.createdAt,
+        );
+        loadedConversations.sort((left, right) =>
+          (right.latest_message_at ?? right.created_at) -
+          (left.latest_message_at ?? left.created_at),
+        );
+        renderConversations(loadedConversations);
+      }
     }
 
     // Group membership changes must refresh the roster before MLS sync. For a
