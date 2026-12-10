@@ -6,80 +6,97 @@ on:
       - feature/vds-node-migration
     paths:
       - ".github/workflows/cloudflare-source-inventory.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   inspect:
-    name: Identify D1 databases and Worker bindings (read-only)
+    name: Identify production D1 database and Worker bindings (read-only)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Validate Cloudflare read access
+      - name: Validate protected Cloudflare credentials
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
-          TOKEN="${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-$CLOUDFLARE_API_TOKEN}"
-          if [[ -z "$TOKEN" ]]; then
-            echo "::error::No Cloudflare D1 API token is configured."
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" && -z "${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-}" ]]; then
+            echo "::error::No Cloudflare API token is configured."
             exit 1
           fi
           command -v curl
           command -v jq
-          echo "A protected Cloudflare API token is available to the inventory workflow."
+          echo "Protected Cloudflare credentials are available; secret values remain hidden."
 
-      - name: List D1 databases and inspect known Worker bindings
+      - name: Inspect D1 inventory with each available token and Worker bindings
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
-          TOKEN="${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-$CLOUDFLARE_API_TOKEN}"
           ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
           API="https://api.cloudflare.com/client/v4"
-          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+          work="$RUNNER_TEMP/cf-inventory"
+          mkdir -p "$work"
 
-          verify_json="$RUNNER_TEMP/cloudflare-token-verification.json"
-          verify_code="$(curl --silent --show-error -w '%{http_code}' -o "$verify_json" "${AUTH[@]}" "$API/user/tokens/verify")"
-          if [[ "$verify_code" != "200" ]] || ! jq -e '.success == true' "$verify_json" >/dev/null; then
-            echo "::error::Cloudflare token verification failed (HTTP $verify_code)."
-            jq -r '.errors[]? | "Cloudflare error code=" + (.code|tostring) + " message=" + .message' "$verify_json" | head -n 5
-            exit 1
-          fi
-          echo "Cloudflare API token verified."
-
-          d1_json="$RUNNER_TEMP/cloudflare-d1-inventory.json"
-          d1_code="$(curl --silent --show-error -w '%{http_code}' -o "$d1_json" "${AUTH[@]}" "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100")"
-          if [[ "$d1_code" != "200" ]] || ! jq -e '.success == true and (.result | type == "array")' "$d1_json" >/dev/null; then
-            echo "::error::Cloudflare D1 inventory failed (HTTP $d1_code)."
-            jq -r '.errors[]? | "Cloudflare error code=" + (.code|tostring) + " message=" + .message' "$d1_json" | head -n 5
-            exit 1
-          fi
-
-          echo "D1_DATABASES_BEGIN"
-          jq -r '.result[] | "D1_DATABASE name=" + .name + " id=" + .uuid' "$d1_json"
-          echo "D1_DATABASES_END"
-
-          for worker in sky-messenger sky-messenger-pr-1; do
-            settings="$RUNNER_TEMP/worker-$worker-settings.json"
-            status=0
-            curl --fail --silent --show-error "${AUTH[@]}" \
-              "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings" > "$settings" || status=$?
-            if [[ "$status" -ne 0 ]] || ! jq -e '.success == true' "$settings" >/dev/null 2>&1; then
-              echo "WORKER_SETTINGS name=$worker available=false"
-              continue
+          inspect_d1_token() {
+            local label="$1"
+            local token="$2"
+            local output="$work/d1-$label.json"
+            local code
+            code="$(curl --silent --show-error -w '%{http_code}' -o "$output" \
+              -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100")"
+            if [[ "$code" != "200" ]] || ! jq -e '.success == true and (.result | type == "array")' "$output" >/dev/null; then
+              echo "D1_INVENTORY token=$label http=$code available=false"
+              jq -r '.errors[]? | "CLOUDFLARE_ERROR code=" + (.code|tostring) + " message=" + .message' "$output" | head -n 5 || true
+              return 0
             fi
-            echo "WORKER_SETTINGS name=$worker available=true"
-            jq -r --arg worker "$worker" '
-              .result.bindings[]?
-              | select(.type == "d1")
-              | "WORKER_D1 worker=" + $worker + " binding=" + .name + " database_id=" + (.id // "unknown")
-            ' "$settings"
-          done
+            echo "D1_INVENTORY token=$label available=true"
+            jq -r --arg label "$label" '.result[] | "D1_DATABASE token=" + $label + " name=" + .name + " id=" + .uuid' "$output"
+          }
 
-          echo "Cloudflare inventory complete. No database rows, Worker code or secret values were read."
+          if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            verify="$work/api-token-verify.json"
+            verify_code="$(curl --silent --show-error -w '%{http_code}' -o "$verify" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/user/tokens/verify")"
+            echo "CLOUDFLARE_API_TOKEN verification_http=$verify_code valid=$(jq -r '.success // false' "$verify")"
+            inspect_d1_token "general-api" "$CLOUDFLARE_API_TOKEN"
+          else
+            echo "CLOUDFLARE_API_TOKEN configured=false"
+          fi
+
+          if [[ -n "${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-}" ]]; then
+            inspect_d1_token "dedicated-d1" "$CLOUDFLARE_D1_MIGRATIONS_API_TOKEN"
+          else
+            echo "CLOUDFLARE_D1_MIGRATIONS_API_TOKEN configured=false"
+          fi
+
+          if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            AUTH=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
+            for worker in sky-messenger sky-messenger-pr-1; do
+              settings="$work/worker-$worker-settings.json"
+              code="$(curl --silent --show-error -w '%{http_code}' -o "$settings" "${AUTH[@]}" \
+                "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings")"
+              if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$settings" >/dev/null 2>&1; then
+                echo "WORKER_SETTINGS name=$worker http=$code available=false"
+                jq -r '.errors[]? | "CLOUDFLARE_ERROR code=" + (.code|tostring) + " message=" + .message' "$settings" | head -n 5 || true
+                continue
+              fi
+              echo "WORKER_SETTINGS name=$worker available=true"
+              jq -r --arg worker "$worker" '
+                .result.bindings[]?
+                | select(.type == "d1")
+                | "WORKER_D1 worker=" + $worker + " binding=" + .name + " database_id=" + (.id // "unknown")
+              ' "$settings"
+            done
+          else
+            echo "WORKER_SETTINGS skipped=no-general-api-token"
+          fi
+
+          echo "Read-only inventory complete. No user rows or secret values were read."
