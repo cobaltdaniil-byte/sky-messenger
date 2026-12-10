@@ -1271,7 +1271,8 @@ test("publishing a direct-chat KeyPackage notifies the other active conversation
     );
     assert.ok(notifications[0].event.createdAt > 0);
   } finally {
-    signing.privateKey.fill(0);
+    // WebCrypto CryptoKey objects are non-exportable handles, not byte arrays;
+    // they are released with the test scope and cannot be zero-filled directly.
     peerDevice.session.dispose();
   }
 });
