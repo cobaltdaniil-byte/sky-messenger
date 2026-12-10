@@ -53,6 +53,40 @@ jobs:
           curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/" >/dev/null
           echo "HTTPS_CERTIFICATE_AND_HEALTH_OK"
 
+      - name: Inspect served HTML and assets for insecure HTTP references
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const origin = "https://msg.cobaltinc.ru";
+          const response = await fetch(origin);
+          if (!response.ok) throw new Error("Homepage fetch failed: " + response.status);
+          const html = await response.text();
+          const csp = response.headers.get("content-security-policy") || "";
+          const hsts = response.headers.get("strict-transport-security") || "";
+          console.log("Homepage content-type:", response.headers.get("content-type"));
+          console.log("CSP present:", Boolean(csp));
+          console.log("HSTS present:", Boolean(hsts));
+          const refs = [...html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)].map(m => m[1]);
+          const insecure = [];
+          for (const ref of refs) {
+            if (/^http:\/\//i.test(ref)) insecure.push(ref);
+            if (ref.startsWith("/") && !ref.startsWith("//")) {
+              const asset = await fetch(new URL(ref, origin));
+              if (!asset.ok) throw new Error("Asset fetch failed: " + ref);
+              const body = await asset.text();
+              for (const match of body.matchAll(/http:\/\/[^\s"'<>)]{1,240}/gi)) {
+                insecure.push(ref + " -> " + match[0]);
+              }
+            }
+          }
+          if (insecure.length) {
+            console.error("INSECURE_HTTP_REFERENCES_FOUND");
+            for (const item of [...new Set(insecure)]) console.error(item);
+            process.exit(1);
+          }
+          console.log("NO_INSECURE_HTTP_REFERENCES_IN_HOMEPAGE_OR_LINKED_ASSETS");
+          NODE
       - name: Verify registration and authentication API over HTTPS
         shell: bash
         run: |
