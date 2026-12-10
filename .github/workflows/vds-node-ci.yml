@@ -94,6 +94,16 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Preflight D1 snapshot without modifying PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIXTURE="$GITHUB_WORKSPACE/test/fixtures/d1-import-fixture.sql"
+          FIXTURE_SHA="$(sha256sum "$FIXTURE" | awk '{print $1}')"
+          export D1_EXPORT_FILE="$FIXTURE"
+          export D1_IMPORT_EXPECTED_SHA256="$FIXTURE_SHA"
+          export D1_IMPORT_DRY_RUN=1
+          npm run db:import:d1
       - name: Test guarded D1 import, binary preservation and idempotent re-run
         shell: bash
         run: |
