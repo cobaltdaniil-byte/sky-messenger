@@ -1170,6 +1170,8 @@ input::placeholder { color: #a4b5c1; }
   align-items: center;
   gap: 7px;
 }
+.conversation-header-actions[hidden] { display: none !important; }
+
 .chat-header-action:disabled {
   border-color: #edf2f6;
   color: #b6c4cd;
