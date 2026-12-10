@@ -681,7 +681,7 @@ export async function handleAdminConsoleRequest(
   const permission: Permission =
     path === "/overview" ? "stats:read" :
     path === "/users" ? (request.method === "GET" ? "users:read" : "users:manage") :
-    /^\\/users\\/[0-9a-f-]+$/iu.test(path) && request.method === "PATCH" ? "users:manage" :
+    /^\/users\/[0-9a-f-]+$/iu.test(path) && request.method === "PATCH" ? "users:manage" :
     path.startsWith("/users/") ? "users:read" :
     path === "/reports" ? "reports:read" :
     path.startsWith("/reports/") ? "reports:manage" :
