@@ -27,6 +27,7 @@ import {
   wipeMlsHistoryArchiveMap,
   renderMlsConversationMessages,
   type MlsConversationDisplayMessage,
+  type MlsMessageAuthor,
 } from "./mls-history-view.js";
 
 const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
@@ -1603,6 +1604,7 @@ const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
+const groupMemberDisplayNames = new Map<string, Map<string, string>>();
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -2702,6 +2704,13 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     activeGroupMembersResult = result;
+    const knownDisplayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+    for (const member of result.members) {
+      if (member.public_id && member.display_name.trim()) {
+        knownDisplayNames.set(member.public_id, member.display_name.trim());
+      }
+    }
+    groupMemberDisplayNames.set(conversationId, knownDisplayNames);
     activeGroupRosterVerified = true;
     activeGroupPendingRejoin = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
@@ -3343,14 +3352,75 @@ function updateMlsComposerAvailability(joined: boolean): void {
   }
 }
 
-function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
+function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
+  if (!authorsByDeliveryId?.size) return "";
+  return [...authorsByDeliveryId.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName)
+    .join("|");
+}
+
+function renderMlsMessages(
+  messages: MlsConversationDisplayMessage[],
+  authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>,
+): void {
   if (!messageHistory) return;
   renderMlsConversationMessages(messageHistory, messages, {
     // Sender labels add no value in a one-to-one conversation: bubble side
     // already communicates who wrote each message.
     showAuthorLabels: activeConversation?.kind === "group",
+    authorsByDeliveryId,
   });
-  activeMlsRenderedFingerprint = mlsMessagesFingerprint(messages);
+  activeMlsRenderedFingerprint =
+    mlsMessagesFingerprint(messages) + "::authors:" + groupAuthorFingerprint(authorsByDeliveryId);
+}
+
+async function resolveGroupMessageAuthors(
+  conversationId: string,
+  messages: MlsConversationDisplayMessage[],
+): Promise<Map<string, MlsMessageAuthor>> {
+  const authors = new Map<string, MlsMessageAuthor>();
+  if (activeConversation?.kind !== "group" ||
+      activeConversationId !== conversationId ||
+      !messages.length) return authors;
+
+  const displayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+  const senderAccountByLeaf = new Map<number, string | null>();
+  const manager = mlsGroupManager;
+  let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
+
+  try {
+    for (const message of messages) {
+      let senderPublicId = message.direction === "outbound" ? activeAccountPublicId : null;
+      if (!senderPublicId && message.senderLeafIndex !== undefined && manager) {
+        const leafIndex = message.senderLeafIndex;
+        if (senderAccountByLeaf.has(leafIndex)) {
+          senderPublicId = senderAccountByLeaf.get(leafIndex) ?? null;
+        } else {
+          groupSession ??= await loadMlsConversationGroup(manager, conversationId);
+          const resolved = groupSession
+            ? await groupSession.resolveSenderAccountPublicId(leafIndex)
+            : null;
+          senderAccountByLeaf.set(leafIndex, resolved);
+          senderPublicId = resolved;
+        }
+      }
+
+      if (!senderPublicId) continue;
+      const displayName = displayNames.get(senderPublicId);
+      if (displayName) authors.set(message.deliveryId, { displayName });
+    }
+  } catch {
+    // Author decoration is best-effort; it must never hide verified message text.
+  } finally {
+    try {
+      await groupSession?.close();
+    } catch {
+      // The MLS state remains authoritative; a display lookup must not interrupt chat.
+    }
+  }
+
+  return authors;
 }
 
 async function refreshActiveMlsMessageReceipts(): Promise<void> {
@@ -3610,9 +3680,14 @@ async function syncActiveMlsConversation(): Promise<void> {
         }
       }
       if (displayMessages.length > 0 || joined) {
-        const fingerprint = mlsMessagesFingerprint(displayMessages);
+        const authorsByDeliveryId = conversation.kind === "group"
+          ? await resolveGroupMessageAuthors(conversation.conversation_uuid, displayMessages)
+          : undefined;
+        if (activeConversationId !== conversation.conversation_uuid) return;
+        const fingerprint = mlsMessagesFingerprint(displayMessages) +
+          "::authors:" + groupAuthorFingerprint(authorsByDeliveryId);
         if (fingerprint !== activeMlsRenderedFingerprint || !messageHistory?.hasChildNodes()) {
-          renderMlsMessages(displayMessages);
+          renderMlsMessages(displayMessages, authorsByDeliveryId);
         }
       } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
         messageHistory.replaceChildren();
