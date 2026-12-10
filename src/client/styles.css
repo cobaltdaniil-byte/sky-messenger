@@ -3393,8 +3393,8 @@ input::placeholder { color: #a4b5c1; }
   line-height: 1.1;
 }
 .message-author {
-  align-self: flex-start;
-  order: 0;
+  display: block;
+  margin-bottom: 3px;
   color: #2388c0;
   font-size: .71rem;
   font-weight: 750;
