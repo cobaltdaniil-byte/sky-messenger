@@ -1,0 +1,75 @@
+name: Cloudflare production binding deep inventory
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/cloudflare-source-deep-inventory.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Read sanitized production Worker resource bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect D1 database inventory and Worker settings
+        shell: bash
+        env:
+          CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="${CLOUDFLARE_MIGRATION_API_TOKEN:-}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::CLOUDFLARE_MIGRATION_API_TOKEN is missing."
+            exit 1
+          fi
+          ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
+          API="https://api.cloudflare.com/client/v4"
+          work="$RUNNER_TEMP/sky-cloudflare"
+          mkdir -p "$work"
+          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+
+          d1="$work/d1.json"
+          code="$(curl --silent --show-error -w '%{http_code}' -o "$d1" "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100&page=1")"
+          if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$d1" >/dev/null; then
+            echo "::error::D1 inventory request failed (HTTP $code)."
+            exit 1
+          fi
+          echo "D1_COUNT=$(jq '.result | length' "$d1")"
+          jq -r '.result[] | "D1_DATABASE name=" + .name + " id=" + .uuid + " version=" + (.version // "unknown")' "$d1"
+
+          for worker in sky-messenger sky-messenger-pr-1; do
+            settings="$work/$worker.json"
+            code="$(curl --silent --show-error -w '%{http_code}' -o "$settings" "${AUTH[@]}" \
+              "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings")"
+            if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$settings" >/dev/null; then
+              echo "WORKER=$worker SETTINGS_HTTP=$code"
+              jq -r '.errors[]? | "WORKER_ERROR=" + (.message // "unknown")' "$settings" | head -n 3 || true
+              continue
+            fi
+            echo "WORKER=$worker SETTINGS=OK"
+            jq -r --arg worker "$worker" '
+              (.result.bindings // [])[]
+              | "BINDING worker=" + $worker
+                + " type=" + (.type // "unknown")
+                + " name=" + (.name // "unknown")
+                + (if .type == "d1" then " database_id=" + (.id // "unknown") else "" end)
+                + (if .type == "durable_object_namespace" then " namespace_id=" + (.namespace_id // "unknown") + " class_name=" + (.class_name // "unknown") else "" end)
+                + (if .type == "kv_namespace" then " namespace_id=" + (.namespace_id // "unknown") else "" end)
+                + (if .type == "r2_bucket" then " bucket_name=" + (.bucket_name // "unknown") else "" end)
+                + (if .type == "service" then " service=" + (.service // "unknown") else "" end)
+            ' "$settings"
+            jq -r --arg worker "$worker" '
+              "WORKER_SUMMARY worker=" + $worker
+                + " bindings=" + ((.result.bindings // []) | length | tostring)
+                + " var_names=" + ([.result.vars[]?.name] | join(","))
+            ' "$settings"
+          done
+
+          echo "Inventory contains binding metadata only. No secret values or user rows were read."
