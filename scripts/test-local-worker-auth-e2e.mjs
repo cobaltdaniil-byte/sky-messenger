@@ -2634,6 +2634,9 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: groupName });
     await inviteeGroup.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await inviteeGroup.textContent()) ?? "", /участников: 2/u);
+    // Receiving an invite adds the group to the list but must not force-open
+    // it over the user's current conversation. Open it explicitly in the test.
+    await inviteeGroup.click();
     await pageA.waitForFunction(
       (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
         document.querySelector("#conversation-preview")?.hidden === false,
@@ -2943,6 +2946,7 @@ async function runThreeUserPwaMessagingE2E(
     const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
+    await thirdInviteeGroup.click();
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-kind"), "group",
       "The third invitee's selected row must represent a group conversation");
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-id"), firstGroupConversationId,
@@ -3229,6 +3233,7 @@ async function runThreeUserPwaMessagingE2E(
     const rejoinGroupOnC = pageC.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await rejoinGroupOnC.waitFor({ state: "visible", timeout: 20000 });
+    await rejoinGroupOnC.click();
     assert.equal(await rejoinGroupOnC.getAttribute("data-conversation-id"), firstGroupConversationId);
     await pageC.waitForFunction(
       (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
