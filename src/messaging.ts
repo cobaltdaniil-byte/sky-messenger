@@ -1574,9 +1574,7 @@ WHERE conversation_uuid = ?
       return json({ error: "group_cannot_invite_self", message: "Нельзя добавить в группу самого себя повторно." }, 400);
     }
 
-    const invitee = await env.DB.prepare(
-      "SELECT account_uuid FROM accounts WHERE public_id = ?",
-    ).bind(body.memberPublicId).first<{ account_uuid: string }>();
+    const invitee = await findAccountByPublicId(env.DB, body.memberPublicId);
     if (!invitee) return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
 
     const acceptedContact = await env.DB.prepare(`
