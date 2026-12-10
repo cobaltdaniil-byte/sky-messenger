@@ -1,5 +1,4 @@
 import { Buffer } from "node:buffer";
-import { createReadStream } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
@@ -58,7 +57,7 @@ async function toWebRequest(request: IncomingMessage): Promise<Request> {
   const method = (request.method ?? "GET").toUpperCase();
   const bodyAllowed = method !== "GET" && method !== "HEAD";
 
-  let body: Buffer | undefined;
+  let body: ArrayBuffer | undefined;
   if (bodyAllowed) {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -71,7 +70,11 @@ async function toWebRequest(request: IncomingMessage): Promise<Request> {
       chunks.push(buffer);
     }
     const combined = Buffer.concat(chunks);
-    if (combined.byteLength > 0) body = combined;
+    if (combined.byteLength > 0) {
+      const bodyBuffer = new ArrayBuffer(combined.byteLength);
+      new Uint8Array(bodyBuffer).set(combined);
+      body = bodyBuffer;
+    }
   }
 
   return new Request(url, {
@@ -82,14 +85,15 @@ async function toWebRequest(request: IncomingMessage): Promise<Request> {
   });
 }
 
-function sendNodeResponse(response: Response, target: ServerResponse): Promise<void> {
+async function sendNodeResponse(response: Response, target: ServerResponse): Promise<void> {
   target.statusCode = response.status;
   response.headers.forEach((value, key) => target.setHeader(key, value));
   if (response.body === null) {
     target.end();
-    return Promise.resolve();
+    return;
   }
-  return response.arrayBuffer().then((body) => target.end(Buffer.from(body)));
+  const body = await response.arrayBuffer();
+  target.end(Buffer.from(body));
 }
 
 async function assetsFetch(request: Request): Promise<Response> {
@@ -164,10 +168,14 @@ async function start(): Promise<void> {
     LIVE_EVENTS: hub.namespace(),
     ASSETS: { fetch: assetsFetch },
     AUTH_ENABLED: process.env.AUTH_ENABLED ?? "false",
-    OPAQUE_SERVER_SETUP: process.env.OPAQUE_SERVER_SETUP,
-    OPAQUE_DUMMY_REGISTRATION_RECORD: process.env.OPAQUE_DUMMY_REGISTRATION_RECORD,
-    AUTH_INDEX_SECRET: process.env.AUTH_INDEX_SECRET,
-    OWNER_BOOTSTRAP_TOKEN: process.env.OWNER_BOOTSTRAP_TOKEN,
+    ...(process.env.OPAQUE_SERVER_SETUP !== undefined
+      ? { OPAQUE_SERVER_SETUP: process.env.OPAQUE_SERVER_SETUP } : {}),
+    ...(process.env.OPAQUE_DUMMY_REGISTRATION_RECORD !== undefined
+      ? { OPAQUE_DUMMY_REGISTRATION_RECORD: process.env.OPAQUE_DUMMY_REGISTRATION_RECORD } : {}),
+    ...(process.env.AUTH_INDEX_SECRET !== undefined
+      ? { AUTH_INDEX_SECRET: process.env.AUTH_INDEX_SECRET } : {}),
+    ...(process.env.OWNER_BOOTSTRAP_TOKEN !== undefined
+      ? { OWNER_BOOTSTRAP_TOKEN: process.env.OWNER_BOOTSTRAP_TOKEN } : {}),
   };
 
   const server = createServer(async (incoming, outgoing) => {
