@@ -4,7 +4,7 @@ set -Eeuo pipefail
 APP_DIR="/opt/sky-messenger/vds-migration"
 DB_ENV="/etc/sky-messenger/database.env"
 AUTH_ENV="/etc/sky-messenger/auth.env"
-DOMAIN="240073.msk.web.highserver.ru"
+DOMAIN="msg.cobaltinc.ru"
 EXPECTED_IPV4="194.147.114.241"
 SERVICE_FILE="/etc/systemd/system/sky-messenger.service"
 NGINX_SITE="/etc/nginx/sites-available/sky-messenger"
@@ -174,7 +174,7 @@ cat > "$NGINX_SITE" <<'NGINX'
 server {
     listen 80;
     listen [::]:80;
-    server_name 240073.msk.web.highserver.ru;
+    server_name msg.cobaltinc.ru;
 
     client_max_body_size 10m;
 
