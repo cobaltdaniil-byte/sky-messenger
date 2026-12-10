@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test-build.json && node --test \"test/**/*.test.mjs\"",
     "worker:check": "wrangler deploy --dry-run --outdir .worker-build",
-    "check:migration": "python3 scripts/check_migration.py",
+    "check:migration": "python3 scripts/check_migration.py && python3 scripts/check_admin_migration.py",
     "check": "npm run typecheck && npm test && npm run check:migration && npm run worker:check && npm run check:local-e2e && npm run check:local-auth-e2e",
     "cf-typegen": "wrangler types",
     "generate:opaque-setup": "node scripts/generate-opaque-setup.mjs",
