@@ -4569,7 +4569,7 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
   display: none;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
   .auth-card > .tab-list {
     display: none !important;
   }
