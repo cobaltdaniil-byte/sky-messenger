@@ -2794,7 +2794,7 @@ async function runThreeUserPwaMessagingE2E(
           ? getComputedStyle(row.querySelector(".message-author-avatar")).borderRadius
           : "",
       }));
-    assert.equal(ownGroupAuthor.name, "SKY Local Owner",
+    assert.equal(ownGroupAuthor.name, "SKY Local User",
       "A group message must show the real display name of its sender");
     assert.equal(ownGroupAuthor.avatar, "SL");
     assert.equal(ownGroupAuthor.borderRadius, "50%",
@@ -2817,7 +2817,7 @@ async function runThreeUserPwaMessagingE2E(
           bodyTop: bodyRect?.top ?? -1,
         };
       });
-    assert.equal(inboundGroupAuthor.name, "SKY Local User",
+    assert.equal(inboundGroupAuthor.name, "SKY Local Owner",
       "An incoming group message must resolve the sender from the authenticated MLS leaf identity");
     assert.equal(inboundGroupAuthor.avatar, "SL");
     assert.equal(inboundGroupAuthor.borderRadius, "50%");
