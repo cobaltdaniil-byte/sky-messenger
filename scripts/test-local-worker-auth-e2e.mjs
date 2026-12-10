@@ -2764,7 +2764,7 @@ async function runThreeUserPwaMessagingE2E(
         const metaRect = meta.getBoundingClientRect();
         return {
           bubbleDisplay: getComputedStyle(item).display,
-          columns: getComputedStyle(item).gridTemplateColumns.trim().split(/\\s+/u).length,
+          columns: getComputedStyle(item).gridTemplateColumns.trim().split(/\s+/u).length,
           metaColumn: getComputedStyle(meta).gridColumn,
           bodyRight: bodyRect.right,
           metaLeft: metaRect.left,
