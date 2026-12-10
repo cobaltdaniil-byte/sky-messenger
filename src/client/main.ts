@@ -2436,6 +2436,7 @@ let mlsSyncBusy = false;
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
 let mlsInvitationBusy = false;
+let pendingActiveMlsSyncConversationId: string | null = null;
 let mlsKeyPackagePublishBusy = false;
 let activeMlsJoined = false;
 const publishedMlsKeyPackages = new Map<string, number>();
@@ -2462,8 +2463,21 @@ function canQueueRecoveredDirectMessage(): boolean {
   );
 }
 
+function flushPendingActiveMlsSync(): void {
+  const pendingConversationId = pendingActiveMlsSyncConversationId;
+  if (!pendingConversationId || mlsSendBusy || mlsInvitationBusy || mlsSyncBusy) return;
+  pendingActiveMlsSyncConversationId = null;
+  if (activeConversationId !== pendingConversationId || !activeConversation) return;
+  queueMicrotask(() => {
+    if (activeConversationId === pendingConversationId && !mlsSendBusy && !mlsInvitationBusy) {
+      void syncActiveMlsConversation();
+    }
+  });
+}
+
 function setMlsInvitationBusy(busy: boolean): void {
   mlsInvitationBusy = busy;
+  if (!busy) flushPendingActiveMlsSync();
   if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
@@ -3440,8 +3454,14 @@ async function syncActiveMlsConversation(): Promise<void> {
   await mlsSyncRunner.run(async () => {  
     const manager = mlsGroupManager;
     const conversation = activeConversation;
-    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy || mlsSendBusy ||
-        mlsInvitationBusy || document.visibilityState !== "visible") return;
+    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+        document.visibilityState !== "visible") return;
+    if (mlsSendBusy || mlsInvitationBusy) {
+      // The event has been received; retry exactly once when the send/invite
+      // transaction releases the MLS state lock instead of polling the inbox.
+      pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
+      return;
+    }
     mlsSyncBusy = true;
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
@@ -3621,6 +3641,7 @@ function closeConversation(): void {
   groupMembersRequestSequence += 1;
   activeConversationId = null;
   activeConversation = null;
+  pendingActiveMlsSyncConversationId = null;
   activeInvitationRole = null;
   activeMlsInboxCursor = undefined;
   activeGroupMembersResult = null;
@@ -3758,12 +3779,14 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     plaintext.fill(0);
     mlsSendBusy = false;
     updateMlsComposerAvailability(activeMlsJoined);
+    flushPendingActiveMlsSync();
   }
 });
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
+    pendingActiveMlsSyncConversationId = null;
     if (mlsMessageInput) mlsMessageInput.value = "";
     if (mlsMessageStatus) mlsMessageStatus.textContent = "";
   }
@@ -4207,6 +4230,7 @@ window.addEventListener("pagehide", () => {
   pendingCleanup();
   activeConversationId = null;
   activeConversation = null;
+  pendingActiveMlsSyncConversationId = null;
   activeInvitationRole = null;
   activeMlsInboxCursor = undefined;
   updateMlsComposerAvailability(false);
