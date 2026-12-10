@@ -8,6 +8,10 @@ export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessa
   receiptSummary?: MlsMessageReceiptSummary;
 }
 
+export interface MlsMessageAuthor {
+  displayName: string;
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /**
@@ -159,7 +163,10 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 export function renderMlsConversationMessages(
   container: HTMLElement,
   messages: MlsConversationDisplayMessage[],
-  options: { showAuthorLabels?: boolean } = {},
+  options: {
+    showAuthorLabels?: boolean;
+    authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>;
+  } = {},
 ): void {
   const showAuthorLabels = options.showAuthorLabels ?? true;
   container.replaceChildren();
@@ -222,10 +229,21 @@ export function renderMlsConversationMessages(
     item.dataset.deliveryId = message.deliveryId;
 
     if (showAuthorLabels) {
+      const profile = options.authorsByDeliveryId?.get(message.deliveryId);
+      const authorName = profile?.displayName || (outbound ? "Ты" : "Участник");
+      const authorRow = document.createElement("div");
+      authorRow.className = "message-author-row";
+      const avatar = document.createElement("span");
+      avatar.className = "message-author-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      const initials = authorName.trim().split(/\\s+/u).filter(Boolean)
+        .slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
+      avatar.textContent = initials.toLocaleUpperCase() || "SK";
       const author = document.createElement("strong");
       author.className = "message-author";
-      author.textContent = outbound ? "Ты" : "Собеседник";
-      item.append(author);
+      author.textContent = authorName;
+      authorRow.append(avatar, author);
+      item.append(authorRow);
     }
 
     const meta = document.createElement("div");
