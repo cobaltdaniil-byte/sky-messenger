@@ -699,8 +699,13 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   unreadConversationPoll = setInterval(() => {
-    // WebSocket events are the fast path, not the only delivery path.
-    if (liveSocket?.readyState !== WebSocket.OPEN) void refreshMessenger();
+    // WebSocket events are authoritative while connected. Keep the D1 fallback
+    // quiet when the tab is hidden/offline or realtime delivery is healthy.
+    if (document.visibilityState !== "visible" || !navigator.onLine ||
+        liveSocket?.readyState === WebSocket.OPEN) return;
+
+    // Reconcile lists and MLS delivery only while the foreground fallback is needed.
+    void refreshMessenger();
     if (activeConversation && isActiveConversationViewVisible()) {
       const currentConversationId = activeConversation.conversation_uuid;
       void syncActiveMlsConversation().then(async () => {
@@ -714,12 +719,11 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
         }
       });
     }
-    if (Date.now() - lastBackgroundInboxPollAt >= 15_000) {
+    if (Date.now() - lastBackgroundInboxPollAt >= 30_000) {
       lastBackgroundInboxPollAt = Date.now();
       syncBackgroundMlsConversations();
     }
-    void refreshActiveMlsMessageReceipts();
-  }, 5_000);
+  }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
 
