@@ -100,6 +100,14 @@ const root = "/api/v1/admin/console";
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 const patch = (body: unknown): RequestInit => ({ method: "PATCH", body: JSON.stringify(body) });
 
+export async function submitUserReport(input: {
+  targetSkyId: string;
+  category: "spam" | "harassment" | "impersonation" | "scam" | "inappropriate" | "other";
+  details: string;
+}): Promise<{ ok: true; reportId: string; message: string }> {
+  return request("/api/v1/reports", { method: "POST", body: JSON.stringify(input) });
+}
+
 export const adminConsoleApi = {
   overview: () => request<AdminOverview>(root + "/overview"),
   users: (query = "") => request<{ ok: true; users: AdminUser[] }>(
