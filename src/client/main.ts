@@ -603,8 +603,18 @@ function openLiveEventsSocket(): void {
     try { event = JSON.parse(String(message.data)); } catch { return; }
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
     const value = event as Record<string, unknown>;
-    if ((value.type !== "message.created" && value.type !== "conversation.changed") ||
+    if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
+         value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
+
+    if (value.type === "receipt.updated") {
+      if (typeof value.conversationId === "string" &&
+          activeConversationId === value.conversationId &&
+          activeConversation && isActiveConversationViewVisible()) {
+        void refreshActiveMlsMessageReceipts();
+      }
+      return;
+    }
 
     // Group membership changes must refresh the roster before MLS sync. For a
     // same-device re-invite, pendingInvite must be known before an old local
@@ -3012,6 +3022,54 @@ function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
     showAuthorLabels: activeConversation?.kind === "group",
   });
   activeMlsRenderedFingerprint = mlsMessagesFingerprint(messages);
+}
+
+async function refreshActiveMlsMessageReceipts(): Promise<void> {
+  const transport = activeMlsReceiptTransport;
+  const conversationId = activeConversationId;
+  const container = messageHistory;
+  const ids = activeMlsOutboundMessageIds;
+  if (!transport || !conversationId || !container || !ids.length ||
+      document.visibilityState !== "visible") return;
+
+  try {
+    const summaries = await transport.getMessageReceiptSummaries(conversationId, ids);
+    if (transport !== activeMlsReceiptTransport || conversationId !== activeConversationId) return;
+
+    for (const summary of summaries) {
+      activeMlsReceiptSummaryCache.set(
+        conversationId + ":" + summary.clientMessageId,
+        summary,
+      );
+      const item = Array.from(container.querySelectorAll<HTMLElement>(".message-bubble"))
+        .find((candidate) => candidate.dataset.deliveryId === summary.clientMessageId);
+      const receipt = item?.querySelector<HTMLElement>(".message-receipt");
+      if (!receipt) continue;
+
+      const allRead = summary.recipientCount > 0 &&
+        summary.readCount >= summary.recipientCount;
+      const delivered = summary.deliveredCount > 0;
+      receipt.classList.remove("is-sent", "is-delivered", "is-read");
+      if (allRead) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-read");
+        receipt.title = "Прочитано";
+      } else if (delivered) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-delivered");
+        receipt.title = summary.readCount > 0
+          ? "Прочитано " + summary.readCount + " из " + summary.recipientCount
+          : "Доставлено";
+      } else {
+        receipt.textContent = "✓";
+        receipt.classList.add("is-sent");
+        receipt.title = "Отправлено";
+      }
+      receipt.setAttribute("aria-label", receipt.title);
+    }
+  } catch {
+    // The durable receipt stays on the server and is read on the next chat sync.
+  }
 }
 
 const mlsSyncRunner = createCoalescedAsyncRunner();

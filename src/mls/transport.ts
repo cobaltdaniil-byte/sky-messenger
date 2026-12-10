@@ -2106,7 +2106,7 @@ async function acknowledgeDelivery(
   ).bind(deliveryId, conversationId).first<{ sender_uuid: string }>();
   if (sender && sender.sender_uuid !== account.accountUuid) {
     await publishLiveEvent(env, [sender.sender_uuid], {
-      type: "conversation.changed",
+      type: "receipt.updated",
       conversationId,
       createdAt: now,
     });
@@ -2174,7 +2174,7 @@ async function markConversationMessagesRead(
       account.accountUuid, requestingDevice.deviceId, now, conversationId, account.accountUuid,
     ).all<{ sender_uuid: string }>();
     await publishLiveEvent(env, senders.results.map((row) => row.sender_uuid), {
-      type: "conversation.changed",
+      type: "receipt.updated",
       conversationId,
       createdAt: now,
     });
