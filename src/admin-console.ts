@@ -24,7 +24,7 @@ const ROLE_PERMISSIONS: Record<string, ReadonlySet<Permission>> = {
     "stats:read", "users:read", "verification:manage",
     "reports:read", "reports:manage", "audit:read",
   ]),
-  support: new Set(["users:read", "devices:read", "reports:read"]),
+  support: new Set(["stats:read", "users:read", "devices:read", "reports:read"]),
 };
 
 interface AdminContext {
