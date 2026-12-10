@@ -78,6 +78,40 @@ jobs:
           journalctl -u sky-messenger --since "45 minutes ago" --no-pager -n 160 -o short-iso |
             grep -E '\[SKY auth\]|Error|error|FATAL|SQLSTATE|password authentication failed|database|registration' |
             tail -n 100 || true
+          echo "=== Check whether the single account is the disposable test identity ==="
+          AUTH_INDEX_SECRET_B64="$(awk -F= '$1 == "AUTH_INDEX_SECRET_B64" { print substr($0, index($0, "=") + 1) }' /etc/sky-messenger/auth.env)"
+          [[ -n "$AUTH_INDEX_SECRET_B64" ]] || { echo "Auth index secret missing in protected environment."; exit 1; }
+          AUTH_INDEX_SECRET="$(printf '%s' "$AUTH_INDEX_SECRET_B64" | base64 --decode)"
+          DIAGNOSTIC_DIGEST="$(
+            AUTH_INDEX_SECRET="$AUTH_INDEX_SECRET" DIAGNOSTIC_LOGIN="skydiag48643706860" node --input-type=module <<'NODE'
+          import { webcrypto } from "node:crypto";
+          const encoder = new TextEncoder();
+          const source = await webcrypto.subtle.importKey(
+            "raw", encoder.encode(process.env.AUTH_INDEX_SECRET), "HKDF", false, ["deriveKey"]
+          );
+          const hmacKey = await webcrypto.subtle.deriveKey(
+            {
+              name: "HKDF",
+              hash: "SHA-256",
+              salt: encoder.encode("SKY-AUTH-KDF-v1"),
+              info: encoder.encode("sky-login-index-v1")
+            },
+            source,
+            { name: "HMAC", hash: "SHA-256", length: 256 },
+            false,
+            ["sign"]
+          );
+          const digest = await webcrypto.subtle.sign(
+            "HMAC", hmacKey, encoder.encode(process.env.DIAGNOSTIC_LOGIN)
+          );
+          console.log(Buffer.from(digest).toString("base64url"));
+          NODE
+          )"
+          runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -v diagnostic_digest="$DIAGNOSTIC_DIGEST" -At <<'SQL'
+          SELECT 'diagnostic_test_account=' || count(*) FROM accounts WHERE login_digest = :'diagnostic_digest';
+          SELECT 'accounts_total=' || count(*) FROM accounts;
+          SQL
+          unset AUTH_INDEX_SECRET AUTH_INDEX_SECRET_B64 DIAGNOSTIC_DIGEST
           echo "=== PostgreSQL structural checks ==="
           runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
           SELECT 'owner_claimed=' || owner_claimed FROM system_state WHERE id = 1;
