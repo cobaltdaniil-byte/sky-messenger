@@ -92,8 +92,8 @@ jobs:
              echo "--- ACCOUNTS ---"
              id skyadmin
              id skyapp
-             echo "--- DATABASE ---"
-             sudo -u postgres psql -Atqc "SELECT datname FROM pg_database WHERE datname='''sky_messenger'''"
+             echo "--- DATABASES ---"
+             sudo -u postgres psql -Atqc "SELECT datname FROM pg_database" | grep -E "^sky_messenger$" || true
              echo "--- APPLICATION DIRECTORY ---"
              if test -d /opt/sky-messenger; then echo "/opt/sky-messenger exists"; else echo "application directory missing"; fi
              echo "--- FIREWALL ---"
