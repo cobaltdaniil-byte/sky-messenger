@@ -613,7 +613,12 @@ function openLiveEventsSocket(): void {
     if (value.type === "conversation.changed" && typeof value.conversationId === "string") {
       pendingGroupInviteCheckedAt.delete(value.conversationId);
     }
-    const messengerRefresh = refreshMessenger();
+    // Message delivery already identifies the conversation. Do not reload the
+    // contacts and conversation lists for every new message; only structural
+    // changes need the full list refresh.
+    const messengerRefresh = value.type === "conversation.changed"
+      ? refreshMessenger()
+      : Promise.resolve();
     if (typeof value.conversationId === "string") {
       if (activeConversationId === value.conversationId && activeConversation &&
           isActiveConversationViewVisible()) {
@@ -2563,9 +2568,8 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       Boolean(mlsGroupManager && activeDeviceSession);
     if (groupMemberAddForm) groupMemberAddForm.hidden = !canInvite;
     if (groupMemberAddSelect) {
-      // Preserve a selection made just before this roster refresh completed.
-      // The five-second background poll must not silently reset the required
-      // select to its empty placeholder between choosing a contact and submit.
+      // Preserve a selection made just before this event-driven roster refresh
+      // completed so it cannot reset the required select before submit.
       const selectedMemberPublicId = groupMemberAddSelect.value;
       groupMemberAddSelect.replaceChildren();
       const placeholder = document.createElement("option");
@@ -2938,8 +2942,8 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   const isPendingRejoin = activeGroupPendingRejoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
-  // Welcome. Ignore that old cache once, but remember the fresh package so the
-  // five-second fallback poll does not keep publishing additional packages.
+  // Welcome. Ignore that old cache once, but remember the fresh package so
+  // repeated live events cannot publish duplicate packages.
   const rejoinPackageAlreadyPublished = pendingRejoinKeyPackagesPublished.has(conversationId);
   if (publishedUntil > Date.now() &&
       (!isPendingRejoin || rejoinPackageAlreadyPublished)) return;
