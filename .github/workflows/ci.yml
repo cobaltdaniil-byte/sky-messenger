@@ -54,6 +54,12 @@ jobs:
             npm run typecheck
             npx tsc -p tsconfig.test-build.json
             node --test test/mls-transport.test.mjs
+          elif [[ "$commit_subject" == *"[admin-console]"* ]]; then
+            echo "Focused run: typecheck + unit tests + admin D1 migrations + Worker dry-run."
+            npm run typecheck
+            npm test
+            npm run check:migration
+            npm run worker:check
           else
             npm run check
           fi
