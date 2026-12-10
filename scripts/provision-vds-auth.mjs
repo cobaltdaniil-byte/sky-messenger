@@ -40,7 +40,7 @@ function decodeCanonical(name, encoded) {
 
 function readEnvFile(path) {
   const values = {};
-  for (const line of readFileSync(path, "utf8").split(/\\r?\\n/u)) {
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/u)) {
     if (!line || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     if (separator <= 0) throw new Error("Malformed VDS authentication environment file.");
@@ -85,7 +85,7 @@ chmodSync(dirname(ENV_FILE), 0o750);
 
 if (existsSync(ENV_FILE)) {
   validateExisting(ENV_FILE);
-  process.stdout.write("[vds-auth] Existing OPAQUE identity validated; no secrets were changed.\\n");
+  process.stdout.write("[vds-auth] Existing OPAQUE identity validated; no secrets were changed.\n");
 } else {
   const serverSetup = opaque.server.createSetup();
   const publicKey = opaque.server.getPublicKey(serverSetup);
@@ -117,7 +117,7 @@ if (existsSync(ENV_FILE)) {
   };
   const output = Object.entries(values)
     .map(([name, value]) => name + "=" + Buffer.from(value, "utf8").toString("base64"))
-    .join("\\n") + "\\n";
+    .join("\n") + "\n";
   const tempFile = ENV_FILE + ".tmp-" + process.pid;
   const descriptor = openSync(tempFile, "wx", 0o600);
   try {
@@ -134,5 +134,5 @@ if (existsSync(ENV_FILE)) {
     try { unlinkSync(tempFile); } catch { /* best-effort cleanup */ }
     throw error;
   }
-  process.stdout.write("[vds-auth] Generated a new VDS OPAQUE identity in a root-owned 0640 file.\\n");
+  process.stdout.write("[vds-auth] Generated a new VDS OPAQUE identity in a root-owned 0640 file.\n");
 }
