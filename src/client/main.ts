@@ -780,6 +780,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   backgroundMlsSyncInFlight.clear();
 
   mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
 
   mlsOutboxRetryInFlight.clear();
   activeDeviceSession?.dispose();
@@ -2425,7 +2426,35 @@ const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>()
 const backgroundMlsInboxCursors = new Map<string, string>();
 const backgroundMlsSyncInFlight = new Set<string>();
 const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
+const mlsOutboxRetryTimers = new Map<string, number>();
 const mlsOutboxRetryInFlight = new Set<string>();
+
+function clearMlsOutboxRetryTimer(conversationId: string): void {
+  const timer = mlsOutboxRetryTimers.get(conversationId);
+  if (timer !== undefined) window.clearTimeout(timer);
+  mlsOutboxRetryTimers.delete(conversationId);
+}
+
+function clearAllMlsOutboxRetryTimers(): void {
+  for (const timer of mlsOutboxRetryTimers.values()) window.clearTimeout(timer);
+  mlsOutboxRetryTimers.clear();
+}
+
+function retryDueMlsOutboxes(): void {
+  const manager = mlsGroupManager;
+  if (!manager || !navigator.onLine) return;
+  const now = Date.now();
+  for (const [conversationId, schedule] of mlsOutboxRetrySchedules) {
+    if (schedule.retryAt <= now) {
+      void retryMlsConversationOutboxAutomatically(manager, conversationId);
+    }
+  }
+}
+
+window.addEventListener("online", retryDueMlsOutboxes);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") retryDueMlsOutboxes();
+});
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
   return messages.map((message) => [
     message.deliveryId,
@@ -3364,6 +3393,7 @@ function isRetryableMlsOutboxError(error: unknown): boolean {
 }
 
 function scheduleMlsOutboxRetry(conversationId: string): void {
+  clearMlsOutboxRetryTimer(conversationId);
   const previous = mlsOutboxRetrySchedules.get(conversationId);
   const attempt = (previous?.attempt ?? 0) + 1;
   const delay = Math.min(1_000 * (2 ** Math.min(attempt - 1, 5)), 30_000);
@@ -3371,6 +3401,16 @@ function scheduleMlsOutboxRetry(conversationId: string): void {
     attempt,
     retryAt: Date.now() + delay,
   });
+
+  // Retry only the already-encrypted outbox packet that failed. This is a
+  // one-shot timer, not a periodic inbox or D1 polling loop.
+  const timer = window.setTimeout(() => {
+    mlsOutboxRetryTimers.delete(conversationId);
+    const manager = mlsGroupManager;
+    if (!manager || !navigator.onLine) return;
+    void retryMlsConversationOutboxAutomatically(manager, conversationId);
+  }, delay);
+  mlsOutboxRetryTimers.set(conversationId, timer);
 }
 
 async function retryMlsConversationOutboxAutomatically(
@@ -3385,6 +3425,7 @@ async function retryMlsConversationOutboxAutomatically(
   try {
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
     mlsOutboxRetrySchedules.delete(conversationId);
+    clearMlsOutboxRetryTimer(conversationId);
     if (delivered > 0 && activeConversationId === conversationId && mlsMessageStatus &&
         mlsMessageStatus.textContent.startsWith("Сообщение сохранено")) {
       mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
@@ -3400,6 +3441,7 @@ async function retryMlsConversationOutboxAutomatically(
       }
     } else {
       mlsOutboxRetrySchedules.delete(conversationId);
+      clearMlsOutboxRetryTimer(conversationId);
       if (activeConversationId === conversationId && mlsMessageStatus) {
         mlsMessageStatus.textContent =
           "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(error);
@@ -4225,6 +4267,7 @@ logoutButton?.addEventListener("click", async () => {
     backgroundMlsSyncInFlight.clear();
 
     mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
 
     mlsOutboxRetryInFlight.clear();
     pendingRejoinKeyPackagesPublished.clear();
@@ -4263,6 +4306,8 @@ logoutButton?.addEventListener("click", async () => {
 
 window.addEventListener("pagehide", () => {
   pendingCleanup();
+  mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
   activeConversationId = null;
   activeConversation = null;
   pendingActiveMlsSyncConversationId = null;
