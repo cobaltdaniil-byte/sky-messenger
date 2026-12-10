@@ -4024,3 +4024,39 @@ body.admin-portal:has(#account-panel:not([hidden])) .auth-card {
   background: transparent;
   box-shadow: none;
 }
+
+
+/* The dedicated /admin portal has no chat navigation or chat surface. */
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-bottom-nav {
+  display: none !important;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main-view-admin:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: clamp(18px, 3vw, 36px);
+}
