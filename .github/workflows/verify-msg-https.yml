@@ -113,7 +113,7 @@ jobs:
             const mixedContentMessages = new Set();
             page.on("request", request => {
               const url = request.url();
-              if (/^(http|ws):\\/\\//i.test(url)) insecureRequests.add(url);
+              if (url.startsWith("http://") || url.startsWith("ws://")) insecureRequests.add(url);
             });
             page.on("websocket", socket => {
               if (socket.url().startsWith("ws://")) insecureRequests.add(socket.url());
