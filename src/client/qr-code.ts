@@ -17,8 +17,8 @@ function reedSolomonGenerator(degree: number): number[] {
   for (let i = 0; i < degree; i += 1) {
     const next = new Array<number>(result.length + 1).fill(0);
     for (let j = 0; j < result.length; j += 1) {
-      next[j] ^= result[j] ?? 0;
-      next[j + 1] ^= multiplyGalois(result[j] ?? 0, root);
+      next[j] = (next[j] ?? 0) ^ (result[j] ?? 0);
+      next[j + 1] = (next[j + 1] ?? 0) ^ multiplyGalois(result[j] ?? 0, root);
     }
     result = next;
     root = multiplyGalois(root, 2);
