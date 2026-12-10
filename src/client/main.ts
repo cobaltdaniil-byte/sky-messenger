@@ -4844,12 +4844,56 @@ function syncBackgroundMlsConversations(): void {
   }
 }
 
+function renderMlsHistoryNotice(message: string, retryable: boolean): void {
+  if (!messageHistory) return;
+  const previous = messageHistory.querySelector("#mls-history-notice");
+  previous?.remove();
+  if (activeMlsRenderedFingerprint === "__loading__") {
+    messageHistory.replaceChildren();
+  }
+  const notice = document.createElement("div");
+  notice.id = "mls-history-notice";
+  notice.className = "message-placeholder";
+  appendText(notice, "p", message, "item-meta");
+  if (retryable) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "small-action";
+    retry.textContent = "Повторить загрузку";
+    retry.addEventListener("click", () => {
+      retry.disabled = true;
+      retry.textContent = "Повторяем…";
+      renderMlsHistoryNotice("Повторяем загрузку защищённой истории…", false);
+      void syncActiveMlsConversation();
+    }, { once: true });
+    notice.append(retry);
+  }
+  messageHistory.append(notice);
+  activeMlsRenderedFingerprint = "__history_notice__";
+}
+
 async function syncActiveMlsConversation(): Promise<void> {
-  await mlsSyncRunner.run(async () => {  
+  await mlsSyncRunner.run(async () => {
     const manager = mlsGroupManager;
     const conversation = activeConversation;
-    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+    if (!conversation || !activeConversationId ||
         document.visibilityState !== "visible") return;
+    if (!manager) {
+      renderMlsHistoryNotice(
+        "Защищённое устройство не подключено. Выйди из аккаунта и войди снова, чтобы повторить его регистрацию.",
+        false,
+      );
+      return;
+    }
+    if (!mlsSetupStatus) {
+      renderMlsHistoryNotice("Не удалось запустить защищённую синхронизацию истории. Перезагрузи SKY и повтори попытку.", true);
+      return;
+    }
+    if (mlsSyncBusy) {
+      pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
+      renderMlsHistoryNotice("Синхронизация уже выполняется. История появится автоматически после её завершения.", false);
+      return;
+    }
     if (mlsSendBusy || mlsInvitationBusy) {
       // The event has been received; retry exactly once when the send/invite
       // transaction releases the MLS state lock instead of polling the inbox.
@@ -4859,6 +4903,15 @@ async function syncActiveMlsConversation(): Promise<void> {
     mlsSyncBusy = true;
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
+    const historyLoadWatchdog = window.setTimeout(() => {
+      if (activeConversationId === conversation.conversation_uuid &&
+          activeMlsRenderedFingerprint === "__loading__") {
+        renderMlsHistoryNotice(
+          "Загрузка истории занимает больше времени обычного. Проверь соединение и нажми «Повторить загрузку».",
+          true,
+        );
+      }
+    }, 12_000);
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
@@ -4999,9 +5052,12 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
-        mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
+        const message = "Не удалось загрузить защищённую историю: " + publicError(error);
+        mlsSetupStatus.textContent = message;
+        renderMlsHistoryNotice(message, true);
       }
     } finally {
+      window.clearTimeout(historyLoadWatchdog);
       for (const message of synced?.messages ?? []) {
         message.message.fill(0);
         message.authenticatedData.fill(0);
