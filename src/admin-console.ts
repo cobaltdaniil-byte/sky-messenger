@@ -397,6 +397,13 @@ async function revokeDevice(
   }>();
   if (!target) return fail(404, "device_not_found", "Устройство не найдено.");
   if (target.revoked_at !== null) return json({ ok: true, revoked: false, alreadyRevoked: true });
+  const activeCount = await db.prepare(`
+    SELECT COUNT(*) AS count FROM account_devices
+    WHERE account_uuid = ? AND revoked_at IS NULL
+  `).bind(accountUuid).first<{ count: number }>();
+  if ((activeCount?.count ?? 0) <= 1) {
+    return fail(409, "last_active_device", "Нельзя отзывать последнее активное устройство аккаунта.");
+  }
   const revokedAt = Math.max(Date.now(), target.created_at);
   const result = await db.prepare(`
     UPDATE account_devices SET revoked_at = ?
@@ -663,6 +670,9 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
       details, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, 'new', ?, ?)
   `).bind(reportId, reporter.accountUuid, target.account_uuid, category, details, now, now).run();
+  await audit(env.DB, reporter, "report.submitted", "report", reportId, {
+    targetSkyId, category,
+  });
   return json({ ok: true, reportId, message: "Жалоба отправлена модераторам." }, 201);
 }
 
