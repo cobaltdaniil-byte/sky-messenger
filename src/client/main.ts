@@ -2156,7 +2156,7 @@ let sessionLeaseRefreshInFlight = false;
 let lastSessionLeaseRefreshAt = 0;
 
 async function refreshSessionLease(): Promise<void> {
-  if (!accountMasterKey || !activeAccountPublicId || sessionLeaseRefreshInFlight) return;
+  if (busy || historyBackupBusy || !accountMasterKey || !activeAccountPublicId || sessionLeaseRefreshInFlight) return;
   if (Date.now() - lastSessionLeaseRefreshAt < 5 * 60 * 1000) return;
 
   sessionLeaseRefreshInFlight = true;
