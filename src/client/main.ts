@@ -234,7 +234,8 @@ app.innerHTML = `
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
                     </button>
                     <span class="conversation-avatar" id="conversation-avatar" aria-hidden="true">?</span>
-                    <div class="conversation-heading-copy">
+                    <div class="conversation-heading-copy" id="group-info-trigger"
+                      tabindex="-1" aria-controls="group-members-panel">
                       <h3 id="conversation-title">Переписка</h3>
                       <p id="conversation-subtitle">Защищённый чат</p>
                     </div>
@@ -246,11 +247,6 @@ app.innerHTML = `
                       <button class="chat-header-action" type="button" disabled
                         aria-label="Видеозвонок — скоро" title="Видеозвонки появятся после подключения медиосвязи">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
-                      </button>
-                      <button class="chat-header-action group-info-toggle" id="group-info-toggle" type="button"
-                        aria-expanded="false" aria-controls="group-members-panel" hidden
-                        aria-label="Информация о группе" title="Информация о группе">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 4.3a3.5 3.5 0 0 1 0 6.7M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.3"/></svg>
                       </button>
                     </div>
                   </header>
@@ -1702,7 +1698,7 @@ const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-
 const conversationAvatar = document.querySelector<HTMLElement>("#conversation-avatar");
 const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
 const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
-const groupInfoToggle = document.querySelector<HTMLButtonElement>("#group-info-toggle");
+const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
 const messengerApp = document.querySelector<HTMLElement>(".messenger-app");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
 const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
@@ -3643,9 +3639,12 @@ function closeConversation(): void {
   if (chatEmptyPanel) chatEmptyPanel.hidden = false;
   messengerApp?.classList.remove("has-open-conversation");
   if (conversationBackButton) conversationBackButton.blur();
-  if (groupInfoToggle) {
-    groupInfoToggle.hidden = true;
-    groupInfoToggle.setAttribute("aria-expanded", "false");
+  if (groupInfoTrigger) {
+    groupInfoTrigger.removeAttribute("role");
+    groupInfoTrigger.tabIndex = -1;
+    groupInfoTrigger.removeAttribute("aria-label");
+    groupInfoTrigger.setAttribute("aria-expanded", "false");
+    groupInfoTrigger.classList.remove("is-interactive");
   }
   groupDetailsExpanded = false;
   if (groupMembersPanel) groupMembersPanel.hidden = true;
@@ -3670,11 +3669,19 @@ function closeConversation(): void {
 
 conversationBackButton?.addEventListener("click", closeConversation);
 
-groupInfoToggle?.addEventListener("click", () => {
-  if (!groupMembersPanel || activeConversation?.kind !== "group") return;
+function toggleGroupDetails(): void {
+  if (!groupInfoTrigger || !groupMembersPanel || activeConversation?.kind !== "group") return;
   groupDetailsExpanded = !groupDetailsExpanded;
   groupMembersPanel.hidden = !groupDetailsExpanded;
-  groupInfoToggle.setAttribute("aria-expanded", String(groupDetailsExpanded));
+  groupInfoTrigger.setAttribute("aria-expanded", String(groupDetailsExpanded));
+}
+
+groupInfoTrigger?.addEventListener("click", toggleGroupDetails);
+groupInfoTrigger?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  if (groupInfoTrigger.getAttribute("role") !== "button") return;
+  event.preventDefault();
+  toggleGroupDetails();
 });
 
 mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
@@ -3815,9 +3822,23 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (groupMembersPanel) groupMembersPanel.hidden = true;
   // Group conversations stay focused on messaging; membership and MLS
   // maintenance controls are not exposed in the conversation header.
-  if (groupInfoToggle) {
-    groupInfoToggle.hidden = true;
-    groupInfoToggle.setAttribute("aria-expanded", "false");
+  // Group conversations stay visually focused on messages. The group name
+  // itself opens ordinary member/details information; no separate toolbar
+  // button or cryptographic action is exposed to members.
+  if (groupInfoTrigger) {
+    const isGroup = conversation.kind === "group";
+    if (isGroup) {
+      groupInfoTrigger.setAttribute("role", "button");
+      groupInfoTrigger.tabIndex = 0;
+      groupInfoTrigger.setAttribute("aria-label", "Открыть участников и информацию о группе");
+      groupInfoTrigger.classList.add("is-interactive");
+    } else {
+      groupInfoTrigger.removeAttribute("role");
+      groupInfoTrigger.tabIndex = -1;
+      groupInfoTrigger.removeAttribute("aria-label");
+      groupInfoTrigger.classList.remove("is-interactive");
+    }
+    groupInfoTrigger.setAttribute("aria-expanded", "false");
   }
   if (groupMembersPanel) groupMembersPanel.hidden = true;
   activeMlsInboxCursor = backgroundMlsInboxCursors.get(conversation.conversation_uuid);
