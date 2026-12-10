@@ -163,7 +163,10 @@ jobs:
 
           cd "$APP_DIR"
           sudo -u skyapp -H npm install --omit=dev --ignore-scripts --no-audit --no-fund
-          sudo -u skyapp -H env DATABASE_URL="$DATABASE_URL" bash -lc '
+          sudo -u skyapp -H bash -lc '
+            set -a
+            . /etc/sky-messenger/database.env
+            set +a
             cd /opt/sky-messenger/vds-migration
             npm run db:migrate:postgres
             npm run db:migrate:postgres
