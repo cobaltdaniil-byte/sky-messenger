@@ -2805,7 +2805,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-member-add-form")
       .waitFor({ state: "visible", timeout: 25000 });
     const firstJoinedMember = pageB.locator("#group-members-list .group-member-item")
-      .filter({ hasText: "SKY ID " + accountAId });
+      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await firstJoinedMember.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await firstJoinedMember.textContent()) ?? "", /В группе/u);
 
@@ -3068,7 +3068,7 @@ async function runThreeUserPwaMessagingE2E(
     await waitForComposer(pageA);
 
     await pageB.locator("#group-members-list .group-member-item")
-      .filter({ hasText: "SKY ID " + accountCId })
+      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) })
       .waitFor({ state: "visible", timeout: 15000 });
     await pageB.waitForFunction(
       () => document.querySelector("#group-member-add-form")?.hidden === false &&
