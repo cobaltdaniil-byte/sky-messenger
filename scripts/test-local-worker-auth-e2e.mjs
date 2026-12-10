@@ -1928,6 +1928,9 @@ async function runThreeUserPwaMessagingE2E(
   const pageErrors = [];
   const apiFailures = [];
   const requestBodies = [];
+  const groupMlsNetworkEvents = [];
+  const pendingGroupMlsRequests = new Map();
+  const groupLiveEvents = [];
   let firstGroupConversationId = null;
   let thirdGroupMemberAddOutcome = null;
   const forbiddenPlaintext = [
@@ -1948,11 +1951,53 @@ async function runThreeUserPwaMessagingE2E(
     "PWA group message B to C after same-device rejoin",
   ];
 
-  for (const page of [pageA, pageB, pageC]) {
+  for (const [pageIndex, page] of [pageA, pageB, pageC].entries()) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("websocket", (socket) => {
+      let socketPath = "";
+      try {
+        socketPath = new URL(socket.url()).pathname;
+      } catch {
+        return;
+      }
+      if (socketPath !== "/api/v1/live") return;
+      groupLiveEvents.push({ page: pageIndex, kind: "connected" });
+      socket.on("framereceived", (frame) => {
+        const payload = String(frame.payload);
+        if (payload === "pong") return;
+        try {
+          const event = JSON.parse(payload);
+          if (!event || typeof event !== "object" || Array.isArray(event)) return;
+          groupLiveEvents.push({
+            page: pageIndex,
+            kind: "event",
+            type: typeof event.type === "string" ? event.type : "unknown",
+            conversationId: typeof event.conversationId === "string" ? event.conversationId : null,
+          });
+        } catch {
+          groupLiveEvents.push({ page: pageIndex, kind: "non-json-frame" });
+        }
+        if (groupLiveEvents.length > 60) groupLiveEvents.shift();
+      });
+      socket.on("socketerror", (error) => {
+        groupLiveEvents.push({ page: pageIndex, kind: "socket-error", message: String(error).slice(0, 160) });
+        if (groupLiveEvents.length > 60) groupLiveEvents.shift();
+      });
+    });
     page.on("response", async (response) => {
       try {
         const url = new URL(response.url());
+        const matchingRequest = pendingGroupMlsRequests.get(response.request());
+        if (matchingRequest) {
+          pendingGroupMlsRequests.delete(response.request());
+          groupMlsNetworkEvents.push({
+            ...matchingRequest,
+            kind: "response",
+            status: response.status(),
+            durationMs: Date.now() - matchingRequest.startedAt,
+          });
+          if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
+        }
         // A new account has no remote history archive, and a guest page load
         // intentionally probes /auth/me before credentials are entered.
         const payload = response.status() >= 400
@@ -2048,12 +2093,41 @@ async function runThreeUserPwaMessagingE2E(
     page.on("request", (request) => {
       try {
         const url = new URL(request.url());
-        if (request.method() !== "POST" || !url.pathname.startsWith("/api/v1/")) return;
+        if (!url.pathname.startsWith("/api/v1/")) return;
+        const isGroupMlsRequest =
+          url.pathname === "/api/v1/mls/key-packages" ||
+          /\\/mls\\/(?:key-packages|deliveries|group-invitations)/u.test(url.pathname) ||
+          (firstGroupConversationId !== null &&
+            url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members");
+        if (isGroupMlsRequest) {
+          const metadata = {
+            page: pageIndex,
+            method: request.method(),
+            path: url.pathname,
+            startedAt: Date.now(),
+          };
+          pendingGroupMlsRequests.set(request, metadata);
+          groupMlsNetworkEvents.push({ ...metadata, kind: "request" });
+          if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
+        }
+        if (request.method() !== "POST") return;
         const body = request.postDataBuffer();
         if (body) requestBodies.push(Buffer.from(body));
       } catch {
         // Ignore non-API and non-URL requests.
       }
+    });
+    page.on("requestfailed", (request) => {
+      const metadata = pendingGroupMlsRequests.get(request);
+      if (!metadata) return;
+      pendingGroupMlsRequests.delete(request);
+      groupMlsNetworkEvents.push({
+        ...metadata,
+        kind: "request-failed",
+        error: request.failure()?.errorText?.slice(0, 180) ?? "unknown",
+        durationMs: Date.now() - metadata.startedAt,
+      });
+      if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
     });
   }
 
@@ -3370,6 +3444,12 @@ async function runThreeUserPwaMessagingE2E(
       "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),
       "Browser UI states: " + JSON.stringify(browserStates),
       "API failures: " + JSON.stringify(apiFailures),
+      "Group MLS network events: " + JSON.stringify(groupMlsNetworkEvents.slice(-50)),
+      "Pending group MLS requests: " + JSON.stringify([...pendingGroupMlsRequests.values()].map((item) => ({
+        ...item,
+        elapsedMs: Date.now() - item.startedAt,
+      }))),
+      "Group live events: " + JSON.stringify(groupLiveEvents.slice(-50)),
       "Browser errors: " + JSON.stringify(pageErrors),
     ].join("\n");
     throw new Error("Three-user Chromium PWA messaging E2E failed:\n" + details);
