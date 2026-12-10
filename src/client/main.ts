@@ -2189,11 +2189,75 @@ async function restoreRememberedSession(): Promise<void> {
   await refreshMessenger();
 }
 
+function prepareAdminLoginPortal(): void {
+  if (adminPortalMode !== "login") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = panel !== panels.login;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+
+  const heading = panels.login?.querySelector("h2");
+  const description = panels.login?.querySelector(".section-copy");
+  if (heading) heading.textContent = "Вход в админ-панель";
+  if (description) description.textContent = "Войди с учётной записью владельца или администратора SKY.";
+  if (loginButton) loginButton.textContent = "Войти в админ-панель";
+  if (loginMessage) loginMessage.textContent = "";
+}
+
+async function prepareAdminSetupPortal(): Promise<void> {
+  if (adminPortalMode !== "setup") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = false;
+
+  const fragment = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : "";
+  const suppliedToken = new URLSearchParams(fragment).get("token") ?? "";
+  // The one-time token is delivered in the URL fragment (never in an HTTP request).
+  // Remove it from the visible URL and browser history before any network call.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm) {
+    if (adminSetupForm) adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Ссылка первичной настройки неполная или уже недействительна. Используй одноразовую ссылку от владельца SKY.";
+    return;
+  }
+
+  adminBootstrapTokenInput.value = suppliedToken;
+  try {
+    const status = await authApi.getAdminRegistrationStatus();
+    adminSetupAvailable = status.available;
+    if (!status.available) {
+      adminSetupForm.hidden = true;
+      if (adminSetupMessage) adminSetupMessage.textContent =
+        "Первоначальная настройка уже завершена. Регистрация владельца закрыта. Перейди ко входу в админ-панель.";
+      return;
+    }
+    adminSetupForm.hidden = false;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Ссылка действительна для первой настройки. Придумай свой логин и пароль администратора.";
+  } catch (error) {
+    adminSetupAvailable = false;
+    adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Не удалось проверить состояние первичной настройки: " + publicError(error);
+  }
+}
+
 async function bootstrapApplication(): Promise<void> {
   busy = true;
   try {
+    prepareAdminLoginPortal();
+    await prepareAdminSetupPortal();
     await refreshAuthAvailability();
-    await restoreRememberedSession();
+    if (adminPortalMode !== "setup") await restoreRememberedSession();
   } finally {
     busy = false;
     setAvailability(canRegister, canLogin);
