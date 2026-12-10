@@ -416,13 +416,13 @@ async function loadCloudflareUsage(env: Env): Promise<Record<string, unknown>> {
       ),
     ]);
 
-    d1AnalyticsReady = d1Result.status === "fulfilled";
-    d1InventoryReady = d1InventoryResult.status === "fulfilled";
-    if (d1AnalyticsReady) {
+    if (d1Result.status === "fulfilled") {
+      d1AnalyticsReady = true;
       usage.d1RowsRead = sumField(d1Result.value.d1AnalyticsAdaptiveGroups, "rowsRead");
       usage.d1RowsWritten = sumField(d1Result.value.d1AnalyticsAdaptiveGroups, "rowsWritten");
     }
-    if (d1InventoryReady) {
+    if (d1InventoryResult.status === "fulfilled") {
+      d1InventoryReady = true;
       usage.d1DatabaseCount = d1InventoryResult.value.count;
       usage.d1StorageBytes = d1InventoryResult.value.totalBytes;
       usage.d1LargestDatabaseBytes = d1InventoryResult.value.largestDatabaseBytes;
@@ -432,14 +432,14 @@ async function loadCloudflareUsage(env: Env): Promise<Record<string, unknown>> {
       : d1AnalyticsReady || d1InventoryReady
         ? "partial"
         : connected ? "unavailable" : "not_connected";
-    workersReady = workersResult.status === "fulfilled";
-    if (workersReady) {
+    if (workersResult.status === "fulfilled") {
+      workersReady = true;
       usage.workerRequests = sumField(workersResult.value.workersInvocationsAdaptive, "requests");
       usage.workerCpuP99Us = maxQuantile(workersResult.value.workersInvocationsAdaptive, "cpuTimeP99");
       sources.workers = "ready";
     }
-    durableObjectsReady = doResult.status === "fulfilled";
-    if (durableObjectsReady) {
+    if (doResult.status === "fulfilled") {
+      durableObjectsReady = true;
       usage.durableObjectRequests = sumField(
         doResult.value.durableObjectsInvocationsAdaptiveGroups, "requests",
       );
