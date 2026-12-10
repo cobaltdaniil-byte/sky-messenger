@@ -14,6 +14,37 @@ export interface AdminOverview {
     restrictedAccounts: number;
   };
 }
+export interface AdminRuntimeCounters {
+  requests: number;
+  httpRequestBytes: number;
+  httpResponseBytes: number;
+  websocketInBytes: number;
+  websocketOutBytes: number;
+  clientErrors: number;
+  serverErrors: number;
+  durationMsTotal: number;
+  durationMsMax: number;
+}
+export interface AdminRuntimeMetrics {
+  ok: true;
+  asOf: string;
+  dayStartAt: number;
+  today: AdminRuntimeCounters;
+  lifetime: AdminRuntimeCounters;
+  process: {
+    startedAt: number;
+    uptimeSeconds: number;
+    cpuUserMs: number;
+    cpuSystemMs: number;
+    memoryRssBytes: number;
+  };
+  database: {
+    activeConnections: number;
+    idleConnections: number;
+    waitingConnections: number;
+    maxConnections: number;
+  };
+}
 export interface AdminUser {
   id: string;
   skyId: string;
@@ -110,6 +141,7 @@ export async function submitUserReport(input: {
 
 export const adminConsoleApi = {
   overview: () => request<AdminOverview>(root + "/overview"),
+  runtime: () => request<AdminRuntimeMetrics>(root + "/runtime"),
   users: (query = "") => request<{ ok: true; users: AdminUser[] }>(
     root + "/users?q=" + encodeURIComponent(query) + "&limit=80",
   ),
