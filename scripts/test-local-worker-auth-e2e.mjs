@@ -2096,7 +2096,9 @@ async function runThreeUserPwaMessagingE2E(
         if (!url.pathname.startsWith("/api/v1/")) return;
         const isGroupMlsRequest =
           url.pathname === "/api/v1/mls/key-packages" ||
-          /\\/mls\\/(?:key-packages|deliveries|group-invitations)/u.test(url.pathname) ||
+          url.pathname.includes("/mls/key-packages") ||
+          url.pathname.includes("/mls/deliveries") ||
+          url.pathname.includes("/mls/group-invitations") ||
           (firstGroupConversationId !== null &&
             url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members");
         if (isGroupMlsRequest) {
