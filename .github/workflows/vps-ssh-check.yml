@@ -1,0 +1,79 @@
+name: VPS SSH host check
+
+on:
+  push:
+    branches:
+      - ops/vps-ssh-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-ssh:
+    name: Check VPS SSH port and host fingerprint
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate connection settings
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${VPS_HOST}" ]]; then
+            echo "::error::GitHub Secret VPS_HOST is missing."
+            exit 1
+          fi
+
+          if [[ ! "${VPS_HOST}" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::VPS_HOST must contain only a hostname or IP address."
+            exit 1
+          fi
+
+          if [[ -z "${VPS_SSH_PORT}" ]]; then
+            VPS_SSH_PORT=22
+          fi
+
+          if [[ ! "${VPS_SSH_PORT}" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::VPS_SSH_PORT must be a valid TCP port."
+            exit 1
+          fi
+
+          echo "::add-mask::${VPS_HOST}"
+          echo "SSH settings are present. Port: ${VPS_SSH_PORT}"
+
+      - name: Check port and collect public SSH host keys
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${VPS_SSH_PORT}" ]]; then
+            VPS_SSH_PORT=22
+          fi
+
+          KEY_FILE="${RUNNER_TEMP}/vps_known_hosts"
+          ERROR_FILE="${RUNNER_TEMP}/ssh-keyscan-errors"
+
+          if ! timeout 12s ssh-keyscan -T 5 -p "${VPS_SSH_PORT}" -t ed25519,ecdsa,rsa -H "${VPS_HOST}" > "${KEY_FILE}" 2> "${ERROR_FILE}"; then
+            :
+          fi
+
+          if [[ ! -s "${KEY_FILE}" ]]; then
+            echo "::error::SSH did not answer on the configured host and port. Check that the VDS is running and SSH port is open."
+            if [[ -s "${ERROR_FILE}" ]]; then
+              sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/[host]/g' "${ERROR_FILE}"
+            fi
+            exit 1
+          fi
+
+          echo "SSH port is reachable. These are the server's PUBLIC host-key fingerprints:"
+          ssh-keygen -lf "${KEY_FILE}" -E sha256
+
+          echo "No login was attempted. VPS_ROOT_PASSWORD was NOT used."
+          echo "The fingerprint must be compared with the fingerprint shown in your VDS provider's control panel before we send any password."
