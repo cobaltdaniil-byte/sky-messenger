@@ -306,8 +306,8 @@ async function consumeRateLimit(
     INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
     VALUES (?, ?, ?, 1)
     ON CONFLICT(subject_hash, action, window_start)
-    DO UPDATE SET hits = hits + 1
-    WHERE hits < ?
+    DO UPDATE SET hits = auth_rate_limits.hits + 1
+    WHERE auth_rate_limits.hits < ?
   `).bind(subjectHash, action, windowStart, maximum).run();
 
   // Prune old hashed rate-limit buckets at most once per hour.
