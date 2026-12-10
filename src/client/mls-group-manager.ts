@@ -112,6 +112,8 @@ export interface MlsDeviceRevocationResult {
 export interface MlsGroupSession {
   readonly recordId: string;
   readonly epoch: bigint;
+  /** Resolves a sender leaf to an account only after verifying its MLS device credential. */
+  resolveSenderAccountPublicId(senderLeafIndex: number): Promise<string | null>;
   /** Creates a standard MLS Remove/Commit for every leaf bound to this account device. */
   removeDevice(deviceId: string, conversationId: string): Promise<MlsDeviceRemovalResult>;
   /** Removes every MLS leaf bound to one joined member account without revoking that account device. */
@@ -502,6 +504,23 @@ function createGroupSession(
     get epoch() {
       assertUsable();
       return stateLease.value.groupContext.epoch;
+    },
+
+    resolveSenderAccountPublicId(senderLeafIndex) {
+      return runExclusive(async () => {
+        if (!Number.isSafeInteger(senderLeafIndex) || senderLeafIndex < 0) return null;
+        const node = stateLease.value.ratchetTree[senderLeafIndex * 2];
+        if (node?.nodeType !== nodeTypes.leaf) return null;
+        const credential = node.leaf.credential;
+        if (credential.credentialType !== defaultCredentialTypes.basic ||
+            !("identity" in credential) ||
+            !(credential.identity instanceof Uint8Array)) return null;
+        const identity = await parseMlsDeviceIdentity(
+          credential.identity,
+          node.leaf.signaturePublicKey,
+        );
+        return identity?.accountPublicId ?? null;
+      });
     },
 
     addMember(keyPackage, delivery) {
