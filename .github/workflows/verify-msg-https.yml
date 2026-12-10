@@ -111,6 +111,16 @@ jobs:
             const page = await context.newPage();
             const insecureRequests = new Set();
             const mixedContentMessages = new Set();
+          await page.addInitScript(() => {
+            window.__skyCspViolations = [];
+            document.addEventListener("securitypolicyviolation", event => {
+              window.__skyCspViolations.push({
+                blockedURI: event.blockedURI,
+                violatedDirective: event.violatedDirective,
+                effectiveDirective: event.effectiveDirective
+              });
+            }, true);
+          });
             page.on("request", request => {
               const url = request.url();
               if (url.startsWith("http://") || url.startsWith("ws://")) insecureRequests.add(url);
@@ -128,7 +138,15 @@ jobs:
             await page.waitForTimeout(7000);
             console.log("Browser final URL:", page.url());
             console.log("Browser page title:", await page.title());
-            if (insecureRequests.size || mixedContentMessages.size) {
+            const cspViolations = await page.evaluate(() => window.__skyCspViolations || []);
+            const insecureCspViolations = cspViolations.filter(item =>
+              item.blockedURI.startsWith("http://") || item.blockedURI.startsWith("ws://")
+            );
+            console.log("CSP violation count:", cspViolations.length);
+            for (const item of cspViolations) {
+              console.log("CSP_VIOLATION:", JSON.stringify(item));
+            }
+            if (insecureRequests.size || mixedContentMessages.size || insecureCspViolations.length) {
               console.error("BROWSER_MIXED_CONTENT_FOUND");
               for (const url of insecureRequests) console.error("INSECURE_REQUEST:", url);
               for (const message of mixedContentMessages) console.error("MIXED_CONTENT_CONSOLE:", message);
