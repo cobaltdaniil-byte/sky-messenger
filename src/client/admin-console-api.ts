@@ -1,0 +1,130 @@
+export type AdminRole = "owner" | "admin" | "moderator" | "support" | "user";
+export type AdminAccountStatus = "active" | "suspended" | "banned";
+export type AdminBotStatus = "active" | "disabled" | "blocked";
+export type AdminReportStatus = "new" | "reviewing" | "resolved" | "rejected";
+
+export interface AdminOverview {
+  ok: true;
+  asOf: string;
+  stats: {
+    accounts: number; verified: number; unverified: number;
+    signupsToday: number; signups7d: number; activeDevices: number;
+    groups: number; reports: number; openReports: number;
+    administrators: number; bots: number; activeBots: number;
+    restrictedAccounts: number;
+  };
+}
+export interface AdminUser {
+  id: string;
+  skyId: string;
+  displayName: string;
+  verified: boolean;
+  role: AdminRole;
+  status: AdminAccountStatus;
+  statusReason: string | null;
+  statusExpiresAt: number | null;
+  createdAt: number;
+  activeDevices: number;
+  lastSeenAt: number | null;
+}
+export interface AdminDevice {
+  id: string;
+  fingerprint: string;
+  createdAt: number;
+  lastSeenAt: number;
+  revokedAt: number | null;
+  active: boolean;
+}
+export interface AdminReport {
+  id: string;
+  category: string;
+  details: string;
+  status: AdminReportStatus;
+  resolutionNote: string | null;
+  createdAt: number;
+  updatedAt: number;
+  reporter: { skyId: string; displayName: string };
+  target: { skyId: string; displayName: string };
+  assignedSkyId: string | null;
+}
+export interface AdminAuditEvent {
+  id: number;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details: Record<string, unknown>;
+  createdAt: number;
+  actor: { skyId: string; displayName: string };
+}
+export interface AdminBot {
+  id: string;
+  botId: string;
+  name: string;
+  description: string;
+  status: AdminBotStatus;
+  commands: string[];
+  permissions: string[];
+  rateLimitPerMinute: number;
+  createdAt: number;
+  updatedAt: number;
+  createdBySkyId: string;
+}
+export interface AdminBotCreated {
+  ok: true;
+  bot: { id: string; botId: string; name: string; status: "disabled" };
+  token: string;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const record = payload && typeof payload === "object"
+      ? payload as Record<string, unknown> : {};
+    throw new Error(typeof record.message === "string"
+      ? record.message : "Не удалось выполнить запрос администрирования.");
+  }
+  if (!payload || typeof payload !== "object") throw new Error("Сервер вернул некорректный ответ.");
+  return payload as T;
+}
+
+const root = "/api/v1/admin/console";
+const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+const patch = (body: unknown): RequestInit => ({ method: "PATCH", body: JSON.stringify(body) });
+
+export const adminConsoleApi = {
+  overview: () => request<AdminOverview>(root + "/overview"),
+  users: (query = "") => request<{ ok: true; users: AdminUser[] }>(
+    root + "/users?q=" + encodeURIComponent(query) + "&limit=80",
+  ),
+  updateUser: (accountId: string, changes: Record<string, unknown>) =>
+    request<{ ok: true; changed: string[] }>(root + "/users/" + encodeURIComponent(accountId), patch(changes)),
+  devices: (accountId: string) =>
+    request<{ ok: true; devices: AdminDevice[] }>(root + "/users/" + encodeURIComponent(accountId) + "/devices"),
+  revokeDevice: (accountId: string, deviceId: string) =>
+    request<{ ok: true; revoked: boolean }>(
+      root + "/users/" + encodeURIComponent(accountId) + "/devices/" + encodeURIComponent(deviceId) + "/revoke",
+      post({}),
+    ),
+  reports: (status = "") => request<{ ok: true; reports: AdminReport[] }>(
+    root + "/reports" + (status ? "?status=" + encodeURIComponent(status) : ""),
+  ),
+  updateReport: (reportId: string, changes: { status: AdminReportStatus; resolutionNote?: string }) =>
+    request<{ ok: true; status: AdminReportStatus }>(
+      root + "/reports/" + encodeURIComponent(reportId), patch(changes),
+    ),
+  audit: () => request<{ ok: true; events: AdminAuditEvent[] }>(root + "/audit?limit=120"),
+  bots: () => request<{ ok: true; bots: AdminBot[] }>(root + "/bots"),
+  createBot: (body: { name: string; description: string; commands: string[]; permissions: string[] }) =>
+    request<AdminBotCreated>(root + "/bots", post(body)),
+  updateBot: (botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status">>) =>
+    request<{ ok: true; changed: string[] }>(root + "/bots/" + encodeURIComponent(botId), patch(changes)),
+};
