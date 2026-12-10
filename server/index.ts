@@ -1,0 +1,264 @@
+import { Buffer } from "node:buffer";
+import { createReadStream } from "node:fs";
+import { access, readFile, stat } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Pool, types } from "pg";
+import { WebSocketServer } from "ws";
+import app from "../src/index.js";
+import { originIsAllowed, resolveAuthenticatedAccount } from "../src/auth/handlers.js";
+import type { Env } from "../src/env.js";
+import { NodeLiveEventsHub } from "./live-events.js";
+import { PostgresD1Database } from "./postgres-d1-adapter.js";
+
+const HOST = process.env.HOST ?? "127.0.0.1";
+const PORT = Number(process.env.PORT ?? "3000");
+const MAX_REQUEST_BYTES = 10 * 1024 * 1024;
+const DIST_DIR = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
+
+types.setTypeParser(20, (value) => {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : value;
+});
+
+const MIME_TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+function nodeHeadersToWeb(headers: IncomingMessage["headers"]): Headers {
+  const result = new Headers();
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
+    result.set(name, Array.isArray(value) ? value.join(", ") : value);
+  }
+  return result;
+}
+
+async function toWebRequest(request: IncomingMessage): Promise<Request> {
+  const headers = nodeHeadersToWeb(request.headers);
+  const forwardedProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const protocol = forwardedProto === "https" ? "https" : "http";
+  const host = headers.get("host") ?? "localhost";
+  const url = protocol + "://" + host + (request.url ?? "/");
+  const method = (request.method ?? "GET").toUpperCase();
+  const bodyAllowed = method !== "GET" && method !== "HEAD";
+
+  let body: Buffer | undefined;
+  if (bodyAllowed) {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of request) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buffer.byteLength;
+      if (total > MAX_REQUEST_BYTES) {
+        throw new Error("request_body_too_large");
+      }
+      chunks.push(buffer);
+    }
+    const combined = Buffer.concat(chunks);
+    if (combined.byteLength > 0) body = combined;
+  }
+
+  return new Request(url, {
+    method,
+    headers,
+    ...(body ? { body } : {}),
+    redirect: "manual",
+  });
+}
+
+function sendNodeResponse(response: Response, target: ServerResponse): Promise<void> {
+  target.statusCode = response.status;
+  response.headers.forEach((value, key) => target.setHeader(key, value));
+  if (response.body === null) {
+    target.end();
+    return Promise.resolve();
+  }
+  return response.arrayBuffer().then((body) => target.end(Buffer.from(body)));
+}
+
+async function assetsFetch(request: Request): Promise<Response> {
+  const pathname = decodeURIComponent(new URL(request.url).pathname);
+  const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const target = resolve(DIST_DIR, relative);
+  if (target !== DIST_DIR && !target.startsWith(DIST_DIR + sep)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  let selected = target;
+  try {
+    await access(selected);
+    const metadata = await stat(selected);
+    if (!metadata.isFile()) selected = resolve(DIST_DIR, "index.html");
+  } catch {
+    if (extname(relative)) return new Response("Not found", { status: 404 });
+    selected = resolve(DIST_DIR, "index.html");
+  }
+
+  try {
+    const body = await readFile(selected);
+    const extension = extname(selected).toLowerCase();
+    const headers = new Headers({
+      "Content-Type": MIME_TYPES[extension] ?? "application/octet-stream",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    });
+    if (extension === ".html") headers.set("Cache-Control", "no-cache");
+    else headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    return new Response(body, { status: 200, headers });
+  } catch {
+    return new Response("Application assets are not built.", { status: 503 });
+  }
+}
+
+function rejectUpgrade(socket: import("node:stream").Duplex, status: number, message: string): void {
+  const statusText = status === 401 ? "Unauthorized" :
+    status === 403 ? "Forbidden" :
+    status === 404 ? "Not Found" :
+    status === 426 ? "Upgrade Required" : "Service Unavailable";
+  socket.write(
+    "HTTP/1.1 " + status + " " + statusText + "\r\n" +
+    "Connection: close\r\n" +
+    "Content-Type: text/plain; charset=utf-8\r\n" +
+    "Content-Length: " + Buffer.byteLength(message) + "\r\n\r\n" +
+    message,
+  );
+  socket.destroy();
+}
+
+async function start(): Promise<void> {
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
+    throw new Error("PORT must be a valid TCP port.");
+  }
+  if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is required; refusing to start without PostgreSQL.");
+  }
+
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 10,
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+    application_name: "sky-messenger-api",
+  });
+  await pool.query("SELECT 1");
+
+  const hub = new NodeLiveEventsHub();
+  const env: Env = {
+    DB: new PostgresD1Database(pool),
+    LIVE_EVENTS: hub.namespace(),
+    ASSETS: { fetch: assetsFetch },
+    AUTH_ENABLED: process.env.AUTH_ENABLED ?? "false",
+    OPAQUE_SERVER_SETUP: process.env.OPAQUE_SERVER_SETUP,
+    OPAQUE_DUMMY_REGISTRATION_RECORD: process.env.OPAQUE_DUMMY_REGISTRATION_RECORD,
+    AUTH_INDEX_SECRET: process.env.AUTH_INDEX_SECRET,
+    OWNER_BOOTSTRAP_TOKEN: process.env.OWNER_BOOTSTRAP_TOKEN,
+  };
+
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const request = await toWebRequest(incoming);
+      if (new URL(request.url).pathname === "/health") {
+        const dbCheck = await pool.query<{ accounts_table: string | null }>(
+          "SELECT to_regclass('public.accounts') AS accounts_table",
+        );
+        const ready = Boolean(dbCheck.rows[0]?.accounts_table);
+        const health = Response.json({
+          ok: ready,
+          service: "sky-messenger-api",
+          stage: "vds-postgresql",
+          database: "postgresql",
+          databaseSchemaReady: ready,
+          liveEventsConfigured: true,
+        }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+        await sendNodeResponse(health, outgoing);
+        return;
+      }
+
+      const response = await app.fetch(request, env);
+      await sendNodeResponse(response, outgoing);
+    } catch (error) {
+      const tooLarge = error instanceof Error && error.message === "request_body_too_large";
+      const response = Response.json(
+        { error: tooLarge ? "payload_too_large" : "internal_error" },
+        { status: tooLarge ? 413 : 500, headers: { "Cache-Control": "no-store" } },
+      );
+      await sendNodeResponse(response, outgoing);
+    }
+  });
+
+  const webSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  server.on("upgrade", (incoming, socket, head) => {
+    void (async () => {
+      try {
+        const request = await toWebRequest(incoming);
+        const url = new URL(request.url);
+        if (url.pathname !== "/api/v1/live") {
+          rejectUpgrade(socket, 404, "Not found");
+          return;
+        }
+        if (request.method !== "GET" ||
+            request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+          rejectUpgrade(socket, 426, "WebSocket upgrade required");
+          return;
+        }
+        if (!originIsAllowed(request)) {
+          rejectUpgrade(socket, 403, "Origin not allowed");
+          return;
+        }
+
+        const account = await resolveAuthenticatedAccount(request, env);
+        if (!account) {
+          rejectUpgrade(socket, 401, "Authentication required");
+          return;
+        }
+        if (!account.deviceId) {
+          rejectUpgrade(socket, 403, "Registered device required");
+          return;
+        }
+
+        webSockets.handleUpgrade(incoming, socket, head, (webSocket) => {
+          hub.accept(account.accountUuid + ":" + account.deviceId, webSocket);
+        });
+      } catch {
+        rejectUpgrade(socket, 503, "Live service unavailable");
+      }
+    })();
+  });
+
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
+  server.listen(PORT, HOST, () => {
+    console.log("[sky] API listening on " + HOST + ":" + PORT);
+  });
+
+  const shutdown = async () => {
+    server.close();
+    hub.closeAll();
+    webSockets.close();
+    await pool.end();
+  };
+  process.once("SIGTERM", () => { void shutdown(); });
+  process.once("SIGINT", () => { void shutdown(); });
+}
+
+start().catch((error: unknown) => {
+  console.error("[sky] startup failed:", error instanceof Error ? error.message : "unknown error");
+  process.exitCode = 1;
+});
