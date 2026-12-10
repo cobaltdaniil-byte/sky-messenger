@@ -86,8 +86,8 @@ jobs:
             exit 1
           fi
           changed="$(git diff --name-only "$BASE_SHA...HEAD")"
-          printf '%s\\n' "$changed"
-          if printf '%s\\n' "$changed" | grep -Eq '^(migrations/|wrangler\\.preview-migrations\\.jsonc$|wrangler\\.browser-preview\\.jsonc$)'; then
+          printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Eq '^(migrations/|wrangler\.preview-migrations\.jsonc$|wrangler\.browser-preview\.jsonc$)'; then
             echo "required=true" >> "$GITHUB_OUTPUT"
             echo "D1 schema or Preview database configuration changed."
           else
@@ -164,7 +164,7 @@ jobs:
   deploy_preview:
     needs: [detect_preview_migration_changes, purge_public_bootstrap_artifacts, migrate_preview_d1]
     name: Deploy isolated browser Worker and verify URL
-    # Never deploy Worker code until its matching schema migrations have succeeded.
+    # Never deploy before any required schema migration succeeds; code-only changes skip D1 migrations.
     permissions:
       contents: write
     # The target is the separately named sky-messenger-pr-1 Worker.
