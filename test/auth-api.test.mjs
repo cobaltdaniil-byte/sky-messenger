@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { AuthApiError, createAuthApi } from "../.test-build/src/client/auth-api.js";
 
-const account = { id: "1", name: "SKY Owner", role: "owner", verified: true };
+const account = { id: "483920175", name: "SKY Owner", role: "owner", verified: true };
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -62,7 +62,7 @@ test("registration finish sends ciphertext envelopes only and never sends the re
     phoneSource: "manual",
   });
 
-  assert.equal(result.account.id, "1");
+  assert.equal(result.account.id, "483920175");
   assert.deepEqual(Object.keys(sentPayload).sort(), [
     "passwordKeyEnvelope",
     "phoneSource",
@@ -77,7 +77,7 @@ test("registration finish sends ciphertext envelopes only and never sends the re
   assert.equal(JSON.stringify(sentPayload).includes("phoneNumber"), false);
 });
 
-test("registration start sends only the one-time owner token when it is explicitly supplied", async () => {
+test("ordinary registration never sends an owner bootstrap token", async () => {
   let sentPayload;
   const api = createAuthApi(async (url, init) => {
     assert.equal(url, "/api/v1/auth/registration/start");
@@ -86,20 +86,46 @@ test("registration start sends only the one-time owner token when it is explicit
       registrationTicket: "t".repeat(43),
       registrationResponse: "opaque-response",
       serverStaticPublicKey: "server-public-key",
-      firstAccountSetup: true,
+      firstAccountSetup: false,
       expiresInSeconds: 600,
     });
   });
 
   const result = await api.startRegistration({
+    login: "regular-user",
+    displayName: "Regular User",
+    registrationRequest: "opaque-request",
+  });
+
+  assert.equal(result.firstAccountSetup, false);
+  assert.equal("ownerBootstrapToken" in sentPayload, false);
+});
+
+test("admin bootstrap registration uses a separate one-time route", async () => {
+  const calls = [];
+  const api = createAuthApi(async (url, init) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
+    if (url.endsWith("/status")) return jsonResponse({ available: true });
+    return jsonResponse({
+      registrationTicket: "o".repeat(43),
+      registrationResponse: "owner-response",
+      serverStaticPublicKey: "server-public-key",
+      firstAccountSetup: true,
+      expiresInSeconds: 600,
+    });
+  });
+
+  assert.deepEqual(await api.getAdminRegistrationStatus(), { available: true });
+  const result = await api.startOwnerRegistration({
     login: "sky-owner",
     displayName: "SKY Owner",
     registrationRequest: "opaque-request",
     ownerBootstrapToken: "one-time-owner-token",
   });
-
   assert.equal(result.firstAccountSetup, true);
-  assert.equal(sentPayload.ownerBootstrapToken, "one-time-owner-token");
+  assert.equal(calls[0].url, "/api/v1/auth/admin-registration/status");
+  assert.equal(calls[1].url, "/api/v1/auth/admin-registration/start");
+  assert.equal(calls[1].body.ownerBootstrapToken, "one-time-owner-token");
 });
 
 test("API errors preserve machine-readable code and HTTP status", async () => {
