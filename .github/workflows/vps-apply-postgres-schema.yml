@@ -6,7 +6,13 @@ on:
       - feature/vds-node-migration
     paths:
       - "server/**"
+      - "src/**"
+      - "public/**"
+      - "scripts/deploy-vds-app.sh"
+      - "scripts/provision-vds-auth.mjs"
       - "migrations/**"
+      - "index.html"
+      - "vite.config.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/vps-apply-postgres-schema.yml"
@@ -181,3 +187,24 @@ jobs:
           REMOTE
 
           echo "VDS PostgreSQL schema was applied and verified. Existing application data was not imported or overwritten."
+
+      - name: Build and launch the latest SKY Messenger on VDS
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \\
+            -p "$VPS_SSH_PORT" \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
+            -o PreferredAuthentications=password \\
+            -o PubkeyAuthentication=no \\
+            -o PasswordAuthentication=yes \\
+            -o ConnectTimeout=10 \\
+            -o LogLevel=ERROR \\
+            root@"$VPS_HOST" 'cd /opt/sky-messenger/vds-migration && bash scripts/deploy-vds-app.sh'
