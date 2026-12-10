@@ -1030,7 +1030,7 @@ function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMet
 }
 function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
   if (!adminRuntimeLimits) return;
-  const rows = [
+  const rows: Array<[string, string, string]> = [
     ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию", "На один вызов"],
     ["Память одного isolate", "128 MB", "На один isolate"],
     ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
