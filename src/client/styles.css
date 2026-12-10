@@ -4213,3 +4213,353 @@ body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main
     margin-block: auto;
   }
 }
+
+
+/* Admin workspace: fixed left navigation, independently scrollable work area. */
+.admin-view {
+  display: flex !important;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden !important;
+  padding: 0;
+}
+
+.admin-view > .messenger-topbar {
+  flex: 0 0 auto;
+}
+
+.admin-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid #e8f0f6;
+  background: #fff;
+}
+
+.admin-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 12px 12px;
+  border-right: 1px solid #e6eff6;
+  background: #f8fbfe;
+}
+
+.admin-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 15px;
+  border-bottom: 1px solid #e7f0f6;
+}
+
+.admin-sidebar-mark {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px;
+  color: #fff;
+  background: #168fd4;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.admin-sidebar-brand-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-sidebar-brand-copy strong {
+  color: #31566d;
+  font-size: .9rem;
+  letter-spacing: .12em;
+}
+
+.admin-sidebar-brand-copy small {
+  color: #8299a8;
+  font-size: .68rem;
+}
+
+.admin-sidebar .admin-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-height: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-sidebar .admin-tabs button {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 43px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: #547185;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  font-size: .78rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.admin-sidebar .admin-tabs button:hover {
+  background: #eef7fd;
+}
+
+.admin-sidebar .admin-tabs button.is-active {
+  border-color: #d7ecf9;
+  color: #087fc5;
+  background: #e8f5fe;
+}
+
+.admin-nav-glyph {
+  display: inline-grid;
+  flex: 0 0 21px;
+  width: 21px;
+  place-items: center;
+  color: #6a9cbb;
+  font-size: 1.08rem;
+  line-height: 1;
+}
+
+.admin-sidebar-footer {
+  display: grid;
+  gap: 9px;
+  margin-top: auto;
+  padding: 13px 5px 0;
+  border-top: 1px solid #e7f0f6;
+}
+
+.admin-sidebar-footer p {
+  margin: 0 5px;
+  color: #91a5b1;
+  font-size: .66rem;
+  line-height: 1.4;
+}
+
+.admin-logout-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 10px;
+  border: 1px solid #f0dede;
+  border-radius: 11px;
+  color: #b34e4e;
+  background: #fffafa;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
+.admin-logout-button:hover {
+  border-color: #e7c2c2;
+  background: #fff2f2;
+}
+
+.admin-logout-button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.admin-logout-button svg {
+  flex: 0 0 19px;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.admin-content-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+
+.admin-content-column > .admin-heading {
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 18px 22px;
+  border-bottom: 1px solid #edf2f6;
+}
+
+.admin-content-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 22px 30px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-content-scroll > .admin-status {
+  margin: 0 0 16px;
+}
+
+.admin-content-scroll > .admin-console-panel {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  /* Do not clip tall sign-in, registration or recovery forms to the viewport. */
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  #app {
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    height: auto;
+    min-height: 0;
+    flex: 0 0 auto;
+  }
+
+  .admin-layout {
+    grid-template-columns: 138px minmax(0, 1fr);
+  }
+
+  .admin-sidebar {
+    gap: 12px;
+    padding: 12px 7px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .admin-sidebar-brand {
+    gap: 7px;
+    padding: 0 3px 11px;
+  }
+
+  .admin-sidebar-mark {
+    flex-basis: 31px;
+    width: 31px;
+    height: 31px;
+    border-radius: 10px;
+    font-size: .95rem;
+  }
+
+  .admin-sidebar-brand-copy strong {
+    font-size: .78rem;
+  }
+
+  .admin-sidebar-brand-copy small {
+    font-size: .6rem;
+  }
+
+  .admin-sidebar .admin-tabs {
+    gap: 4px;
+  }
+
+  .admin-sidebar .admin-tabs button {
+    gap: 6px;
+    min-height: 42px;
+    padding: 8px 6px;
+    border-radius: 9px;
+    font-size: .66rem;
+  }
+
+  .admin-nav-glyph {
+    flex-basis: 17px;
+    width: 17px;
+    font-size: .96rem;
+  }
+
+  .admin-sidebar-footer {
+    gap: 7px;
+    padding: 10px 1px 0;
+  }
+
+  .admin-sidebar-footer p {
+    margin: 0 3px;
+    font-size: .58rem;
+  }
+
+  .admin-logout-button {
+    gap: 6px;
+    min-height: 40px;
+    padding: 8px 6px;
+    font-size: .68rem;
+  }
+
+  .admin-logout-button svg {
+    flex-basis: 17px;
+    width: 17px;
+    height: 17px;
+  }
+
+  .admin-content-column > .admin-heading {
+    gap: 8px;
+    padding: 13px 12px;
+  }
+
+  .admin-heading h2 {
+    font-size: 1rem;
+  }
+
+  .admin-heading p:not(.eyebrow) {
+    font-size: .68rem;
+  }
+
+  .admin-content-scroll {
+    padding: 12px 11px max(24px, env(safe-area-inset-bottom));
+    scrollbar-gutter: auto;
+  }
+
+  .admin-summary-row {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-content-scroll .admin-section-heading {
+    flex-wrap: wrap;
+  }
+}
