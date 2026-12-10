@@ -1,4 +1,4 @@
-import type { WebSocket } from "ws";
+import type { RawData, WebSocket } from "ws";
 import { WebSocket as WebSocketClass } from "ws";
 import type { DurableObjectNamespace, DurableObjectStub } from "../src/env.js";
 
@@ -10,6 +10,13 @@ export interface SkyLiveEventPayload {
 
 export class NodeLiveEventsHub {
   private readonly rooms = new Map<string, Set<WebSocket>>();
+
+  constructor(private readonly onTraffic?: (incomingBytes: number, outgoingBytes: number) => void) {}
+
+  private frameBytes(data: RawData): number {
+    if (Array.isArray(data)) return data.reduce((sum, part) => sum + part.byteLength, 0);
+    return data.byteLength;
+  }
 
   accept(room: string, socket: WebSocket): void {
     const sockets = this.rooms.get(room) ?? new Set<WebSocket>();
@@ -24,8 +31,10 @@ export class NodeLiveEventsHub {
     socket.on("close", remove);
     socket.on("error", remove);
     socket.on("message", (data) => {
+      this.onTraffic?.(this.frameBytes(data), 0);
       if (data.toString() === "ping" && socket.readyState === WebSocketClass.OPEN) {
         socket.send("pong");
+        this.onTraffic?.(0, 4);
       }
     });
   }
@@ -39,6 +48,7 @@ export class NodeLiveEventsHub {
       if (socket.readyState !== WebSocketClass.OPEN) continue;
       try {
         socket.send(serialized);
+        this.onTraffic?.(0, new TextEncoder().encode(serialized).byteLength);
         delivered += 1;
       } catch {
         try { socket.close(1011, "Live delivery failed"); } catch { /* closed */ }
