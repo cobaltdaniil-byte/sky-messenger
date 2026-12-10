@@ -1,5 +1,4 @@
 name: Cloudflare source inventory for VDS migration
-# Triggered again after the user added the dedicated migration token.
 
 on:
   push:
@@ -14,86 +13,88 @@ permissions:
 
 jobs:
   inspect:
-    name: Identify production D1 database and Worker bindings (read-only)
+    name: Identify the active D1 source and count rows without exposing records
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: Validate protected Cloudflare credentials
+      - name: Validate Cloudflare migration token
         shell: bash
         env:
           CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
-          CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ -z "${CLOUDFLARE_MIGRATION_API_TOKEN:-}" && -z "${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-}" ]]; then
-            echo "::error::CLOUDFLARE_MIGRATION_API_TOKEN is required."
+          TOKEN="${CLOUDFLARE_MIGRATION_API_TOKEN:-}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::CLOUDFLARE_MIGRATION_API_TOKEN is missing."
             exit 1
           fi
           command -v curl
           command -v jq
-          echo "Protected migration credentials are present; secret values remain hidden."
+          echo "Migration API token present; value is never printed."
 
-      - name: Inspect D1 inventory and Worker bindings using read-only migration token
+      - name: Inspect D1 tables and row counts via read-only queries
         shell: bash
         env:
           CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
-          CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
+          TOKEN="$CLOUDFLARE_MIGRATION_API_TOKEN"
           ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
           API="https://api.cloudflare.com/client/v4"
-          work="$RUNNER_TEMP/cf-inventory"
+          work="$RUNNER_TEMP/sky-d1-inspect"
           mkdir -p "$work"
-          TOKEN="${CLOUDFLARE_MIGRATION_API_TOKEN:-$CLOUDFLARE_D1_MIGRATIONS_API_TOKEN}"
+          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
 
-          verify="$work/token-verify.json"
-          verify_code="$(curl --silent --show-error -w '%{http_code}' -o "$verify" \
-            -H "Authorization: Bearer $TOKEN" "$API/user/tokens/verify")"
-          echo "MIGRATION_TOKEN verification_http=$verify_code valid=$(jq -r '.success // false' "$verify")"
-          if [[ "$verify_code" != "200" ]] || ! jq -e '.success == true' "$verify" >/dev/null; then
-            echo "::error::Cloudflare migration token verification failed."
-            jq -r '.errors[]? | "CLOUDFLARE_ERROR code=" + (.code|tostring) + " message=" + .message' "$verify" | head -n 5 || true
+          d1="$work/databases.json"
+          code="$(curl --silent --show-error -w '%{http_code}' -o "$d1" "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100&page=1")"
+          if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$d1" >/dev/null; then
+            echo "::error::D1 database inventory failed with HTTP $code."
             exit 1
           fi
-
-          d1="$work/d1-inventory.json"
-          d1_code="$(curl --silent --show-error -w '%{http_code}' -o "$d1" \
-            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100")"
-          if [[ "$d1_code" != "200" ]] || ! jq -e '.success == true and (.result | type == "array")' "$d1" >/dev/null; then
-            echo "::error::D1 database inventory failed (HTTP $d1_code)."
-            jq -r '.errors[]? | "CLOUDFLARE_ERROR code=" + (.code|tostring) + " message=" + .message' "$d1" | head -n 5 || true
-            exit 1
-          fi
-          echo "D1_DATABASES_BEGIN"
           jq -r '.result[] | "D1_DATABASE name=" + .name + " id=" + .uuid' "$d1"
-          echo "D1_DATABASES_END"
 
           for worker in sky-messenger sky-messenger-pr-1; do
-            settings="$work/worker-$worker-settings.json"
-            code="$(curl --silent --show-error -w '%{http_code}' -o "$settings" \
-              -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            settings="$work/$worker-settings.json"
+            code="$(curl --silent --show-error -w '%{http_code}' -o "$settings" "${AUTH[@]}" \
               "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings")"
-            if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$settings" >/dev/null 2>&1; then
+            if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$settings" >/dev/null; then
               echo "WORKER_SETTINGS name=$worker http=$code available=false"
-              jq -r '.errors[]? | "CLOUDFLARE_ERROR code=" + (.code|tostring) + " message=" + .message' "$settings" | head -n 5 || true
               continue
             fi
             echo "WORKER_SETTINGS name=$worker available=true"
             jq -r --arg worker "$worker" '
               .result.bindings[]?
-              | "WORKER_BINDING worker=" + $worker
-                + " type=" + (.type // "unknown")
-                + " name=" + (.name // "unknown")
-                + (if .type == "d1" then " database_id=" + (.id // "unknown") else "" end)
-                + (if .type == "durable_object_namespace" then " class_name=" + (.class_name // "unknown") else "" end)
-                + (if .type == "kv_namespace" or .type == "r2_bucket" then " resource_id=" + (.namespace_id // .id // .bucket_name // "unknown") else "" end)
-            ' "$settings"
-            jq -r --arg worker "$worker" '
-              "WORKER_SETTING_SUMMARY worker=" + $worker
-                + " binding_count=" + ((.result.bindings // []) | length | tostring)
-                + " variable_names=" + ([.result.vars[]?.name] | join(","))
+              | select(.type == "d1")
+              | "WORKER_D1 worker=" + $worker + " binding=" + .name + " database_id=" + (.id // "unknown")
             ' "$settings"
           done
 
-          echo "Read-only inventory complete. No user rows or secret values were read."
+          # The deployed PR Worker has been the app runtime used during development;
+          # inspect its bound DB, but do not assume it is production until counts confirm it.
+          PREVIEW_DB_ID="d751f63c-7e41-44ea-984e-986937988773"
+          query() {
+            local sql="$1"
+            local output="$2"
+            local body
+            body="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+            local http
+            http="$(curl --silent --show-error -w '%{http_code}' -o "$output" -X POST "${AUTH[@]}" \
+              --data "$body" "$API/accounts/$ACCOUNT_ID/d1/database/$PREVIEW_DB_ID/query")"
+            if [[ "$http" != "200" ]] || ! jq -e '.success == true' "$output" >/dev/null; then
+              echo "::error::Read-only D1 query failed (HTTP $http)."
+              jq -r '.errors[]? | "D1_QUERY_ERROR " + (.message // "unknown")' "$output" | head -n 5 || true
+              return 1
+            fi
+          }
+
+          query "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name" "$work/tables.json"
+          echo "D1_TABLE_COUNTS_BEGIN"
+          while IFS= read -r table; do
+            [[ "$table" =~ ^[A-Za-z0-9_]+$ ]] || continue
+            query "SELECT COUNT(*) AS row_count FROM \"$table\"" "$work/count.json"
+            count="$(jq -r '.result[0].results[0].row_count // 0' "$work/count.json")"
+            echo "D1_TABLE table=$table rows=$count"
+          done < <(jq -r '.result[0].results[]?.name' "$work/tables.json")
+          echo "D1_TABLE_COUNTS_END"
+          echo "Only table names and counts were read; no user records were exported or modified."
