@@ -1,0 +1,73 @@
+name: Cloudflare source inventory for VDS migration
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/cloudflare-source-inventory.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Identify D1 databases and Worker bindings (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate Cloudflare read access
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::CLOUDFLARE_API_TOKEN is not configured."
+            exit 1
+          fi
+          command -v curl
+          command -v jq
+          echo "Cloudflare API token is available to this protected workflow."
+
+      - name: List D1 databases and inspect known Worker bindings
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
+          API="https://api.cloudflare.com/client/v4"
+          AUTH=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
+
+          d1_json="$RUNNER_TEMP/cloudflare-d1-inventory.json"
+          curl --fail --silent --show-error "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100" > "$d1_json"
+          if ! jq -e '.success == true and (.result | type == "array")' "$d1_json" >/dev/null; then
+            echo "::error::Cloudflare D1 inventory API returned an unsuccessful response."
+            jq -r '.errors[]?.message // empty' "$d1_json" | head -n 5
+            exit 1
+          fi
+
+          echo "D1_DATABASES_BEGIN"
+          jq -r '.result[] | "D1_DATABASE name=" + .name + " id=" + .uuid' "$d1_json"
+          echo "D1_DATABASES_END"
+
+          for worker in sky-messenger sky-messenger-pr-1; do
+            settings="$RUNNER_TEMP/worker-$worker-settings.json"
+            status=0
+            curl --fail --silent --show-error "${AUTH[@]}" \
+              "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings" > "$settings" || status=$?
+            if [[ "$status" -ne 0 ]] || ! jq -e '.success == true' "$settings" >/dev/null 2>&1; then
+              echo "WORKER_SETTINGS name=$worker available=false"
+              continue
+            fi
+            echo "WORKER_SETTINGS name=$worker available=true"
+            jq -r --arg worker "$worker" '
+              .result.bindings[]?
+              | select(.type == "d1")
+              | "WORKER_D1 worker=" + $worker + " binding=" + .name + " database_id=" + (.id // "unknown")
+            ' "$settings"
+          done
+
+          echo "Cloudflare inventory complete. No database rows, Worker code or secret values were read."
