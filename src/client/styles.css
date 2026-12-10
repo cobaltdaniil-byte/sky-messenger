@@ -3883,3 +3883,36 @@ input::placeholder { color: #a4b5c1; }
   .admin-audit-row { grid-template-columns: minmax(0,1fr); }
   .admin-audit-row small { grid-column: 1; text-align: left; }
 }
+
+
+/* Restore vertical scrolling for long-form messenger sections inside the fixed app shell. */
+@media (min-width: 761px) {
+  .messenger-main-area > .main-view:not([hidden]) {
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+  }
+
+  /* Chats and message history keep their own independently scrollable regions. */
+  #main-view-chats {
+    overflow: hidden !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .messenger-main-area > .main-view:not([hidden]) {
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* The chat list and active conversation have dedicated scroll containers. */
+  #main-view-chats {
+    overflow: hidden !important;
+  }
+}
