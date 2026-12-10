@@ -28,18 +28,16 @@ function envFor(role = "owner") {
   return {
     DB: {
       prepare(query) {
-        return {
-          bind() {
-            return {
-              async first() {
-                if (query.includes("FROM sessions")) return account;
-                return { count: 0 };
-              },
-              async all() { return { results: [] }; },
-              async run() { return { success: true, meta: { changes: 1 } }; },
-            };
+        const statement = {
+          bind() { return statement; },
+          async first() {
+            if (query.includes("FROM sessions")) return account;
+            return { count: 0 };
           },
+          async all() { return { results: [] }; },
+          async run() { return { success: true, meta: { changes: 1 } }; },
         };
+        return statement;
       },
     },
   };
