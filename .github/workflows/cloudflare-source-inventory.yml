@@ -20,32 +20,44 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
-            echo "::error::CLOUDFLARE_API_TOKEN is not configured."
+          TOKEN="${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-$CLOUDFLARE_API_TOKEN}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::No Cloudflare D1 API token is configured."
             exit 1
           fi
           command -v curl
           command -v jq
-          echo "Cloudflare API token is available to this protected workflow."
+          echo "A protected Cloudflare API token is available to the inventory workflow."
 
       - name: List D1 databases and inspect known Worker bindings
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATIONS_API_TOKEN }}
         run: |
           set -euo pipefail
+          TOKEN="${CLOUDFLARE_D1_MIGRATIONS_API_TOKEN:-$CLOUDFLARE_API_TOKEN}"
           ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
           API="https://api.cloudflare.com/client/v4"
-          AUTH=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
+          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+
+          verify_json="$RUNNER_TEMP/cloudflare-token-verification.json"
+          verify_code="$(curl --silent --show-error -w '%{http_code}' -o "$verify_json" "${AUTH[@]}" "$API/user/tokens/verify")"
+          if [[ "$verify_code" != "200" ]] || ! jq -e '.success == true' "$verify_json" >/dev/null; then
+            echo "::error::Cloudflare token verification failed (HTTP $verify_code)."
+            jq -r '.errors[]? | "Cloudflare error code=" + (.code|tostring) + " message=" + .message' "$verify_json" | head -n 5
+            exit 1
+          fi
+          echo "Cloudflare API token verified."
 
           d1_json="$RUNNER_TEMP/cloudflare-d1-inventory.json"
-          curl --fail --silent --show-error "${AUTH[@]}" \
-            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100" > "$d1_json"
-          if ! jq -e '.success == true and (.result | type == "array")' "$d1_json" >/dev/null; then
-            echo "::error::Cloudflare D1 inventory API returned an unsuccessful response."
-            jq -r '.errors[]?.message // empty' "$d1_json" | head -n 5
+          d1_code="$(curl --silent --show-error -w '%{http_code}' -o "$d1_json" "${AUTH[@]}" "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100")"
+          if [[ "$d1_code" != "200" ]] || ! jq -e '.success == true and (.result | type == "array")' "$d1_json" >/dev/null; then
+            echo "::error::Cloudflare D1 inventory failed (HTTP $d1_code)."
+            jq -r '.errors[]? | "Cloudflare error code=" + (.code|tostring) + " message=" + .message' "$d1_json" | head -n 5
             exit 1
           fi
 
