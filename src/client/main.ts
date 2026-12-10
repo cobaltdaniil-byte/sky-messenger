@@ -558,7 +558,7 @@ function clearLiveSocketTimers(): void {
 }
 
 function openLiveEventsSocket(): void {
-  if (liveStopped || !liveAccountPublicId || document.visibilityState !== "visible") return;
+  if (liveStopped || !liveAccountPublicId) return;
   if (liveSocket && (liveSocket.readyState === WebSocket.OPEN ||
       liveSocket.readyState === WebSocket.CONNECTING)) return;
 
@@ -566,9 +566,6 @@ function openLiveEventsSocket(): void {
   endpoint.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(endpoint);
   liveSocket = socket;
-  // Keep the active conversation responsive even if a network handshake stalls
-  // before the browser emits its WebSocket close event.
-  startActiveConversationFallbackPolling();
 
   socket.addEventListener("open", () => {
     if (liveSocket !== socket || liveStopped) {
@@ -642,7 +639,6 @@ function openLiveEventsSocket(): void {
     liveSocket = null;
     clearLiveSocketTimers();
     if (liveStopped || !liveAccountPublicId) return;
-    startActiveConversationFallbackPolling();
     const delay = liveRetryDelay;
     liveRetryDelay = Math.min(liveRetryDelay * 2, 30_000);
     liveReconnectTimer = window.setTimeout(() => {
@@ -677,8 +673,6 @@ function stopLiveEvents(): void {
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   clearRestoredHistoryMessages();
-  if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
-  unreadConversationPoll = null;
   activeMlsReceiptTransport = null;
   activeMlsReadReceiptFingerprint = "";
   activeMlsRenderedFingerprint = "";
@@ -690,7 +684,6 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsOutboxRetrySchedules.clear();
 
   mlsOutboxRetryInFlight.clear();
-  lastBackgroundInboxPollAt = 0;
   activeDeviceSession?.dispose();
   activeDeviceSession = null;
   mlsGroupManager = null;
@@ -698,32 +691,6 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
-  unreadConversationPoll = setInterval(() => {
-    // WebSocket events are authoritative while connected. Keep the D1 fallback
-    // quiet when the tab is hidden/offline or realtime delivery is healthy.
-    if (document.visibilityState !== "visible" || !navigator.onLine ||
-        liveSocket?.readyState === WebSocket.OPEN) return;
-
-    // Reconcile lists and MLS delivery only while the foreground fallback is needed.
-    void refreshMessenger();
-    if (activeConversation && isActiveConversationViewVisible()) {
-      const currentConversationId = activeConversation.conversation_uuid;
-      void syncActiveMlsConversation().then(async () => {
-        if (activeConversationId !== currentConversationId) return;
-        if (activeConversation?.kind !== "group") return;
-        if (activeInvitationRole === "recipient" && !activeMlsJoined) {
-          await publishActiveMlsKeyPackage();
-        } else if (activeInvitationRole === "initiator") {
-          await refreshGroupMembers(currentConversationId);
-          await refreshAvailableMlsKeyPackages();
-        }
-      });
-    }
-    if (Date.now() - lastBackgroundInboxPollAt >= 30_000) {
-      lastBackgroundInboxPollAt = Date.now();
-      syncBackgroundMlsConversations();
-    }
-  }, 15_000);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
   await refreshDeviceManagement();
 
@@ -2177,8 +2144,6 @@ const backgroundMlsInboxCursors = new Map<string, string>();
 const backgroundMlsSyncInFlight = new Set<string>();
 const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 const mlsOutboxRetryInFlight = new Set<string>();
-let lastBackgroundInboxPollAt = 0;
-
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
   return messages.map((message) => [
     message.deliveryId,
@@ -2253,35 +2218,6 @@ async function waitForMlsSyncIdle(): Promise<void> {
   while (mlsSyncBusy) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
-}
-let conversationPoll: number | null = null;
-let unreadConversationPoll: ReturnType<typeof setInterval> | null = null;
-let conversationPollBusy = false;
-
-function startActiveConversationFallbackPolling(): void {
-  if (!activeConversation ||
-      (activeMlsJoined && liveSocket?.readyState === WebSocket.OPEN) ||
-      conversationPoll !== null) return;
-
-  conversationPoll = window.setInterval(() => {
-    const current = activeConversation;
-    if (!current || document.visibilityState !== "visible" || !navigator.onLine) return;
-    if (activeMlsJoined && liveSocket?.readyState === WebSocket.OPEN) {
-      if (conversationPoll !== null) window.clearInterval(conversationPoll);
-      conversationPoll = null;
-      return;
-    }
-
-    void syncActiveMlsConversation();
-    if (!activeMlsJoined) {
-      if (current.kind === "group") void refreshGroupMembers(current.conversation_uuid);
-      if (activeInvitationRole === "initiator") {
-        void refreshAvailableMlsKeyPackages();
-      } else if (activeInvitationRole === "recipient") {
-        void publishActiveMlsKeyPackage();
-      }
-    }
-  }, 15_000);
 }
 
 async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void> {
@@ -3074,52 +3010,6 @@ function renderMlsMessages(messages: MlsConversationDisplayMessage[]): void {
   activeMlsRenderedFingerprint = mlsMessagesFingerprint(messages);
 }
 
-async function refreshActiveMlsMessageReceipts(): Promise<void> {
-  const transport = activeMlsReceiptTransport;
-  const conversationId = activeConversationId;
-  const container = messageHistory;
-  const ids = activeMlsOutboundMessageIds;
-  if (!transport || !conversationId || !container || !ids.length ||
-      document.visibilityState !== "visible") return;
-  try {
-    const summaries = await transport.getMessageReceiptSummaries(conversationId, ids);
-    if (transport !== activeMlsReceiptTransport || conversationId !== activeConversationId) return;
-    for (const summary of summaries) {
-      activeMlsReceiptSummaryCache.set(
-        conversationId + ":" + summary.clientMessageId,
-        summary,
-      );
-      const item = Array.from(container.querySelectorAll<HTMLElement>(".message-bubble"))
-        .find((candidate) => candidate.dataset.deliveryId === summary.clientMessageId);
-      const receipt = item?.querySelector<HTMLElement>(".message-receipt");
-      if (!receipt) continue;
-
-      const allRead = summary.recipientCount > 0 &&
-        summary.readCount >= summary.recipientCount;
-      const delivered = summary.deliveredCount > 0;
-      receipt.classList.remove("is-sent", "is-delivered", "is-read");
-      if (allRead) {
-        receipt.textContent = "✓✓";
-        receipt.classList.add("is-read");
-        receipt.title = "Прочитано";
-      } else if (delivered) {
-        receipt.textContent = "✓✓";
-        receipt.classList.add("is-delivered");
-        receipt.title = summary.readCount > 0
-          ? "Прочитано " + summary.readCount + " из " + summary.recipientCount
-          : "Доставлено";
-      } else {
-        receipt.textContent = "✓";
-        receipt.classList.add("is-sent");
-        receipt.title = "Отправлено";
-      }
-      receipt.setAttribute("aria-label", receipt.title);
-    }
-  } catch {
-    // A missed status poll is harmless; the next poll or live event retries it.
-  }
-}
-
 const mlsSyncRunner = createCoalescedAsyncRunner();
 
 function isRetryableMlsOutboxError(error: unknown): boolean {
@@ -3267,11 +3157,6 @@ async function syncActiveMlsConversation(): Promise<void> {
           activeGroupPendingRejoin
         );
       updateMlsComposerAvailability(joined);
-      if (joined && liveSocket?.readyState === WebSocket.OPEN &&
-          conversationPoll !== null) {
-        clearInterval(conversationPoll);
-        conversationPoll = null;
-      }
   
       const outboundMessageIds = synced.messages
         .filter((message) => message.direction === "outbound")
@@ -3411,8 +3296,6 @@ function closeConversation(): void {
   }
   groupDetailsExpanded = false;
   if (groupMembersPanel) groupMembersPanel.hidden = true;
-  if (conversationPoll !== null) window.clearInterval(conversationPoll);
-  conversationPoll = null;
   groupMembersRequestSequence += 1;
   activeConversationId = null;
   activeConversation = null;
@@ -3671,17 +3554,12 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
       await refreshAvailableMlsKeyPackages();
     }
   }
-  startActiveConversationFallbackPolling();
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    openLiveEventsSocket();
-    void refreshMessenger();
-    if (activeConversation) void syncActiveMlsConversation();
-  } else {
-    pauseLiveEvents();
-  }
+  // Retain the live connection in the background. If the browser suspends it,
+  // reconnect on resume; the WebSocket open handler catches up from the inbox.
+  if (document.visibilityState === "visible") openLiveEventsSocket();
 });
 
 window.addEventListener("pageshow", () => {
@@ -3690,13 +3568,11 @@ window.addEventListener("pageshow", () => {
 
 window.addEventListener("offline", () => {
   pauseLiveEvents();
-  startActiveConversationFallbackPolling();
 });
 
 window.addEventListener("online", () => {
+  // The WebSocket open handler performs one catch-up sync after reconnect.
   openLiveEventsSocket();
-  void refreshMessenger().then(() => syncBackgroundMlsConversations());
-  if (activeConversation) void syncActiveMlsConversation();
 });
 
 window.addEventListener("pagehide", () => {
@@ -3940,8 +3816,6 @@ logoutButton?.addEventListener("click", async () => {
       }
     }
     stopLiveEvents();
-    if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
-    unreadConversationPoll = null;
     activeMlsReceiptTransport = null;
     activeMlsReadReceiptFingerprint = "";
     updateUnreadChatBadge(0);
@@ -3962,7 +3836,6 @@ logoutButton?.addEventListener("click", async () => {
     mlsOutboxRetrySchedules.clear();
 
     mlsOutboxRetryInFlight.clear();
-    lastBackgroundInboxPollAt = 0;
     pendingRejoinKeyPackagesPublished.clear();
     publishedMlsKeyPackages.clear();
     automaticGroupInvitationInFlight.clear();
@@ -3971,8 +3844,6 @@ logoutButton?.addEventListener("click", async () => {
     activeInvitationRole = null;
     activeMlsInboxCursor = undefined;
     updateMlsComposerAvailability(false);
-    if (conversationPoll !== null) clearInterval(conversationPoll);
-    conversationPoll = null;
     if (conversationPreview) conversationPreview.hidden = true;
     if (chatEmptyPanel) chatEmptyPanel.hidden = false;
     messengerApp?.classList.remove("has-open-conversation");
@@ -4001,10 +3872,6 @@ logoutButton?.addEventListener("click", async () => {
 
 window.addEventListener("pagehide", () => {
   pendingCleanup();
-  if (conversationPoll !== null) clearInterval(conversationPoll);
-  conversationPoll = null;
-  if (unreadConversationPoll !== null) clearInterval(unreadConversationPoll);
-  unreadConversationPoll = null;
   activeConversationId = null;
   activeConversation = null;
   activeInvitationRole = null;
