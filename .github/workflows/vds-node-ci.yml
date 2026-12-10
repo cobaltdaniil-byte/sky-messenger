@@ -104,6 +104,42 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Verify the PostgreSQL auth rate-limit upsert
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At <<'SQL'
+          BEGIN;
+          INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
+          VALUES ('sky-rate-limit-regression-test', 'register-start', 1, 1)
+          ON CONFLICT(subject_hash, action, window_start)
+          DO UPDATE SET hits = auth_rate_limits.hits + 1
+          WHERE auth_rate_limits.hits < 3;
+          INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
+          VALUES ('sky-rate-limit-regression-test', 'register-start', 1, 1)
+          ON CONFLICT(subject_hash, action, window_start)
+          DO UPDATE SET hits = auth_rate_limits.hits + 1
+          WHERE auth_rate_limits.hits < 3;
+          INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
+          VALUES ('sky-rate-limit-regression-test', 'register-start', 1, 1)
+          ON CONFLICT(subject_hash, action, window_start)
+          DO UPDATE SET hits = auth_rate_limits.hits + 1
+          WHERE auth_rate_limits.hits < 3;
+          INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
+          VALUES ('sky-rate-limit-regression-test', 'register-start', 1, 1)
+          ON CONFLICT(subject_hash, action, window_start)
+          DO UPDATE SET hits = auth_rate_limits.hits + 1
+          WHERE auth_rate_limits.hits < 3;
+          DO $
+          BEGIN
+            IF (SELECT hits FROM auth_rate_limits WHERE subject_hash = 'sky-rate-limit-regression-test') <> 3 THEN
+              RAISE EXCEPTION 'auth rate-limit upsert did not enforce the three-hit cap';
+            END IF;
+          END $;
+          ROLLBACK;
+          SQL
+          echo "PostgreSQL auth rate-limit upsert verified: increments and maximum cap work."
+          SQL
       - name: Preflight D1 snapshot without modifying PostgreSQL
         shell: bash
         run: |
