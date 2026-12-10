@@ -213,7 +213,7 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
       ))
     ORDER BY account.created_at DESC
     LIMIT ?
-  `).bind(now, query, pattern, pattern, query, query, limit).all<UserRow>();
+  `).bind(query, pattern, pattern, query, query, limit).all<UserRow>();
   const users = (result.results ?? []).map((row) => publicUser(row, now));
   return json({ ok: true, users, limit, query });
 }
