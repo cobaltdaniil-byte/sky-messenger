@@ -3,7 +3,7 @@ import { translateD1Query } from "../server/postgres-sql.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
-  console.log("[vds] GROUP_LIST_QUERY=SKIPPED; DATABASE_URL is unavailable");
+  console.log("[vds] MESSAGING_SQL_PROBES=SKIPPED; DATABASE_URL is unavailable");
   process.exit(0);
 }
 
@@ -19,6 +19,23 @@ const schemaProbe = `
       'conversation_group_devices',
       'conversation_group_pending_invites'
     )
+`;
+
+const contactListQuery = `
+  SELECT cr.status, cr.created_at,
+    a.public_id AS other_public_id, a.display_name AS other_display_name,
+    a.is_verified AS other_verified, avatar.updated_at AS other_avatar_updated_at,
+    CASE WHEN cr.requester_uuid = ? THEN 'outgoing' ELSE 'incoming' END AS direction
+  FROM contact_requests cr
+  JOIN accounts a ON a.account_uuid =
+    CASE WHEN cr.requester_uuid = ? THEN cr.recipient_uuid ELSE cr.requester_uuid END
+  LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = a.account_uuid
+  WHERE NOT EXISTS (
+    SELECT 1 FROM admin_principals principal
+    WHERE principal.opaque_user_identifier = a.account_uuid
+  )
+    AND (cr.requester_uuid = ? OR cr.recipient_uuid = ?)
+  ORDER BY cr.created_at DESC LIMIT 200
 `;
 
 const groupConversationQuery = `
@@ -64,22 +81,42 @@ const groupConversationQuery = `
   ORDER BY COALESCE(latest_message_at, created_at) DESC LIMIT 100
 `;
 
+async function probe(name, sql, values) {
+  try {
+    const result = await pool.query(translateD1Query(sql), values);
+    console.log("[vds] " + name + "=OK; rows_for_sentinel=" + result.rowCount +
+      "; selected_columns=" + (result.fields?.length ?? 0));
+    return true;
+  } catch (error) {
+    const value = error && typeof error === "object" ? error : {};
+    const code = typeof value.code === "string" && /^[A-Z0-9]{5}$/.test(value.code)
+      ? value.code
+      : "UNKNOWN";
+    const message = typeof value.message === "string"
+      ? value.message.replace(/\s+/g, " ").slice(0, 300)
+      : "unknown error";
+    console.log("[vds] " + name + "=FAILED; code=" + code + "; error=" + message);
+    return false;
+  }
+}
+
 try {
-  const schema = await pool.query(
-    translateD1Query(schemaProbe),
-  );
+  const schema = await pool.query(translateD1Query(schemaProbe));
   const installed = Number(schema.rows[0]?.installed ?? 0);
-  console.log("[vds] GROUP_LIST_SCHEMA_FLAG=" + (installed === 3 ? "true" : "false") +
+  const groupsAvailable = installed === 3;
+  console.log("[vds] GROUP_LIST_SCHEMA_FLAG=" + String(groupsAvailable) +
     "; tables_visible=" + installed + "/3");
 
-  if (installed !== 3) {
-    console.log("[vds] GROUP_LIST_QUERY=SKIPPED; group schema flag is false");
-    process.exitCode = 0;
+  await probe(
+    "CONTACT_LIST_QUERY",
+    contactListQuery,
+    [diagnosticAccountUuid, diagnosticAccountUuid, diagnosticAccountUuid, diagnosticAccountUuid],
+  );
+
+  if (groupsAvailable) {
+    await probe("GROUP_LIST_QUERY", groupConversationQuery, [diagnosticAccountUuid]);
   } else {
-    const translated = translateD1Query(groupConversationQuery);
-    const queryResult = await pool.query(translated, [diagnosticAccountUuid]);
-    console.log("[vds] GROUP_LIST_QUERY=OK; rows_for_sentinel=0; selected_columns=" +
-      (queryResult.fields?.length ?? 0));
+    console.log("[vds] GROUP_LIST_QUERY=SKIPPED; group schema flag is false");
   }
 } catch (error) {
   const value = error && typeof error === "object" ? error : {};
@@ -89,7 +126,7 @@ try {
   const message = typeof value.message === "string"
     ? value.message.replace(/\s+/g, " ").slice(0, 300)
     : "unknown error";
-  console.log("[vds] GROUP_LIST_QUERY=FAILED; code=" + code + "; error=" + message);
+  console.log("[vds] MESSAGING_SQL_PROBES=FAILED; code=" + code + "; error=" + message);
   // Diagnostic only: it must never prevent the regular app from deploying.
 } finally {
   await pool.end();
