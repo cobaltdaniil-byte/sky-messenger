@@ -2367,3 +2367,14 @@
 - VDS validation run `48857360332` failed after the group invitation/removal stages, at the later direct-chat-after-group-removal assertion (`openConversation(pageC, "SKY Local User")`). It is not a successful full end-to-end pass and must not be reported as one. The mobile layout step was skipped as a result.
 - Next application milestone: add a safe, explicit same-account device rejoin path for existing group members, using a targeted KeyPackage/Commit/Welcome from a device already joined to that MLS group. Keep the two existing group UUIDs, pending invitations, encrypted state and PostgreSQL data untouched; do not unlock Send before the receiving device accepts its own Welcome.
 - Branch remains `feature/vds-node-migration`; `main` is unchanged.
+
+## 2026-12-11 — new group reproduction and PostgreSQL rate-limit migration check
+
+- User created a separate new group; read-only VDS snapshot shows `GROUP_CONVERSATIONS=3` (previously 2). Existing groups were not deleted or recreated.
+- Snapshot: `GROUP_MEMBER_DEVICE_ROWS=3`, `GROUP_INVITES_WAITING_FOR_KEY_PACKAGE=3`, `GROUP_INVITES_WAITING_FOR_WELCOME_ACK=0`, and `GROUP_APPLICATION_DELIVERIES_ALL_TIME=0`. The new group persisted, but the invitation handshake had not advanced at snapshot time.
+- VDS deployment for commit `0accd290d161ca4b85f73b69d3909eb050b237a1` succeeded (workflow `48860563775`): PostgreSQL schema verification and build/launch completed.
+- Active PostgreSQL catalog under both `postgres` and app role `sky_messenger` shows only the expanded migration-0030 action constraint `mls_rate_limits_new_action_check` on `public.mls_rate_limits`, allowing key-package publish/claim, delivery send/poll/ack, conversation-read, message-receipts and unread-counts.
+- The `23514` log records collected by the diagnostic workflow are historical entries from the prior application state. Their text names the old `mls_rate_limits_action_check` constraint; do not treat them as post-migration failures. Diagnostic now prints error messages and schema/search-path details to make future results unambiguous.
+- Diagnostic-only commits: `4cb3779` (structured multi-line logs), `4d7966a` (schema constraints), `e39e7e5` (constraint fields in filter), `35f941b` (include sanitized error message), `9ed7810` (compare postgres and app schema paths).
+- Server error metadata logging commit `0accd29` was deployed to VDS; no group, account, message, or database rows were modified by diagnostics.
+- Next: require a fresh browser reload and one open/revisit of the new group after deployment; then inspect only the post-deploy request window. Do not unlock group send manually or create another MLS epoch without accepted Welcome.
