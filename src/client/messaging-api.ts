@@ -6,6 +6,7 @@ export interface ContactEntry {
   other_public_id: string;
   other_display_name: string;
   other_verified: number | string;
+  other_avatar_updated_at?: number | string | null;
   direction: "incoming" | "outgoing";
 }
 
@@ -13,6 +14,7 @@ export interface ContactProfile {
   publicId: string;
   displayName: string;
   verified: boolean;
+  avatarUpdatedAt: number | null;
   isContact: boolean;
   blockedByMe: boolean;
   blockedByThem: boolean;
@@ -26,6 +28,7 @@ export interface ConversationEntry {
   other_public_id: string | null;
   other_display_name: string | null;
   other_verified: number | string | null;
+  other_avatar_updated_at?: number | string | null;
   group_name: string | null;
   created_by_device_uuid: string | null;
   created_by_public_id: string | null;
@@ -165,6 +168,14 @@ export const messagingApi = {
       "/api/v1/contacts/profile?publicId=" + encodeURIComponent(publicId),
     );
     return result.profile;
+  },
+  async uploadAvatar(imageBase64: string): Promise<{ ok: true; avatarUpdatedAt: number }> {
+    return request("/api/v1/contacts/avatar", {
+      method: "PUT", body: JSON.stringify({ imageBase64 }),
+    });
+  },
+  async deleteAvatar(): Promise<void> {
+    await request("/api/v1/contacts/avatar", { method: "DELETE" });
   },
   async openDirect(publicId: string): Promise<{ conversationId: string }> {
     return request("/api/v1/contacts/open", {
