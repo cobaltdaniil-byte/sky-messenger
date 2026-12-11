@@ -64,11 +64,23 @@ test("SQLite migration conversion preserves binary columns and trigger guards", 
   assert.doesNotMatch(sql, /CREATE TRIGGER IF NOT EXISTS/);
 });
 
-test("all 26 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
+
+test("SQLite trigger drops are translated to PostgreSQL table-qualified drops", () => {
+  const sql = convertSqliteMigrationToPostgres(`
+    DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_insert;
+    DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_update;
+    DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_delete;
+  `);
+  assert.match(sql, /DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_insert ON account_admin_roles;/);
+  assert.match(sql, /DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_update ON account_admin_roles;/);
+  assert.match(sql, /DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_delete ON account_admin_roles;/);
+});
+
+test("all 27 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 26);
+  assert.equal(names.length, 27);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);
