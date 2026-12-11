@@ -2223,6 +2223,53 @@ adminAuditRefreshButton?.addEventListener("click", () => {
   void refreshAdminAudit().catch((error) =>
     adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить аудит.", true));
 });
+adminRoleInviteForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (activeAccountRole !== "owner" || busy || !adminRoleInviteName || !adminRoleInviteLogin || !adminRoleInviteRole) return;
+  const displayName = adminRoleInviteName.value.trim();
+  const login = adminRoleInviteLogin.value.trim();
+  const role = adminRoleInviteRole.value;
+  if (!displayName || !login || (role !== "admin" && role !== "moderator" && role !== "support")) {
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Заполни имя, логин и допустимую роль.";
+    return;
+  }
+  const submit = adminRoleInviteSubmit;
+  if (submit) submit.disabled = true;
+  if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Создаём отдельное административное приглашение…";
+  if (adminRoleInviteOutput) adminRoleInviteOutput.hidden = true;
+  try {
+    const result = await adminConsoleApi.createAdminInvitation({ displayName, login, role });
+    if (adminRoleInviteUrl) adminRoleInviteUrl.value = result.invitation.registrationUrl;
+    if (adminRoleInviteOutput) adminRoleInviteOutput.hidden = false;
+    if (adminRoleInviteStatus) {
+      adminRoleInviteStatus.textContent =
+        "Приглашение для роли «" + adminRoleLabel(result.invitation.role) +
+        "» создано. Передай ссылку и логин только этому сотруднику.";
+    }
+    adminRoleInviteForm.reset();
+    if (adminRoleInviteRole) adminRoleInviteRole.value = "admin";
+    await refreshAdminInvitations();
+    await refreshAdminOverview();
+  } catch (error) {
+    if (adminRoleInviteStatus) {
+      adminRoleInviteStatus.textContent = error instanceof Error ? error.message : "Не удалось создать приглашение.";
+    }
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
+adminRoleInviteCopy?.addEventListener("click", async () => {
+  if (!adminRoleInviteUrl?.value) return;
+  try {
+    await navigator.clipboard.writeText(adminRoleInviteUrl.value);
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Одноразовая ссылка скопирована.";
+  } catch {
+    adminRoleInviteUrl.focus();
+    adminRoleInviteUrl.select();
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Скопируй выделенную ссылку вручную.";
+  }
+});
+
 adminBotForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions) return;
