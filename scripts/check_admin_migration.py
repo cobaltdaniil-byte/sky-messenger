@@ -109,7 +109,7 @@ assert connection.execute(
     "SELECT status, reason FROM account_controls WHERE account_uuid = 'owner-account'"
 ).fetchone() == ("banned", "administrative_identity_migrated")
 assert connection.execute(
-    "SELECT status, reason FROM account_controls WHERE account_uuid = 'target-account'"
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
 ).fetchone() == ("banned", "administrative_identity_migrated")
 assert connection.execute(
     "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
@@ -127,7 +127,7 @@ connection.execute(
     """
 )
 assert connection.execute(
-    "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'target-account'"
 ).fetchone() == ("banned", "test abuse")
 connection.execute("DELETE FROM account_controls WHERE account_uuid = 'target-account'")
 
