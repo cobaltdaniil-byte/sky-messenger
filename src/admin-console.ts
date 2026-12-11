@@ -517,6 +517,77 @@ async function revokeAdminInvitation(
   return json({ ok: true, invitationId: adminId, revoked: true });
 }
 
+async function updateAdminPrincipal(
+  request: Request,
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  adminId: string,
+): Promise<Response> {
+  if (!UUID_PATTERN.test(adminId)) {
+    return fail(400, "invalid_admin_id", "Некорректный ID административной учётной записи.");
+  }
+  if (adminId === actor.adminId) {
+    return fail(409, "cannot_manage_self", "Нельзя менять собственную административную роль или отключать свой доступ.");
+  }
+  const body = await readJsonObject(request, 8 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь изменения административной учётной записи.");
+
+  const role = body.role;
+  if (role !== undefined && role !== "admin" && role !== "moderator" && role !== "support") {
+    return fail(400, "invalid_admin_role", "Допустимые роли: администратор, модератор или поддержка. Владельца назначить нельзя.");
+  }
+  const disabled = body.disabled;
+  if (disabled !== undefined && typeof disabled !== "boolean") {
+    return fail(400, "invalid_admin_status", "Поле disabled должно быть логическим.");
+  }
+  if (role === undefined && disabled === undefined) {
+    return fail(400, "no_changes", "Не указаны изменения роли или статуса.");
+  }
+
+  const target = await db.prepare(`
+    SELECT admin_id, display_name, role, disabled_at
+    FROM admin_principals
+    WHERE admin_id = ?
+  `).bind(adminId).first<{
+    admin_id: string;
+    display_name: string;
+    role: "owner" | "admin" | "moderator" | "support";
+    disabled_at: number | null;
+  }>();
+  if (!target) return fail(404, "admin_not_found", "Административная учётная запись не найдена.");
+  if (target.role === "owner") {
+    return fail(403, "owner_protected", "Роль владельца нельзя изменить или отключить.");
+  }
+
+  const nextRole = role ?? target.role;
+  const nextDisabledAt = disabled === true ? Date.now()
+    : disabled === false ? null : target.disabled_at;
+  const result = await db.prepare(`
+    UPDATE admin_principals
+    SET role = ?, disabled_at = ?
+    WHERE admin_id = ? AND role <> 'owner'
+  `).bind(nextRole, nextDisabledAt, adminId).run();
+  if (result.meta.changes !== 1) {
+    return fail(409, "admin_update_conflict", "Административная учётная запись уже изменилась.");
+  }
+  if (disabled === true) {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(adminId).run();
+  }
+  await audit(db, actor, "admin.updated", "admin", adminId, {
+    role: nextRole,
+    disabled: nextDisabledAt !== null,
+  });
+  return json({
+    ok: true,
+    admin: {
+      id: target.admin_id,
+      displayName: target.display_name,
+      role: nextRole,
+      disabledAt: nextDisabledAt,
+    },
+  });
+}
+
 async function listDevices(db: D1Database, accountUuid: string): Promise<Response> {
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const account = await getAccount(db, accountUuid);
@@ -903,6 +974,7 @@ export async function handleAdminConsoleRequest(
     path.startsWith("/reports/") ? "reports:manage" :
     path === "/audit" ? "audit:read" :
     path === "/admin-invitations" || path.startsWith("/admin-invitations/") ? "roles:manage" :
+    path.startsWith("/admin-principals/") ? "roles:manage" :
     path === "/bots" ? (request.method === "GET" ? "bots:read" : "bots:manage") :
     path.startsWith("/bots/") ? "bots:manage" : "stats:read";
   const authorized = await authorize(request, env, permission);
@@ -946,6 +1018,10 @@ export async function handleAdminConsoleRequest(
   const invitationMatch = path.match(/^\/admin-invitations\/([0-9a-f-]+)$/iu);
   if (invitationMatch && request.method === "DELETE") {
     return revokeAdminInvitation(db, actor, invitationMatch[1]!);
+  }
+  const adminPrincipalMatch = path.match(/^\/admin-principals\/([0-9a-f-]+)$/iu);
+  if (adminPrincipalMatch && request.method === "PATCH") {
+    return updateAdminPrincipal(request, db, actor, adminPrincipalMatch[1]!);
   }
   if (path === "/bots" && request.method === "GET") return listBots(db);
   if (path === "/bots" && request.method === "POST") return createBot(request, db, actor);
