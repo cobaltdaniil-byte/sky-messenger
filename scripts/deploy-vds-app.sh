@@ -94,7 +94,7 @@ GROUP_SCHEMA_STATUS="$(runuser -u postgres -- psql -d sky_messenger -X -v ON_ERR
     );
 ")"
 IFS='|' read -r GROUP_SCHEMA_NAME GROUP_SCHEMA_COUNT GROUP_SCHEMA_TABLES <<< "$GROUP_SCHEMA_STATUS"
-printf '[vds] GROUP_SCHEMA=%s; required tables present=%s/3; tables=%s\\n' \
+printf '[vds] GROUP_SCHEMA=%s; required tables present=%s/3; tables=%s\n' \
   "$GROUP_SCHEMA_NAME" "$GROUP_SCHEMA_COUNT" "$GROUP_SCHEMA_TABLES"
 
 cat > "$SERVICE_FILE" <<'UNIT'
