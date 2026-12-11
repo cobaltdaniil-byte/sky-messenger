@@ -1312,13 +1312,13 @@ export async function handleAuthRequest(
   try {
     if (endpoint === "registration/start") {
       return request.method === "POST"
-        ? await startRegistration(request, env, false)
+        ? await startRegistration(request, env)
         : methodNotAllowed("POST");
     }
 
     if (endpoint === "registration/finish") {
       return request.method === "POST"
-        ? await finishRegistration(request, env, false)
+        ? await finishRegistration(request, env)
         : methodNotAllowed("POST");
     }
 
