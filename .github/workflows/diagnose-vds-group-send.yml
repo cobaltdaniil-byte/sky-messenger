@@ -1,0 +1,128 @@
+name: Diagnose SKY VDS group message sending
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/diagnose-vds-group-send.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-vds-group-send-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read-only group MLS delivery state on VDS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate SSH settings and install sshpass
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the provider-confirmed SSH host key
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing diagnostics."
+            exit 1
+          }
+          echo "VDS SSH host identity verified."
+
+      - name: Inspect group membership and MLS delivery counters without user content
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== service health ==="
+          systemctl is-active sky-messenger || true
+          curl --silent --show-error --max-time 10 http://127.0.0.1:3000/health || true
+          echo
+          echo "=== aggregate group membership ==="
+          runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'ACCOUNTS=' || count(*) FROM accounts;
+          SELECT 'ACTIVE_DEVICES=' || count(*) FROM account_devices WHERE revoked_at IS NULL;
+          SELECT 'GROUP_CONVERSATIONS=' || count(*) FROM conversations WHERE kind = 'group';
+          SELECT 'GROUP_MEMBER_DEVICE_ROWS=' || count(*) FROM conversation_group_devices;
+          SELECT 'GROUP_MEMBER_ACCOUNTS=' || count(DISTINCT account_uuid) FROM conversation_group_devices;
+          SELECT 'GROUP_CREATOR_DEVICE_JOINED=' || count(*)
+            FROM conversation_groups g
+            WHERE EXISTS (
+              SELECT 1 FROM conversation_group_devices d
+              WHERE d.conversation_uuid = g.conversation_uuid
+                AND d.device_uuid = g.created_by_device_uuid
+            );
+          SELECT 'GROUP_INVITES_WAITING_FOR_KEY_PACKAGE=' || count(*)
+            FROM conversation_group_pending_invites WHERE device_uuid IS NULL;
+          SELECT 'GROUP_INVITES_WAITING_FOR_WELCOME_ACK=' || count(*)
+            FROM conversation_group_pending_invites
+            WHERE device_uuid IS NOT NULL AND welcome_delivery_uuid IS NOT NULL;
+          SELECT 'GROUP_MLS_DELIVERIES_BY_TYPE=' || d.packet_type || ':' || count(*)
+            FROM mls_deliveries d
+            INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
+            WHERE c.kind = 'group'
+            GROUP BY d.packet_type ORDER BY d.packet_type;
+          SELECT 'GROUP_APPLICATION_DELIVERIES_LAST_HOUR=' || count(*)
+            FROM mls_deliveries d
+            INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
+            WHERE c.kind = 'group' AND d.packet_type = 'application'
+              AND d.created_at > (extract(epoch from now()) * 1000)::bigint - 3600000;
+          SELECT 'GROUP_APPLICATION_RECEIPTS_PENDING=' || count(*)
+            FROM mls_device_delivery_receipts r
+            INNER JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid
+            INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
+            WHERE c.kind = 'group' AND d.packet_type = 'application' AND r.delivered_at IS NULL;
+          SELECT 'GROUP_APPLICATION_RECEIPTS_DELIVERED=' || count(*)
+            FROM mls_device_delivery_receipts r
+            INNER JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid
+            INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
+            WHERE c.kind = 'group' AND d.packet_type = 'application' AND r.delivered_at IS NOT NULL;
+          SQL
+          echo "=== recent API request failures; identifiers redacted ==="
+          journalctl -u sky-messenger --since "60 minutes ago" --no-pager -o short-iso |
+            grep '\[sky-api\] request failed' |
+            sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}/<uuid>/g; s/[0-9]{9}/<sky-id>/g' |
+            tail -n 60 || true
+          echo "=== end of read-only group diagnostics ==="
+          REMOTE
+
+      - name: Summarize diagnostics
+        if: always()
+        run: |
+          echo "Read-only group diagnostics completed. Only aggregate counts and redacted request errors were queried; no message contents or database rows were modified." >> "$GITHUB_STEP_SUMMARY"
