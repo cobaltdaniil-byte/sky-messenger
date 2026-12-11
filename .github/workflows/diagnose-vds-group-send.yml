@@ -118,6 +118,34 @@ jobs:
                 AND package.claimed_at IS NULL
                 AND package.expires_at > (extract(epoch from now()) * 1000)::bigint
             );
+          SELECT 'GROUP_INVITE_AVAILABLE_KEY_PACKAGE_ROWS=' || count(*)
+            FROM conversation_group_pending_invites pending
+            INNER JOIN account_devices device
+              ON device.account_uuid = pending.account_uuid
+             AND device.revoked_at IS NULL
+            INNER JOIN mls_key_packages package
+              ON package.account_uuid = device.account_uuid
+             AND package.device_uuid = device.device_uuid
+            WHERE pending.device_uuid IS NULL
+              AND pending.key_package_uuid IS NULL
+              AND pending.commit_delivery_uuid IS NULL
+              AND pending.welcome_delivery_uuid IS NULL
+              AND package.claimed_at IS NULL
+              AND package.expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'GROUP_INVITES_WITH_AVAILABLE_KEY_PACKAGE=' || count(*)
+            FROM conversation_group_pending_invites pending
+            WHERE pending.device_uuid IS NULL
+              AND EXISTS (
+                SELECT 1
+                FROM account_devices device
+                INNER JOIN mls_key_packages package
+                  ON package.account_uuid = device.account_uuid
+                 AND package.device_uuid = device.device_uuid
+                WHERE device.account_uuid = pending.account_uuid
+                  AND device.revoked_at IS NULL
+                  AND package.claimed_at IS NULL
+                  AND package.expires_at > (extract(epoch from now()) * 1000)::bigint
+              );
           SELECT 'GROUP_INVITE_TARGETS_VISIBLE_IN_CREATOR_KEYPACKAGE_QUERY=' || count(DISTINCT pending.account_uuid)
             FROM conversation_group_pending_invites pending
             INNER JOIN conversations creator
