@@ -382,47 +382,71 @@ async function finishAdminRegistration(request: Request, env: Env): Promise<Resp
   const sessionToken = randomToken();
   const sessionHash = await sha256Base64Url(sessionToken);
   try {
-    const results = await configured.db.batch([
-      configured.db.prepare(`
-        INSERT INTO admin_principals (
-          admin_id, opaque_user_identifier, login_digest,
-          opaque_registration_record, display_name, role, created_at
+    const insertPrincipal = configured.db.prepare(`
+      INSERT INTO admin_principals (
+        admin_id, opaque_user_identifier, login_digest,
+        opaque_registration_record, display_name, role, created_at
+      )
+      SELECT admin_id, opaque_user_identifier, login_digest,
+        ?, display_name, role, ?
+      FROM admin_registration_invites
+      WHERE invite_token_hash = ? AND expires_at > ?
+        AND login_digest = ? AND NOT EXISTS (
+          SELECT 1 FROM admin_principals existing
+          WHERE existing.admin_id = admin_registration_invites.admin_id
+             OR existing.login_digest = admin_registration_invites.login_digest
         )
-        SELECT admin_id, opaque_user_identifier, login_digest,
-          ?, display_name, role, ?
-        FROM admin_registration_invites
-        WHERE invite_token_hash = ? AND expires_at > ?
-          AND login_digest = ? AND NOT EXISTS (
-            SELECT 1 FROM admin_principals existing
-            WHERE existing.admin_id = admin_registration_invites.admin_id
-               OR existing.login_digest = admin_registration_invites.login_digest
+        AND (
+          role <> 'owner' OR (
+            EXISTS (SELECT 1 FROM system_state WHERE id = 1 AND owner_claimed = 0)
+            AND NOT EXISTS (
+              SELECT 1 FROM admin_principals WHERE role = 'owner' AND disabled_at IS NULL
+            )
           )
-        ON CONFLICT DO NOTHING
-      `).bind(registrationRecord, now, inviteHash, now, loginDigest),
-      configured.db.prepare(`
-        INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at)
-        SELECT ?, admin_id, ?, ?
-        FROM admin_registration_invites
-        WHERE invite_token_hash = ? AND expires_at > ?
-          AND EXISTS (
-            SELECT 1 FROM admin_principals principal
-            WHERE principal.admin_id = admin_registration_invites.admin_id
-              AND principal.opaque_user_identifier = admin_registration_invites.opaque_user_identifier
-          )
-      `).bind(
-        sessionHash, now, now + SESSION_LIFETIME_SECONDS * 1000,
-        inviteHash, now,
-      ),
-      configured.db.prepare(`
-        DELETE FROM admin_registration_invites
-        WHERE invite_token_hash = ? AND EXISTS (
-          SELECT 1 FROM admin_sessions WHERE token_hash = ?
         )
-      `).bind(inviteHash, sessionHash),
-    ]);
+      ON CONFLICT DO NOTHING
+    `).bind(registrationRecord, now, inviteHash, now, loginDigest);
+    const claimInitialOwner = configured.db.prepare(`
+      UPDATE system_state SET owner_claimed = 1
+      WHERE id = 1 AND owner_claimed = 0
+        AND EXISTS (
+          SELECT 1 FROM admin_principals
+          WHERE admin_id = ? AND role = 'owner' AND disabled_at IS NULL
+        )
+    `).bind(invite.admin_id);
+    const insertSession = configured.db.prepare(`
+      INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at)
+      SELECT ?, admin_id, ?, ?
+      FROM admin_registration_invites
+      WHERE invite_token_hash = ? AND expires_at > ?
+        AND EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.admin_id = admin_registration_invites.admin_id
+            AND principal.opaque_user_identifier = admin_registration_invites.opaque_user_identifier
+        )
+        AND (role <> 'owner' OR EXISTS (
+          SELECT 1 FROM system_state WHERE id = 1 AND owner_claimed = 1
+        ))
+    `).bind(
+      sessionHash, now, now + SESSION_LIFETIME_SECONDS * 1000,
+      inviteHash, now,
+    );
+    const deleteInvite = configured.db.prepare(`
+      DELETE FROM admin_registration_invites
+      WHERE invite_token_hash = ? AND EXISTS (
+        SELECT 1 FROM admin_sessions WHERE token_hash = ?
+      )
+    `).bind(inviteHash, sessionHash);
+    const statements = [insertPrincipal];
+    if (invite.role === "owner") statements.push(claimInitialOwner);
+    statements.push(insertSession, deleteInvite);
+    const results = await configured.db.batch(statements);
+    const sessionIndex = invite.role === "owner" ? 2 : 1;
+    const inviteIndex = invite.role === "owner" ? 3 : 2;
     if (results[0]?.meta.changes !== 1 ||
-        results[1]?.meta.changes !== 1 ||
-        results[2]?.meta.changes !== 1) {
+        (invite.role === "owner" && results[1]?.meta.changes !== 1) ||
+        results[sessionIndex]?.meta.changes !== 1 ||
+        results[inviteIndex]?.meta.changes !== 1) {
       return fail(409, "invitation_already_used", "Приглашение уже использовано или истекло.");
     }
     const admin = await configured.db.prepare(`
