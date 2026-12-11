@@ -52,8 +52,12 @@ test("group creator initializes a sendable MLS group before the invitee publishe
     conversationId,
     new Uint8Array([9, 8]),
   );
+  const delivered = await flushMlsConversationOutbox(manager, conversationId);
+  assert.equal(delivered, 2);
   assert.deepEqual(calls.map((item) => item.operation), [
-    "loadGroup", "createGroup", "close", "loadGroup", "send", "close",
+    "loadGroup", "createGroup", "close",
+    "loadGroup", "send", "close",
+    "loadGroup", "flushOutbox", "close",
   ]);
   assert.deepEqual(calls.find((item) => item.operation === "send"), {
     operation: "send",
