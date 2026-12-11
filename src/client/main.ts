@@ -570,7 +570,36 @@ app.innerHTML = `
                   <article><strong>Модератор</strong><p>Просмотр пользователей, проверка аккаунтов, обработка жалоб, статистика и журнал действий.</p></article>
                   <article><strong>Поддержка</strong><p>Просмотр аккаунтов, зарегистрированных устройств и обращений. Без блокировок и изменения идентификаторов.</p></article>
                 </div>
-                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API.</p>
+                <section id="admin-role-management" hidden>
+                  <div class="admin-section-heading">
+                    <div><h3>Отдельные административные учётные записи</h3><p>Приглашённые сотрудники создаются в отдельной системе управления — без SKY ID, пользовательских чатов и устройств.</p></div>
+                  </div>
+                  <form class="admin-bot-form" id="admin-role-invite-form">
+                    <label for="admin-role-invite-name">Имя сотрудника</label>
+                    <input id="admin-role-invite-name" type="text" maxlength="48" required placeholder="Имя для панели управления" />
+                    <label for="admin-role-invite-login">Логин для входа</label>
+                    <input id="admin-role-invite-login" type="text" minlength="3" maxlength="32" required autocapitalize="none" spellcheck="false" placeholder="Логин сотрудника" />
+                    <label for="admin-role-invite-role">Роль</label>
+                    <select id="admin-role-invite-role">
+                      <option value="admin">Администратор</option>
+                      <option value="moderator">Модератор</option>
+                      <option value="support">Поддержка</option>
+                    </select>
+                    <button class="small-action" id="admin-role-invite-submit" type="submit">Создать приглашение</button>
+                  </form>
+                  <p class="form-message" id="admin-role-invite-status" role="status" aria-live="polite"></p>
+                  <div class="admin-bot-token" id="admin-role-invite-output" hidden>
+                    <label for="admin-role-invite-url">Одноразовая ссылка регистрации</label>
+                    <input id="admin-role-invite-url" type="text" readonly />
+                    <button class="small-action" id="admin-role-invite-copy" type="button">Скопировать ссылку</button>
+                    <p class="privacy-note">Передай ссылку и указанный логин только приглашённому сотруднику. Ссылка действует 24 часа и используется один раз.</p>
+                  </div>
+                  <div class="admin-section-heading"><div><h3>Административные учётные записи</h3><p>Изменение роли действует сразу. Отключение отзывает все активные admin-сессии.</p></div></div>
+                  <div class="admin-user-list" id="admin-principals-list"><p class="empty-state">Список сотрудников ещё не загружен.</p></div>
+                  <div class="admin-section-heading"><div><h3>Ожидают регистрации</h3><p>Неиспользованные приглашения можно отменить.</p></div></div>
+                  <div class="admin-user-list" id="admin-invitations-list"><p class="empty-state">Приглашения ещё не загружены.</p></div>
+                </section>
+                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API. Владелец единственный и не может быть назначен через приглашение.</p>
               </section>
 
               <section class="admin-console-panel" data-admin-content="audit" id="admin-console-audit" hidden>
@@ -898,6 +927,18 @@ const adminReportsList = document.querySelector<HTMLElement>("#admin-reports-lis
 const adminReportFilter = document.querySelector<HTMLSelectElement>("#admin-report-filter");
 const adminAuditList = document.querySelector<HTMLElement>("#admin-audit-list");
 const adminAuditRefreshButton = document.querySelector<HTMLButtonElement>("#admin-audit-refresh");
+const adminRoleManagement = document.querySelector<HTMLElement>("#admin-role-management");
+const adminRoleInviteForm = document.querySelector<HTMLFormElement>("#admin-role-invite-form");
+const adminRoleInviteName = document.querySelector<HTMLInputElement>("#admin-role-invite-name");
+const adminRoleInviteLogin = document.querySelector<HTMLInputElement>("#admin-role-invite-login");
+const adminRoleInviteRole = document.querySelector<HTMLSelectElement>("#admin-role-invite-role");
+const adminRoleInviteSubmit = document.querySelector<HTMLButtonElement>("#admin-role-invite-submit");
+const adminRoleInviteStatus = document.querySelector<HTMLElement>("#admin-role-invite-status");
+const adminRoleInviteOutput = document.querySelector<HTMLElement>("#admin-role-invite-output");
+const adminRoleInviteUrl = document.querySelector<HTMLInputElement>("#admin-role-invite-url");
+const adminRoleInviteCopy = document.querySelector<HTMLButtonElement>("#admin-role-invite-copy");
+const adminPrincipalsList = document.querySelector<HTMLElement>("#admin-principals-list");
+const adminInvitationsList = document.querySelector<HTMLElement>("#admin-invitations-list");
 const adminBotsList = document.querySelector<HTMLElement>("#admin-bots-list");
 const adminBotForm = document.querySelector<HTMLFormElement>("#admin-bot-form");
 const adminBotName = document.querySelector<HTMLInputElement>("#admin-bot-name");
