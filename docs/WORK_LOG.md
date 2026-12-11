@@ -2156,3 +2156,15 @@
 - Deploy script теперь проверяет реальные HTTP Cache-Control заголовки для `/`, `/sw.js`, manifest и новой иконки; выпуск не объявляет успешным, пока заголовки не соответствуют `no-cache, must-revalidate`.
 - Playwright/VDS regression тест дополнен проверками новой версии иконки, обновления service worker и политики кеширования.
 - В этом выпуске исправлена именно причина обновления старых ресурсов; существующий размер кнопки 42×42 px, логика отправки и база PostgreSQL не меняются.
+
+
+## 2026-12-11 — immutable HTTP cache fixed; fresh PWA release verified
+
+- Final deployed release commit: `60919960c64a87807a1e9cffe20f7485e68fb81d`. VDS workflow run `48767013917` completed SUCCESS; deployed build `6091996`; server emitted both `STATIC_CACHE_POLICY_OK` and `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Root cause was confirmed from the actual Node static-file handler: every non-HTML asset, including stable public SVGs and `sw.js`, had received `Cache-Control: public, max-age=31536000, immutable`. The PWA's Cache Storage version bump alone could not invalidate the browser's one-year HTTP cache.
+- New policy: immutable one-year caching is limited to fingerprinted files in `/assets/`; all stable public files and the HTML shell must revalidate with `Cache-Control: no-cache, must-revalidate`.
+- The original screenshot-derived dove now uses a fresh, never-before-cached URL: `/sky-send-dove-v15.svg`. The service worker precaches it in `sky-static-v15` and uses `fetch(..., { cache: "no-cache" })`. Registration sets `updateViaCache: "none"` and calls `registration.update()` at app startup.
+- Deployment script performs live HTTPS header checks for `/`, `/sw.js`, `/manifest.webmanifest`, and `/sky-send-dove-v15.svg`; run `48767013917` passed them.
+- Full VDS validation run `48766294261` completed SUCCESS on the same application code: typecheck, existing/PG tests, migration checks, PWA build and all 35 combinations of 5 screens × 7 viewport widths passed, with both themes and the no-resize composer assertion.
+- PostgreSQL remained intact: 28 migrations recorded, 4 accounts before and after the deployment. No import, truncate or account reset happened.
+- Branch `feature/vds-node-migration` only. Main, Cloudflare production and Android APK not changed.
