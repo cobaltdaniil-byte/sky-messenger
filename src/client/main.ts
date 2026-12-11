@@ -5848,17 +5848,35 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   // freshly created group with no local group state and a permanently disabled
   // composer. The exact server roster and creator-device check keep sibling
   // devices from independently creating a competing MLS group.
-  if (conversation.kind === "group" &&
-      activeInvitationRole === "initiator" &&
-      activeGroupRosterVerified &&
+  const creatorGroupNeedsInitialState = conversation.kind === "group" &&
+    activeInvitationRole === "initiator" &&
+    activeGroupRosterVerified &&
+    !activeMlsJoined;
+  if (creatorGroupNeedsInitialState) {
+    const canInitialize = Boolean(
       activeGroupMembersResult &&
       canInitializeCreatorOnlyMlsGroup({
         isCreatorDevice: activeGroupMembersResult.isCreatorDevice,
         activeAccountPublicId,
         pendingInviteStage: activeGroupMembersResult.pendingInvite?.stage ?? null,
         members: activeGroupMembersResult.members,
-      }) &&
-      !activeMlsJoined) {
+      }),
+    );
+    if (!canInitialize) {
+      // Do not let the later invitation helper create a fresh, incompatible
+      // MLS epoch when this creator has lost state for an already-advanced
+      // group. Only the exact creator-only, still-unadvanced group may recover.
+      if (mlsSetupStatus) {
+        mlsSetupStatus.textContent =
+          "Исходное защищённое состояние группы недоступно. Для безопасности отправка временно отключена.";
+      }
+      if (mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Не удалось безопасно восстановить MLS-ключи этой группы на данном устройстве.";
+      }
+      return;
+    }
+
     if (automaticMlsGroupInitializationInFlight.has(conversationId)) return;
     automaticMlsGroupInitializationInFlight.add(conversationId);
     try {
