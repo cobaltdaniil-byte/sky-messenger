@@ -6541,6 +6541,30 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   ]);
   // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
   await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
+
+  // The cryptographic setup panel is intentionally hidden in the chat UI.
+  // Surface the exact device-membership reason beside the disabled composer so
+  // a user is not left guessing whether this browser is the original creator.
+  if (conversation.kind === "group" && !activeMlsJoined && mlsMessageStatus) {
+    const roster = activeGroupMembersResult;
+    const setupDetail = mlsSetupStatus?.textContent?.trim();
+    if (roster?.isCreatorDevice) {
+      mlsMessageStatus.textContent =
+        "Подключение группы: исходное устройство создателя подтверждено. " +
+        (setupDetail || "Подготавливаем локальное MLS-состояние.") +
+        " Отправка включится после готовности защищённой группы.";
+    } else if (conversation.created_by_public_id === activeAccountPublicId) {
+      mlsMessageStatus.textContent =
+        "Подключение группы: это дополнительное устройство аккаунта создателя. " +
+        "Оно пока не получило адресованный MLS Welcome от исходного устройства, поэтому отправка закрыта.";
+    } else if (roster?.pendingInvite?.publicId === activeAccountPublicId) {
+      mlsMessageStatus.textContent =
+        "Подключение группы: ожидаем адресованный MLS Welcome. " +
+        "Отправка включится после его принятия этим устройством.";
+    } else if (setupDetail) {
+      mlsMessageStatus.textContent = "Подключение группы: " + setupDetail;
+    }
+  }
 }
 
 document.addEventListener("visibilitychange", () => {
