@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const assetsDir = join(process.cwd(), "dist", "assets");
+const cssFiles = readdirSync(assetsDir).filter((file) => file.endsWith(".css"));
+assert.equal(cssFiles.length, 1, "expected exactly one built application stylesheet");
+const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
+
+const fixture = `<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head>
+<body>
+<div id="app">
+  <main class="page-shell">
+    <article class="auth-card">
+      <section id="account-panel">
+        <div class="messenger-app">
+          <header class="messenger-topbar">
+            <div class="messenger-brand"><span class="messenger-brand-mark">S</span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span></div>
+            <label class="messenger-search"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
+            <div class="messenger-account-chip"><span class="messenger-account-avatar">S</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
+          </header>
+          <div class="messenger-main-area">
+            <section class="main-view" id="main-view-chats" data-main-view="chats">
+              <div class="chat-workspace">
+                <aside class="chat-sidebar" id="chat-sidebar">
+                  <section class="stories-panel" id="stories-panel"></section>
+                  <nav class="chat-category-tabs" id="chat-category-tabs"></nav>
+                  <div class="main-view-heading"><h2>Чаты</h2></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-list-avatar">A</span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">Сообщение</span></span></button></div>
+                </aside>
+                <div class="chat-empty-panel"></div>
+                <section class="conversation-preview" id="conversation-preview" hidden>
+                  <header class="conversation-header">
+                    <button class="chat-back-button" type="button">Назад</button>
+                    <button class="conversation-avatar" type="button">A</button>
+                    <div class="conversation-heading-copy"><h3>Контакт</h3><p>Защищённая переписка</p></div>
+                    <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
+                  </header>
+                  <main id="message-history"></main>
+                  <section id="group-members-panel" hidden></section>
+                  <section id="mls-setup-panel" hidden></section>
+                  <form id="mls-message-form">
+                    <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
+                    <div class="mls-message-actions"><button class="install-button" type="button">Отправить</button></div>
+                    <p id="mls-message-status"></p>
+                  </form>
+                </section>
+              </div>
+            </section>
+            <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
+              <div class="main-view-heading"><div><h2>Контакты</h2><p>Находи людей</p></div></div>
+              <form class="contact-add-form">
+                <label>Добавить контакт по SKY ID</label>
+                <div class="contact-add-row"><input id="contact-sky-id"><button class="install-button" type="button">Найти</button></div>
+              </form>
+              <div id="contact-list" class="messenger-list contact-list"><p>Список контактов</p></div>
+              <section class="user-report-panel"><h3>Пожаловаться на пользователя</h3><p>Тестовый блок</p></section>
+            </section>
+            <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
+              <div class="feature-placeholder"><h2>Звонки и конференции</h2><p>Тестовый блок</p></div>
+            </section>
+            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
+              <div class="profile-heading"><h2>Настройки</h2></div>
+              <section class="settings-identity-panel"><h3>Мой аккаунт</h3></section>
+              <section class="settings-privacy-panel"><h3>Конфиденциальность</h3></section>
+              <section class="settings-session-panel"><h3>Сеанс на этом устройстве</h3></section>
+            </section>
+          </div>
+          <nav class="messenger-bottom-nav">
+            <div class="rail-brand"><strong>SKY</strong></div>
+            <button class="bottom-nav-item">Чаты</button>
+            <button class="bottom-nav-item">Контакты</button>
+            <button class="bottom-nav-item">Звонки</button>
+            <button class="bottom-nav-item">Настройки</button>
+          </nav>
+        </div>
+      </section>
+    </article>
+  </main>
+</div>
+</body></html>`;
+
+const widths = [320, 360, 375, 390, 412, 430, 760];
+const modes = ["chats", "open-chat", "contacts", "calls", "profile"];
+const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+
+try {
+  for (const width of widths) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.setContent(fixture, { waitUntil: "domcontentloaded" });
+    await page.addStyleTag({ content: css });
+
+    for (const mode of modes) {
+      await page.evaluate((activeMode) => {
+        const app = document.querySelector(".messenger-app");
+        const topbar = document.querySelector(".messenger-topbar");
+        const chatSidebar = document.querySelector("#chat-sidebar");
+        const preview = document.querySelector("#conversation-preview");
+        const panels = [...document.querySelectorAll("[data-main-view]")];
+        const pageName = activeMode === "open-chat" ? "chats" : activeMode;
+        const activePanel = panels.find((panel) => panel.dataset.mainView === pageName);
+        for (const panel of panels) panel.hidden = panel !== activePanel;
+        if (pageName === "chats") chatSidebar.prepend(topbar);
+        else activePanel.prepend(topbar);
+        app.classList.toggle("has-open-conversation", activeMode === "open-chat");
+        preview.hidden = activeMode !== "open-chat";
+      }, mode);
+
+      const report = await page.evaluate((activeMode) => {
+        const width = window.innerWidth;
+        const name = activeMode === "open-chat" ? "chats" : activeMode;
+        const active = document.querySelector("#main-view-" + name);
+        const measured = (element) => {
+          if (!element) return null;
+          const rect = element.getBoundingClientRect();
+          return { left: Math.round(rect.left * 10) / 10, right: Math.round(rect.right * 10) / 10, width: Math.round(rect.width * 10) / 10 };
+        };
+        const selectors = [
+          "#app", ".page-shell", ".auth-card", "#account-panel", ".messenger-app",
+          ".messenger-main-area", "#main-view-" + name,
+        ];
+        if (activeMode === "chats") selectors.push(".chat-workspace", ".chat-sidebar", ".messenger-bottom-nav");
+        if (activeMode === "open-chat") selectors.push("#conversation-preview", "#message-history", "#mls-message-form");
+        if (activeMode === "contacts") selectors.push(".contact-add-form", "#contact-list", ".user-report-panel");
+        if (activeMode === "calls") selectors.push(".feature-placeholder");
+        if (activeMode === "profile") selectors.push(".settings-identity-panel", ".settings-privacy-panel", ".settings-session-panel");
+        const boxes = Object.fromEntries(selectors.map((selector) => [selector, measured(document.querySelector(selector))]));
+        const offenders = [...active.querySelectorAll("*")].filter((element) => {
+          if (element.hidden) return false;
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          if (style.display === "none" || style.visibility === "hidden" || rect.width === 0 || rect.height === 0) return false;
+          return rect.left < -1 || rect.right > width + 1;
+        }).slice(0, 10).map((element) => ({
+          selector: element.id ? "#" + element.id : element.className || element.tagName.toLowerCase(),
+          box: measured(element),
+        }));
+        return {
+          viewport: width,
+          documentWidth: document.documentElement.scrollWidth,
+          appWidth: measured(document.querySelector(".messenger-app")),
+          activeWidth: measured(active),
+          overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
+          boxes,
+          offenders,
+        };
+      }, mode);
+
+      assert.equal(report.viewport, width, "browser viewport must match the phone width");
+      assert.ok(report.documentWidth <= width + 1, `horizontal document overflow in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.ok(report.appWidth && Math.abs(report.appWidth.width - width) <= 1, `app shell does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.ok(report.activeWidth && Math.abs(report.activeWidth.width - width) <= 1, `active view does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      if (mode === "open-chat") {
+        assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
+          `opened conversation is not full-width at ${width}px: ${JSON.stringify(report)}`);
+      }
+      assert.equal(report.offenders.length, 0,
+        `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
+      console.log(`PASS mobile ${mode} layout at ${width}px`);
+    }
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
