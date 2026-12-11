@@ -5649,3 +5649,13 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     box-sizing: border-box;
   }
 }
+
+
+/* A prior settings-specific display rule used !important and could override
+   the hidden attribute. Hidden section panels must never remain flex items. */
+@media (max-width: 760px) {
+  .messenger-main-area > .main-view[hidden],
+  #main-view-profile[hidden] {
+    display: none !important;
+  }
+}
