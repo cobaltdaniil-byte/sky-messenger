@@ -35,6 +35,14 @@ test("sqlite_master table checks use PostgreSQL information_schema", () => {
   assert.match(sql, /table_name IN/);
 });
 
+test("SQLite epoch timestamp expressions convert to PostgreSQL", () => {
+  const sql = convertSqliteMigrationToPostgres(
+    "INSERT INTO event_log (created_at) VALUES (CAST(strftime('%s', 'now') AS INTEGER) * 1000);",
+  );
+  assert.match(sql, /EXTRACT\\(EPOCH FROM CURRENT_TIMESTAMP\\)/);
+  assert.doesNotMatch(sql, /strftime/i);
+});
+
 test("SQLite migration conversion preserves binary columns and trigger guards", () => {
   const sql = convertSqliteMigrationToPostgres(`
     CREATE TABLE demo (
