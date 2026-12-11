@@ -1122,7 +1122,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
   if (accountHeading) accountHeading.textContent = "Настройки";
-  if (accountCopy) accountCopy.textContent = "Управляй данными аккаунта и его защитой.";
+  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`;
   if (settingsAccountName) settingsAccountName.textContent = name;
   if (settingsAccountId) settingsAccountId.textContent = id;
   if (settingsCopySkyIdButton) settingsCopySkyIdButton.disabled = !id;
