@@ -2378,3 +2378,14 @@
 - Diagnostic-only commits: `4cb3779` (structured multi-line logs), `4d7966a` (schema constraints), `e39e7e5` (constraint fields in filter), `35f941b` (include sanitized error message), `9ed7810` (compare postgres and app schema paths).
 - Server error metadata logging commit `0accd29` was deployed to VDS; no group, account, message, or database rows were modified by diagnostics.
 - Next: require a fresh browser reload and one open/revisit of the new group after deployment; then inspect only the post-deploy request window. Do not unlock group send manually or create another MLS epoch without accepted Welcome.
+
+## 2026-12-11 — post-reload group diagnosis and visible composer reason
+
+- User performed a hard refresh and reports group Send remains disabled.
+- Re-ran read-only VDS diagnostics after the refresh (run `48862185634`, job `150255798536`). VDS health is healthy, `sky-messenger` is active, and PostgreSQL has all 30 migrations including `0030_mls_rate_limit_buckets.sql`.
+- Fresh aggregate state remains `GROUP_CONVERSATIONS=3`, `GROUP_MEMBER_DEVICE_ROWS=3`, `GROUP_INVITES_WAITING_FOR_KEY_PACKAGE=3`, `GROUP_INVITES_WAITING_FOR_WELCOME_ACK=0`, `GROUP_APPLICATION_DELIVERIES_ALL_TIME=0`, with 60 unclaimed active KeyPackages. All three creator devices remain active and joined.
+- The diagnostic now checks only API failures from the last 10 minutes; none were present. The old PostgreSQL 23514 messages were historical entries from before migration 0030 and are not recurring after restart.
+- Code review confirms group membership is device-scoped: a group can be initialized/invited only by the exact original creator device. A sibling device of the same creator account has no self-device Welcome/rejoin path; it fails closed rather than creating a competing MLS epoch.
+- UI commit `e182d02388c7d0efe3def77cd69b1421d7de87e8` adds a Russian explanation directly below the group composer after opening an unjoined group. It distinguishes the original creator device, a sibling device of the creator account, and a pending invitee. This is diagnostic UX only; it does not unlock unsafe sending.
+- Validation/deployment workflows for `e182d023` were started: CI run `48862391412`; VDS schema/build deployment run `48862391408`. Await their final results before claiming deployed.
+- Next: use the visible composer reason to determine whether this session is the original creator device. If it is a sibling device, implement a targeted same-account MLS Welcome/rejoin flow; never bypass Welcome or create a fresh epoch on the sibling device.
