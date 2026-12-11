@@ -6546,7 +6546,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   // Surface the exact device-membership reason beside the disabled composer so
   // a user is not left guessing whether this browser is the original creator.
   if (conversation.kind === "group" && !activeMlsJoined && mlsMessageStatus) {
-    const roster = activeGroupMembersResult;
+    const roster = activeGroupMembersResult as Awaited<ReturnType<typeof messagingApi.groupMembers>> | null;
     const setupDetail = mlsSetupStatus?.textContent?.trim();
     if (roster?.isCreatorDevice) {
       mlsMessageStatus.textContent =
