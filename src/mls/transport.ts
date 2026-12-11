@@ -175,6 +175,41 @@ async function isConversationMember(
   return Boolean(row);
 }
 
+async function isPendingGroupInviteDevice(
+  db: D1Database,
+  conversationId: string,
+  accountUuid: string,
+  deviceUuid: string,
+): Promise<boolean> {
+  const row = await db.prepare(`
+    SELECT 1 AS ok
+    FROM conversation_group_pending_invites pending
+    INNER JOIN conversations conversation
+      ON conversation.conversation_uuid = pending.conversation_uuid
+     AND conversation.kind = 'group'
+    INNER JOIN account_devices device
+      ON device.device_uuid = pending.device_uuid
+     AND device.account_uuid = pending.account_uuid
+     AND device.revoked_at IS NULL
+    WHERE pending.conversation_uuid = ?
+      AND pending.account_uuid = ?
+      AND pending.device_uuid = ?
+      AND pending.welcome_delivery_uuid IS NOT NULL
+    LIMIT 1
+  `).bind(conversationId, accountUuid, deviceUuid).first<{ ok: number }>();
+  return Boolean(row);
+}
+
+async function canReceiveGroupWelcome(
+  db: D1Database,
+  conversationId: string,
+  account: Account,
+): Promise<boolean> {
+  if (await isConversationMember(db, conversationId, account.accountUuid)) return true;
+  return account.deviceId !== null &&
+    isPendingGroupInviteDevice(db, conversationId, account.accountUuid, account.deviceId);
+}
+
 async function isDirectConversationBlocked(
   db: D1Database,
   conversationId: string,
@@ -2022,7 +2057,7 @@ async function pollDeliveries(
   url: URL,
 ): Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+  if (!(await canReceiveGroupWelcome(db, conversationId, account))) {
     return json({ error: "conversation_not_found" }, 404);
   }
 
@@ -2110,7 +2145,7 @@ async function acknowledgeDelivery(
   env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
+  if (!(await canReceiveGroupWelcome(db, conversationId, account))) {
     return json({ error: "conversation_not_found" }, 404);
   }
 

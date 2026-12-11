@@ -102,6 +102,19 @@ async function member(env: Env, conversation: string, account: string): Promise<
   return Boolean(row);
 }
 
+async function pendingGroupInvite(env: Env, conversation: string, account: string): Promise<boolean> {
+  const row = await env.DB!.prepare(`
+    SELECT 1 AS ok
+    FROM conversation_group_pending_invites pending
+    INNER JOIN conversations c
+      ON c.conversation_uuid = pending.conversation_uuid
+     AND c.kind = 'group'
+    WHERE pending.conversation_uuid = ? AND pending.account_uuid = ?
+    LIMIT 1
+  `).bind(conversation, account).first<{ ok: number }>();
+  return Boolean(row);
+}
+
 async function isContactPairBlocked(
   db: NonNullable<Env["DB"]>,
   firstAccountUuid: string,
@@ -1097,9 +1110,6 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   const groupInviteLinksMatch = path.match(/^conversations\/([0-9a-f-]+)\/invite-links$/i);
   if (groupInviteLinksMatch && validUuid(groupInviteLinksMatch[1])) {
     const conversationId = groupInviteLinksMatch[1].toLowerCase();
-    if (!(await member(env, conversationId, account.accountUuid))) {
-      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
-    }
     if (!account.deviceId) {
       return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
     }
@@ -1759,6 +1769,12 @@ WHERE conversation_uuid = ?
     }
     if (!account.deviceId) {
       return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
+    }
+    // A pending invitee needs the roster to process its targeted MLS Welcome.
+    // Grant only this read-only bootstrap access; sending still requires membership.
+    if (!(await member(env, conversationId, account.accountUuid)) &&
+        !(await pendingGroupInvite(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
     }
 
     type GroupMetadata = {
