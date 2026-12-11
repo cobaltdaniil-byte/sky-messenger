@@ -170,7 +170,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       account_uuid: string;
       public_id: string;
       display_name: string;
-      is_verified: number;
+      is_verified: number | string;
     }>();
     if (!profile) return json({ error: "account_not_found", message: "Пользователь с таким SKY ID не найден." }, 404);
     if (profile.account_uuid === account.accountUuid) {
@@ -220,7 +220,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       profile: {
         publicId: profile.public_id,
         displayName: profile.display_name,
-        verified: profile.is_verified === 1,
+        verified: Number(profile.is_verified) === 1,
         isContact: relation?.is_contact === 1,
         blockedByMe: relation?.blocked_by_me === 1,
         blockedByThem: relation?.blocked_by_them === 1,
