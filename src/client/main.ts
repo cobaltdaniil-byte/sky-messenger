@@ -4605,7 +4605,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     if (conversationSubtitle) {
-      conversationSubtitle.textContent = `${result.members.length} участников · защищённая группа`;
+      conversationSubtitle.textContent = `${result.members.length} участников`;
     }
     if (conversationAvatar) conversationAvatar.textContent = conversationInitials(result.groupName);
     const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
@@ -6135,10 +6135,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   }
   if (conversationSubtitle) {
     conversationSubtitle.textContent = conversation.kind === "group"
-      ? `${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0} участников · защищённая группа`
+      ? `${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0} участников`
       : conversation.other_public_id
-        ? `SKY ID ${conversation.other_public_id} · защищённая переписка`
-        : "Защищённая переписка";
+        ? `SKY ID ${conversation.other_public_id}`
+        : "";
   }
   for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
     button.classList.toggle("is-active", button.dataset.conversationId === conversation.conversation_uuid);
