@@ -6172,3 +6172,70 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   font-size: .78rem;
   text-align: right;
 }
+
+
+/* SKY polish: unread counts sit on the avatar and never displace the SKY ID. */
+.conversation-avatar-wrap {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+.conversation-button .conversation-avatar-wrap > .unread-count {
+  position: absolute;
+  top: auto;
+  left: auto;
+  right: -4px;
+  bottom: -4px;
+  z-index: 2;
+  display: grid;
+  min-width: 19px;
+  height: 19px;
+  place-items: center;
+  margin: 0;
+  padding: 0 4px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  color: #fff;
+  background: #e34f62;
+  font-size: .64rem;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+}
+
+/* The larger, full-size gear replaces the tiny cog in the old settings glyph. */
+.bottom-nav-item[data-main-nav="profile"] .bottom-nav-icon {
+  width: 28px;
+  height: 28px;
+}
+.bottom-nav-item[data-main-nav="profile"] .bottom-nav-icon svg {
+  width: 27px;
+  height: 27px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Keep the category bar around half-height without changing its text size. */
+.chat-category-tabs {
+  min-height: 24px;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+.chat-category {
+  min-height: 20px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+/* The global chat/contact search belongs only on the Chats screen. */
+.messenger-app:has(#main-view-calls:not([hidden])) .messenger-search,
+.messenger-app:has(#main-view-profile:not([hidden])) .messenger-search,
+.messenger-app:has(#main-view-contacts:not([hidden])) .messenger-search {
+  display: none !important;
+}
+.messenger-app:has(#main-view-calls:not([hidden])) .messenger-topbar,
+.messenger-app:has(#main-view-profile:not([hidden])) .messenger-topbar,
+.messenger-app:has(#main-view-contacts:not([hidden])) .messenger-topbar {
+  grid-template-columns: minmax(0, 1fr) auto !important;
+}
