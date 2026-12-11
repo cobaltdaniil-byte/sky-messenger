@@ -3160,6 +3160,38 @@ async function runThreeUserPwaMessagingE2E(
     const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
       .filter({ hasText: groupName });
     await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
+
+    // Hold the invitee's first Welcome ACK briefly so the creator can verify
+    // the server's non-cancellable waiting_for_welcome_ack state before the
+    // automatic ACK advances the member row to joined and clears pendingInvite.
+    const groupWelcomeAckPattern =
+      "**/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/*/ack";
+    let groupWelcomeAckIntercepted = false;
+    let releaseGroupWelcomeAck = null;
+    await pageC.route(groupWelcomeAckPattern, async (route) => {
+      if (route.request().method() !== "POST" || groupWelcomeAckIntercepted) {
+        await route.continue();
+        return;
+      }
+      groupWelcomeAckIntercepted = true;
+      await new Promise((resolve) => {
+        releaseGroupWelcomeAck = resolve;
+      });
+      await route.continue();
+    });
+    const groupWelcomeAckRequest = pageC.waitForRequest((request) => {
+      try {
+        const url = new URL(request.url());
+        return request.method() === "POST" &&
+          url.pathname.startsWith(
+            "/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/",
+          ) &&
+          url.pathname.endsWith("/ack");
+      } catch {
+        return false;
+      }
+    }, { timeout: 30000 });
+
     await thirdInviteeGroup.click();
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-kind"), "group",
       "The third invitee's selected row must represent a group conversation");
@@ -3259,6 +3291,12 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 20000 },
     );
 
+    // Wait until the targeted Welcome has been received and the client is
+    // about to ACK it. The route above holds that ACK while the creator checks
+    // the still-pending, already-advanced server invitation slot.
+    await groupWelcomeAckRequest;
+    assert.equal(groupWelcomeAckIntercepted, true,
+      "The third invitee must reach the targeted Welcome ACK before the cancellation gate is checked");
     const pendingAfterWelcomeCreation = await pageB.evaluate(async (conversationId) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
       return { status: response.status, payload: await response.json() };
@@ -3290,6 +3328,13 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(lateCancellation.status, 409);
     assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
       "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
+
+    // Now allow the already-received targeted Welcome to be ACKed. This lets
+    // the invitation complete normally and proves the temporary hold did not
+    // prevent the third device from joining the group.
+    assert.equal(typeof releaseGroupWelcomeAck, "function");
+    releaseGroupWelcomeAck();
+    await pageC.unroute(groupWelcomeAckPattern);
 
     // Playwright's Chromium pages are normally emulated as active; bringToFront()
     // is not a reliable way to simulate real background-tab throttling. Dispatch
