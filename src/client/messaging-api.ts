@@ -169,6 +169,10 @@ export const messagingApi = {
     );
     return result.profile;
   },
+  async myProfile(): Promise<ContactProfile> {
+    const result = await request<{ profile: ContactProfile }>("/api/v1/contacts/me");
+    return result.profile;
+  },
   async uploadAvatar(imageBase64: string): Promise<{ ok: true; avatarUpdatedAt: number }> {
     return request("/api/v1/contacts/avatar", {
       method: "PUT", body: JSON.stringify({ imageBase64 }),
