@@ -943,7 +943,7 @@ export async function handleAdminConsoleRequest(
   if (path === "/admin-invitations" && request.method === "POST") {
     return createAdminInvitation(request, db, actor, env);
   }
-  const invitationMatch = path.match(/^\\/admin-invitations\\/([0-9a-f-]+)$/iu);
+  const invitationMatch = path.match(/^\/admin-invitations\/([0-9a-f-]+)$/iu);
   if (invitationMatch && request.method === "DELETE") {
     return revokeAdminInvitation(db, actor, invitationMatch[1]!);
   }
