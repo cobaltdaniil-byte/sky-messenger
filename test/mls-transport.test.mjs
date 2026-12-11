@@ -2331,7 +2331,7 @@ test("group creator sends an encrypted message before an invitee publishes a Key
     });
   };
   const transportFetch = createMlsTransportApi(async (input, init = {}) => {
-    activateTestDevice(db, account, creator.device);
+    activateTestDevice(db, account, creator);
     const url = new URL(String(input), "https://sky.test");
     const headers = new Headers(init.headers);
     headers.set("Origin", "https://sky.test");
