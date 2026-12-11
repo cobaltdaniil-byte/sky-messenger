@@ -83,7 +83,9 @@ jobs:
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
         run: npm test
-      - name: Apply the 28 D1 migrations and PostgreSQL-only schema corrections
+      - name: Verify SQLite D1 migration and MLS rate-limit constraints
+        run: python3 scripts/check_migration.py
+      - name: Apply the 29 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
         run: |
@@ -147,7 +149,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 28, "all 28 migrations must be applied");
+            assert.equal(migrations.rowCount, 29, "all 29 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -167,11 +169,12 @@ jobs:
                   'account_admin_roles', 'managed_bots', 'runtime_usage_hourly',
                   'admin_principals', 'admin_login_challenges', 'admin_sessions',
                   'admin_auth_rate_limits', 'admin_identity_audit_log',
-                  'admin_registration_invites', 'account_profile_avatars'
+                  'admin_registration_invites', 'account_profile_avatars',
+                  'mls_device_rate_limits'
                 )
             `);
-            assert.equal(required.rowCount, 22, "critical account, MLS, backup, independent admin, runtime and profile tables must exist");
-            console.log("PostgreSQL schema verified: 28 migrations, 46 security triggers, 22 critical tables.");
+            assert.equal(required.rowCount, 23, "critical account, MLS, backup, independent admin, runtime and profile tables must exist");
+            console.log("PostgreSQL schema verified: 29 migrations, 46 security triggers, 23 critical tables.");
           } finally {
             await pool.end();
           }
