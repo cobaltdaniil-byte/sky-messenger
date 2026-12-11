@@ -411,9 +411,58 @@ app.innerHTML = `
 
             <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
               <div class="profile-heading">
-                <h2 id="account-heading">Аккаунт готов</h2>
-                <p class="section-copy" id="account-copy"></p>
+                <div>
+                  <p class="eyebrow">ПРОФИЛЬ И БЕЗОПАСНОСТЬ</p>
+                  <h2 id="account-heading">Настройки</h2>
+                  <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
+                </div>
               </div>
+              <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-identity-title">Мой аккаунт</h3>
+                    <p>Данные, по которым тебя могут найти в SKY.</p>
+                  </div>
+                </div>
+                <div class="settings-identity-grid">
+                  <div class="settings-identity-field">
+                    <span>Имя</span>
+                    <strong id="settings-account-name">—</strong>
+                  </div>
+                  <div class="settings-identity-field">
+                    <span>SKY ID</span>
+                    <strong id="settings-account-id">—</strong>
+                  </div>
+                </div>
+                <div class="settings-identity-actions">
+                  <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
+                  <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
+                </div>
+              </section>
+              <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
+                    <p>Личные данные не должны становиться частью публичного профиля.</p>
+                  </div>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
+                  <div>
+                    <strong>Номер телефона</strong>
+                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
+                  </div>
+                  <span class="settings-state-label">Скрыт</span>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
+                  <div>
+                    <strong>Пароль и фраза восстановления</strong>
+                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                  </div>
+                  <span class="settings-state-label">Защищены</span>
+                </div>
+              </section>
               <section class="device-management-panel" aria-labelledby="device-management-title">
                 <div class="device-management-heading">
                   <div>
@@ -439,8 +488,13 @@ app.innerHTML = `
                 <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
                 <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
               </section>
-              <p class="privacy-note">При включённом «Запомнить это устройство» неэкспортируемый мастер-ключ хранится локально в IndexedDB. Пароль и recovery-фраза не сохраняются. Используй эту возможность только на личном устройстве: вредоносный код с этого же сайта потенциально может пользоваться доступным приложению ключом.</p>
-              <button class="text-button" id="logout-button" type="button">Завершить сессию</button>
+              <section class="settings-session-panel" aria-labelledby="settings-session-title">
+                <div>
+                  <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
+                  <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
+                </div>
+                <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
+              </section>
             </section>
 
             <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
@@ -653,6 +707,10 @@ const recoveryRoot = document.querySelector<HTMLElement>("#recovery-root");
 const accountPanel = document.querySelector<HTMLElement>("#account-panel");
 const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
+const settingsAccountName = document.querySelector<HTMLElement>("#settings-account-name");
+const settingsAccountId = document.querySelector<HTMLElement>("#settings-account-id");
+const settingsCopySkyIdButton = document.querySelector<HTMLButtonElement>("#settings-copy-sky-id");
+const settingsCopyStatus = document.querySelector<HTMLElement>("#settings-copy-status");
 const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
 const topAccountId = document.querySelector<HTMLElement>("#messenger-top-id");
 const mainSearchInput = document.querySelector<HTMLInputElement>("#main-search");
@@ -1063,8 +1121,12 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
-  if (accountHeading) accountHeading.textContent = message;
-  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
+  if (accountHeading) accountHeading.textContent = "Настройки";
+  if (accountCopy) accountCopy.textContent = "Управляй данными аккаунта и его защитой.";
+  if (settingsAccountName) settingsAccountName.textContent = name;
+  if (settingsAccountId) settingsAccountId.textContent = id;
+  if (settingsCopySkyIdButton) settingsCopySkyIdButton.disabled = !id;
+  if (settingsCopyStatus) settingsCopyStatus.textContent = "";
   if (topAccountName) topAccountName.textContent = name;
   if (topAccountId) topAccountId.textContent = "SKY ID " + id;
   showMainView("chats");
@@ -2025,6 +2087,21 @@ async function revokeManagedDevice(deviceId: string): Promise<void> {
 
 deviceManagementRefreshButton?.addEventListener("click", () => {
   void refreshDeviceManagement();
+});
+
+settingsCopySkyIdButton?.addEventListener("click", async () => {
+  const skyId = settingsAccountId?.textContent?.trim() ?? "";
+  if (!skyId || skyId === "—") return;
+  settingsCopySkyIdButton.disabled = true;
+  try {
+    await navigator.clipboard.writeText(skyId);
+    if (settingsCopyStatus) settingsCopyStatus.textContent = "SKY ID скопирован.";
+  } catch {
+    if (settingsCopyStatus) settingsCopyStatus.textContent =
+      "Не удалось скопировать автоматически. Выдели SKY ID выше и скопируй вручную.";
+  } finally {
+    settingsCopySkyIdButton.disabled = false;
+  }
 });
 
 function mountRecoveryEnrollment(
