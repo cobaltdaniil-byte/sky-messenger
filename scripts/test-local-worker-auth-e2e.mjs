@@ -2362,6 +2362,37 @@ async function runThreeUserPwaMessagingE2E(
     await page.locator("#conversation-preview").waitFor({ state: "visible", timeout: 10000 });
   }
 
+  async function waitForGroupRoster(page, conversationId, predicate, label, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastResponse = null;
+    while (Date.now() < deadline) {
+      lastResponse = await page.evaluate(async (id) => {
+        try {
+          const response = await fetch("/api/v1/conversations/" + id + "/members", {
+            cache: "no-store",
+          });
+          return {
+            status: response.status,
+            payload: await response.json().catch(() => null),
+          };
+        } catch (error) {
+          return {
+            status: 0,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }, conversationId);
+      if (lastResponse.status === 200 && predicate(lastResponse.payload)) {
+        return lastResponse.payload;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    throw new Error(
+      "Timed out waiting for " + label + "; last group roster response: " +
+        JSON.stringify(lastResponse),
+    );
+  }
+
   async function waitForComposer(page) {
     try {
       await page.waitForFunction(
@@ -2803,17 +2834,14 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(unauthorizedRecipientRename.payload.error, "group_creator_device_required");
     assert.equal(await pageA.locator("#mls-setup-panel").isVisible(), false);
     assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
-    await pageB.waitForFunction(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        if (!response.ok) return false;
-        const roster = await response.json();
-        return roster.members?.some((member) =>
-          member.public_id === memberPublicId && member.status === "joined") === true &&
-          roster.pendingInvite === null;
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountAId },
-      { timeout: 30000 },
+    await waitForGroupRoster(
+      pageB,
+      firstGroupConversationId,
+      (roster) => roster.members?.some((member) =>
+        member.public_id === accountAId && member.status === "joined") === true &&
+        roster.pendingInvite === null,
+      "the first group invitee to join",
+      30000,
     );
     await waitForComposer(pageB);
     await waitForComposer(pageA);
@@ -3123,16 +3151,13 @@ async function runThreeUserPwaMessagingE2E(
     // after reserving the pending invite. The server may reach waiting_for_welcome_ack
     // before the invitee comes back online.
     e2eStage = "verify automatic Commit/Welcome for an already-published KeyPackage";
-    await pageB.waitForFunction(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        if (!response.ok) return false;
-        const roster = await response.json();
-        return roster.pendingInvite?.publicId === memberPublicId &&
-          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
-      { timeout: 20000 },
+    await waitForGroupRoster(
+      pageB,
+      firstGroupConversationId,
+      (roster) => roster.pendingInvite?.publicId === accountCId &&
+        roster.pendingInvite?.stage === "waiting_for_welcome_ack",
+      "the third invite to reach Welcome acknowledgement",
+      20000,
     );
 
     // Do not race a cancellation request against the creator's asynchronous
@@ -3214,25 +3239,20 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
 
-    await pageB.waitForFunction(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        if (!response.ok) return false;
-        const roster = await response.json();
-        return roster.pendingInvite === null && roster.members.some((item) =>
-          item.public_id === memberPublicId && item.status === "joined");
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
-      { timeout: 30000 },
+    await waitForGroupRoster(
+      pageB,
+      firstGroupConversationId,
+      (roster) => roster.pendingInvite === null && roster.members.some((item) =>
+        item.public_id === accountCId && item.status === "joined"),
+      "the third group member to join",
+      30000,
     );
     await pageB.locator("#group-members-refresh").click();
     await waitForComposer(pageC);
     await waitForComposer(pageB);
     await waitForComposer(pageA);
 
-    // Keep the route installed after opening the gate: ACK retries may still be
-    // in flight, and unroute() can race their pending route.continue() calls.
-    // The resolved gate now lets every subsequent ACK pass through normally.
+    // The creator and both invitees have now converged on the joined MLS epoch.
 
     // Playwright's Chromium pages are normally emulated as active; bringToFront()
     // is not a reliable way to simulate real background-tab throttling. Dispatch
@@ -3300,20 +3320,16 @@ async function runThreeUserPwaMessagingE2E(
     // membership change to become visible in the creator's roster.
     pageB.once("dialog", (dialog) => void dialog.accept());
     await creatorRemovalButton.click();
-    await pageB.waitForFunction(
-      async ({ conversationId, removedPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        if (!response.ok) return false;
-        const roster = await response.json();
-        const removedRow = [...document.querySelectorAll("#group-members-list .group-member-item")]
-          .some((item) => item.textContent?.includes("SKY ID " + removedPublicId));
-        return !roster.members.some((item) =>
-          item.public_id === removedPublicId && item.status === "joined"
-        ) && !removedRow;
-      },
-      { conversationId: firstGroupConversationId, removedPublicId: accountCId },
-      { timeout: 30000 },
+    await waitForGroupRoster(
+      pageB,
+      firstGroupConversationId,
+      (roster) => !roster.members.some((item) =>
+        item.public_id === accountCId && item.status === "joined"),
+      "the removed member to leave the server-side group roster",
+      30000,
     );
+    await pageB.locator("#group-members-refresh").click();
+    await thirdMemberRowOnCreator.waitFor({ state: "detached", timeout: 30000 });
     const creatorRosterAfterRemoval = await pageB.evaluate(async (conversationId) => {
       const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
       return { status: response.status, payload: await response.json() };
@@ -3452,16 +3468,13 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(rejoinCurrentDevice?.id, "The same re-invited device must remain registered");
 
-    await pageB.waitForFunction(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        if (!response.ok) return false;
-        const roster = await response.json();
-        return roster.pendingInvite?.publicId === memberPublicId &&
-          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
-      { timeout: 20000 },
+    await waitForGroupRoster(
+      pageB,
+      firstGroupConversationId,
+      (roster) => roster.pendingInvite?.publicId === accountCId &&
+        roster.pendingInvite?.stage === "waiting_for_welcome_ack",
+      "the re-invite to reach Welcome acknowledgement",
+      20000,
     );
 
     await waitForComposer(pageB);
