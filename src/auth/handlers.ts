@@ -137,7 +137,7 @@ function publicAccount(account: AccountRow) {
   return {
     id: account.public_id,
     name: account.display_name,
-    role: account.role === "owner" ? "owner" : account.admin_role ?? "user",
+    role: "user",
     verified: Number(account.is_verified) === 1,
   };
 }
@@ -1537,7 +1537,7 @@ export async function resolveAuthenticatedAccount(
     accountUuid: account.account_uuid,
     publicId: account.public_id,
     displayName: account.display_name,
-    role: account.role,
+    role: "user",
     deviceId: account.device_uuid,
   };
 }
