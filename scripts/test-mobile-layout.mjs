@@ -152,10 +152,15 @@ try {
             boxSizing: style.boxSizing,
           };
         };
+        const mainAreaChildren = [...document.querySelector(".messenger-main-area").children];
+        const hiddenPanelLeaks = mainAreaChildren
+          .filter((element) => element.hidden)
+          .filter((element) => getComputedStyle(element).display !== "none" || measured(element)?.width !== 0)
+          .map((element) => ({ id: element.id, box: measured(element), style: styleSnapshot(element) }));
         const layoutDebug = {
           app: styleSnapshot(document.querySelector(".messenger-app")),
           mainArea: styleSnapshot(document.querySelector(".messenger-main-area")),
-          mainAreaChildren: [...document.querySelector(".messenger-main-area").children].map((element) => ({
+          mainAreaChildren: mainAreaChildren.map((element) => ({
             id: element.id,
             hidden: element.hidden,
             box: measured(element),
@@ -182,6 +187,7 @@ try {
           overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
           boxes,
           layoutDebug,
+          hiddenPanelLeaks,
           offenders,
         };
       }, mode);
@@ -190,6 +196,8 @@ try {
       assert.ok(report.documentWidth <= width + 1, `horizontal document overflow in ${mode} at ${width}px: ${JSON.stringify(report)}`);
       assert.ok(report.appWidth && Math.abs(report.appWidth.width - width) <= 1, `app shell does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
       assert.ok(report.activeWidth && Math.abs(report.activeWidth.width - width) <= 1, `active view does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.equal(report.hiddenPanelLeaks.length, 0,
+        `a hidden section still occupies mobile layout space in ${mode} at ${width}px: ${JSON.stringify(report.hiddenPanelLeaks)}`);
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
           `opened conversation is not full-width at ${width}px: ${JSON.stringify(report)}`);
