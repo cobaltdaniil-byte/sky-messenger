@@ -2209,3 +2209,12 @@
 - Обновлены мобильные проверки: строка списка, размер имени, выравнивание ID в списке и исходное положение ID в шапке личного чата.
 - Service Worker обновлён до `sky-static-v18`, чтобы PWA запросила новую сборку и не оставила старые стили в кеше.
 - Правка подготовлена непосредственно в ветке `feature/vds-node-migration`; без переноса чужой ветки, без изменения API, базы данных и пользовательских данных.
+
+
+### Итог выкладки SKY на VDS — 11 декабря 2026
+
+- Коммит приложения: `f1fb5e21317962d30f0d2702556fb7edbc0af4e2` — `fix(ui): restore personal chat ID position and align chat list`.
+- GitHub Actions VDS deployment: run `48775085687` — SUCCESS. Серверный checkout закреплён на указанном коммите; `scripts/deploy-vds-app.sh` завершился строкой `DEPLOYMENT_OK https://msg.cobaltinc.ru/`; `STATIC_CACHE_POLICY_OK`.
+- GitHub Actions VDS CI: run `48775085688` — SUCCESS. TypeScript, тесты, PostgreSQL проверки/идемпотентность, сборка PWA и мобильные проверки прошли; все 35 сочетаний ширины экрана и режима проверены.
+- На VDS подтверждено: PostgreSQL migrations = 28, security triggers = 46, accounts = 4. Существующие данные сохранены; D1 snapshot не импортировался.
+- OPAQUE-регистрация и вход остались включены. Service Worker обновлён до `sky-static-v18`.
