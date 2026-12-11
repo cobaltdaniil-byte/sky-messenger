@@ -1969,3 +1969,11 @@
 - CI run `48742186870` на `cb6ed09` завершился failure из-за regex с двойным экранированием; исправление уже находится в `18dc2e7`. Предшествующие TypeScript ошибки обработчика пустого owner state и вызовов старых параметров были исправлены: `npm run typecheck` прошёл в run `48741977003`.
 - VDS schema apply runs до фикса regex завершались failure на PostgreSQL migration `0027`, без сообщения об успешном применении; это исправлено в `18dc2e7`. Запуски CI и schema apply на `18dc2e7` запущены; их финальные результаты ещё не подтверждены.
 - Production не переключался на эту версию вручную. Не выполнять merge PR и не менять `main` без явного согласия пользователя.
+
+
+### Контрольные проверки PostgreSQL после независимой admin-миграции
+
+- VDS deployment run `48742311882` на runtime commit `18dc2e775ad729e7b4a1411c948f9a69a20c7f67` завершился success: применена `0027_admin_identity_isolation.sql`, миграционный runner дважды подтвердил `27` миграций, PostgreSQL показал `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`; затем приложение запустилось с `DEPLOYMENT_OK https://msg.cobaltinc.ru/`. Это подтверждает сохранность трёх account rows; дамп D1 не импортировался.
+- CI run `48742477546` на `8f565fb3a84163c6559e5a0e60a4b9125b930282` прошёл typecheck, все unit tests, 27 миграций, ручную проверку verified-флага и MLS PostgreSQL polling. Последний guard остановился только на устаревшем ожидании 49 триггеров; в новой схеме корректное значение 46, поскольку migration 0027 удаляет три retired role-sync triggers.
+- В workflow исправлены ожидание на 46 активных триггеров и сообщение о 21 критической таблице. Commit: `4ef8992c1e8784f071b4dfbcab210a7fa4970f95`. Новый CI run на этом коммите ещё не подтверждён как completed.
+- Следующий контроль: дождаться полного CI для commit `4ef8992`, убедиться в успешном migration guard, auth rate-limit upsert, безопасном D1 preflight/import test, idempotency и PWA build; затем проверить живые `/admin` и обычный пользовательский вход отдельно, не сливая PR.
