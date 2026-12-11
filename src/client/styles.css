@@ -6179,7 +6179,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   position: relative;
   display: block;
   flex: 0 0 auto;
-  line-height: 0;
+  line-height: normal;
 }
 .conversation-button .conversation-avatar-wrap > .unread-count {
   position: absolute;
