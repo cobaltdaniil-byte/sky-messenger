@@ -2335,6 +2335,11 @@ async function runThreeUserPwaMessagingE2E(
     await contact.waitFor({ state: "visible", timeout: 15000 });
 
     const search = page.locator("#main-search");
+    const searchToggle = page.locator("#main-search-toggle");
+    if (await searchToggle.getAttribute("aria-expanded") !== "true") {
+      await searchToggle.click();
+    }
+    await search.waitFor({ state: "visible", timeout: 5000 });
     await search.fill(peerPublicId);
     await contact.waitFor({ state: "visible", timeout: 10000 });
     await search.fill("sky-no-match-" + peerPublicId);
