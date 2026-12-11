@@ -46,12 +46,9 @@ let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? nu
 
 type AdminPortalMode = "login" | "setup" | null;
 let adminPortalMode: AdminPortalMode =
-  window.location.pathname === "/admin" || window.location.pathname === "/admin/setup"
-    ? "login" : null;
+  window.location.pathname === "/admin/setup" ? "setup" :
+    window.location.pathname === "/admin" ? "login" : null;
 let adminSetupAvailable = false;
-if (window.location.pathname === "/admin/setup") {
-  window.history.replaceState(null, "", "/admin");
-}
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -130,8 +127,6 @@ app.innerHTML = `
           <input id="admin-register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
           <label for="admin-register-login">Логин</label>
           <input id="admin-register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
-          <label for="admin-register-phone">Номер телефона</label>
-          <input id="admin-register-phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" placeholder="+7..." required />
           <label for="admin-register-password">Пароль</label>
           <input id="admin-register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
           <input id="admin-bootstrap-token" name="admin-bootstrap-token" type="hidden" />
@@ -861,7 +856,6 @@ const adminSetupPanel = document.querySelector<HTMLElement>("#panel-admin-setup"
 const adminSetupForm = document.querySelector<HTMLFormElement>("#admin-setup-form");
 const adminSetupNameInput = document.querySelector<HTMLInputElement>("#admin-register-name");
 const adminSetupLoginInput = document.querySelector<HTMLInputElement>("#admin-register-login");
-const adminSetupPhoneInput = document.querySelector<HTMLInputElement>("#admin-register-phone");
 const adminSetupPasswordInput = document.querySelector<HTMLInputElement>("#admin-register-password");
 const adminBootstrapTokenInput = document.querySelector<HTMLInputElement>("#admin-bootstrap-token");
 const adminSetupSubmit = document.querySelector<HTMLButtonElement>("#admin-setup-submit");
@@ -2558,7 +2552,7 @@ async function prepareAdminSetupPortal(): Promise<void> {
 
   adminBootstrapTokenInput.value = suppliedToken;
   try {
-    const status = await authApi.getAdminRegistrationStatus();
+    const status = await adminAuthFlow.getOwnerSetupStatus();
     adminSetupAvailable = status.available;
     if (!status.available) {
       adminSetupForm.hidden = true;
@@ -5854,83 +5848,42 @@ adminSetupForm?.addEventListener("submit", async (event) => {
 
   const displayName = (adminSetupNameInput?.value ?? "").trim();
   const login = (adminSetupLoginInput?.value ?? "").trim();
-  const phoneNumber = (adminSetupPhoneInput?.value ?? "").trim();
   const password = adminSetupPasswordInput?.value ?? "";
   const ownerBootstrapToken = adminBootstrapTokenInput?.value ?? "";
 
-  if (!displayName || !login || !phoneNumber || !password || !ownerBootstrapToken) {
-    showFormError(adminSetupMessage, "Заполни имя, логин, телефон и пароль. Ссылка первичной настройки должна быть действительной.");
+  if (!displayName || !login || !password || !ownerBootstrapToken) {
+    showFormError(adminSetupMessage, "Заполни имя, логин и пароль. Ссылка первичной настройки должна быть действительной.");
     return;
   }
 
   busy = true;
   if (adminSetupSubmit) adminSetupSubmit.disabled = true;
-  showFormError(adminSetupMessage, "Проверяем одноразовую настройку и начинаем защищённую регистрацию владельца…");
+  showFormError(adminSetupMessage, "Создаём отдельную административную личность…");
 
   try {
-    const pending = await authFlow.beginOwnerRegistration({
+    const admin = await adminAuthFlow.registerOwner({
       login,
       displayName,
       password,
       ownerBootstrapToken,
-      phoneSource: "manual",
-      privateProfile: { phoneNumber },
     });
 
     if (adminSetupPasswordInput) adminSetupPasswordInput.value = "";
-    if (adminSetupPhoneInput) adminSetupPhoneInput.value = "";
     if (adminSetupNameInput) adminSetupNameInput.value = "";
     if (adminSetupLoginInput) adminSetupLoginInput.value = "";
-
-    if (!recoveryRoot) {
-      pending.dispose();
-      throw new Error("Не удалось открыть мастер восстановления.");
-    }
-
-    if (adminSetupPanel) adminSetupPanel.hidden = true;
-    recoveryRoot.hidden = false;
-    activeRecoveryDispose?.();
-    disposePendingRegistration = () => pending.dispose();
-    activeRecoveryDispose = mountRecoverySetup({
-      container: recoveryRoot,
-      onComplete: async (phrase) => {
-        const completed = await pending.complete(phrase);
-        const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
-        accountMasterKey = completed.masterKey;
-        activeAccountPublicId = completed.account.id;
-        disposePendingRegistration = null;
-        activeRecoveryDispose = null;
-        adminSetupAvailable = false;
-        if (adminBootstrapTokenInput) adminBootstrapTokenInput.value = "";
-        adminPortalMode = "login";
-        window.history.replaceState(null, "", "/admin");
-        if (recoveryRoot) recoveryRoot.hidden = true;
-        showAccount(completed.account.name, completed.account.id, "Владелец SKY создан", completed.account.role, completed.account.verified);
-        try {
-          await ensureActiveDevice(completed.account.id, completed.masterKey);
-          setStatus("Первичная настройка завершена. Админ-панель готова. " + rememberMessage, "online");
-        } catch (deviceError) {
-          setStatus(
-            "Владелец создан, но устройство пока не подтверждено: " + publicError(deviceError) + ". " + rememberMessage,
-            "offline",
-          );
-        }
-        void refreshAdminPanel();
-      },
-      onCancel: () => {
-        pending.dispose();
-        disposePendingRegistration = null;
-        activeRecoveryDispose = null;
-        if (recoveryRoot) recoveryRoot.hidden = true;
-        if (adminSetupPanel) adminSetupPanel.hidden = false;
-        showFormError(adminSetupMessage, "Настройка отменена. Одноразовая ссылка остаётся доступной до создания владельца.");
-      },
-    });
+    if (adminBootstrapTokenInput) adminBootstrapTokenInput.value = "";
+    adminSetupAvailable = false;
+    adminPortalMode = "login";
+    window.history.replaceState(null, "", "/admin");
+    showAdminAccount(admin.displayName, admin.role);
+    setStatus(
+      "Первичная настройка завершена. Отдельная административная система готова; пользовательский аккаунт, ключи и переписки не создавались.",
+      "online",
+    );
+    void refreshAdminPanel();
   } catch (error) {
     showFormError(adminSetupMessage, publicError(error));
-    if (recoveryRoot) recoveryRoot.hidden = true;
     if (adminSetupPanel) adminSetupPanel.hidden = false;
-    pendingCleanup();
   } finally {
     busy = false;
     if (adminSetupSubmit) adminSetupSubmit.disabled = !adminSetupAvailable;
