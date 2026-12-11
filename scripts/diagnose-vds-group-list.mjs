@@ -87,7 +87,7 @@ try {
     ? value.code
     : "UNKNOWN";
   const message = typeof value.message === "string"
-    ? value.message.replace(/[\\r\\n]+/g, " ").slice(0, 300)
+    ? value.message.replace(/\s+/g, " ").slice(0, 300)
     : "unknown error";
   console.log("[vds] GROUP_LIST_QUERY=FAILED; code=" + code + "; error=" + message);
   // Diagnostic only: it must never prevent the regular app from deploying.
