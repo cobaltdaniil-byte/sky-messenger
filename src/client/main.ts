@@ -3364,7 +3364,7 @@ function renderContacts(contacts: ContactEntry[]): void {
     item.className = "messenger-item";
     const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
     const nameElement = appendText(item, "strong", name);
-    if (contact.other_verified === 1) nameElement.append(createVerifiedBadge());
+    if (Number(contact.other_verified) === 1) nameElement.append(createVerifiedBadge());
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
     const addAction = (
       label: string,
@@ -3744,7 +3744,7 @@ function renderConversations(conversations: ConversationEntry[]): void {
     const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
     if (name) {
       name.replaceChildren(document.createTextNode(title));
-      if (!isGroup && conversation.other_verified === 1) name.append(createVerifiedBadge());
+      if (!isGroup && Number(conversation.other_verified) === 1) name.append(createVerifiedBadge());
     }
     const details = button.querySelector<HTMLElement>(".conversation-copy > .item-meta");
     if (details && details.textContent !== subtitle) details.textContent = subtitle;
@@ -5480,7 +5480,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     ? conversation.group_name || "Группа"
     : conversation.other_display_name || "Переписка";
   conversationTitle.replaceChildren(document.createTextNode(title));
-  if (conversation.kind === "direct" && conversation.other_verified === 1) {
+  if (conversation.kind === "direct" && Number(conversation.other_verified) === 1) {
     conversationTitle.append(createVerifiedBadge());
   }
   if (conversationAvatar) {
