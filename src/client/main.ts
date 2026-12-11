@@ -5168,10 +5168,18 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
     if (result.status === "pending" &&
         activeConversationId === conversation.conversation_uuid &&
         activeConversation?.conversation_uuid === conversation.conversation_uuid) {
-      // The invited device may already have published a KeyPackage before
-      // this invite was created. Do not rely on a later publication event:
-      // immediately look up the existing package and start Commit/Welcome.
-      await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
+      // Refresh the authoritative roster before MLS setup. The earlier
+      // refreshMessenger() updates the conversation list, not this group's
+      // pendingInvite snapshot; running setup first would see pendingInvite=null
+      // and skip an already-published KeyPackage. The final refresh below is
+      // still retained to display the resulting Welcome-ack stage.
+      await refreshGroupMembers(conversation.conversation_uuid);
+      if (activeConversationId === conversation.conversation_uuid &&
+          activeConversation?.conversation_uuid === conversation.conversation_uuid &&
+          activeGroupRosterVerified &&
+          activeGroupMembersResult?.conversationId === conversation.conversation_uuid) {
+        await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
+      }
     }
   } catch (error) {
     if (groupMembersStatus) groupMembersStatus.textContent = publicError(error);
