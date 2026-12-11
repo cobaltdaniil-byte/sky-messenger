@@ -307,7 +307,7 @@ async function inspectAdminRegistration(request: Request, env: Env): Promise<Res
     invitation: {
       displayName: invite.display_name,
       role: invite.role,
-      expiresAt: invite.expires_at,
+      expiresAt: Number(invite.expires_at),
     },
   });
 }
