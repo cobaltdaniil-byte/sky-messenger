@@ -124,8 +124,8 @@ async function ownerSetupIsAvailable(db: D1Database): Promise<boolean> {
     FROM system_state state
     WHERE state.id = 1
   `).first<{ owner_claimed: number | string; active_owners: number | string }>();
-  return Boolean(state) && Number(state.owner_claimed) === 0 &&
-    Number(state.active_owners) === 0;
+  if (!state) return false;
+  return Number(state.owner_claimed) === 0 && Number(state.active_owners) === 0;
 }
 
 async function getOwnerSetupStatus(env: Env): Promise<Response> {
