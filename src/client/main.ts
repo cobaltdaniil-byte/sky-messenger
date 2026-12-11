@@ -1451,6 +1451,7 @@ function showAdminAccount(name: string, role: "owner" | "admin" | "moderator" | 
   if (accountHeading) accountHeading.textContent = "Отдельная административная система";
   if (accountCopy) accountCopy.textContent = name + " · Администратор";
   if (topAccountName) topAccountName.textContent = name;
+  if (profileAvatarPanel) profileAvatarPanel.hidden = true;
   if (topAccountId) {
     topAccountId.textContent = "Административная сессия";
     topAccountId.hidden = true;
