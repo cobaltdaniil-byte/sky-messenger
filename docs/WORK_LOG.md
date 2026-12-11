@@ -2018,3 +2018,11 @@
 - Предыдущий runtime deployment run `48744932168` завершился success и подтвердил `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`, `DEPLOYMENT_OK`, но он был закреплён за SHA `28771a073f49cdaf02c01f42ceb06fef640e79cf` и потому ещё не содержит финальную нормализацию timestamps в `src/admin-console.ts`.
 - Для текущего commit `4d9490ff23f9f3f8f986eb301f1f231bd74f42e2` полный CI run `48744937786` завершился success (все 21 шага); VDS deploy run `48744937793` был в очереди на момент записи. Нельзя считать timestamp fix развёрнутым, пока deploy log не подтвердит pinned SHA `4d9490f` и `DEPLOYMENT_OK`.
 - На последнем этапе PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; `main` не менялся. Не merge без явного согласия пользователя.
+
+
+### Подтверждение точного VDS deploy для timestamp normalization
+
+- VDS deployment run `48744937793`, job `149846612884`, завершился `success`; лог подтвердил точный checkout SHA `4d9490ff23f9f3f8f986eb301f1f231bd74f42e2` (нормализация PostgreSQL BIGINT timestamp в admin API), а не более ранний commit.
+- На сервере проверены `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`; после build/restart получен `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Полный CI `48744937786` на том же SHA завершился success; все шаги, включая TypeScript, unit tests, PostgreSQL, 27 migrations, guarded import, idempotency и PWA build, зелёные.
+- Последний коммит ветки/PR — `e15ff3ddeedc29ea2326aecb3bb18f85ed1f35d7` (только Work Log после runtime SHA). PR #2 открыт, Draft, не слит; `main` остаётся `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
