@@ -3286,3 +3286,49 @@ assert connection.execute(
 
 print("SKY MLS group member removal coordination and re-invite schema checks passed.")
 
+# Public user avatars are stored separately from private message ciphertext and
+# are bounded, account-scoped profile metadata.
+avatar_migration_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0028_user_profile_avatars.sql"
+).read_text(encoding="utf-8")
+connection.executescript(avatar_migration_sql)
+avatar_bytes = sqlite3.Binary(b"\xff\xd8sky-avatar\xff\xd9")
+connection.execute(
+    """
+    INSERT INTO account_profile_avatars (account_uuid, image_data, byte_size, updated_at)
+    VALUES (?, ?, ?, ?)
+    """,
+    ("regular-account", avatar_bytes, len(avatar_bytes), challenge_now),
+)
+assert connection.execute(
+    "SELECT byte_size, updated_at FROM account_profile_avatars WHERE account_uuid = ?",
+    ("regular-account",),
+).fetchone() == (len(avatar_bytes), challenge_now)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_profile_avatars (account_uuid, image_data, byte_size, updated_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("owner-account", sqlite3.Binary(b"x" * (256 * 1024 + 1)), 256 * 1024 + 1, challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Profile avatars above 256 KiB must be rejected")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_profile_avatars (account_uuid, image_data, byte_size, updated_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("missing-profile-account", avatar_bytes, len(avatar_bytes), challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Profile avatars must reference an existing messenger account")
+
+print("SKY public profile avatar storage constraints passed.")
