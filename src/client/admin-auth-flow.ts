@@ -57,6 +57,45 @@ export const adminAuthFlow = {
       registrationRecord: opaqueFinish.registrationRecord,
     });
   },
+  async inspectInvitation(token: string) {
+    if (!token) throw new AdminAuthError("invitation_missing", "В ссылке нет кода приглашения.");
+    return adminAuthApi.inspectInvitation(token);
+  },
+  async registerInvitedAdmin(input: {
+    token: string;
+    login: string;
+    password: string;
+  }): Promise<AdminIdentity> {
+    if (!isOpaqueClientConfigured()) {
+      throw new AdminAuthError(
+        "opaque_server_key_not_pinned",
+        "Защищённая регистрация администратора пока не доступна в этой сборке.",
+      );
+    }
+    const token = input.token.trim();
+    const login = input.login.trim();
+    if (!token || !login || !input.password) {
+      throw new AdminAuthError("invalid_registration", "Проверь ссылку приглашения, логин и пароль.");
+    }
+    const opaqueStart = await startOpaqueRegistration(input.password);
+    const serverStart = await adminAuthApi.startInvitedRegistration({
+      token,
+      login,
+      registrationRequest: opaqueStart.registrationRequest,
+    });
+    const opaqueFinish = await finishOpaqueRegistration({
+      password: input.password,
+      clientRegistrationState: opaqueStart.clientRegistrationState,
+      registrationResponse: serverStart.registrationResponse,
+      responseServerStaticPublicKey: serverStart.serverStaticPublicKey,
+    });
+    // Invitation redemption creates only admin_principals/admin_sessions.
+    return adminAuthApi.finishInvitedRegistration({
+      token,
+      login,
+      registrationRecord: opaqueFinish.registrationRecord,
+    });
+  },
   async login(input: { login: string; password: string }): Promise<AdminIdentity> {
     if (!isOpaqueClientConfigured()) {
       throw new AdminAuthError(
