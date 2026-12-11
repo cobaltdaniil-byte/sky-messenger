@@ -106,6 +106,36 @@ export interface AdminBotCreated {
   token: string;
 }
 
+export interface AdminPrincipalSummary {
+  id: string;
+  displayName: string;
+  role: Exclude<AdminRole, "user">;
+  createdAt: number;
+  disabledAt: number | null;
+}
+export interface AdminPendingInvitation {
+  id: string;
+  displayName: string;
+  role: Exclude<AdminRole, "owner" | "user">;
+  createdAt: number;
+  expiresAt: number;
+  createdBy: string | null;
+}
+export interface AdminInvitationsResult {
+  ok: true;
+  administrators: AdminPrincipalSummary[];
+  invitations: AdminPendingInvitation[];
+}
+export interface AdminInvitationCreated {
+  ok: true;
+  invitation: {
+    id: string;
+    displayName: string;
+    role: Exclude<AdminRole, "owner" | "user">;
+    expiresAt: number;
+    registrationUrl: string;
+  };
+}
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -162,6 +192,22 @@ export const adminConsoleApi = {
       root + "/reports/" + encodeURIComponent(reportId), patch(changes),
     ),
   audit: () => request<{ ok: true; events: AdminAuditEvent[] }>(root + "/audit?limit=120"),
+  administrators: () => request<AdminInvitationsResult>(root + "/admin-invitations"),
+  createAdminInvitation: (body: {
+    displayName: string;
+    login: string;
+    role: Exclude<AdminRole, "owner" | "user">;
+  }) => request<AdminInvitationCreated>(root + "/admin-invitations", post(body)),
+  revokeAdminInvitation: (id: string) =>
+    request<{ ok: true; invitationId: string; revoked: true }>(
+      root + "/admin-invitations/" + encodeURIComponent(id), { method: "DELETE" },
+    ),
+  updateAdminPrincipal: (id: string, changes: {
+    role?: Exclude<AdminRole, "owner" | "user">;
+    disabled?: boolean;
+  }) => request<{ ok: true; admin: AdminPrincipalSummary }>(
+    root + "/admin-principals/" + encodeURIComponent(id), patch(changes),
+  ),
   bots: () => request<{ ok: true; bots: AdminBot[] }>(root + "/bots"),
   createBot: (body: { name: string; description: string; commands: string[]; permissions: string[] }) =>
     request<AdminBotCreated>(root + "/bots", post(body)),
