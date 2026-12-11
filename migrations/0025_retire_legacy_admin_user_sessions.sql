@@ -13,7 +13,7 @@ SELECT
   NULL,
   NULL,
   principal.admin_id,
-  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+  CAST(strftime('%s', 'now') AS INTEGER) * 1000
 FROM admin_principals principal
 WHERE EXISTS (
   SELECT 1 FROM accounts account
