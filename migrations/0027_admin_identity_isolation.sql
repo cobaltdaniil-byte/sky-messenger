@@ -3,6 +3,11 @@
 -- accounts are permanently excluded from user sessions and their device credentials are revoked.
 -- Ciphertext, account records, contacts and conversation membership/history are preserved.
 
+-- Only one active owner can exist, including during simultaneous invitation completion.
+CREATE UNIQUE INDEX IF NOT EXISTS admin_principals_single_active_owner
+  ON admin_principals(role)
+  WHERE role = 'owner' AND disabled_at IS NULL;
+
 -- Stop legacy account-role writes from creating or changing an administrative identity.
 DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_insert;
 DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_update;
