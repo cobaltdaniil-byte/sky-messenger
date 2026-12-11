@@ -3154,8 +3154,10 @@ async function runThreeUserPwaMessagingE2E(
     // Register the ACK barrier while the third browser is still offline.
     // Its login/startup sync can accept Welcome immediately after reconnecting,
     // so registering after login would miss the first ACK and see "joined".
-    const groupWelcomeAckPattern =
-      "**/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/*/ack";
+    const groupWelcomeAckPattern = new RegExp(
+      "/api/v1/conversations/" + firstGroupConversationId +
+        "/mls/deliveries/[^/]+/ack$",
+    );
     let groupWelcomeAckIntercepted = false;
     let releaseGroupWelcomeAck = null;
     let resolveGroupWelcomeAckIntercepted = null;
@@ -3165,7 +3167,7 @@ async function runThreeUserPwaMessagingE2E(
     const groupWelcomeAckGate = new Promise((resolve) => {
       releaseGroupWelcomeAck = resolve;
     });
-    await pageC.route(groupWelcomeAckPattern, async (route) => {
+    await contextC.route(groupWelcomeAckPattern, async (route) => {
       if (route.request().method() !== "POST") {
         await route.continue();
         return;
