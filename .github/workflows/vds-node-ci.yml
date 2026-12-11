@@ -67,8 +67,58 @@ jobs:
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
         run: npm test
-      - name: Apply all 23 migrations to real PostgreSQL
+      - name: Apply the 23 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
+      - name: Verify regular accounts can be manually verified in PostgreSQL
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { randomBytes, randomInt, randomUUID } from "node:crypto";
+          import { Pool } from "pg";
+
+          const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+          const client = await pool.connect();
+          const accountUuid = randomUUID();
+          const publicId = String(randomInt(100_000_000, 1_000_000_000));
+          try {
+            await client.query("BEGIN");
+            await client.query(`
+              INSERT INTO accounts (
+                account_uuid, public_id, login_digest, display_name,
+                opaque_registration_record, password_key_envelope,
+                recovery_key_envelope, private_profile_envelope,
+                phone_source, is_owner, is_verified, role, created_at
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'manual', 0, 0, 'user', $9)
+            `, [
+              accountUuid, publicId, randomBytes(32).toString("base64url"),
+              "Verification migration test", "ci-opaque-record",
+              '{"version":1}', '{"version":1}', '{"version":1}', Date.now(),
+            ]);
+
+            const updated = await client.query(
+              "UPDATE accounts SET is_verified = 1 WHERE account_uuid = $1 AND is_owner = 0 RETURNING is_verified, role, is_owner",
+              [accountUuid],
+            );
+            assert.equal(updated.rowCount, 1, "the regular test account must be updated");
+            assert.equal(Number(updated.rows[0]?.is_verified), 1, "regular accounts must accept is_verified=1");
+            assert.equal(updated.rows[0]?.role, "user", "verification must not change the user role");
+            assert.equal(Number(updated.rows[0]?.is_owner), 0, "verification must not make a user an owner");
+
+            const migration = await client.query(
+              "SELECT COUNT(*)::int AS count FROM sky_postgres_schema_migrations WHERE version = $1",
+              ["0001_allow_regular_user_verification.sql"],
+            );
+            assert.equal(migration.rows[0]?.count, 1, "the PostgreSQL-only verification migration must be recorded");
+            await client.query("ROLLBACK");
+            console.log("PostgreSQL verification write passed; temporary account rolled back.");
+          } catch (error) {
+            await client.query("ROLLBACK").catch(() => undefined);
+            throw error;
+          } finally {
+            client.release();
+            await pool.end();
+          }
+          NODE
       - name: Verify authenticated MLS history polling on real PostgreSQL
         run: node scripts/check-mls-postgres-transport.mjs
       - name: Verify migrations and trigger invariants are installed
