@@ -78,6 +78,25 @@ sudo -u skyapp -H -- bash -lc '
   npm run build
 '
 
+# Read-only diagnostic for the schema gate that controls the Groups tab.
+# The client currently requires all three device-scoped group tables.
+GROUP_SCHEMA_STATUS="$(runuser -u postgres -- psql -d sky_messenger -X -v ON_ERROR_STOP=1 -Atc "
+  SELECT current_schema() || '|' ||
+         COUNT(*)::text || '|' ||
+         COALESCE(string_agg(table_name, ',' ORDER BY table_name), 'none')
+  FROM information_schema.tables
+  WHERE table_schema = current_schema()
+    AND table_type = 'BASE TABLE'
+    AND table_name IN (
+      'conversation_groups',
+      'conversation_group_devices',
+      'conversation_group_pending_invites'
+    );
+")"
+IFS='|' read -r GROUP_SCHEMA_NAME GROUP_SCHEMA_COUNT GROUP_SCHEMA_TABLES <<< "$GROUP_SCHEMA_STATUS"
+printf '[vds] GROUP_SCHEMA=%s; required tables present=%s/3; tables=%s\\n' \
+  "$GROUP_SCHEMA_NAME" "$GROUP_SCHEMA_COUNT" "$GROUP_SCHEMA_TABLES"
+
 cat > "$SERVICE_FILE" <<'UNIT'
 [Unit]
 Description=SKY Messenger Node.js API and WebSocket service
