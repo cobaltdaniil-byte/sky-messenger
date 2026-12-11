@@ -387,7 +387,7 @@ async function listAdminInvitations(db: D1Database): Promise<Response> {
         created_at ASC
     `).all<{
       admin_id: string; display_name: string; role: "owner" | "admin" | "moderator" | "support";
-      created_at: number; disabled_at: number | null;
+      created_at: number | string; disabled_at: number | string | null;
     }>(),
     db.prepare(`
       SELECT invitation.admin_id, invitation.display_name, invitation.role,
@@ -398,7 +398,7 @@ async function listAdminInvitations(db: D1Database): Promise<Response> {
       ORDER BY invitation.created_at DESC
     `).bind(now).all<{
       admin_id: string; display_name: string; role: "admin" | "moderator" | "support";
-      created_at: number; expires_at: number; created_by_name: string | null;
+      created_at: number | string; expires_at: number | string; created_by_name: string | null;
     }>(),
   ]);
   return json({
@@ -407,15 +407,15 @@ async function listAdminInvitations(db: D1Database): Promise<Response> {
       id: row.admin_id,
       displayName: row.display_name,
       role: row.role,
-      createdAt: row.created_at,
-      disabledAt: row.disabled_at,
+      createdAt: Number(row.created_at),
+      disabledAt: row.disabled_at === null ? null : Number(row.disabled_at),
     })),
     invitations: (invitations.results ?? []).map((row) => ({
       id: row.admin_id,
       displayName: row.display_name,
       role: row.role,
-      createdAt: row.created_at,
-      expiresAt: row.expires_at,
+      createdAt: Number(row.created_at),
+      expiresAt: Number(row.expires_at),
       createdBy: row.created_by_name,
     })),
   });
@@ -552,7 +552,7 @@ async function updateAdminPrincipal(
     admin_id: string;
     display_name: string;
     role: "owner" | "admin" | "moderator" | "support";
-    disabled_at: number | null;
+    disabled_at: number | string | null;
   }>();
   if (!target) return fail(404, "admin_not_found", "Административная учётная запись не найдена.");
   if (target.role === "owner") {
@@ -561,7 +561,8 @@ async function updateAdminPrincipal(
 
   const nextRole = role ?? target.role;
   const nextDisabledAt = disabled === true ? Date.now()
-    : disabled === false ? null : target.disabled_at;
+    : disabled === false ? null
+      : target.disabled_at === null ? null : Number(target.disabled_at);
   const result = await db.prepare(`
     UPDATE admin_principals
     SET role = ?, disabled_at = ?
