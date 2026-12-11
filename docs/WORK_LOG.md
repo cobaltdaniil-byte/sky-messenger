@@ -1855,3 +1855,11 @@
 - Commits in this UI slice: eeb23d3cc38933bfcfd98d819c0219cdcbd37981 (verified MLS sender identity accessor), bb4b2adbc659eaff264f22a1ac5f8cf6ed471631 (render stacked avatar/name header), d53907dd3e743435a79b7abdd0b5b9d9b53fc25d (regex correction), 7484bcbd48609d6b355bcbed2b381f8df27a70bf (round avatar styling), 7e390784b3725dfe17703c5d8de8ab3d26947b92 (author-to-roster mapping), 914ea946a659899b3abc8715bda9c8b9dab2beba (Chromium assertions).
 - CI run 48583537666 is queued/pending for exact HEAD 914ea946a659899b3abc8715bda9c8b9dab2beba. No pass result is claimed yet. Earlier intermediate CI jobs were cancelled when later commits superseded their heads.
 - Stage 8 remains open until the independent three-account automatic invitation/Welcome flow passes end-to-end. Stage 17 full owner administration also remains open; current admin tab is only the Cloudflare usage/limits dashboard. PR #1 remains Draft/open/unmerged. main, production Worker/D1, and Android APK were not changed.
+
+## 2026-12-11 — мобильная верхняя панель без общего аватара
+
+- По запросу пользователя убран общий аватар аккаунта из мобильной верхней панели (до 760 px). Он был одним общим элементом шапки и поэтому повторялся на экранах «Чаты», «Контакты», «Звонки» и «Настройки».
+- Для мобильной шапки оставлена полная ширина бренда и строки поиска. Правка только CSS: `src/client/styles.css`, commit `5a0419f4fb4a5064c1ab97e9b0404e821fcee64b`.
+- Не изменены аватары внутри открытой переписки, в сообщениях групп и в строках списка переписок. Не затронуты авторизация, API, MLS, транспорт, база данных и серверная конфигурация.
+- В текущем состоянии `feature/account-registration` отдельная публичная страница пользователя и API загрузки/хранения фото профиля пока отсутствуют (это отдельно отмечено выше в журнале, запись 2026-12-10). Поэтому сохранение аватара на такой странице этим CSS-коммитом не подтверждается и само по себе ещё не реализовано.
+- Изменения сохранены только в `feature/account-registration`; `main`, production Worker/D1 и APK не изменялись. Результат CI для данного изменения пока не подтверждён.
