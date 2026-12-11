@@ -1,0 +1,118 @@
+name: Diagnose SKY VDS message delivery
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/diagnose-vds-messaging.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-vds-messaging-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read-only VDS MLS transport diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate SSH settings and install sshpass
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the provider-confirmed SSH host key
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing diagnostics."
+            exit 1
+          }
+          echo "VDS SSH host identity verified."
+
+      - name: Inspect API health, MLS queue metadata and recent server errors
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== timestamp ==="
+          date -u '+%Y-%m-%dT%H:%M:%SZ'
+          echo "=== service state ==="
+          systemctl is-active sky-messenger || true
+          systemctl show sky-messenger -p ActiveState -p ActiveEnterTimestamp -p MainPID --no-pager || true
+          echo "=== localhost health ==="
+          curl --silent --show-error --max-time 10 http://127.0.0.1:3000/health || true
+          echo
+          echo "=== public HTTPS health ==="
+          curl --silent --show-error --max-time 15 https://msg.cobaltinc.ru/health || true
+          echo
+          echo "=== public API feature status ==="
+          curl --silent --show-error --max-time 15 https://msg.cobaltinc.ru/api/v1/status || true
+          echo
+          echo "=== PostgreSQL schema and aggregate MLS counters (no message contents or account IDs) ==="
+          runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'accounts_total=' || count(*) FROM accounts;
+          SELECT 'active_devices=' || count(*) FROM account_devices WHERE revoked_at IS NULL;
+          SELECT 'sessions_active=' || count(*) FROM sessions WHERE expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'conversations_direct=' || count(*) FROM conversations WHERE kind = 'direct';
+          SELECT 'conversations_group=' || count(*) FROM conversations WHERE kind = 'group';
+          SELECT 'postgres_migrations=' || count(*) FROM sky_schema_migrations;
+          SELECT 'key_packages_24h=' || count(*) FROM mls_key_packages WHERE created_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SELECT 'key_packages_unclaimed_active=' || count(*) FROM mls_key_packages WHERE claimed_at IS NULL AND expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'key_packages_claimed_24h=' || count(*) FROM mls_key_packages WHERE claimed_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SELECT 'deliveries_24h=' || count(*) FROM mls_deliveries WHERE created_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SELECT 'deliveries_24h_by_type=' || packet_type || ':' || count(*) FROM mls_deliveries WHERE created_at > (extract(epoch from now()) * 1000)::bigint - 86400000 GROUP BY packet_type ORDER BY packet_type;
+          SELECT 'delivery_receipts_24h=' || count(*) FROM mls_device_delivery_receipts r JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid WHERE d.created_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SELECT 'delivery_receipts_pending=' || count(*) FROM mls_device_delivery_receipts WHERE delivered_at IS NULL;
+          SELECT 'delivery_receipts_delivered_24h=' || count(*) FROM mls_device_delivery_receipts WHERE delivered_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SELECT 'group_device_memberships=' || count(*) FROM conversation_group_devices;
+          SELECT 'group_pending_invites=' || count(*) FROM conversation_group_pending_invites;
+          SELECT 'mls_delivery_rate_limits_24h=' || count(*) FROM mls_rate_limits WHERE action IN ('delivery-send','delivery-poll','key-package-claim','key-package-publish') AND window_start > (extract(epoch from now()) * 1000)::bigint - 86400000;
+          SQL
+          echo "=== recent API request failures (last 24 hours; identifiers redacted) ==="
+          journalctl -u sky-messenger --since "24 hours ago" --no-pager -o short-iso |
+            grep -E '\[sky-api\] request failed|sky-messenger-api|FATAL|SQLSTATE' |
+            sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}/<uuid>/g; s/[0-9]{9}/<sky-id>/g' |
+            tail -n 120 || true
+          echo "=== end of read-only diagnostics ==="
+          REMOTE
+
+      - name: Summarize diagnostics
+        if: always()
+        run: |
+          echo "Read-only VDS message-delivery diagnostics completed. No account IDs, message contents, private keys or secrets were intentionally queried or printed; no database rows were modified." >> "$GITHUB_STEP_SUMMARY"
