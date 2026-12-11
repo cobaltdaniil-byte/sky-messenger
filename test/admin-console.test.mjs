@@ -4,12 +4,14 @@ import { handleAdminConsoleRequest } from "../.test-build/src/admin-console.js";
 
 const ownerUuid = "10000000-0000-4000-8000-000000000001";
 const targetUuid = "10000000-0000-4000-8000-000000000002";
+const adminToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const userToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 function request(path, method = "GET", body, origin = "https://sky.example") {
   return new Request("https://sky.example" + path, {
     method,
     headers: {
-      Cookie: " __Host-sky_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      Cookie: "__Host-sky_admin_session=" + adminToken,
       Origin: origin,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
@@ -18,12 +20,12 @@ function request(path, method = "GET", body, origin = "https://sky.example") {
 }
 
 function envFor(role = "owner") {
-  const account = {
-    account_uuid: ownerUuid,
-    public_id: "483920175",
-    display_name: "Owner",
-    role,
-    device_uuid: "20000000-0000-4000-8000-000000000001",
+  const admin = { adminId: ownerUuid, displayName: "Owner", role };
+  const target = {
+    account_uuid: targetUuid,
+    public_id: "123456789",
+    role: "user",
+    is_verified: 0,
   };
   return {
     DB: {
@@ -31,7 +33,8 @@ function envFor(role = "owner") {
         const statement = {
           bind() { return statement; },
           async first() {
-            if (query.includes("FROM sessions")) return account;
+            if (query.includes("FROM admin_sessions session")) return admin;
+            if (query.includes("FROM accounts account")) return target;
             return { count: 0 };
           },
           async all() { return { results: [] }; },
@@ -61,9 +64,15 @@ test("admin console rejects a foreign Origin", async () => {
   assert.equal(response?.status, 403);
 });
 
-test("ordinary users cannot access admin console data", async () => {
-  const response = await call(request("/api/v1/admin/console/overview"), envFor("user"));
-  assert.equal(response?.status, 403);
+test("ordinary messenger session cannot access administrator APIs", async () => {
+  const req = new Request("https://sky.example/api/v1/admin/console/overview", {
+    headers: {
+      Cookie: "__Host-sky_session=" + userToken,
+      Origin: "https://sky.example",
+    },
+  });
+  const response = await call(req, envFor("owner"));
+  assert.equal(response?.status, 401);
 });
 
 test("support can read users but cannot change account restrictions", async () => {
@@ -97,10 +106,14 @@ test("owner overview returns administrative counts without message content", asy
   assert.equal("messages" in payload, false);
 });
 
-test("user-facing report endpoint requires an authenticated account", async () => {
+test("user-facing report endpoint still requires an ordinary user session", async () => {
   const req = new Request("https://sky.example/api/v1/reports", {
     method: "POST",
-    headers: { Origin: "https://sky.example", "Content-Type": "application/json" },
+    headers: {
+      Cookie: "__Host-sky_admin_session=" + adminToken,
+      Origin: "https://sky.example",
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({
       targetSkyId: "123456789",
       category: "spam",
