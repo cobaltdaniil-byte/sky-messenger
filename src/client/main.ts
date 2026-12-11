@@ -6097,6 +6097,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
 });
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
+  setMainSearchOpen(false);
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
     pendingActiveMlsSyncConversationId = null;
