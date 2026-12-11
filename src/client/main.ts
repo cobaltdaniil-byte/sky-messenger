@@ -1993,6 +1993,149 @@ async function refreshAdminAudit(): Promise<void> {
   adminSetStatus("Событий в журнале: " + result.events.length);
 }
 
+function adminRoleLabel(role: "owner" | "admin" | "moderator" | "support"): string {
+  switch (role) {
+    case "owner": return "Владелец";
+    case "admin": return "Администратор";
+    case "moderator": return "Модератор";
+    case "support": return "Поддержка";
+  }
+}
+
+async function refreshAdminInvitations(): Promise<void> {
+  if (activeAccountRole !== "owner") {
+    adminSetStatus("Управление административными ролями доступно только владельцу.");
+    return;
+  }
+  if (adminPrincipalsList) adminPrincipalsList.textContent = "Загружаем административные учётные записи…";
+  if (adminInvitationsList) adminInvitationsList.textContent = "Загружаем приглашения…";
+  const result = await adminConsoleApi.administrators();
+
+  if (adminPrincipalsList) {
+    adminPrincipalsList.replaceChildren();
+    if (!result.administrators.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Административных учётных записей пока нет.";
+      adminPrincipalsList.append(empty);
+    }
+    for (const admin of result.administrators) {
+      const card = document.createElement("article");
+      card.className = "admin-user-card";
+      const heading = document.createElement("div");
+      heading.className = "admin-user-heading";
+      const identity = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = admin.displayName;
+      const subtitle = document.createElement("span");
+      subtitle.textContent = "Отдельная admin-личность · " + admin.id;
+      identity.append(name, subtitle);
+      const state = document.createElement("span");
+      state.className = "admin-status-chip";
+      state.textContent = admin.disabledAt === null ? "Доступ активен" : "Отключён";
+      heading.append(identity, state);
+      const facts = document.createElement("p");
+      facts.className = "admin-user-facts";
+      facts.textContent = adminRoleLabel(admin.role) + " · Создана: " + adminDate(admin.createdAt) +
+        (admin.disabledAt === null ? "" : " · Отключена: " + adminDate(admin.disabledAt));
+      card.append(heading, facts);
+
+      if (admin.role !== "owner") {
+        const actions = document.createElement("div");
+        actions.className = "admin-user-actions";
+        const roleSelect = document.createElement("select");
+        roleSelect.className = "admin-inline-select";
+        roleSelect.setAttribute("aria-label", "Роль сотрудника " + admin.displayName);
+        for (const [value, label] of [
+          ["admin", "Администратор"],
+          ["moderator", "Модератор"],
+          ["support", "Поддержка"],
+        ] as const) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          roleSelect.append(option);
+        }
+        roleSelect.value = admin.role;
+        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+          try {
+            await adminConsoleApi.updateAdminPrincipal(admin.id, {
+              role: roleSelect.value as "admin" | "moderator" | "support",
+            });
+            adminSetStatus("Роль сотрудника обновлена.");
+            await refreshAdminInvitations();
+          } catch (error) {
+            adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить роль.", true);
+          }
+        }));
+        actions.append(adminActionButton(
+          admin.disabledAt === null ? "Отключить доступ" : "Восстановить доступ",
+          async () => {
+            try {
+              await adminConsoleApi.updateAdminPrincipal(admin.id, {
+                disabled: admin.disabledAt === null,
+              });
+              adminSetStatus(admin.disabledAt === null
+                ? "Доступ отключён, активные admin-сессии отозваны."
+                : "Доступ восстановлен. Сотрудник может войти снова.");
+              await refreshAdminInvitations();
+            } catch (error) {
+              adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить доступ.", true);
+            }
+          },
+          admin.disabledAt === null ? "small-action danger-action" : "small-action",
+        ));
+        card.append(actions);
+      }
+      adminPrincipalsList.append(card);
+    }
+  }
+
+  if (adminInvitationsList) {
+    adminInvitationsList.replaceChildren();
+    if (!result.invitations.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Активных неиспользованных приглашений нет.";
+      adminInvitationsList.append(empty);
+    }
+    for (const invitation of result.invitations) {
+      const card = document.createElement("article");
+      card.className = "admin-user-card";
+      const heading = document.createElement("div");
+      heading.className = "admin-user-heading";
+      const title = document.createElement("strong");
+      title.textContent = invitation.displayName;
+      const state = document.createElement("span");
+      state.className = "admin-status-chip";
+      state.textContent = "Ожидает регистрации";
+      heading.append(title, state);
+      const facts = document.createElement("p");
+      facts.className = "admin-user-facts";
+      facts.textContent = adminRoleLabel(invitation.role) + " · Логин задан владельцем · До: " +
+        adminDate(invitation.expiresAt) + (invitation.createdBy ? " · Создал: " + invitation.createdBy : "");
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      actions.append(adminActionButton("Отменить приглашение", async () => {
+        try {
+          await adminConsoleApi.revokeAdminInvitation(invitation.id);
+          adminSetStatus("Приглашение отменено.");
+          await refreshAdminInvitations();
+        } catch (error) {
+          adminSetStatus(error instanceof Error ? error.message : "Не удалось отменить приглашение.", true);
+        }
+      }, "small-action danger-action"));
+      card.append(heading, facts, actions);
+      adminInvitationsList.append(card);
+    }
+  }
+
+  adminSetStatus(
+    "Административных учётных записей: " + result.administrators.length +
+    " · активных приглашений: " + result.invitations.length,
+  );
+}
+
 function setAdminPanel(name: string): void {
   activeAdminPanel = name;
   for (const button of adminPanelButtons) {
@@ -2009,9 +2152,11 @@ function refreshAdminPanelAccess(): void {
     button.hidden =
       (panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
       (panel === "resources" && activeAccountRole !== "owner") ||
-      (panel === "audit" && activeAccountRole === "support");
+      (panel === "audit" && activeAccountRole === "support") ||
+      (panel === "roles" && activeAccountRole !== "owner");
   }
   if (adminBotForm) adminBotForm.hidden = activeAccountRole !== "owner" && activeAccountRole !== "admin";
+  if (adminRoleManagement) adminRoleManagement.hidden = activeAccountRole !== "owner";
 }
 
 async function refreshAdminPanel(): Promise<void> {
@@ -2028,7 +2173,7 @@ async function refreshAdminPanel(): Promise<void> {
       case "resources":
         if (activeAccountRole === "owner") await refreshAdminRuntimeMetrics();
         break;
-      case "roles": adminSetStatus("Роли проверяются сервером при каждом запросе."); break;
+      case "roles": await refreshAdminInvitations(); break;
       default: setAdminPanel("overview"); await refreshAdminOverview();
     }
   } catch (error) {
