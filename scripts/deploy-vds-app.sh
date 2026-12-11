@@ -106,6 +106,7 @@ sudo -u skyapp -H -- bash -lc '
   set -a
   . /etc/sky-messenger/database.env
   set +a
+  echo "[vds] MESSAGING_SQL_DIAGNOSTICS=enabled"
   node --import tsx ./scripts/diagnose-vds-group-list.mjs
 '
 
