@@ -66,7 +66,7 @@ try {
   `).bind(
     "00000000-0000-4000-8000-000000000000",
     null, null, null, null,
-  ).all<{ device_uuid: string }>();
+  ).all();
   assert.equal(optionalRouting.results.length, 1,
     "optional MLS recipient/exclusion routing must accept null values on PostgreSQL");
   console.log("MLS PostgreSQL optional routing predicates verified: nullable TEXT parameters are explicitly typed.");
