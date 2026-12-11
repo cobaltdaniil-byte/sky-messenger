@@ -3883,3 +3883,27 @@ input::placeholder { color: #a4b5c1; }
   .admin-audit-row { grid-template-columns: minmax(0,1fr); }
   .admin-audit-row small { grid-column: 1; text-align: left; }
 }
+
+/* Mobile navigation: keep the shared account avatar out of every section header. */
+@media (max-width: 760px) {
+  .messenger-topbar {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-areas:
+      "brand"
+      "search" !important;
+  }
+
+  .messenger-topbar .messenger-brand {
+    grid-area: brand !important;
+  }
+
+  .messenger-topbar .messenger-search {
+    grid-area: search !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+  }
+
+  .messenger-topbar .messenger-account-chip {
+    display: none !important;
+  }
+}
