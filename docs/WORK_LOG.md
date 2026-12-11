@@ -2196,3 +2196,7 @@
 - Service Worker обновлён до `sky-static-v17`.
 - Коммиты текущего шага: `e6d2b69` (подпись ID и числа участников), `6378acc` (аватары слева и правая сторона ID), `a3e0610` (тесты), `ea1a0a0` (кэш), `481f423` (ожидание v17).
 - Только ветка `feature/vds-node-migration`; серверная логика, PostgreSQL, аккаунты, main, Cloudflare production и APK не изменялись.
+
+
+- Final CI confirmation: `48770721527` — `success`; all 35 viewport/mode combinations passed, including chat-list avatar visibility, header avatar visibility, full-width contact title and right-aligned SKY ID.
+- VDS deployment confirmation: `48770714270` — `success`; build `ea1a0a0` is live at `https://msg.cobaltinc.ru/`. PostgreSQL remained at 28 applied migrations and 4 accounts; no account or history data was reset.
