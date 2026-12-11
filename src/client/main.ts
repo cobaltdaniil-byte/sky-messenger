@@ -1671,7 +1671,7 @@ function renderAdminUsers(users: AdminUser[]): void {
     const name = document.createElement("strong");
     name.textContent = user.displayName;
     const skyId = document.createElement("span");
-    skyId.textContent = "SKY ID " + user.skyId;
+    skyId.textContent = user.role === "user" ? "SKY ID " + user.skyId : "Отдельная административная учётная запись";
     identity.append(name, skyId);
     const state = document.createElement("span");
     state.className = "admin-status-chip";
@@ -1682,11 +1682,13 @@ function renderAdminUsers(users: AdminUser[]): void {
 
     const facts = document.createElement("p");
     facts.className = "admin-user-facts";
-    facts.textContent = (user.verified ? "Верифицирован" : "Не верифицирован") +
-      " · Роль: " + user.role +
-      " · Устройств: " + user.activeDevices +
-      " · Создан: " + adminDate(user.createdAt) +
-      " · Активность: " + adminDate(user.lastSeenAt);
+    facts.textContent = user.role === "user"
+      ? (user.verified ? "Верифицирован" : "Не верифицирован") +
+        " · Роль: пользователь · Устройств: " + user.activeDevices +
+        " · Создан: " + adminDate(user.createdAt) +
+        " · Активность: " + adminDate(user.lastSeenAt)
+      : "Роль: " + user.role + " · Создана: " + adminDate(user.createdAt) +
+        " · Вход и полномочия хранятся отдельно от мессенджера";
     card.append(facts);
     if (user.statusReason) {
       const reason = document.createElement("p");
@@ -1698,14 +1700,14 @@ function renderAdminUsers(users: AdminUser[]): void {
     const actions = document.createElement("div");
     actions.className = "admin-user-actions";
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator") {
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator")) {
       actions.append(adminActionButton(
         user.verified ? "Снять верификацию" : "Верифицировать",
         () => updateAdminUser(user.id, { verified: !user.verified }),
       ));
     }
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin")) {
       const idInput = document.createElement("input");
       idInput.className = "admin-inline-input";
       idInput.inputMode = "numeric";
@@ -1735,28 +1737,29 @@ function renderAdminUsers(users: AdminUser[]): void {
         user.status === "active" ? "small-action danger-action" : "small-action",
       ));
 
-      if (activeAccountRole === "owner") {
-        const roleSelect = document.createElement("select");
-        roleSelect.className = "admin-inline-select";
-        const roleOptions: Array<[string, string]> = [
-          ["user", "Обычный пользователь"], ["admin", "Администратор"],
-          ["moderator", "Модератор"], ["support", "Поддержка"],
-        ];
-        for (const [value, label] of roleOptions) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          roleSelect.append(option);
-        }
-        roleSelect.value = user.role === "owner" ? "user" : user.role;
-        roleSelect.disabled = user.role === "owner";
-        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
-          await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
-        }));
-      }
     }
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support") {
+    if (activeAccountRole === "owner") {
+      const roleSelect = document.createElement("select");
+      roleSelect.className = "admin-inline-select";
+      const roleOptions: Array<[string, string]> = [
+        ["user", "Обычный пользователь"], ["admin", "Администратор"],
+        ["moderator", "Модератор"], ["support", "Поддержка"],
+      ];
+      for (const [value, label] of roleOptions) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        roleSelect.append(option);
+      }
+      roleSelect.value = user.role === "owner" ? "owner" : user.role;
+      roleSelect.disabled = user.role === "owner";
+      actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+        await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
+      }));
+    }
+
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support")) {
       actions.append(adminActionButton("Устройства", async () => {
         const existing = card.querySelector<HTMLElement>(".admin-device-detail");
         if (existing) { existing.remove(); return; }
@@ -1810,7 +1813,7 @@ function renderAdminReports(reports: AdminReport[]): void {
     details.textContent = report.details;
     const meta = document.createElement("small");
     meta.textContent = "Отправитель: " + report.reporter.displayName + " · " +
-      adminDate(report.createdAt);
+      adminDate(report.createdAt) + (report.assignedAdminName ? " · Назначено: " + report.assignedAdminName : "");
     card.append(heading, details, meta);
     if (report.resolutionNote) {
       const note = document.createElement("p");
@@ -1900,7 +1903,7 @@ function renderAdminBots(bots: AdminBot[]): void {
     description.textContent = bot.description || "Без описания.";
     const meta = document.createElement("small");
     meta.textContent = "Команды: " + (bot.commands.length ? bot.commands.join(", ") : "не заданы") +
-      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt);
+      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt) + " · Автор: " + bot.createdByName;
     card.append(heading, description, meta);
     if (activeAccountRole === "owner" || activeAccountRole === "admin") {
       const actions = document.createElement("div");
@@ -1957,7 +1960,7 @@ function renderAdminAudit(events: AdminAuditEvent[]): void {
     const action = document.createElement("strong");
     action.textContent = event.action;
     const actor = document.createElement("span");
-    actor.textContent = event.actor.displayName + " · SKY ID " + event.actor.skyId;
+    actor.textContent = event.actor.displayName + " · Администратор";
     const target = document.createElement("small");
     target.textContent = event.targetType + " · " + event.targetId;
     const date = document.createElement("small");
