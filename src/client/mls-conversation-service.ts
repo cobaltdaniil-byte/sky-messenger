@@ -51,9 +51,15 @@ export function canInitializeCreatorOnlyMlsGroup(input: {
   }[];
 }): boolean {
   if (!input.isCreatorDevice || !input.activeAccountPublicId ||
-      input.pendingInviteStage !== "waiting_for_key_package") return false;
+      input.pendingInviteStage === "waiting_for_welcome_ack") return false;
   const joined = input.members.filter((member) => member.status === "joined");
-  return joined.length === 1 && joined[0]?.public_id === input.activeAccountPublicId;
+  if (joined.length !== 1 || joined[0]?.public_id !== input.activeAccountPublicId) return false;
+  // A cancelled, still-unadvanced invite leaves no pendingInvite row. That is
+  // also an empty epoch and is safe to initialize; an orphaned "pending" roster
+  // without a pendingInvite row is treated as inconsistent and fails closed.
+  if (input.pendingInviteStage === null &&
+      input.members.some((member) => member.status === "pending")) return false;
+  return true;
 }
 
 /**
