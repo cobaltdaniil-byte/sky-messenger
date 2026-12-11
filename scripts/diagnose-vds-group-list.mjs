@@ -82,9 +82,7 @@ try {
       (queryResult.fields?.length ?? 0));
   }
 } catch (error) {
-  const value = error && typeof error === "object"
-    ? error as { code?: unknown; message?: unknown; name?: unknown }
-    : {};
+  const value = error && typeof error === "object" ? error : {};
   const code = typeof value.code === "string" && /^[A-Z0-9]{5}$/.test(value.code)
     ? value.code
     : "UNKNOWN";
