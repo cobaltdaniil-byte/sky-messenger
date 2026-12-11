@@ -5758,7 +5758,8 @@ function retryDueMlsConversationSyncs(): void {
 /** Runs the direct-chat MLS handshake and recovery entirely in the background. */
 async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {
   const conversation = activeConversation;
-  if (!conversation || activeConversationId !== conversationId ||
+  const manager = mlsGroupManager;
+  if (!manager || !conversation || activeConversationId !== conversationId ||
       !isActiveConversationViewVisible()) return;
 
   await syncActiveMlsConversation();
