@@ -275,7 +275,7 @@ async function updateUser(
     if (!SKY_ID_PATTERN.test(skyId)) {
       return fail(400, "invalid_sky_id", "SKY ID должен состоять из девяти цифр.");
     }
-    if (target.role === "owner") return fail(403, "owner_id_locked", "SKY ID владельца закреплён.");
+
     const collision = await db.prepare(`
       SELECT account_uuid FROM accounts WHERE public_id = ?
       UNION ALL
@@ -459,7 +459,7 @@ async function revokeDevice(
   const ownerTarget = await getAccount(db, accountUuid);
   if (!ownerTarget) return fail(404, "account_not_found", "Аккаунт не найден.");
   if (ownerTarget.role !== "user") return fail(409, "admin_identity_has_no_devices", "У административной учётной записи нет пользовательских устройств.");
-  if (ownerTarget.role === "owner") return fail(403, "owner_device_protected", "Устройства владельца защищены.");
+
   const target = await db.prepare(`
     SELECT device_uuid, created_at, revoked_at
     FROM account_devices WHERE account_uuid = ? AND device_uuid = ?
