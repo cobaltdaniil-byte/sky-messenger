@@ -6033,3 +6033,29 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .mls-send-button { width: 60px; min-width: 60px; height: 60px; min-height: 60px; }
   .mls-send-dove { width: 46px; height: 46px; }
 }
+
+
+/* Keep message timestamps legible on the dark constellation wallpaper. */
+:root[data-theme="dark"] .message-meta-row {
+  color: #d5e8fa;
+}
+:root[data-theme="dark"] .message-time.item-meta {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 3px 7px;
+  border: 1px solid rgba(163,198,231,.22);
+  border-radius: 999px;
+  color: #e4f2ff;
+  background: rgba(4,17,32,.82);
+  box-shadow: inset 0 1px 2px rgba(255,255,255,.06);
+  font-size: .69rem;
+  font-weight: 650;
+  line-height: 1;
+}
+:root[data-theme="dark"] .message-receipt {
+  color: #b7cde2;
+}
+:root[data-theme="dark"] .message-receipt.is-read {
+  color: #8edaff;
+}
