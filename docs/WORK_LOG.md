@@ -2075,3 +2075,17 @@
 - Версия static cache PWA обновлена с sky-static-v9 до sky-static-v10, чтобы после активации service worker удалить старые CSS/JS кэши.
 - Подтверждённые commits fix-ветки: 6c791942e8ab979605b32fa657f89a88ab22ff07 (Playwright regression fixture), c933bd194130245e5219b9a748146826bf32851c (мобильная нормализация CSS), 14b2b24b3989cc62b8bc69d5551a7dcbe3c7ddbe (PWA cache), 8c9bc8d58e8c78d595332b9aa3806aadae84140b (VDS CI mobile regression).
 - На момент этой записи исправление находится в отдельной ветке; оно ещё не слито в VDS и не опубликовано на msg.cobaltinc.ru. Следующий шаг: открыть PR к feature/vds-node-migration, дождаться успешного Playwright viewport test и только затем выпустить на VDS. main, Cloudflare и Android APK не затрагиваются.
+
+
+## 2026-12-11 — мобильная раскладка исправлена и опубликована на VDS
+
+- PR #5: https://github.com/cobaltdaniil-byte/sky-messenger/pull/5 — MERGED в feature/vds-node-migration, squash commit `99c5e34b1900c2f0dc716ced742e608464b6db4a`. main не затрагивалась.
+- Воспроизведён точный источник правой полосы: мобильное правило `#main-view-profile { display: flex !important; }` перебивало скрытие панели атрибутом `hidden`. Неактивная вкладка настроек продолжала участвовать в flex-раскладке и делила ширину с активной вкладкой; на 320px ширина чатов становилась 151.5px.
+- Исправлено явным скрытием `#main-view-profile[hidden]` и всех скрытых прямых панелей в `.messenger-main-area`. Дополнительно нормализована ширина корневой оболочки, контента и полноэкранного чата на мобильных экранах.
+- Версия PWA static cache поднята с `sky-static-v9` до `sky-static-v10`, старые статические кэши удаляются при активации service worker.
+- Добавлен `scripts/test-mobile-layout.mjs`: Playwright проверяет разделы чаты, открытую переписку, контакты, звонки и настройки на ширинах 320, 360, 375, 390, 412, 430 и 760px. Тест отдельно запрещает скрытым вкладкам занимать место и проверяет горизонтальное переполнение.
+- Ветка PR до исправления поймала и зафиксировала баг (151.5px из 320px). После исправления успешный CI: run 48756885146, SHA `f92e59d6e30a8e07e01859cc1d0f66f7d96862c4`; все 35 сочетаний раздела/ширины прошли. Повторный CI на опубликованном VDS-коммите: run 48757157990 — SUCCESS, включая typecheck, unit/PG, PWA build и mobile viewport test.
+- Реальный деплой на собственный VDS: run 48757158014 — SUCCESS. Журнал деплоя подтвердил `DEPLOYMENT_OK https://msg.cobaltinc.ru/`, build commit `99c5e34`, PostgreSQL data preserved, OPAQUE identity validated, 28 migrations already applied; nginx configuration test successful.
+- Попытка внешнего независимого curl из среды инструментов не смогла разрешить DNS msg.cobaltinc.ru; это ограничение текущей среды, не ошибка deploy job. Подтверждение фактического запуска — успешный SSH deploy job и DEPLOYMENT_OK от самого VDS workflow.
+- Изменялись только мобильный CSS, PWA service worker, тест мобильной раскладки, VDS CI и журнал. Схема/данные PostgreSQL не сбрасывались, D1 snapshot не импортировался. GoDaddy не используется. Cloudflare production, ветка main и Android APK не затрагивались.
+- Пользователю: после публикации полностью закрыть установленную PWA на телефоне и открыть её заново, чтобы браузер активировал service worker v10 и обновил статические файлы. Если в открытой вкладке осталась старая копия, один раз обновить страницу.
