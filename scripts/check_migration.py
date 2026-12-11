@@ -3332,3 +3332,38 @@ else:
     raise AssertionError("Profile avatars must reference an existing messenger account")
 
 print("SKY public profile avatar storage constraints passed.")
+
+# KeyPackage publishing quotas follow registered devices, not whole accounts.
+device_rate_limit_migration_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0029_mls_device_key_package_rate_limits.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_rate_limit_migration_sql)
+connection.executemany(
+    """
+    INSERT INTO mls_device_rate_limits (account_uuid, device_uuid, action, window_start, hits)
+    VALUES (?, ?, ?, ?, ?)
+    """
+    (
+        ("regular-account", "device-user-one", "key-package-publish", challenge_now, 1),
+        ("regular-account", "device-user-two", "key-package-publish", challenge_now, 1),
+    ),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM mls_device_rate_limits WHERE account_uuid = ? AND action = ? AND window_start = ?",
+    ("regular-account", "key-package-publish", challenge_now),
+).fetchone()[0] == 2, "Two devices on one account must have independent KeyPackage rate-limit buckets"
+
+try:
+    connection.execute(
+        """
+        INSERT INTO mls_device_rate_limits (account_uuid, device_uuid, action, window_start, hits)
+        VALUES (?, ?, ?, ?, ?)
+        """
+        ("regular-account", "device-user-one", "key-package-publish", challenge_now, 1),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A device must have only one KeyPackage rate-limit counter per window")
+
+print("SKY per-device MLS KeyPackage rate-limit migration constraints passed.")
