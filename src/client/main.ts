@@ -3194,6 +3194,8 @@ let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
+const backgroundGroupInvitationRetryTimers = new Map<string, number>();
+let backgroundGroupInvitationQueue: Promise<void> = Promise.resolve();
 const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
@@ -5184,23 +5186,34 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
 
 async function inviteMlsKeyPackage(
   available: Awaited<ReturnType<MlsGroupManager["listKeyPackages"]>>[number],
+  requestedConversationId?: string,
 ): Promise<boolean> {
   const currentManager = mlsGroupManager;
-  const conversation = activeConversation;
-  if (!currentManager || !conversation || !mlsSetupStatus || mlsInvitationBusy) return false;
-  const conversationId = conversation.conversation_uuid;
+  const requireActiveContext = requestedConversationId === undefined;
+  const conversationId = requestedConversationId ?? activeConversation?.conversation_uuid;
+  if (!currentManager || !conversationId || mlsInvitationBusy) return false;
+  const isTargetActive = () =>
+    activeConversationId === conversationId &&
+    activeConversation?.conversation_uuid === conversationId;
+  const targetConversation = isTargetActive()
+    ? activeConversation
+    : loadedConversations.find((item) => item.conversation_uuid === conversationId);
+  const targetKind = targetConversation?.kind ?? "group";
+  const setTargetStatus = (message: string) => {
+    if (isTargetActive() && mlsSetupStatus) mlsSetupStatus.textContent = message;
+  };
+
   setMlsInvitationBusy(true);
   let invitationFlushed = false;
   try {
     // A background sync may hold the group's exclusive Web Lock. Reserve the
     // invitation first so no new sync/send starts, then wait for the lease.
-    mlsSetupStatus.textContent = "Ожидаем завершения фоновой синхронизации…";
+    setTargetStatus("Ожидаем завершения фоновой синхронизации…");
     await waitForMlsGroupOperationIdle();
-    if (activeConversationId !== conversationId ||
-        activeConversation?.conversation_uuid !== conversationId) {
+    if (requireActiveContext && !isTargetActive()) {
       throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
     }
-    mlsSetupStatus.textContent = "Создаём защищённые Commit и Welcome…";
+    setTargetStatus("Создаём защищённые Commit и Welcome…");
     await prepareMlsConversationInvitation(
       currentManager,
       conversationId,
@@ -5208,7 +5221,7 @@ async function inviteMlsKeyPackage(
       available.packageId,
       crypto.randomUUID(),
       (stage) => {
-        if (activeConversationId !== conversationId || !mlsSetupStatus) return;
+        if (!isTargetActive() || !mlsSetupStatus) return;
         const progressMessages = {
           "loading-operation": "Проверяем сохранённое приглашение…",
           "saving-operation": "Сохраняем защищённую запись приглашения…",
@@ -5224,34 +5237,113 @@ async function inviteMlsKeyPackage(
         mlsSetupStatus.textContent = progressMessages[stage];
       },
     );
-    mlsSetupStatus.textContent = "Передаём зашифрованные Commit и Welcome серверу…";
+    setTargetStatus("Передаём зашифрованные Commit и Welcome серверу…");
     const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
-    if (activeConversationId === conversationId) {
-      mlsSetupStatus.textContent = conversation.kind === "group"
+    if (isTargetActive()) {
+      setTargetStatus(targetKind === "group"
         ? "Защищённое приглашение отправлено. Ожидаем принятия участником."
-        : "Защищённое подключение отправлено. Завершаем настройку переписки…";
+        : "Защищённое подключение отправлено. Завершаем настройку переписки…");
       if (delivered === 0) {
-        mlsSetupStatus.textContent = "Проверяем сохранённое приглашение и завершаем подключение…";
+        setTargetStatus("Проверяем сохранённое приглашение и завершаем подключение…");
       }
     }
-    mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
+    setTargetStatus("Сохраняем состояние приглашения…");
     invitationFlushed = true;
   } catch (error) {
     console.warn("[SKY] Background MLS invitation failed:", publicError(error));
-    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+    if (isTargetActive() && isRetryableMlsOutboxError(error)) {
       scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     setMlsInvitationBusy(false);
+    // A creator may have several independent pending groups. Once this
+    // invitation releases the account-level MLS operation lock, resume them.
+    queueAllBackgroundGroupInvitations();
   }
 
-  if (invitationFlushed && activeConversationId === conversationId) {
+  if (invitationFlushed && isTargetActive()) {
     // Group administrators still choose each participant explicitly. A direct
     // chat has exactly one peer, so its MLS handshake is completely automatic.
-    if (conversation.kind === "group") await refreshAvailableMlsKeyPackages();
+    if (targetKind === "group") await refreshAvailableMlsKeyPackages();
     await syncActiveMlsConversation();
   }
   return invitationFlushed;
+}
+
+function scheduleBackgroundGroupInvitationRetry(conversationId: string, delayMs = 10_000): void {
+  const existing = backgroundGroupInvitationRetryTimers.get(conversationId);
+  if (existing !== undefined) window.clearTimeout(existing);
+  const timer = window.setTimeout(() => {
+    backgroundGroupInvitationRetryTimers.delete(conversationId);
+    void syncBackgroundMlsConversation(conversationId);
+  }, delayMs);
+  backgroundGroupInvitationRetryTimers.set(conversationId, timer);
+}
+
+function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
+  const operation = backgroundGroupInvitationQueue.then(async () => {
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId && item.kind === "group");
+    const manager = mlsGroupManager;
+    if (!conversation || !manager || !activeDeviceSession ||
+        !navigator.onLine || document.visibilityState !== "visible" ||
+        activeConversationId === conversationId || mlsInvitationBusy) return;
+
+    try {
+      const roster = await messagingApi.groupMembers(conversationId);
+      if (!roster.isCreatorDevice || !roster.pendingInvite ||
+          roster.pendingInvite.stage !== "waiting_for_key_package") {
+        return;
+      }
+
+      const packages = await manager.listKeyPackages(conversationId, 20);
+      const inviteePackage = packages.find((item) =>
+        item.ownerPublicId === roster.pendingInvite!.publicId);
+      if (!inviteePackage) {
+        scheduleBackgroundGroupInvitationRetry(conversationId, 30_000);
+        return;
+      }
+
+      const attemptKey = conversationId + ":" +
+        roster.pendingInvite.publicId + ":" + inviteePackage.packageId;
+      if (automaticGroupInvitationInFlight.has(attemptKey)) return;
+      const retryAt = automaticGroupInvitationRetryAt.get(attemptKey) ?? 0;
+      if (Date.now() < retryAt) {
+        scheduleBackgroundGroupInvitationRetry(conversationId, retryAt - Date.now());
+        return;
+      }
+
+      automaticGroupInvitationInFlight.add(attemptKey);
+      try {
+        const invited = await inviteMlsKeyPackage(inviteePackage, conversationId);
+        if (invited) {
+          automaticGroupInvitationRetryAt.delete(attemptKey);
+          const timer = backgroundGroupInvitationRetryTimers.get(conversationId);
+          if (timer !== undefined) window.clearTimeout(timer);
+          backgroundGroupInvitationRetryTimers.delete(conversationId);
+        } else {
+          automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
+          scheduleBackgroundGroupInvitationRetry(conversationId, 10_000);
+        }
+      } finally {
+        automaticGroupInvitationInFlight.delete(attemptKey);
+      }
+    } catch (error) {
+      console.warn("[SKY] Background group invitation reconciliation failed:", publicError(error));
+      scheduleBackgroundGroupInvitationRetry(conversationId, 15_000);
+    }
+  });
+  backgroundGroupInvitationQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+function queueAllBackgroundGroupInvitations(): void {
+  for (const conversation of loadedConversations) {
+    if (conversation.kind === "group" &&
+        conversation.conversation_uuid !== activeConversationId) {
+      void queueBackgroundGroupInvitation(conversation.conversation_uuid);
+    }
+  }
 }
 
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
@@ -5319,7 +5411,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 
     automaticGroupInvitationInFlight.add(attemptKey);
     try {
-      const invited = await inviteMlsKeyPackage(inviteePackage);
+      const invited = await inviteMlsKeyPackage(inviteePackage, conversation.conversation_uuid);
       if (invited) automaticGroupInvitationRetryAt.delete(attemptKey);
       else automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
     } finally {
@@ -5628,6 +5720,10 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
         backgroundMlsInboxCursors.set(conversationId, cursor);
       }
       if (result.acknowledged < 25 || result.nextCursor === null) break;
+    }
+    if (loadedConversations.some((item) =>
+      item.conversation_uuid === conversationId && item.kind === "group")) {
+      await queueBackgroundGroupInvitation(conversationId);
     }
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
