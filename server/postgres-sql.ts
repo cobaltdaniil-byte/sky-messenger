@@ -256,7 +256,7 @@ export function convertSqliteMigrationToPostgres(sql: string): string {
     }
 
     const sqliteTriggerDrop = statement.match(
-      /^DROP\\s+TRIGGER\\s+IF\\s+EXISTS\\s+(account_admin_roles_sync_admin_(?:insert|update|delete))\\s*;?$/i,
+      /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+(account_admin_roles_sync_admin_(?:insert|update|delete))\s*;?$/i,
     );
     if (sqliteTriggerDrop) {
       output.push("DROP TRIGGER IF EXISTS " + sqliteTriggerDrop[1] + " ON account_admin_roles;");
