@@ -571,7 +571,7 @@ async function listBots(db: D1Database): Promise<Response> {
     bot_uuid: string; bot_id: string; display_name: string; description: string;
     status: string; commands_json: string; permissions_json: string;
     rate_limit_per_minute: number; created_at: number; updated_at: number;
-    creator_sky_id: string;
+    creator_name: string | null;
   }>();
   return json({
     ok: true,
