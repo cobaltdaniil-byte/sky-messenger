@@ -9,6 +9,7 @@ import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manag
 import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
 import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
 import {
+  ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
   sendMlsConversationMessage,
@@ -825,6 +826,35 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_device_delivery_receipts")) {
+          // A normal group Commit/application receipt is created only for
+          // device rows already admitted to the MLS epoch. Account-level
+          // conversation membership alone must not receive group ciphertext.
+          if (sql.includes("FROM conversation_group_devices member") &&
+              !sql.includes("mls_group_member_removal_coordinators")) {
+            const [
+              deliveryId, conversation, senderDeviceId, excludedDeviceId, excludedDeviceIdAgain,
+            ] = values;
+            if (excludedDeviceId !== excludedDeviceIdAgain) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            for (const device of db.devices.values()) {
+              if (device.active &&
+                  db.members.has(conversation + ":" + device.accountUuid) &&
+                  db.groupDevices.has(conversation + ":" + device.accountUuid + ":" + device.deviceId) &&
+                  device.deviceId !== senderDeviceId &&
+                  (excludedDeviceId === null || device.deviceId !== excludedDeviceId)) {
+                db.receipts.set(deliveryId + ":" + device.deviceId, {
+                  deliveryId,
+                  accountUuid: device.accountUuid,
+                  deviceId: device.deviceId,
+                  deliveredAt: null,
+                  readAt: null,
+                });
+              }
+            }
+            return { success: true, meta: { changes: 1 } };
+          }
+
           const [
             deliveryId, conversation, senderDeviceId, recipientDeviceId, recipientDeviceIdAgain,
             excludedDeviceId, excludedDeviceIdAgain,
@@ -2220,6 +2250,142 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
 
 
  
+test("group creator sends an encrypted message before an invitee publishes a KeyPackage", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  const groupConversationId = "823e4567-e89b-42d3-a456-426614174103";
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const creator = await makeRegisteredTestDevice(account, deviceId);
+  const invitee = await makeRegisteredTestDevice(
+    recipientAccount,
+    "923e4567-e89b-42d3-a456-426614174103",
+  );
+
+  db.members.add(groupConversationId + ":" + account.accountUuid);
+  db.members.add(groupConversationId + ":" + recipientAccount.accountUuid);
+  db.groupConversations.add(groupConversationId);
+  db.groupCreators.set(groupConversationId, account.accountUuid);
+  db.groupCreatorDevices.set(groupConversationId, creator.device.deviceId);
+  db.groupDevices.add(
+    groupConversationId + ":" + account.accountUuid + ":" + creator.device.deviceId,
+  );
+  db.devices.set(creator.device.deviceId, creator.device);
+  db.devices.set(invitee.device.deviceId, invitee.device);
+  db.groupPendingInvites.set(groupConversationId, {
+    conversationId: groupConversationId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: null,
+  });
+
+  const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const master = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x41).toString("base64url"), recoveryPhrase, {},
+  );
+  const storeRecords = new Map();
+  const storeKey = (accountId, recordId) => accountId + ":" + recordId;
+  const store = {
+    async get(accountId, recordId) {
+      const record = storeRecords.get(storeKey(accountId, recordId));
+      return record ? structuredClone(record) : null;
+    },
+    async listByAccount(accountId) {
+      return [...storeRecords.values()]
+        .filter((record) => record.accountPublicId === accountId)
+        .map((record) => structuredClone(record));
+    },
+    async put(record) {
+      storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+    },
+    async putBatch(records) {
+      for (const record of records) {
+        storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+      }
+    },
+    async remove(accountId, recordId) {
+      storeRecords.delete(storeKey(accountId, recordId));
+    },
+  };
+  const vault = createMlsStateVault(store);
+  const heldLocks = new Set();
+  const locks = {
+    async request(name, _options, callback) {
+      if (heldLocks.has(name)) return callback(null);
+      heldLocks.add(name);
+      try {
+        return await callback({ name, mode: "exclusive" });
+      } finally {
+        heldLocks.delete(name);
+      }
+    },
+  };
+  const authFetch = async (url, init) => {
+    assert.equal(url, "/api/v1/mls/credentials/validate-batch");
+    assert.ok(init.body);
+    return new Response(JSON.stringify({ valid: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const transportFetch = createMlsTransportApi(async (input, init = {}) => {
+    activateTestDevice(db, account, creator.device);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", "__Host-sky_session=" + "s".repeat(43));
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route the group application packet");
+    return response;
+  }, creator.session);
+  const manager = createMlsGroupManager({
+    session: creator.session,
+    masterKey: master.masterKey,
+    vault,
+    locks,
+    fetcher: authFetch,
+    transport: transportFetch,
+  });
+
+  let plaintext = encoder.encode("Первое сообщение группы до подключения приглашённого");
+  try {
+    assert.equal(db.packages.size, 0, "the invitee must not have published a KeyPackage yet");
+    assert.equal(
+      await ensureMlsConversationGroup(manager, groupConversationId),
+      true,
+      "the creator device must persist its initial MLS group state",
+    );
+    await sendMlsConversationMessage(manager, groupConversationId, plaintext);
+
+    const applicationDeliveries = [...db.deliveries.values()]
+      .filter((delivery) =>
+        delivery.conversationId === groupConversationId && delivery.packetType === "application");
+    assert.equal(applicationDeliveries.length, 1,
+      "the Worker must accept the creator's first encrypted group message");
+    assert.equal(db.receipts.has(
+      applicationDeliveries[0].deliveryId + ":" + invitee.device.deviceId,
+    ), false,
+    "the not-yet-joined invitee must not receive an application receipt before Welcome");
+    assert.equal(db.groupDevices.has(
+      groupConversationId + ":" + account.accountUuid + ":" + creator.device.deviceId,
+    ), true);
+    assert.equal(db.groupDevices.has(
+      groupConversationId + ":" + recipientAccount.accountUuid + ":" + invitee.device.deviceId,
+    ), false);
+  } finally {
+    plaintext.fill(0);
+    creator.session.dispose();
+    invitee.session.dispose();
+  }
+});
+
 test("two MLS group managers complete encrypted send/receive through the real Worker HTTP transport handler", async () => {
   const db = new MemoryTransportDb();
   const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
