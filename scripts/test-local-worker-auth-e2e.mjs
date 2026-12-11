@@ -2204,6 +2204,30 @@ async function runThreeUserPwaMessagingE2E(
     );
   }
 
+  async function requestContactFromProfile(page, publicId) {
+    await page.locator("#contact-sky-id").fill(publicId);
+    await page.locator("#contact-add-form button[type='submit']").click();
+    const profileDialog = page.locator("#contact-profile-dialog");
+    await profileDialog.waitFor({ state: "visible", timeout: 10000 });
+    const addButton = page.locator("#contact-profile-add");
+    await addButton.waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await addButton.isEnabled(), true,
+      "A user who is not yet a contact must be addable from their profile");
+    assert.equal((await addButton.textContent())?.trim(), "Добавить в контакты");
+    await addButton.click();
+    await page.waitForFunction(
+      () => document.querySelector("#contact-profile-status")?.textContent
+        ?.includes("Запрос отправлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    await profileDialog.locator("[data-close-profile]").click();
+    await waitForContactsLoaded(page);
+    const outgoingRequest = page.locator("#contact-list .messenger-item")
+      .filter({ has: page.getByText("SKY ID " + publicId, { exact: true }) });
+    await outgoingRequest.waitFor({ state: "visible", timeout: 10000 });
+  }
+
   async function waitForConversationsLoaded(page) {
     await page.waitForFunction(
       () => {
@@ -2409,16 +2433,8 @@ async function runThreeUserPwaMessagingE2E(
     // through the second independent PWA UI after it performs a fresh login.
     // The form is inside the Contacts view, while a successful login opens Chats.
     await pageA.locator('[data-main-nav="contacts"]').click();
-    await pageA.locator("#contact-sky-id").waitFor({ state: "visible", timeout: 10000 });
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    e2eStage = "wait for first outgoing contact request";
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send first contact request from the searched user's profile";
+    await requestContactFromProfile(pageA, accountBId);
 
     // The requester can cancel only their own pending outgoing request.
     const outgoingContact = pageA.locator("#contact-list .messenger-item")
@@ -2448,15 +2464,8 @@ async function runThreeUserPwaMessagingE2E(
     }
 
     // Create a fresh request and verify that the recipient can decline it.
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    e2eStage = "wait for contact request that will be declined";
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send contact request that will be declined from the user's profile";
+    await requestContactFromProfile(pageA, accountBId);
     const restoredBId = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
     await pageB.locator('[data-main-nav="contacts"]').click();
@@ -2486,15 +2495,8 @@ async function runThreeUserPwaMessagingE2E(
     if (await declinedContactOnRequester.count() !== 0) {
       throw new Error("Declined incoming request remained visible to its original requester");
     }
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    e2eStage = "wait for final contact request to be accepted";
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send final contact request to be accepted from the user's profile";
+    await requestContactFromProfile(pageA, accountBId);
     e2eStage = "reload recipient before accepting final contact request";
     const restoredBIdForAccept = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBIdForAccept !== accountBId) throw new Error("Second PWA context restored a different account before accept");
