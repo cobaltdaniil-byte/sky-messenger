@@ -1513,8 +1513,8 @@ function showMainView(name: MainViewName): void {
     panel.hidden = panel !== activePanel;
   }
 
-  // Keep the search/account header available while browsing Chats or Contacts.
-  // The same element is moved rather than cloned, so its listeners and ID remain unique.
+  // Keep the account header attached to the active section. The search control
+  // itself is exposed only from the Chats list; the header is moved, not cloned.
   if (messengerTopbar) {
     if (name === "chats" && chatSidebarRoot) {
       chatSidebarRoot.prepend(messengerTopbar);
