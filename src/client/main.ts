@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canInitializeCreatorOnlyMlsGroup, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5851,7 +5851,13 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (conversation.kind === "group" &&
       activeInvitationRole === "initiator" &&
       activeGroupRosterVerified &&
-      activeGroupMembersResult?.isCreatorDevice === true &&
+      activeGroupMembersResult &&
+      canInitializeCreatorOnlyMlsGroup({
+        isCreatorDevice: activeGroupMembersResult.isCreatorDevice,
+        activeAccountPublicId,
+        pendingInviteStage: activeGroupMembersResult.pendingInvite?.stage ?? null,
+        members: activeGroupMembersResult.members,
+      }) &&
       !activeMlsJoined) {
     if (automaticMlsGroupInitializationInFlight.has(conversationId)) return;
     automaticMlsGroupInitializationInFlight.add(conversationId);
