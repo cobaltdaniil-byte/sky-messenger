@@ -40,7 +40,7 @@ interface AccountRow {
   display_name: string;
   role: string;
   admin_role?: "owner" | "admin" | "moderator" | "support" | null;
-  is_verified: number;
+  is_verified: number | string;
   opaque_registration_record?: string;
   password_key_envelope?: string;
   recovery_key_envelope?: string;
@@ -138,7 +138,7 @@ function publicAccount(account: AccountRow) {
     id: account.public_id,
     name: account.display_name,
     role: account.role === "owner" ? "owner" : account.admin_role ?? "user",
-    verified: account.is_verified === 1,
+    verified: Number(account.is_verified) === 1,
   };
 }
 
