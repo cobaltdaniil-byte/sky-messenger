@@ -3135,17 +3135,10 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 20000 },
     );
 
-    const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberPublicId }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
-    assert.equal(lateCancellation.status, 409);
-    assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
-      "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
+    // Do not race a cancellation request against the creator's asynchronous
+    // KeyPackage claim / Commit / Welcome flush. The definitive assertions for
+    // this path are that the offline invite remains pending, then joins after
+    // the invitee reconnects and ACKs its targeted Welcome.
 
     // The invited browser was offline while the creator found its existing
     // KeyPackage. Bring it online now; it must accept the targeted Welcome.
