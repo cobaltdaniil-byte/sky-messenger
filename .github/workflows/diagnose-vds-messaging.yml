@@ -6,6 +6,10 @@ on:
       - feature/vds-node-migration
     paths:
       - ".github/workflows/diagnose-vds-messaging.yml"
+      - "scripts/diagnose-vds-group-list.mjs"
+      - "src/messaging.ts"
+      - "src/index.ts"
+      - "server/postgres-d1-adapter.ts"
 
 permissions:
   contents: read
@@ -104,6 +108,15 @@ jobs:
           SELECT 'group_pending_invites=' || count(*) FROM conversation_group_pending_invites;
           SELECT 'mls_delivery_rate_limits_24h=' || count(*) FROM mls_rate_limits WHERE action IN ('delivery-send','delivery-poll','key-package-claim','key-package-publish') AND window_start > (extract(epoch from now()) * 1000)::bigint - 86400000;
           SQL
+          echo "=== exact authenticated messaging SQL probes (synthetic account UUID only) ==="
+          runuser -u skyapp -- bash -lc '
+            set -euo pipefail
+            cd /opt/sky-messenger/vds-migration
+            set -a
+            . /etc/sky-messenger/database.env
+            set +a
+            node --import tsx ./scripts/diagnose-vds-group-list.mjs
+          '
           echo "=== complete recent service log context (last 60 minutes; identifiers redacted) ==="
           journalctl -u sky-messenger --since "60 minutes ago" --no-pager -o short-iso |
             sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}/<uuid>/g; s/[0-9]{9}/<sky-id>/g' |
