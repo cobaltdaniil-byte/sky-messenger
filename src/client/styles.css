@@ -6239,3 +6239,50 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 .messenger-app:has(#main-view-contacts:not([hidden])) .messenger-topbar {
   grid-template-columns: minmax(0, 1fr) auto !important;
 }
+
+
+/* Compact chat header search: the magnifier is beside the SKY logo until tapped. */
+.messenger-search-toggle {
+  display: grid;
+  flex: 0 0 38px;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: #4386ac;
+  background: #edf7fd;
+  transition: color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+.messenger-search-toggle:hover,
+.messenger-search-toggle:focus-visible {
+  color: #167fba;
+  background: #e2f2fc;
+  box-shadow: 0 0 0 3px rgba(22,143,212,.10);
+}
+.messenger-search-toggle svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+.messenger-topbar:not(.search-open) > .messenger-search {
+  display: none !important;
+}
+.messenger-topbar.search-open > .messenger-search {
+  display: flex !important;
+  animation: messenger-search-reveal .16s ease-out;
+}
+@keyframes messenger-search-reveal {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.messenger-app:has(#main-view-calls:not([hidden])) #main-search-toggle,
+.messenger-app:has(#main-view-profile:not([hidden])) #main-search-toggle,
+.messenger-app:has(#main-view-contacts:not([hidden])) #main-search-toggle {
+  display: none !important;
+}
