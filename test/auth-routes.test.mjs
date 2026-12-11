@@ -131,3 +131,31 @@ test("device management rejects cross-origin list and revoke requests before dat
   assert.equal(revoke.status, 403);
   assert.equal((await revoke.json()).error, "origin_not_allowed");
 });
+
+test("legacy admin registration routes cannot create messenger accounts", async () => {
+  for (const endpoint of [
+    "/api/v1/auth/admin-registration/status",
+    "/api/v1/auth/admin-registration/start",
+    "/api/v1/auth/admin-registration/finish",
+  ]) {
+    const response = await worker.fetch(
+      makeRequest(
+        endpoint,
+        endpoint.endsWith("/status") ? "GET" : "POST",
+        {
+          Origin: "https://sky-messenger.test",
+          "Content-Type": "application/json",
+        },
+        endpoint.endsWith("/status") ? undefined : JSON.stringify({
+          login: "old-admin",
+          displayName: "Old Admin",
+          ownerBootstrapToken: "not-a-real-token",
+          registrationTicket: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        }),
+      ),
+      {},
+    );
+    assert.equal(response.status, 410, endpoint);
+    assert.equal((await response.json()).error, "admin_registration_moved", endpoint);
+  }
+});
