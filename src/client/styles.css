@@ -6104,3 +6104,50 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 #mls-message-form #mls-message-input::-webkit-resizer {
   display: none;
 }
+
+
+/* Chat identity alignment: full-width contact name with SKY ID on the right. */
+.conversation-heading-copy {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+.conversation-heading-copy h3 {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+.conversation-heading-copy p {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+}
+
+/* Show each contact's real avatar at the left of the chat list on phones. */
+@media (max-width: 760px) {
+  .chat-sidebar .conversation-button {
+    display: flex;
+    align-items: center;
+    gap: 10px !important;
+  }
+  .chat-sidebar .conversation-list-avatar {
+    display: grid !important;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    margin: 0;
+    border-radius: 50%;
+  }
+  .chat-sidebar .conversation-copy {
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+}
