@@ -1931,6 +1931,7 @@ async function runThreeUserPwaMessagingE2E(
   const groupMlsNetworkEvents = [];
   const pendingGroupMlsRequests = new Map();
   const groupLiveEvents = [];
+  const groupBrowserWarnings = [];
   let firstGroupConversationId = null;
   let thirdGroupMemberAddOutcome = null;
   const forbiddenPlaintext = [
@@ -1953,6 +1954,17 @@ async function runThreeUserPwaMessagingE2E(
 
   for (const [pageIndex, page] of [pageA, pageB, pageC].entries()) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() !== "warning" && message.type() !== "error") return;
+      const line = message.text();
+      if (!/\[SKY\] Background MLS (?:invitation|KeyPackage lookup|KeyPackage publication|synchronization) failed:/u.test(line)) return;
+      groupBrowserWarnings.push({
+        page: pageIndex,
+        type: message.type(),
+        message: line.slice(0, 320),
+      });
+      if (groupBrowserWarnings.length > 30) groupBrowserWarnings.shift();
+    });
     page.on("websocket", (socket) => {
       let socketPath = "";
       try {
@@ -3549,6 +3561,7 @@ async function runThreeUserPwaMessagingE2E(
       }))),
       "Group live events: " + JSON.stringify(groupLiveEvents.slice(-50)),
       "Browser errors: " + JSON.stringify(pageErrors),
+      "Sanitized background MLS warnings: " + JSON.stringify(groupBrowserWarnings),
     ].join("\n");
     throw new Error("Three-user Chromium PWA messaging E2E failed:\n" + details);
   } finally {
