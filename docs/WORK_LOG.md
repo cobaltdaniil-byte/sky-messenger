@@ -2063,3 +2063,15 @@
 - Успешно завершились: bash syntax check, npm run typecheck, npm test, применение и повторный запуск PostgreSQL миграций, тесты ручной верификации аккаунта, MLS history polling, проверка migration/trigger invariants, PostgreSQL auth rate-limit, безопасные проверки D1 fixture import и идемпотентности, npm run build (PWA assets).
 - Проверка запускалась только на release/mobile-settings-2026-12-11 и не обращалась к живому VDS. Временный workflow удаляется после успешного запуска; в PR останутся только docs/WORK_LOG.md, src/client/main.ts и src/client/styles.css.
 - Результат подтверждает сборку и тесты кандидата, но не является проверкой установленной на телефоне PWA и не означает production-развёртывание.
+
+
+## 2026-12-11 — мобильная ширина и горизонтальное переполнение на VDS
+
+- По фактическому журналу деплоя подтверждено, что рабочий адрес msg.cobaltinc.ru уже обслуживался кодом VDS-ветки d055819; причина жалобы не в GoDaddy и не в том, что обновление не попало на VDS.
+- Создана изолированная fix-ветка fix/mobile-layout-overflow-2026-12-11 от feature/vds-node-migration. Рабочий VDS и основная ветка main на этапе подготовки не менялись.
+- Добавлена единая финальная нормализация мобильной ширины для оболочки приложения, активного раздела, контактов, звонков, настроек, списка чатов и полноэкранной переписки. Для fixed chat overlay устранено сочетание фиксированных left/right inset с width:100%, приводившее к риску переполнения.
+- Создан scripts/test-mobile-layout.mjs: Playwright проверяет чаты, открытую переписку, контакты, звонки и настройки при ширинах 320, 360, 375, 390, 412, 430 и 760 px; тест падает при горизонтальном скролле документа, неполной ширине экрана или выходе контента за границы.
+- Добавлено выполнение визуальной геометрической проверки в VDS CI на pull request к feature/vds-node-migration и при push в эту ветку; workflow устанавливает Chromium и запускает тест после PWA build.
+- Версия static cache PWA обновлена с sky-static-v9 до sky-static-v10, чтобы после активации service worker удалить старые CSS/JS кэши.
+- Подтверждённые commits fix-ветки: 6c791942e8ab979605b32fa657f89a88ab22ff07 (Playwright regression fixture), c933bd194130245e5219b9a748146826bf32851c (мобильная нормализация CSS), 14b2b24b3989cc62b8bc69d5551a7dcbe3c7ddbe (PWA cache), 8c9bc8d58e8c78d595332b9aa3806aadae84140b (VDS CI mobile regression).
+- На момент этой записи исправление находится в отдельной ветке; оно ещё не слито в VDS и не опубликовано на msg.cobaltinc.ru. Следующий шаг: открыть PR к feature/vds-node-migration, дождаться успешного Playwright viewport test и только затем выпустить на VDS. main, Cloudflare и Android APK не затрагиваются.
