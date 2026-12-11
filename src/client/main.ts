@@ -5949,10 +5949,10 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     conversation.kind,
     activeInvitationRole,
     activeMlsJoined,
+    activeGroupMembersResult?.pendingInvite?.stage ?? null,
   )) {
-    // Unlike direct initiators, joined group creators must keep looking for a
-    // KeyPackage while a member invite is pending; otherwise the group stays
-    // forever at waiting_for_key_package even though its creator can send.
+    // The creator looks for a package only while the exact serialized invite
+    // is waiting for one. Stop polling as soon as Commit/Welcome advances it.
     await refreshAvailableMlsKeyPackages();
   }
 }
