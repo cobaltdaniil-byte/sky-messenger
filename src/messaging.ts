@@ -1835,7 +1835,7 @@ WHERE conversation_uuid = ?
                AND pending.account_uuid = member.account_uuid
               WHERE member.conversation_uuid = ?
               ORDER BY member.joined_at, account.public_id
-            `).bind(account.accountUuid, conversationId).all<{
+            `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
               identity_public_ids_json: string;
@@ -1865,7 +1865,7 @@ WHERE conversation_uuid = ?
                AND pending.account_uuid = member.account_uuid
               WHERE member.conversation_uuid = ?
               ORDER BY member.joined_at, account.public_id
-            `).bind(account.accountUuid, conversationId).all<{
+            `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
               identity_public_ids_json: string;

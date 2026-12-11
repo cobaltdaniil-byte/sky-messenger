@@ -3286,6 +3286,33 @@ async function runThreeUserPwaMessagingE2E(
     await joinedThirdMember.waitFor({ state: "visible", timeout: 15000 });
     assert.match((await joinedThirdMember.textContent()) ?? "", /В группе/u);
 
+    // Every account must see the actual group creator as owner; the current
+    // viewer must not be promoted to owner merely by reading the roster.
+    const groupRoleSnapshots = await Promise.all([pageA, pageB, pageC].map((page) =>
+      page.evaluate(async (conversationId) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        return { status: response.status, payload: await response.json() };
+      }, firstGroupConversationId),
+    ));
+    for (const snapshot of groupRoleSnapshots) {
+      assert.equal(snapshot.status, 200);
+      const roleFor = (publicId) =>
+        snapshot.payload.members.find((member) => member.public_id === publicId)?.role;
+      assert.equal(roleFor(accountBId), "owner",
+        "The original creator must remain the owner from every participant's view");
+      assert.equal(roleFor(accountAId), "member",
+        "The first invitee must not be marked as a group creator");
+      assert.equal(roleFor(accountCId), "member",
+        "The third invitee must not be marked as a group creator");
+    }
+    const creatorRoleRow = pageB.locator("#group-members-list .group-member-item")
+      .filter({ has: pageB.getByText("SKY ID " + accountBId, { exact: true }) });
+    assert.match((await creatorRoleRow.textContent()) ?? "", /Создатель группы/u);
+    const thirdInviteeRoleRow = pageC.locator("#group-members-list .group-member-item")
+      .filter({ has: pageC.getByText("SKY ID " + accountCId, { exact: true }) });
+    assert.match((await thirdInviteeRoleRow.textContent()) ?? "", /Участник/u);
+    assert.doesNotMatch((await thirdInviteeRoleRow.textContent()) ?? "", /Создатель группы/u);
+
     // Repeating the same add after the exact Welcome ACK is also idempotent:
     // it confirms the member is joined rather than opening another pending slot.
     const completedInviteRetry = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
