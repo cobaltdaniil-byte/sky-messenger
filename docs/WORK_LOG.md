@@ -2334,3 +2334,9 @@
 - Commit `a4dd67be21f869b368c4f247336dc8a82def6eee` changes the E2E harness only: the Welcome ACK matcher is now a precise path regular expression and is registered on `contextC` before reconnection/login. This covers the full browser context and avoids relying on the page-level glob matcher.
 - New validation run `48837569272` is running for exact commit `a4dd67b`. Check the three-user E2E and mobile layout step before closing this milestone.
 - Deployed application remains `1551287f128111a28127140e3e2e82876aa9d187` on VDS. No application/runtime files, PostgreSQL schema or user data were modified; no new VDS deployment was triggered.
+
+## 2026-12-11 — checkpoint: validation run 277
+
+- Run `48837569272` is validating exact test-harness commit `a4dd67be21f869b368c4f247336dc8a82def6eee`.
+- At the latest checkpoint, all preparation, TypeScript, unit/integration, D1/PostgreSQL migration, verification, idempotency and PWA build steps passed. The run is on step 20/24: three-user browser E2E for group invitations and encrypted messages. The mobile phone-width regression is the next step and has not run yet.
+- This build changes only `scripts/test-local-worker-auth-e2e.mjs` plus this journal; VDS application code remains deployed at `1551287f128111a28127140e3e2e82876aa9d187`. No production database changes or `main` merge have been made.
