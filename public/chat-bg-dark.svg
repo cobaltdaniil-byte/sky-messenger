@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1800" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <radialGradient id="nebula"><stop stop-color="#214b7d" stop-opacity=".5"/><stop offset="1" stop-color="#07162d" stop-opacity="0"/></radialGradient>
+ <linearGradient id="night" x2="0" y2="1"><stop stop-color="#07172c"/><stop offset=".52" stop-color="#0b1c36"/><stop offset="1" stop-color="#102746"/></linearGradient>
+ <filter id="blur"><feGaussianBlur stdDeviation="75"/></filter>
+</defs>
+<rect width="1200" height="1800" fill="url(#night)"/>
+<ellipse cx="850" cy="480" rx="520" ry="420" fill="url(#nebula)" filter="url(#blur)"/>
+<ellipse cx="250" cy="1300" rx="500" ry="390" fill="url(#nebula)" filter="url(#blur)" opacity=".55"/>
+<g fill="none" stroke="#78a8df" stroke-opacity=".25" stroke-width="2">
+ <path d="M92 350 255 185 430 245 575 95 755 250 930 165 1090 340"/>
+ <path d="M120 790 245 610 420 675 560 535 730 680 900 570 1090 720"/>
+ <path d="M80 1190 245 1015 410 1080 590 900 770 1045 950 930 1120 1110"/>
+ <path d="M160 1530 340 1370 520 1450 690 1280 870 1430 1050 1300"/>
+</g>
+<g fill="#9ec9f4" opacity=".8">
+ <circle cx="92" cy="350" r="4"/><circle cx="255" cy="185" r="5"/><circle cx="430" cy="245" r="3"/><circle cx="575" cy="95" r="5"/><circle cx="755" cy="250" r="4"/><circle cx="930" cy="165" r="5"/><circle cx="1090" cy="340" r="3"/>
+ <circle cx="120" cy="790" r="3"/><circle cx="245" cy="610" r="5"/><circle cx="420" cy="675" r="3"/><circle cx="560" cy="535" r="5"/><circle cx="730" cy="680" r="4"/><circle cx="900" cy="570" r="5"/><circle cx="1090" cy="720" r="3"/>
+ <circle cx="80" cy="1190" r="4"/><circle cx="245" cy="1015" r="5"/><circle cx="410" cy="1080" r="3"/><circle cx="590" cy="900" r="5"/><circle cx="770" cy="1045" r="4"/><circle cx="950" cy="930" r="5"/><circle cx="1120" cy="1110" r="3"/>
+ <circle cx="160" cy="1530" r="3"/><circle cx="340" cy="1370" r="5"/><circle cx="520" cy="1450" r="3"/><circle cx="690" cy="1280" r="5"/><circle cx="870" cy="1430" r="4"/><circle cx="1050" cy="1300" r="5"/>
+</g>
+<g fill="#c4ddfb" opacity=".7">
+ <path d="m255 168 5 12 12 5-12 5-5 12-5-12-12-5 12-5z"/><path d="m575 76 5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+ <path d="m930 145 5 12 12 5-12 5-5 12-5-12-12-5 12-5z"/><path d="m560 515 5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+ <path d="m245 995 5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/><path d="m590 880 5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+ <path d="m690 1260 5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+</g>
+<g fill="#d9eaff" opacity=".55"><circle cx="180" cy="470" r="2"/><circle cx="370" cy="390" r="2"/><circle cx="830" cy="420" r="2"/><circle cx="1010" cy="490" r="2"/><circle cx="350" cy="830" r="2"/><circle cx="650" cy="810" r="2"/><circle cx="1000" cy="850" r="2"/><circle cx="150" cy="1370" r="2"/><circle cx="460" cy="1210" r="2"/><circle cx="820" cy="1620" r="2"/><circle cx="1100" cy="1540" r="2"/></g>
+</svg>
