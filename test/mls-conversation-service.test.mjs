@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
+  ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
   recoverMlsConversationInvitation,
@@ -19,6 +20,65 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+test("group creator initializes a sendable MLS group before the invitee publishes a KeyPackage", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  let groupCreated = false;
+  const manager = {
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return groupCreated ? group : null;
+    },
+    async createGroup(groupId, recordId) {
+      calls.push({
+        operation: "createGroup",
+        groupId: new TextDecoder().decode(groupId),
+        recordId,
+      });
+      groupCreated = true;
+      return group;
+    },
+  };
+
+  const initialized = await ensureMlsConversationGroup(manager, conversationId);
+  assert.equal(initialized, true);
+  assert.equal(groupCreated, true);
+
+  // The creator can queue an encrypted application message without claiming
+  // any invitee KeyPackage or waiting for the invitee to open SKY.
+  await queueMlsConversationMessage(
+    manager,
+    conversationId,
+    new Uint8Array([9, 8]),
+  );
+  assert.deepEqual(calls.map((item) => item.operation), [
+    "loadGroup", "createGroup", "close", "loadGroup", "send", "close",
+  ]);
+  assert.deepEqual(calls.find((item) => item.operation === "send"), {
+    operation: "send",
+    message: [9, 8],
+    conversationId,
+  });
+});
+
+test("group initialization reuses an existing MLS state instead of creating a competing epoch", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  const manager = {
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return group;
+    },
+    async createGroup() {
+      throw new Error("must not create a second MLS group");
+    },
+  };
+
+  const initialized = await ensureMlsConversationGroup(manager, conversationId);
+  assert.equal(initialized, false);
+  assert.deepEqual(calls.map((item) => item.operation), ["loadGroup", "close"]);
+});
 
 function makeGroup(calls, overrides = {}) {
   return {
