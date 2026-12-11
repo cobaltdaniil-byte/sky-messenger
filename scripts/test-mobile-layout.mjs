@@ -21,7 +21,7 @@ assert.ok(serviceWorkerSource.includes("sky-static-v16"), "PWA cache generation 
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
-assert.ok(serverSource.includes('" .svg": "image/svg+xml"'.trim()),
+assert.ok(serverSource.includes('".svg": "image/svg+xml"'),
   "VDS must serve the vector dove with the correct SVG MIME type");
 assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
   stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
