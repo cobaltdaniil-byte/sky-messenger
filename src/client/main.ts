@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5048,6 +5048,7 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
   }
 
   groupMemberAddBusy = true;
+  let groupMemberAddSucceeded = false;
   if (groupMemberAddSubmit) {
     groupMemberAddSubmit.disabled = true;
     groupMemberAddSubmit.textContent = "Добавляем…";
@@ -5059,6 +5060,7 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
       conversation.conversation_uuid,
       memberPublicId,
     );
+    groupMemberAddSucceeded = true;
     groupMemberSelections.delete(conversation.conversation_uuid);
     if (groupMemberAddSelect) groupMemberAddSelect.value = "";
     if (groupMembersStatus) {
@@ -5075,7 +5077,11 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
     groupMemberAddBusy = false;
     if (groupMemberAddSubmit) groupMemberAddSubmit.textContent = "Добавить участника";
     if (activeConversation?.kind === "group") {
-      await refreshGroupMembers(activeConversation.conversation_uuid);
+      const currentGroupId = activeConversation.conversation_uuid;
+      await refreshGroupMembers(currentGroupId);
+      if (groupMemberAddSucceeded && activeConversationId === currentGroupId) {
+        await runAutomaticMlsConversationSetup(currentGroupId);
+      }
     }
   }
 });
@@ -5767,11 +5773,14 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
 
   if (activeMlsJoined) {
     clearMlsConversationSyncRetry(conversationId);
-    return;
   }
   if (activeInvitationRole === "recipient") {
-    await publishActiveMlsKeyPackage();
-  } else if (activeInvitationRole === "initiator") {
+    if (!activeMlsJoined) await publishActiveMlsKeyPackage();
+  } else if (shouldDiscoverMlsKeyPackages(
+    conversation.kind,
+    activeInvitationRole,
+    activeMlsJoined,
+  )) {
     await refreshAvailableMlsKeyPackages();
   }
 }

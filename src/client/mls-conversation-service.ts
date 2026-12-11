@@ -33,6 +33,20 @@ export interface PreparedMlsConversationInvitation {
   queuedPacketCount: 2;
 }
 
+/**
+ * Decide when the current device should discover KeyPackages for an invitation.
+ * A joined group creator must keep discovering packages for explicitly invited
+ * members; a joined direct-chat participant has no pending peer to invite.
+ */
+export function shouldDiscoverMlsKeyPackages(
+  conversationKind: "direct" | "group",
+  invitationRole: "initiator" | "recipient" | null,
+  joined: boolean,
+): boolean {
+  return invitationRole === "initiator" &&
+    (conversationKind === "group" || !joined);
+}
+
 export interface SyncedMlsConversation {
   joined: boolean;
   acceptedWelcomes: PendingMlsWelcome[];
