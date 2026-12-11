@@ -98,6 +98,17 @@ IFS='|' read -r GROUP_SCHEMA_NAME GROUP_SEARCH_PATH GROUP_SCHEMA_COUNT GROUP_SCH
 printf '[vds] APP_DB_GROUP_SCHEMA=%s; search_path=%s; required tables visible=%s/3; tables=%s\n' \
   "$GROUP_SCHEMA_NAME" "$GROUP_SEARCH_PATH" "$GROUP_SCHEMA_COUNT" "$GROUP_SCHEMA_TABLES"
 
+# Exercise the exact group-list SQL and PostgreSQL placeholder translator using
+# a sentinel UUID that cannot match a real account. This query reads no user rows.
+sudo -u skyapp -H -- bash -lc '
+  set -euo pipefail
+  cd /opt/sky-messenger/vds-migration
+  set -a
+  . /etc/sky-messenger/database.env
+  set +a
+  node --import tsx ./scripts/diagnose-vds-group-list.mjs
+'
+
 cat > "$SERVICE_FILE" <<'UNIT'
 [Unit]
 Description=SKY Messenger Node.js API and WebSocket service
