@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Deployment source is pinned by the VDS workflow to the exact pushed commit SHA.
+
 APP_DIR="/opt/sky-messenger/vds-migration"
 DB_ENV="/etc/sky-messenger/database.env"
 AUTH_ENV="/etc/sky-messenger/auth.env"
