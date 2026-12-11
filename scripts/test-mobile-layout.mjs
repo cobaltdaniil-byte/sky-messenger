@@ -17,7 +17,7 @@ assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be availabl
 assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v18"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v19"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
@@ -28,6 +28,22 @@ assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-butto
   "send control must keep the compact reference-matched circular size");
 assert.ok(stylesSource.includes(':root[data-theme="dark"] #mls-message-send.install-button.mls-send-button'),
   "dark theme must give the send control its glass-blue treatment");
+assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"') &&
+  appSource.includes('(avatarWrap ?? button).append(badge)'),
+  "unread count must be attached to the avatar, not appended after the SKY ID");
+assert.ok(stylesSource.includes(".conversation-button .conversation-avatar-wrap > .unread-count"),
+  "unread count must overlay the avatar without affecting the identity row");
+const settingsNav = appSource.match(/<button class="bottom-nav-item" type="button" data-main-nav="profile"[\\s\\S]*?<\\/button>/)?.[0] ?? "";
+assert.ok(settingsNav.includes('fill-rule="evenodd"') && settingsNav.includes('fill="currentColor"'),
+  "settings must use the full-size recognizable gear glyph");
+assert.ok(stylesSource.includes(".messenger-app:has(#main-view-calls:not([hidden])) .messenger-search") &&
+  stylesSource.includes(".messenger-app:has(#main-view-profile:not([hidden])) .messenger-search") &&
+  stylesSource.includes(".messenger-app:has(#main-view-contacts:not([hidden])) .messenger-search"),
+  "global search must be hidden in calls, settings and contacts");
+assert.ok(stylesSource.includes("min-height: 24px;") &&
+  stylesSource.includes("padding-top: 2px !important;") &&
+  stylesSource.includes("padding-bottom: 2px !important;"),
+  "category tabs must be reduced vertically without changing their font-size");
 assert.match(appSource, /meta\[name="theme-color"\]/, "browser status bar color must follow the selected theme");
 assert.match(appSource, /meta\[name="color-scheme"\]/, "browser chrome color scheme must follow the selected theme");
 assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status bar must follow the selected theme");
@@ -64,9 +80,9 @@ const fixture = `<!doctype html>
               <div class="chat-workspace">
                 <aside class="chat-sidebar" id="chat-sidebar">
                   <section class="stories-panel" id="stories-panel"></section>
-                  <nav class="chat-category-tabs" id="chat-category-tabs"></nav>
+                  <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
                   <div class="main-view-heading"><h2>Чаты</h2></div>
-                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-list-avatar">A</span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
                 <div class="chat-empty-panel"></div>
                 <section class="conversation-preview" id="conversation-preview" hidden>
@@ -172,7 +188,7 @@ try {
         const measured = (element) => {
           if (!element) return null;
           const rect = element.getBoundingClientRect();
-          return { left: Math.round(rect.left * 10) / 10, right: Math.round(rect.right * 10) / 10, width: Math.round(rect.width * 10) / 10 };
+          return { left: Math.round(rect.left * 10) / 10, right: Math.round(rect.right * 10) / 10, width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 };
         };
         const selectors = [
           "#app", ".page-shell", ".auth-card", "#account-panel", ".messenger-app",
@@ -243,6 +259,20 @@ try {
           listCopyDisplay: getComputedStyle(document.querySelector(".conversation-copy")).display,
           listNameFontSize: getComputedStyle(document.querySelector(".conversation-copy > strong")).fontSize,
           listMetaAlign: getComputedStyle(document.querySelector(".conversation-copy > .item-meta")).textAlign,
+          searchDisplay: getComputedStyle(document.querySelector(".messenger-search")).display,
+          categoryTabsHeight: measured(document.querySelector(".chat-category-tabs"))?.height ?? 0,
+          categoryButtonFontSize: getComputedStyle(document.querySelector(".chat-category")).fontSize,
+          unreadBadgePlacement: (() => {
+            const avatar = document.querySelector(".conversation-list-avatar");
+            const badge = document.querySelector(".conversation-avatar-wrap > .unread-count");
+            if (!avatar || !badge) return null;
+            const avatarRect = avatar.getBoundingClientRect();
+            const badgeRect = badge.getBoundingClientRect();
+            return {
+              right: Math.round((badgeRect.right - avatarRect.right) * 10) / 10,
+              bottom: Math.round((badgeRect.bottom - avatarRect.bottom) * 10) / 10,
+            };
+          })(),
           headerTitleWidth: measured(document.querySelector("#conversation-title"))?.width ?? 0,
           headerCopyWidth: measured(document.querySelector(".conversation-heading-copy"))?.width ?? 0,
           boxes,
@@ -269,6 +299,20 @@ try {
           `chat list display name must be enlarged at ${width}px: ${report.listNameFontSize}`);
         assert.equal(report.listMetaAlign, "right",
           `chat list SKY ID must be aligned right at ${width}px`);
+        assert.ok(report.unreadBadgePlacement &&
+          Math.abs(report.unreadBadgePlacement.right) <= 8 &&
+          Math.abs(report.unreadBadgePlacement.bottom) <= 8,
+          `unread badge must overlay the avatar at ${width}px: ${JSON.stringify(report.unreadBadgePlacement)}`);
+        assert.ok(report.categoryTabsHeight > 0 && report.categoryTabsHeight <= 29,
+          `category bar must be compact at ${width}px: ${report.categoryTabsHeight}`);
+        assert.ok(Number.parseFloat(report.categoryButtonFontSize) >= 12,
+          `category text must remain readable and keep its existing size at ${width}px: ${report.categoryButtonFontSize}`);
+        assert.notEqual(report.searchDisplay, "none",
+          `global search must remain available on Chats at ${width}px`);
+      }
+      if (["contacts", "calls", "profile", "open-chat"].includes(mode)) {
+        assert.equal(report.searchDisplay, "none",
+          `global chat/contact search must be hidden in ${mode} at ${width}px`);
       }
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
