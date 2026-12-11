@@ -696,6 +696,16 @@ class MemoryTransportDb {
           item.committedAt = committedAt;
           return { success: true, meta: { changes: 1 } };
         }
+        if (sql.startsWith("DELETE FROM mls_device_rate_limits")) {
+          const [accountUuid, deviceUuid, before] = values;
+          for (const [key] of db.deviceRates) {
+            const prefix = accountUuid + ":" + deviceUuid + ":key-package-publish:";
+            if (!key.startsWith(prefix)) continue;
+            const windowStart = Number(key.slice(prefix.length));
+            if (windowStart < before) db.deviceRates.delete(key);
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
         if (sql.startsWith("DELETE FROM mls_rate_limits")) {
           return { success: true, meta: { changes: 0 } };
         }
