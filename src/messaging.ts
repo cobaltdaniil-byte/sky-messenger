@@ -498,6 +498,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     const rows = await env.DB.prepare(`
       SELECT cr.status, cr.created_at,
         a.public_id AS other_public_id, a.display_name AS other_display_name,
+        a.is_verified AS other_verified,
         CASE WHEN cr.requester_uuid = ? THEN 'outgoing' ELSE 'incoming' END AS direction
       FROM contact_requests cr
       JOIN accounts a ON a.account_uuid =
@@ -2140,6 +2141,7 @@ WHERE conversation_uuid = ?
       SELECT c.conversation_uuid, c.kind, c.created_at,
         CASE WHEN c.kind = 'direct' THEN other.public_id ELSE NULL END AS other_public_id,
         CASE WHEN c.kind = 'direct' THEN other.display_name ELSE NULL END AS other_display_name,
+        CASE WHEN c.kind = 'direct' THEN other.is_verified ELSE NULL END AS other_verified,
         group_info.group_name,
         group_info.created_by_device_uuid,
         creator.public_id AS created_by_public_id,
@@ -2177,6 +2179,7 @@ WHERE conversation_uuid = ?
       SELECT * FROM (
       SELECT c.conversation_uuid, c.kind, c.created_at,
         other.public_id AS other_public_id, other.display_name AS other_display_name,
+        other.is_verified AS other_verified,
         NULL AS group_name,
         NULL AS created_by_device_uuid,
         creator.public_id AS created_by_public_id,
