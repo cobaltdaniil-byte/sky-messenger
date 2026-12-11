@@ -3509,11 +3509,11 @@ async function runThreeUserPwaMessagingE2E(
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
-      page.evaluate((pageIndex) => {
+      page.evaluate(({ pageIndex, stage }) => {
         const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
         return {
           page: pageIndex,
-          e2eStage: pageIndex === 1 ? "" : undefined,
+          e2eStage: stage,
           contactMessage: text("#contact-message"),
           groupCreateStatus: text("#group-create-status"),
           groupCreateToggle: document.querySelector("#group-create-toggle") instanceof HTMLButtonElement
@@ -3571,7 +3571,7 @@ async function runThreeUserPwaMessagingE2E(
           composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
             !document.querySelector("#mls-message-form").hidden,
         };
-      }, index).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
+      }, { pageIndex: index, stage: e2eStage }).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
     ));
     const groupSnapshot = await pageB.evaluate(async (conversationId) => {
       if (!conversationId) return null;
