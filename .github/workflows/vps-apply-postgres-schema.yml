@@ -9,6 +9,7 @@ on:
       - "src/**"
       - "public/**"
       - "scripts/deploy-vds-app.sh"
+      - "scripts/diagnose-vds-group-list.mjs"
       - "scripts/provision-vds-auth.mjs"
       - "migrations/**"
       - "index.html"
@@ -126,6 +127,8 @@ jobs:
           sudo -u skyapp -H git -C "$APP_DIR" checkout --force --detach "$GITHUB_SHA"
           sudo -u skyapp -H git -C "$APP_DIR" reset --hard "$GITHUB_SHA"
           chown -R skyapp:skyapp "$APP_DIR"
+          sudo -u skyapp -H node --check "$APP_DIR/scripts/diagnose-vds-group-list.mjs"
+          echo "[vds] Group/contacts SQL diagnostic syntax verified."
           echo "[vds] Migration checkout pinned to $GITHUB_SHA"
           REMOTE
 
