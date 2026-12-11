@@ -17,7 +17,7 @@ assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be availabl
 assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v16"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v17"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
