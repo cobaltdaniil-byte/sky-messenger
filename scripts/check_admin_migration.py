@@ -17,6 +17,7 @@ for name in (
     "0023_runtime_usage_hourly.sql",
     "0024_independent_admin_identities.sql",
     "0025_retire_legacy_admin_user_sessions.sql",
+    "0026_admin_registration_invites.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -166,6 +167,51 @@ connection.execute(
     """
 )
 assert connection.execute("SELECT actor_admin_id FROM admin_identity_audit_log").fetchone() == ("owner-account",)
+
+# A newly registered administrator is a standalone principal. It has a random
+# OPAQUE identifier and creates no account row, messenger session or device.
+connection.execute(
+    """
+    INSERT INTO admin_registration_invites (
+      invite_token_hash, admin_id, opaque_user_identifier, login_digest,
+      display_name, role, created_by_admin_id, created_at, expires_at
+    ) VALUES (
+      'invite-token-digest', 'independent-admin-id', 'opaque-admin-identity',
+      'independent-admin-login-digest', 'Independent Admin', 'support',
+      'owner-account', 70, 999999
+    )
+    """
+)
+connection.execute(
+    """
+    INSERT INTO admin_principals (
+      admin_id, opaque_user_identifier, login_digest, opaque_registration_record,
+      display_name, role, created_at
+    )
+    SELECT admin_id, opaque_user_identifier, login_digest, 'opaque-admin-record',
+      display_name, role, created_at
+    FROM admin_registration_invites WHERE invite_token_hash = 'invite-token-digest'
+    """
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('independent-admin-session', 'independent-admin-id', 71, 999999)"
+)
+connection.execute("DELETE FROM admin_registration_invites WHERE invite_token_hash = 'invite-token-digest'")
+assert connection.execute(
+    "SELECT opaque_user_identifier, role FROM admin_principals WHERE admin_id = 'independent-admin-id'"
+).fetchone() == ("opaque-admin-identity", "support")
+assert connection.execute(
+    "SELECT COUNT(*) FROM accounts WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM account_devices WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash = 'independent-admin-session'"
+).fetchone() == (1,)
 
 # Bot tokens are represented only by a digest. New bots are disabled by default.
 connection.execute(
