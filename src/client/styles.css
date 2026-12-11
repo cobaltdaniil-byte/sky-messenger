@@ -6092,3 +6092,15 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   }
   #mls-message-send .mls-send-dove { width: 31px; height: 31px; }
 }
+
+
+/* The SKY composer is a one-line-first message field, not a resizable panel.
+   Hide the native textarea corner grip on Android and desktop touch browsers. */
+#mls-message-form #mls-message-input {
+  resize: none !important;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#mls-message-form #mls-message-input::-webkit-resizer {
+  display: none;
+}
