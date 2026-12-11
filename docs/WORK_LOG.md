@@ -1987,3 +1987,11 @@
 - Добавлен регрессионный тест: обычный пользователь не может отправить жалобу на старый SKY ID admin-shadow; сервер отвечает `target_not_found`, никаких записей жалобы не создаётся.
 - Коммиты текущего мини-этапа: `9811bf799b1875e9b56b679185bcab88060668e6` (server filter) и `115b75a9f28a563a50d5cdaa6bb4d28f6a6a5196` (test). VDS deploy и новый CI для этих коммитов ожидаются/выполняются на момент записи.
 - PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; основная ветка `main` не менялась.
+
+
+### Проверка последнего изменения жалоб
+
+- CI run `48742907061` на test commit `115b75a9f28a563a50d5cdaa6bb4d28f6a6a5196` завершился `success`; все 20 шагов workflow успешно выполнены.
+- Новый тест `user reports cannot target a legacy admin shadow by its former SKY ID` прошёл. Весь пакет проверок повторно подтвердил typecheck, unit tests, 27 миграций, 46 security triggers, 21 критическую таблицу, MLS polling, rate-limit, guarded D1 import, binary preservation, idempotency и PWA build.
+- VDS deployment run `48742901901` на runtime commit `9811bf799b1875e9b56b679185bcab88060668e6` успешно применил/повторно проверил схему; заключительный шаг сборки и запуска приложения ещё выполняется на момент этой записи.
+- Последний подтверждённый PR head на момент записи: `3b89896c4ed6330c44f708a076fbe07e90de3ba2` (включает журналирование). PR #2 открыт, Draft, не слит; `main` не менялся.
