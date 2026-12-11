@@ -1733,26 +1733,6 @@ function renderAdminUsers(users: AdminUser[]): void {
 
     }
 
-    if (activeAccountRole === "owner") {
-      const roleSelect = document.createElement("select");
-      roleSelect.className = "admin-inline-select";
-      const roleOptions: Array<[string, string]> = [
-        ["user", "Обычный пользователь"], ["admin", "Администратор"],
-        ["moderator", "Модератор"], ["support", "Поддержка"],
-      ];
-      for (const [value, label] of roleOptions) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        roleSelect.append(option);
-      }
-      roleSelect.value = user.role === "owner" ? "owner" : user.role;
-      roleSelect.disabled = user.role === "owner";
-      actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
-        await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
-      }));
-    }
-
     if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support")) {
       actions.append(adminActionButton("Устройства", async () => {
         const existing = card.querySelector<HTMLElement>(".admin-device-detail");
