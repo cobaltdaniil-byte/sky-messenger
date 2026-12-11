@@ -261,10 +261,15 @@ async function updateUser(
     if (!displayName) return fail(400, "invalid_display_name", "Имя должно содержать от 1 до 48 символов.");
     await db.prepare("UPDATE accounts SET display_name = ? WHERE account_uuid = ?")
       .bind(displayName, accountUuid).run();
+    if (target.role !== "user") {
+      await db.prepare("UPDATE admin_principals SET display_name = ? WHERE opaque_user_identifier = ?")
+        .bind(displayName, accountUuid).run();
+    }
     changed.push("display_name");
   }
 
   if ("skyId" in body) {
+    if (target.role !== "user") return fail(403, "admin_has_no_sky_id", "У административной учётной записи нет SKY ID.");
     if (!can(actor, "ids:manage")) return fail(403, "permission_denied", "Нет прав для смены SKY ID.");
     const skyId = typeof body.skyId === "string" ? body.skyId.trim() : "";
     if (!SKY_ID_PATTERN.test(skyId)) {
@@ -295,6 +300,7 @@ async function updateUser(
   }
 
   if ("verified" in body) {
+    if (target.role !== "user") return fail(403, "admin_verification_not_applicable", "Для административной учётной записи верификация не применяется.");
     if (!can(actor, "verification:manage")) return fail(403, "permission_denied", "Нет прав для изменения верификации.");
     if (typeof body.verified !== "boolean") return fail(400, "invalid_verification", "Поле verified должно быть логическим.");
     await db.prepare("UPDATE accounts SET is_verified = ? WHERE account_uuid = ? AND is_owner = 0")
@@ -304,6 +310,7 @@ async function updateUser(
   }
 
   if ("status" in body) {
+    if (target.role !== "user") return fail(403, "admin_status_managed_by_roles", "Статус административной учётной записи меняется через её административную роль.");
     if (!can(actor, "users:manage")) return fail(403, "permission_denied", "Нет прав для ограничения аккаунтов.");
     const status = body.status;
     if (status !== "active" && status !== "suspended" && status !== "banned") {
@@ -356,6 +363,12 @@ async function updateUser(
     await db.prepare("DELETE FROM account_admin_roles WHERE account_uuid = ?").bind(accountUuid).run();
     if (adminRole === null) {
       await db.prepare("DELETE FROM admin_principals WHERE admin_id = ?").bind(accountUuid).run();
+      await db.prepare(`
+        UPDATE account_controls
+        SET status = 'active', reason = NULL, expires_at = NULL,
+            updated_by_account_uuid = NULL, updated_by_admin_id = ?, updated_at = ?
+        WHERE account_uuid = ? AND reason = 'administrative_identity_migrated'
+      `).bind(actor.adminId, Date.now(), accountUuid).run();
     } else {
       await db.prepare(`
         INSERT INTO admin_principals (
@@ -369,6 +382,18 @@ async function updateUser(
           role = excluded.role,
           display_name = excluded.display_name
       `).bind(adminRole, accountUuid).run();
+      await db.prepare(`
+        INSERT INTO account_controls (
+          account_uuid, status, reason, expires_at,
+          updated_by_account_uuid, updated_by_admin_id, updated_at
+        ) VALUES (?, 'banned', 'administrative_identity_migrated', NULL, NULL, ?, ?)
+        ON CONFLICT(account_uuid) DO UPDATE SET
+          status = 'banned', reason = 'administrative_identity_migrated',
+          expires_at = NULL, updated_by_account_uuid = NULL,
+          updated_by_admin_id = excluded.updated_by_admin_id,
+          updated_at = excluded.updated_at
+      `).bind(accountUuid, actor.adminId, Date.now()).run();
+      await db.prepare("DELETE FROM sessions WHERE account_uuid = ?").bind(accountUuid).run();
     }
     changed.push("admin_role");
     auditDetails.adminRole = adminRole;
@@ -402,6 +427,7 @@ async function listDevices(db: D1Database, accountUuid: string): Promise<Respons
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const account = await getAccount(db, accountUuid);
   if (!account) return fail(404, "account_not_found", "Аккаунт не найден.");
+  if (account.role !== "user") return fail(409, "admin_identity_has_no_devices", "У административной учётной записи нет пользовательских устройств.");
   const result = await db.prepare(`
     SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at
     FROM account_devices WHERE account_uuid = ?
@@ -432,6 +458,7 @@ async function revokeDevice(
   }
   const ownerTarget = await getAccount(db, accountUuid);
   if (!ownerTarget) return fail(404, "account_not_found", "Аккаунт не найден.");
+  if (ownerTarget.role !== "user") return fail(409, "admin_identity_has_no_devices", "У административной учётной записи нет пользовательских устройств.");
   if (ownerTarget.role === "owner") return fail(403, "owner_device_protected", "Устройства владельца защищены.");
   const target = await db.prepare(`
     SELECT device_uuid, created_at, revoked_at
@@ -475,11 +502,11 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
       report.resolution_note, report.created_at, report.updated_at,
       reporter.public_id AS reporter_sky_id, reporter.display_name AS reporter_name,
       target.public_id AS target_sky_id, target.display_name AS target_name,
-      assignee.public_id AS assigned_sky_id
+      assignee.display_name AS assigned_admin_name
     FROM abuse_reports report
     INNER JOIN accounts reporter ON reporter.account_uuid = report.reporter_account_uuid
     INNER JOIN accounts target ON target.account_uuid = report.target_account_uuid
-    LEFT JOIN accounts assignee ON assignee.account_uuid = report.assigned_to_account_uuid
+    LEFT JOIN admin_principals assignee ON assignee.admin_id = report.assigned_to_admin_id
     WHERE (? IS NULL OR report.status = ?)
     ORDER BY CASE report.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,
       report.created_at DESC
@@ -488,7 +515,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
     report_uuid: string; category: string; details: string; status: string;
     resolution_note: string | null; created_at: number; updated_at: number;
     reporter_sky_id: string; reporter_name: string; target_sky_id: string;
-    target_name: string; assigned_sky_id: string | null;
+    target_name: string; assigned_admin_name: string | null;
   }>();
   return json({
     ok: true,
@@ -498,7 +525,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
       createdAt: report.created_at, updatedAt: report.updated_at,
       reporter: { skyId: report.reporter_sky_id, displayName: report.reporter_name },
       target: { skyId: report.target_sky_id, displayName: report.target_name },
-      assignedSkyId: report.assigned_sky_id,
+      assignedAdminName: report.assigned_admin_name,
     })),
   });
 }
