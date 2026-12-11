@@ -53,6 +53,7 @@ export const adminAuthFlow = {
     // recovery phrase, profile envelope, device identity or MLS state.
     return adminAuthApi.finishOwnerRegistration({
       registrationTicket: serverStart.registrationTicket,
+      login,
       registrationRecord: opaqueFinish.registrationRecord,
     });
   },
