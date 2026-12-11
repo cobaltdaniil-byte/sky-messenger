@@ -2185,3 +2185,14 @@
 - VDS deployment confirmation: run `48768840976` — SUCCESS on application commit `01d5e5ba8514f24c7affb0b5425c303a0ed3bf3d`. The deploy workflow validates live HTTPS icon MIME `image/svg+xml`, checks that the response contains vector paths and no embedded bitmap, and verifies stable cache headers.
 - Final client asset is `public/sky-send-dove-v16.svg`: vector path and gradients only (no base64 image, no network dependencies). Service worker is `sky-static-v16`.
 - PostgreSQL preserved: 28 migrations; 4 accounts unchanged. No account reset, no main merge, no Cloudflare production change, no APK work.
+
+
+## 2026-12-11 — обновлена раскладка шапки чатов и возвращены аватары
+
+- В шапке открытой переписки аватар собеседника остаётся слева; имя занимает всю доступную ширину; строка `SKY ID <номер>` размещается отдельной строкой и выравнивается вправо. Для группы справа показывается число участников.
+- В мобильном списке чатов снова отображаются аватары контактов слева; используется существующая реальная загрузка фото по `other_avatar_updated_at` через `renderAvatarImage`, с буквенным fallback и отдельной групповой иконкой. Размер мобильных аватаров — 42px.
+- Короткая строка ID больше не содержит длинное дополнение «защищённая переписка», поэтому не сжимает заголовок и остаётся выровненной вправо.
+- Обновлены проверки: Playwright на 320, 360, 375, 390, 412, 430 и 760px проверяет видимость аватара в списке чатов, видимость аватара в открытой переписке, полную ширину имени и правое выравнивание SKY ID.
+- Service Worker обновлён до `sky-static-v17`.
+- Коммиты текущего шага: `e6d2b69` (подпись ID и числа участников), `6378acc` (аватары слева и правая сторона ID), `a3e0610` (тесты), `ea1a0a0` (кэш), `481f423` (ожидание v17).
+- Только ветка `feature/vds-node-migration`; серверная логика, PostgreSQL, аккаунты, main, Cloudflare production и APK не изменялись.
