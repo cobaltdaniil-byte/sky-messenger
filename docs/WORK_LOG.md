@@ -2303,3 +2303,11 @@
 - Commit `7fbd3c7edc93a9ba09b3fd0be23b20d7ffd4f5e9` changes only `scripts/test-local-worker-auth-e2e.mjs`: all matching Welcome ACK POST retries now wait on one shared promise gate, which is released only after the creator checks the non-cancellable intermediate state.
 - New validation run `48834460426` is running for that exact commit. Do not mark the E2E milestone green until this run completes and the later group send/remove/re-invite assertions pass.
 - The VDS runtime is still the previously deployed application commit `1551287f128111a28127140e3e2e82876aa9d187`. This follow-up is test-only and does not change server/PWA runtime code; no additional VDS deployment was triggered by it.
+
+## 2026-12-11 — checkpoint: Welcome ACK interception race
+
+- Validation run `48834460426` on commit `7fbd3c7` confirmed the third invitee stayed in the correct server state `waiting_for_welcome_ack`; the roster contained all three members and the third member remained pending. The run failed because the test immediately asserted the Playwright route-handler flag after `page.waitForRequest()`.
+- Network trace showed the third invitee's targeted `/mls/deliveries/{id}/ack` request had started and remained held, while `groupWelcomeAckIntercepted` was still false at the assertion. This is a Playwright event-order race: the page request event can resolve before the asynchronous route callback sets its flag.
+- Commit `422df48ff8ed570023fef12408f4265ecb632cc1` adds a separate promise resolved by the route callback and awaits it after `page.waitForRequest()`. It also advances the diagnostic E2E stage label before this barrier. No application/server runtime files are changed.
+- Validation run `48835199809` is running for commit `422df48`. Typecheck, PostgreSQL, migration, PWA build and mobile layout results must be checked on this exact run; the full E2E must reach group send/remove/re-invite before calling the milestone green.
+- VDS remains deployed at application commit `1551287f128111a28127140e3e2e82876aa9d187`; this follow-up modifies test code only and does not trigger a VDS deployment.
