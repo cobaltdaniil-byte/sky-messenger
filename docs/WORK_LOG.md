@@ -2004,3 +2004,17 @@
 - Документационный commit этого статуса: `ac8d6a1683d4b943c6af055eaab0974bb2229e48`. Он обновляет только журнал проекта и не меняет runtime.
 - Актуальное состояние PR #2: head `ac8d6a1683d4b943c6af055eaab0974bb2229e48`, base `feature/account-registration`, Draft/open/unmerged. `main` остался неизменным.
 - Невозможность отдельной проверки через браузер из CI-среды остаётся отмеченной: VDS workflow подтвердил deploy/health marker, но самостоятельный внешний GET к домену из текущей среды не удался из-за недоступного DNS. Следующий пользовательский шаг — проверить визуально /admin и отдельный обычный вход в браузере; не считать это уже подтверждённым.
+
+
+### Управление отдельными admin-ролями — реализация и проверки
+
+- Сервер API: GET/POST/DELETE `/api/v1/admin/console/admin-invitations`. Только owner может создавать приглашения ролей `admin`, `moderator`, `support`; ссылка `/admin/register#token=...&login=...`, токен одноразовый, срок действия 24 часа. Логин хранится только как keyed digest. Владелец и user/messenger account через этот endpoint не создаются.
+- Сервер API: PATCH `/api/v1/admin/console/admin-principals/:id`. Только owner может сменить роль между admin/moderator/support или отключить/восстановить отдельную admin-личность. Нельзя менять/отключать owner и нельзя изменять самого себя. Отключение отзывает все admin_sessions.
+- Клиент: роли-панель теперь содержит список отдельных admin identities, активных приглашений, форму создания ссылки, копирование ссылки, смену роли, включение/отключение и отмену приглашения. Роли проверяются сервером, а сама вкладка доступна только owner.
+- Приглашённая регистрация использует отдельный OPAQUE registration flow на `/admin/register`; имя/логин читаются из приглашения; token убирается из URL до сетевых запросов. Она создаёт только `admin_principals` и `admin_sessions`, не создаёт account/SKY ID/device/master key/recovery phrase/MLS.
+- Исправлен revoke-path regex в `src/admin-console.ts`, а PostgreSQL BIGINT timestamps нормализуются в number перед JSON-ответами (иначе Node `pg` мог вернуть строки и клиент отвергал бы приглашение).
+- Добавлены тесты для API flow check/start/finish, недопустимой owner-role в приглашении, создания/списка/отзыва приглашений, запрета non-owner создавать invitations, запрета second owner, изменения роли, отзыва admin sessions при отключении, защиты self/owner и проверки отсутствия inserts в messenger tables.
+- CI run `48744380169` на test commit `05888d16155c0c8dcd2e3d1bc3efb82f4b8c5f0b` завершился success: typecheck, все unit/PostgreSQL проверки, миграции, guarded import, idempotency и PWA build прошли; новые тесты admin-invitation API и server role management прошли.
+- Предыдущий runtime deployment run `48744932168` завершился success и подтвердил `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`, `DEPLOYMENT_OK`, но он был закреплён за SHA `28771a073f49cdaf02c01f42ceb06fef640e79cf` и потому ещё не содержит финальную нормализацию timestamps в `src/admin-console.ts`.
+- Для текущего commit `4d9490ff23f9f3f8f986eb301f1f231bd74f42e2` полный CI run `48744937786` завершился success (все 21 шага); VDS deploy run `48744937793` был в очереди на момент записи. Нельзя считать timestamp fix развёрнутым, пока deploy log не подтвердит pinned SHA `4d9490f` и `DEPLOYMENT_OK`.
+- На последнем этапе PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; `main` не менялся. Не merge без явного согласия пользователя.
