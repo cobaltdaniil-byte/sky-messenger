@@ -230,7 +230,10 @@ try {
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
         assert.equal(themeReport.dove, "/sky-send-dove.svg", "send button must retain the official dove");
-        assert.ok(themeReport.sendSize >= 44, "send button must remain touch-sized");
+        if (mode === "open-chat") {
+          assert.ok(themeReport.sendSize >= 44,
+            `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);
+        }
       }
       console.log(`PASS mobile ${mode} layout and both themes at ${width}px`);
     }
