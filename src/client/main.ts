@@ -393,6 +393,7 @@ app.innerHTML = `
                   </div>
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
+                <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
@@ -402,7 +403,6 @@ app.innerHTML = `
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
-                  <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
                 </form>
                   <p class="privacy-note conversation-privacy-note">Сообщения в SKY защищены сквозным шифрованием.</p>
                 </section>
