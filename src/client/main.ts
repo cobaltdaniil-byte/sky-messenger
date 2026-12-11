@@ -274,7 +274,7 @@ app.innerHTML = `
                       aria-label="Вернуться к списку переписок" title="Назад">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
                     </button>
-                    <span class="conversation-avatar" id="conversation-avatar" aria-hidden="true">?</span>
+                    <button class="conversation-avatar" id="conversation-avatar" type="button" aria-label="Открыть профиль пользователя" disabled>?</button>
                     <div class="conversation-heading-copy" id="group-info-trigger"
                       tabindex="-1" aria-controls="group-members-panel">
                       <h3 id="conversation-title">Переписка</h3>
@@ -445,6 +445,23 @@ app.innerHTML = `
                 <h2 id="account-heading">Аккаунт готов</h2>
                 <p class="section-copy" id="account-copy"></p>
               </div>
+              <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
+                <div class="profile-avatar-heading">
+                  <div>
+                    <h3 id="profile-avatar-title">Фото профиля</h3>
+                    <p>Это фото увидят другие пользователи SKY, открывшие твой профиль или переписку с тобой.</p>
+                  </div>
+                  <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
+                </div>
+                <div class="profile-avatar-actions">
+                  <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                  <button class="small-action" id="profile-avatar-choose" type="button">Загрузить аватар</button>
+                  <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить аватар</button>
+                </div>
+                <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">
+                  Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.
+                </p>
+              </section>
               <section class="device-management-panel" aria-labelledby="device-management-title">
                 <div class="device-management-heading">
                   <div>
@@ -959,6 +976,13 @@ const adminRuntimeSource = document.querySelector<HTMLElement>("#admin-runtime-s
 const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
 const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
 const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
+const profileAvatarPanel = document.querySelector<HTMLElement>("#profile-avatar-panel");
+const profileAvatarPreview = document.querySelector<HTMLElement>("#profile-avatar-preview");
+const profileAvatarFile = document.querySelector<HTMLInputElement>("#profile-avatar-file");
+const profileAvatarChoose = document.querySelector<HTMLButtonElement>("#profile-avatar-choose");
+const profileAvatarRemove = document.querySelector<HTMLButtonElement>("#profile-avatar-remove");
+const profileAvatarStatus = document.querySelector<HTMLElement>("#profile-avatar-status");
+const ownAccountAvatar = document.querySelector<HTMLElement>(".messenger-account-avatar");
 const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#history-backup-save");
 const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
 const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
@@ -1471,7 +1495,9 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (adminLogoutButton) adminLogoutButton.disabled = false;
   activeAccountRole = role;
   refreshAdminPanelAccess();
+  if (profileAvatarPanel) profileAvatarPanel.hidden = role !== "user";
   if (adminNavButton) adminNavButton.hidden = role === "user";
+  if (role === "user") void refreshOwnAvatarDisplay();
 
   if (adminPortalMode === "login") {
     showMainView("admin");
@@ -3445,7 +3471,7 @@ function renderContactProfile(profile: ContactProfile): void {
   const displayName = alias || profile.displayName || "Пользователь SKY";
   contactProfileName.replaceChildren(document.createTextNode(displayName));
   if (profile.verified) contactProfileName.append(createVerifiedBadge());
-  contactProfileAvatar.textContent = conversationInitials(displayName);
+  renderAvatarImage(contactProfileAvatar, profile.publicId, profile.avatarUpdatedAt, conversationInitials(displayName));
   contactProfileId.textContent = profile.publicId;
   if (contactProfileIdCopy) contactProfileIdCopy.textContent = profile.publicId;
   if (contactProfileVerified) contactProfileVerified.hidden = !profile.verified;
@@ -4057,7 +4083,12 @@ function renderConversations(conversations: ConversationEntry[]): void {
 
     const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
     if (avatar) {
-      avatar.textContent = conversationInitials(title);
+      renderAvatarImage(
+        avatar,
+        isGroup ? null : conversation.other_public_id,
+        isGroup ? null : conversation.other_avatar_updated_at,
+        conversationInitials(title),
+      );
       avatar.dataset.kind = conversation.kind;
     }
     const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
@@ -5557,6 +5588,92 @@ function conversationInitials(value: string): string {
   return initials.toLocaleUpperCase() || "SK";
 }
 
+function renderAvatarImage(
+  element: HTMLElement | null,
+  publicId: string | null,
+  updatedAt: number | string | null | undefined,
+  initials: string,
+): void {
+  if (!element) return;
+  element.querySelector(".sky-avatar-image")?.remove();
+  element.textContent = initials;
+  const version = Number(updatedAt);
+  if (!publicId || !Number.isSafeInteger(version) || version <= 0) return;
+  const image = document.createElement("img");
+  image.className = "sky-avatar-image";
+  image.alt = "";
+  image.setAttribute("aria-hidden", "true");
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.addEventListener("error", () => image.remove(), { once: true });
+  image.src = "/api/v1/contacts/avatar?publicId=" +
+    encodeURIComponent(publicId) + "&v=" + String(version);
+  element.append(image);
+}
+
+async function refreshOwnAvatarDisplay(): Promise<void> {
+  const publicId = activeAccountPublicId;
+  if (!publicId || activeAccountRole !== "user") return;
+  try {
+    const profile = await messagingApi.profile(publicId);
+    if (activeAccountPublicId !== publicId) return;
+    const name = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, publicId, profile.avatarUpdatedAt, conversationInitials(name));
+    renderAvatarImage(ownAccountAvatar, publicId, profile.avatarUpdatedAt, conversationInitials(name));
+    if (profileAvatarRemove) profileAvatarRemove.hidden = profile.avatarUpdatedAt === null;
+  } catch {
+    // The avatar is decorative; profile settings remain usable when metadata is unavailable.
+  }
+}
+
+async function fileToProfileAvatarBase64(file: File): Promise<string> {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new Error("Выбери фотографию в формате JPEG, PNG или WebP.");
+  }
+  if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+    throw new Error("Размер исходной фотографии не должен превышать 10 МБ.");
+  }
+  let bitmap: ImageBitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw new Error("Не удалось открыть выбранное изображение."); }
+  try {
+    const side = Math.min(bitmap.width, bitmap.height);
+    if (!side) throw new Error("Не удалось прочитать изображение.");
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Браузер не поддерживает обработку изображения.");
+    context.drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      512,
+      512,
+    );
+    let blob: Blob | null = null;
+    for (const quality of [0.82, 0.72, 0.62, 0.52]) {
+      blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", quality));
+      if (blob && blob.size <= 256 * 1024) break;
+    }
+    if (!blob || blob.size > 256 * 1024) {
+      throw new Error("Фото получилось слишком большим. Выбери другое изображение.");
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return btoa(binary);
+  } finally {
+    bitmap.close();
+  }
+}
+
 function closeConversation(): void {
   if (conversationPreview) conversationPreview.hidden = true;
   if (chatEmptyPanel) chatEmptyPanel.hidden = false;
@@ -5599,12 +5716,73 @@ function toggleGroupDetails(): void {
   groupInfoTrigger.setAttribute("aria-expanded", String(groupDetailsExpanded));
 }
 
-groupInfoTrigger?.addEventListener("click", toggleGroupDetails);
+function openActiveConversationProfile(): void {
+  const conversation = activeConversation;
+  if (conversation?.kind !== "direct" || !conversation.other_public_id) return;
+  void showContactProfile(conversation.other_public_id).catch((error) => {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  });
+}
+
+groupInfoTrigger?.addEventListener("click", () => {
+  if (activeConversation?.kind === "group") toggleGroupDetails();
+  else openActiveConversationProfile();
+});
 groupInfoTrigger?.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
   if (groupInfoTrigger.getAttribute("role") !== "button") return;
   event.preventDefault();
-  toggleGroupDetails();
+  if (activeConversation?.kind === "group") toggleGroupDetails();
+  else openActiveConversationProfile();
+});
+conversationAvatar?.addEventListener("click", openActiveConversationProfile);
+
+profileAvatarChoose?.addEventListener("click", () => profileAvatarFile?.click());
+profileAvatarFile?.addEventListener("change", async () => {
+  const file = profileAvatarFile.files?.[0];
+  const publicId = activeAccountPublicId;
+  if (!file || !publicId || activeAccountRole !== "user") return;
+  if (profileAvatarChoose) profileAvatarChoose.disabled = true;
+  if (profileAvatarRemove) profileAvatarRemove.disabled = true;
+  if (profileAvatarStatus) profileAvatarStatus.textContent = "Подготавливаем фото…";
+  try {
+    const imageBase64 = await fileToProfileAvatarBase64(file);
+    const result = await messagingApi.uploadAvatar(imageBase64);
+    if (activeAccountPublicId !== publicId) return;
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
+    renderAvatarImage(ownAccountAvatar, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
+    if (profileAvatarRemove) profileAvatarRemove.hidden = false;
+    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар загружен и сохранён в профиле SKY.";
+    await refreshMessenger();
+  } catch (error) {
+    if (profileAvatarStatus) profileAvatarStatus.textContent = publicError(error);
+  } finally {
+    profileAvatarFile.value = "";
+    if (profileAvatarChoose) profileAvatarChoose.disabled = false;
+    if (profileAvatarRemove) profileAvatarRemove.disabled = false;
+  }
+});
+profileAvatarRemove?.addEventListener("click", async () => {
+  const publicId = activeAccountPublicId;
+  if (!publicId || activeAccountRole !== "user") return;
+  profileAvatarRemove.disabled = true;
+  if (profileAvatarChoose) profileAvatarChoose.disabled = true;
+  if (profileAvatarStatus) profileAvatarStatus.textContent = "Удаляем аватар…";
+  try {
+    await messagingApi.deleteAvatar();
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, null, null, conversationInitials(displayName));
+    renderAvatarImage(ownAccountAvatar, null, null, conversationInitials(displayName));
+    profileAvatarRemove.hidden = true;
+    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар удалён.";
+    await refreshMessenger();
+  } catch (error) {
+    if (profileAvatarStatus) profileAvatarStatus.textContent = publicError(error);
+  } finally {
+    profileAvatarRemove.disabled = false;
+    if (profileAvatarChoose) profileAvatarChoose.disabled = false;
+  }
 });
 
 mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
@@ -5750,17 +5928,13 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   // button or cryptographic action is exposed to members.
   if (groupInfoTrigger) {
     const isGroup = conversation.kind === "group";
-    if (isGroup) {
-      groupInfoTrigger.setAttribute("role", "button");
-      groupInfoTrigger.tabIndex = 0;
-      groupInfoTrigger.setAttribute("aria-label", "Открыть участников и информацию о группе");
-      groupInfoTrigger.classList.add("is-interactive");
-    } else {
-      groupInfoTrigger.removeAttribute("role");
-      groupInfoTrigger.tabIndex = -1;
-      groupInfoTrigger.removeAttribute("aria-label");
-      groupInfoTrigger.classList.remove("is-interactive");
-    }
+    groupInfoTrigger.setAttribute("role", "button");
+    groupInfoTrigger.tabIndex = 0;
+    groupInfoTrigger.setAttribute(
+      "aria-label",
+      isGroup ? "Открыть участников и информацию о группе" : "Открыть профиль собеседника",
+    );
+    groupInfoTrigger.classList.add("is-interactive");
     groupInfoTrigger.setAttribute("aria-expanded", "false");
   }
   if (groupMembersPanel) groupMembersPanel.hidden = true;
@@ -5803,8 +5977,18 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     conversationTitle.append(createVerifiedBadge());
   }
   if (conversationAvatar) {
-    conversationAvatar.textContent = conversationInitials(title);
+    renderAvatarImage(
+      conversationAvatar,
+      conversation.kind === "direct" ? conversation.other_public_id : null,
+      conversation.kind === "direct" ? conversation.other_avatar_updated_at : null,
+      conversationInitials(title),
+    );
     conversationAvatar.dataset.kind = conversation.kind;
+    conversationAvatar.disabled = conversation.kind !== "direct" || !conversation.other_public_id;
+    conversationAvatar.setAttribute(
+      "aria-label",
+      conversation.kind === "direct" ? "Открыть профиль собеседника" : "Аватар группы",
+    );
   }
   if (conversationSubtitle) {
     conversationSubtitle.textContent = conversation.kind === "group"
