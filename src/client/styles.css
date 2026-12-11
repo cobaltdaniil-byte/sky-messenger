@@ -5964,3 +5964,72 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .settings-theme-option { gap: 8px; padding: 8px; }
   .settings-theme-preview { flex-basis: 48px; width: 48px; height: 44px; }
 }
+
+
+/* Final polish from the supplied SKY reference: dimensional send control and
+   page/system surfaces that follow the selected color scheme. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  color: #233f53;
+  background-color: #f4faff;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e8f1fb;
+  background-color: #081a31;
+  scrollbar-color: #365879 #0b2039;
+}
+:root[data-theme="dark"] html,
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] #app,
+:root[data-theme="dark"] .messenger-app {
+  color-scheme: dark;
+  color: #e8f1fb;
+  background-color: #081a31;
+}
+:root[data-theme="light"] html,
+:root[data-theme="light"] body,
+:root[data-theme="light"] #app {
+  color-scheme: light;
+  background-color: #f4faff;
+}
+.mls-send-button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.52);
+  background: linear-gradient(150deg, #55c8ff 0%, #159ce9 46%, #0875d8 100%);
+  box-shadow: 0 7px 17px rgba(18,139,220,.3), inset 0 1px 2px rgba(255,255,255,.55);
+}
+.mls-send-button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px 3px auto;
+  height: 42%;
+  border-radius: 50% 50% 45% 45%;
+  background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0));
+  pointer-events: none;
+}
+.mls-send-dove {
+  width: 43px;
+  height: 43px;
+  filter: drop-shadow(0 1px 1px rgba(0,57,104,.2));
+}
+:root[data-theme="dark"] .mls-send-button {
+  border: 1px solid rgba(218,244,255,.76);
+  background: radial-gradient(circle at 34% 25%, #d9f5ff 0%, #8bc9ec 25%, #397eae 57%, #17476f 100%);
+  box-shadow: 0 0 0 2px rgba(155,218,250,.16), 0 0 24px rgba(117,199,244,.46), inset 0 2px 8px rgba(255,255,255,.7), inset 0 -4px 8px rgba(4,29,55,.3);
+}
+:root[data-theme="dark"] .mls-send-button::before {
+  inset: 3px 4px auto;
+  height: 38%;
+  background: linear-gradient(180deg, rgba(255,255,255,.62), rgba(255,255,255,.02));
+}
+:root[data-theme="dark"] .mls-send-dove {
+  filter: drop-shadow(0 1px 2px rgba(7,25,48,.42));
+}
+@media (max-width: 760px) {
+  .mls-send-button { width: 60px; min-width: 60px; height: 60px; min-height: 60px; }
+  .mls-send-dove { width: 46px; height: 46px; }
+}
