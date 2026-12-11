@@ -118,16 +118,16 @@ function publicUser(row: UserRow, now: number) {
     ? "active" : row.status;
   return {
     id: row.account_uuid,
-    skyId: row.public_id,
+    skyId: row.admin_role ? "" : row.public_id,
     displayName: row.display_name,
-    verified: Number(row.is_verified) === 1,
-    role: "user",
+    verified: !row.admin_role && Number(row.is_verified) === 1,
+    role: row.admin_role ?? "user",
     status,
     statusReason: status === "active" ? null : row.reason,
     statusExpiresAt: status === "active" ? null : row.expires_at,
     createdAt: row.created_at,
-    activeDevices: row.active_devices,
-    lastSeenAt: row.last_seen_at,
+    activeDevices: row.admin_role ? 0 : row.active_devices,
+    lastSeenAt: row.admin_role ? null : row.last_seen_at,
   };
 }
 
@@ -139,11 +139,11 @@ async function overview(db: D1Database): Promise<Response> {
     accounts, verified, recent, devices, groups, reports, openReports,
     administrators, bots, activeBots, banned,
   ] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS count FROM accounts").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE is_verified = 1").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE created_at >= ?").bind(week)
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").first<{ count: number }>(),
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE is_verified = 1 AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").first<{ count: number }>(),
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE created_at >= ? AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").bind(week)
       .first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM account_devices WHERE revoked_at IS NULL")
+    db.prepare("SELECT COUNT(*) AS count FROM account_devices device WHERE revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = device.account_uuid)")
       .first<{ count: number }>(),
     db.prepare("SELECT COUNT(*) AS count FROM conversations WHERE kind = 'group'")
       .first<{ count: number }>(),
@@ -158,12 +158,16 @@ async function overview(db: D1Database): Promise<Response> {
     db.prepare("SELECT COUNT(*) AS count FROM managed_bots WHERE status = 'active'")
       .first<{ count: number }>(),
     db.prepare(`
-      SELECT COUNT(*) AS count FROM account_controls
+      SELECT COUNT(*) AS count FROM account_controls control
       WHERE status IN ('banned', 'suspended')
         AND (expires_at IS NULL OR expires_at > ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = control.account_uuid
+        )
     `).bind(now).first<{ count: number }>(),
   ]);
-  const signupsToday = await db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE created_at >= ?")
+  const signupsToday = await db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE created_at >= ? AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)")
     .bind(day).first<{ count: number }>();
   return json({
     ok: true,
@@ -195,6 +199,7 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
     SELECT
       account.account_uuid, account.public_id, account.display_name,
       account.is_verified, account.role, account.created_at,
+      principal.role AS admin_role,
       COALESCE(control.status, 'active') AS status,
       control.reason,
       control.expires_at AS expires_at,
@@ -203,6 +208,7 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
       (SELECT MAX(device.last_seen_at) FROM account_devices device
         WHERE device.account_uuid = account.account_uuid) AS last_seen_at
     FROM accounts account
+    LEFT JOIN admin_principals principal ON principal.opaque_user_identifier = account.account_uuid
     LEFT JOIN account_controls control ON control.account_uuid = account.account_uuid
     WHERE (? = '' OR account.public_id LIKE ? ESCAPE '\\'
       OR account.display_name LIKE ? ESCAPE '\\'
@@ -222,8 +228,10 @@ async function getAccount(db: D1Database, accountUuid: string): Promise<{
   account_uuid: string; public_id: string; role: string; is_verified: number | string;
 } | null> {
   return db.prepare(`
-    SELECT account.account_uuid, account.public_id, account.role, account.is_verified
+    SELECT account.account_uuid, account.public_id,
+      COALESCE(principal.role, account.role) AS role, account.is_verified
     FROM accounts account
+    LEFT JOIN admin_principals principal ON principal.opaque_user_identifier = account.account_uuid
     WHERE account.account_uuid = ?
   `).bind(accountUuid).first();
 }
