@@ -5370,3 +5370,282 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     flex-direction: column;
   }
 }
+
+
+/* Final phone viewport normalization.
+   Keep every mobile section inside the same viewport width. Older layout
+   generations used fixed desktop rails and fixed chat overlays; these rules
+   deliberately win over those legacy declarations on touch-sized screens. */
+@media (max-width: 760px) {
+  html,
+  body,
+  #app {
+    width: 100%;
+    max-width: 100%;
+    min-width: 320px;
+    overflow-x: hidden !important;
+  }
+
+  body:has(#account-panel:not([hidden])),
+  #app:has(#account-panel:not([hidden])) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .page-shell:has(#account-panel:not([hidden])) {
+    display: block !important;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 100dvh;
+    min-height: 100dvh;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .auth-card:has(#account-panel:not([hidden])) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0 !important;
+  }
+
+  #account-panel:not([hidden]) {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .messenger-app {
+    display: flex !important;
+    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr) !important;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .messenger-topbar,
+  .messenger-main-area,
+  .messenger-main-area > .main-view:not([hidden]),
+  .messenger-bottom-nav {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .messenger-topbar {
+    flex: 0 0 auto;
+    margin: 0;
+  }
+
+  .messenger-main-area {
+    display: flex;
+    flex: 1 1 0%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .messenger-main-area > .main-view:not([hidden]) {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    align-self: stretch;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+
+  .messenger-bottom-nav {
+    flex: 0 0 auto;
+    grid-column: auto;
+    grid-row: auto;
+    margin: 0;
+  }
+
+  #main-view-chats,
+  .chat-workspace,
+  .chat-sidebar,
+  .conversation-preview {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  #main-view-chats {
+    flex: 1 1 0%;
+    margin: 0;
+    padding: 0;
+  }
+
+  .chat-workspace {
+    flex: 1 1 0%;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .chat-sidebar {
+    flex: 1 1 auto;
+  }
+
+  #main-view-contacts,
+  #main-view-calls,
+  #main-view-profile {
+    align-self: stretch;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex: 1 1 0%;
+    margin: 0;
+    padding: 0 0 calc(22px + env(safe-area-inset-bottom));
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #main-view-contacts > .messenger-topbar,
+  #main-view-calls > .messenger-topbar,
+  #main-view-profile > .messenger-topbar {
+    align-self: stretch;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  #main-view-contacts > :not(.messenger-topbar),
+  #main-view-calls > :not(.messenger-topbar),
+  #main-view-profile > :not(.messenger-topbar) {
+    align-self: stretch;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    margin-right: 14px;
+    margin-left: 14px;
+    box-sizing: border-box;
+  }
+
+  .contact-add-form,
+  .contact-list,
+  .user-report-panel,
+  .feature-placeholder,
+  .settings-identity-panel,
+  .settings-privacy-panel,
+  .settings-session-panel {
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .contact-add-row,
+  .contact-search-row,
+  .settings-identity-grid,
+  .settings-privacy-row,
+  .settings-session-panel {
+    min-width: 0;
+  }
+
+  .contact-add-row input,
+  .contact-search-row input,
+  #contact-sky-id {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .messenger-app.has-open-conversation .messenger-main-area {
+    position: fixed;
+    z-index: 30;
+    inset: 0;
+    inset-inline: 0;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .messenger-app.has-open-conversation .chat-workspace {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .messenger-app.has-open-conversation .conversation-preview {
+    position: fixed;
+    z-index: 31;
+    inset: 0;
+    inset-inline: 0;
+    display: flex;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow: hidden;
+    box-sizing: border-box;
+    transform: none;
+  }
+
+  .conversation-header,
+  #message-history,
+  #mls-message-form {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .conversation-header {
+    flex: 0 0 auto;
+    gap: 7px;
+  }
+
+  .conversation-heading-copy {
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+
+  #mls-message-input {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
