@@ -39,7 +39,7 @@ test("SQLite epoch timestamp expressions convert to PostgreSQL", () => {
   const sql = convertSqliteMigrationToPostgres(
     "INSERT INTO event_log (created_at) VALUES (CAST(strftime('%s', 'now') AS INTEGER) * 1000);",
   );
-  assert.match(sql, /EXTRACT\\(EPOCH FROM CURRENT_TIMESTAMP\\)/);
+  assert.match(sql, /EXTRACT\(EPOCH FROM CURRENT_TIMESTAMP\)/);
   assert.doesNotMatch(sql, /strftime/i);
 });
 
