@@ -7,6 +7,15 @@ const assetsDir = join(process.cwd(), "dist", "assets");
 const cssFiles = readdirSync(assetsDir).filter((file) => file.endsWith(".css"));
 assert.equal(cssFiles.length, 1, "expected exactly one built application stylesheet");
 const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
+const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
+assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
+assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
+assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
+assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
+for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove.svg"]) {
+  assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
+    `missing theme asset: ${asset}`);
+}
 
 const fixture = `<!doctype html>
 <html lang="ru">
@@ -44,7 +53,7 @@ const fixture = `<!doctype html>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
-                    <div class="mls-message-actions"><button class="install-button" type="button">Отправить</button></div>
+                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
                   </form>
                 </section>
@@ -204,7 +213,26 @@ try {
       }
       assert.equal(report.offenders.length, 0,
         `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
-      console.log(`PASS mobile ${mode} layout at ${width}px`);
+      for (const theme of ["light", "dark"]) {
+        const themeReport = await page.evaluate((selectedTheme) => {
+          document.documentElement.dataset.theme = selectedTheme;
+          const history = document.querySelector("#message-history");
+          const send = document.querySelector(".mls-send-button");
+          return {
+            background: getComputedStyle(history).backgroundImage,
+            sendBackground: getComputedStyle(send).backgroundImage,
+            dove: send.querySelector("img")?.getAttribute("src"),
+            sendSize: Math.round(send.getBoundingClientRect().width),
+          };
+        }, theme);
+        assert.ok(themeReport.background.includes(theme === "dark" ? "chat-bg-dark.svg" : "chat-bg-light.svg"),
+          `${theme} chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
+        assert.ok(themeReport.sendBackground.includes("gradient"),
+          `${theme} official send button has no themed surface at ${width}px`);
+        assert.equal(themeReport.dove, "/sky-send-dove.svg", "send button must retain the official dove");
+        assert.ok(themeReport.sendSize >= 44, "send button must remain touch-sized");
+      }
+      console.log(`PASS mobile ${mode} layout and both themes at ${width}px`);
     }
     await context.close();
   }
