@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5799,11 +5799,17 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
 
   if (activeMlsJoined) {
     clearMlsConversationSyncRetry(conversationId);
-    return;
   }
   if (activeInvitationRole === "recipient") {
-    await publishActiveMlsKeyPackage();
-  } else if (activeInvitationRole === "initiator") {
+    if (!activeMlsJoined) await publishActiveMlsKeyPackage();
+  } else if (shouldDiscoverMlsKeyPackages(
+    conversation.kind,
+    activeInvitationRole,
+    activeMlsJoined,
+  )) {
+    // Unlike direct initiators, joined group creators must keep looking for a
+    // KeyPackage while a member invite is pending; otherwise the group stays
+    // forever at waiting_for_key_package even though its creator can send.
     await refreshAvailableMlsKeyPackages();
   }
 }
