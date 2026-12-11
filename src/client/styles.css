@@ -4153,3 +4153,23 @@ input::placeholder { color: #a4b5c1; }
     flex-direction: column;
   }
 }
+
+/* Chat-list identity row: larger display name, SKY ID aligned to the right. */
+.chat-sidebar .conversation-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chat-sidebar .conversation-copy > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1.02rem;
+}
+.chat-sidebar .conversation-copy > .item-meta {
+  flex: 0 1 auto;
+  max-width: 46%;
+  margin-left: auto;
+  font-size: .78rem;
+  text-align: right;
+}
