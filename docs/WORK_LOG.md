@@ -2179,3 +2179,9 @@
 - CI now loads the SVG through Playwright as `image/svg+xml` and awaits `HTMLImageElement.decode()`; it asserts naturalWidth/naturalHeight are positive, vector paths exist, no embedded bitmap is present, and Vite copies the entire SVG to `dist`.
 - VDS deployment verifies the live HTTPS response MIME type, vector path payload and stable-asset Cache-Control. This catches incomplete/incorrectly served icon files before declaring deployment success.
 - New release is isolated to `feature/vds-node-migration`; no database changes, no account resets, no main merge, no Cloudflare production or APK changes.
+
+
+- Final CI confirmation: run `48769594768` — SUCCESS on test commit `2c321684abc0b825d89b0d71c0446281815e1121`. Chromium awaited `HTMLImageElement.decode()` for `/sky-send-dove-v16.svg` and verified positive natural dimensions. All 35 mobile screen/width combinations passed (5 screens × 7 sizes), including light/dark theme rendering and no textarea resize handle.
+- VDS deployment confirmation: run `48768840976` — SUCCESS on application commit `01d5e5ba8514f24c7affb0b5425c303a0ed3bf3d`. The deploy workflow validates live HTTPS icon MIME `image/svg+xml`, checks that the response contains vector paths and no embedded bitmap, and verifies stable cache headers.
+- Final client asset is `public/sky-send-dove-v16.svg`: vector path and gradients only (no base64 image, no network dependencies). Service worker is `sky-static-v16`.
+- PostgreSQL preserved: 28 migrations; 4 accounts unchanged. No account reset, no main merge, no Cloudflare production change, no APK work.
