@@ -73,7 +73,10 @@ const fixture = `<!doctype html>
                   <header class="conversation-header">
                     <button class="chat-back-button" type="button">Назад</button>
                     <button class="conversation-avatar" type="button">A</button>
-                    <div class="conversation-heading-copy"><h3>Контакт</h3><p>Защищённая переписка</p></div>
+                    <div class="conversation-heading-copy">
+                      <h3 id="conversation-title">Контакт</h3>
+                      <p id="conversation-subtitle">SKY ID 123456789</p>
+                    </div>
                     <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
                   </header>
                   <main id="message-history"></main>
@@ -175,8 +178,8 @@ try {
           "#app", ".page-shell", ".auth-card", "#account-panel", ".messenger-app",
           ".messenger-main-area", "#main-view-" + name,
         ];
-        if (activeMode === "chats") selectors.push(".chat-workspace", ".chat-sidebar", ".messenger-bottom-nav");
-        if (activeMode === "open-chat") selectors.push("#conversation-preview", "#message-history", "#mls-message-form");
+        if (activeMode === "chats") selectors.push(".chat-workspace", ".chat-sidebar", ".messenger-bottom-nav", ".conversation-list-avatar", ".conversation-copy");
+        if (activeMode === "open-chat") selectors.push("#conversation-preview", "#message-history", "#mls-message-form", ".conversation-avatar", ".conversation-heading-copy", "#conversation-title", "#conversation-subtitle");
         if (activeMode === "contacts") selectors.push(".contact-add-form", "#contact-list", ".user-report-panel");
         if (activeMode === "calls") selectors.push(".feature-placeholder");
         if (activeMode === "profile") selectors.push(".settings-identity-panel", ".settings-privacy-panel", ".settings-session-panel");
@@ -233,6 +236,12 @@ try {
           activeWidth: measured(active),
           overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
           composerResize: getComputedStyle(document.querySelector("#mls-message-input")).resize,
+          listAvatarDisplay: getComputedStyle(document.querySelector(".conversation-list-avatar")).display,
+          listAvatarWidth: measured(document.querySelector(".conversation-list-avatar"))?.width ?? 0,
+          headerAvatarDisplay: getComputedStyle(document.querySelector(".conversation-avatar")).display,
+          headerSubtitleAlign: getComputedStyle(document.querySelector("#conversation-subtitle")).textAlign,
+          headerTitleWidth: measured(document.querySelector("#conversation-title"))?.width ?? 0,
+          headerCopyWidth: measured(document.querySelector(".conversation-heading-copy"))?.width ?? 0,
           boxes,
           layoutDebug,
           hiddenPanelLeaks,
@@ -246,11 +255,23 @@ try {
       assert.ok(report.activeWidth && Math.abs(report.activeWidth.width - width) <= 1, `active view does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
       assert.equal(report.hiddenPanelLeaks.length, 0,
         `a hidden section still occupies mobile layout space in ${mode} at ${width}px: ${JSON.stringify(report.hiddenPanelLeaks)}`);
+      if (mode === "chats") {
+        assert.notEqual(report.listAvatarDisplay, "none",
+          `chat list avatar is hidden at ${width}px`);
+        assert.ok(report.listAvatarWidth >= 40,
+          `chat list avatar is too small at ${width}px: ${report.listAvatarWidth}`);
+      }
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
           `opened conversation is not full-width at ${width}px: ${JSON.stringify(report)}`);
         assert.equal(report.composerResize, "none",
           `message composer still exposes a resize handle at ${width}px: ${report.composerResize}`);
+        assert.notEqual(report.headerAvatarDisplay, "none",
+          `conversation header avatar is hidden at ${width}px`);
+        assert.equal(report.headerSubtitleAlign, "right",
+          `SKY ID should be aligned to the right at ${width}px`);
+        assert.ok(report.headerTitleWidth >= report.headerCopyWidth - 1,
+          `contact name should span the heading width at ${width}px: ${JSON.stringify(report)}`);
       }
       assert.equal(report.offenders.length, 0,
         `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
