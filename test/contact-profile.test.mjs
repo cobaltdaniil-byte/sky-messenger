@@ -12,6 +12,7 @@ function createProfileDatabase(options = {}) {
     public_id: "111111111",
     display_name: "Requester",
     role: "user",
+    is_verified: 1,
     device_uuid: null,
   };
   const target = {
@@ -19,13 +20,16 @@ function createProfileDatabase(options = {}) {
     public_id: options.targetPublicId ?? "222222222",
     display_name: "Target User",
     is_verified: 1,
+    avatar_updated_at: options.targetAvatarUpdatedAt ?? null,
     // These private fields must never be selected or exposed by the profile route.
     phone_number: "+10000000000",
     login_digest: "private-login-digest",
   };
   const queries = [];
+  const writes = [];
   const db = {
     queries,
+    writes,
     async batch(statements) {
       const results = [];
       for (const statement of statements) {
@@ -45,9 +49,18 @@ function createProfileDatabase(options = {}) {
         async first() {
           queries.push(query);
           if (query.includes("FROM sessions")) return account;
-          if (query.includes("SELECT account_uuid, public_id, display_name, is_verified")) {
+          if (query.includes("FROM account_profile_avatars avatar")) {
             if (options.targetIsAdmin && query.includes("FROM admin_principals")) return null;
-            if (this.values[0] === account.public_id) return account;
+            return options.avatar ?? null;
+          }
+          if (query.includes("WHERE account.account_uuid = ?")) {
+            return { ...account, avatar_updated_at: options.ownAvatarUpdatedAt ?? null };
+          }
+          if (query.includes("SELECT accounts.account_uuid, accounts.public_id, accounts.display_name")) {
+            if (options.targetIsAdmin && query.includes("FROM admin_principals")) return null;
+            if (this.values[0] === account.public_id) {
+              return { ...account, avatar_updated_at: options.ownAvatarUpdatedAt ?? null };
+            }
             if (options.targetMissing || this.values[0] !== target.public_id) return null;
             return target;
           }
@@ -75,6 +88,10 @@ function createProfileDatabase(options = {}) {
         },
         async run() {
           queries.push(query);
+          if (query.includes("INSERT INTO account_profile_avatars") ||
+              query.includes("DELETE FROM account_profile_avatars")) {
+            writes.push({ query, values: this.values });
+          }
           if (query.includes("INSERT INTO auth_rate_limits")) return { success: true, meta: { changes: 1 } };
           return { success: true, meta: { changes: 1 } };
         },
@@ -103,6 +120,101 @@ function request(path, method = "GET", body) {
 
 const env = (db) => ({ DB: db });
 
+test("current account profile exposes only its own public avatar metadata", async () => {
+  const db = createProfileDatabase({ ownAvatarUpdatedAt: 1_800_000_000_123 });
+  const response = await worker.fetch(request("/api/v1/contacts/me"), env(db));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    profile: {
+      publicId: "111111111",
+      displayName: "Requester",
+      verified: true,
+      avatarUpdatedAt: 1_800_000_000_123,
+      isContact: false,
+      blockedByMe: false,
+      blockedByThem: false,
+      conversationId: null,
+    },
+  });
+});
+
+test("authenticated user can upload, retrieve and delete only their own JPEG avatar", async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0x11, 0x22, 0xff, 0xd9]);
+  const db = createProfileDatabase({
+    avatar: {
+      image_data: new Uint8Array(jpeg),
+      byte_size: jpeg.byteLength,
+      updated_at: 1_800_000_000_123,
+    },
+  });
+
+  const uploaded = await worker.fetch(
+    request("/api/v1/contacts/avatar", "PUT", { imageBase64: jpeg.toString("base64") }),
+    env(db),
+  );
+  assert.equal(uploaded.status, 200);
+  const uploadBody = await uploaded.json();
+  assert.equal(uploadBody.ok, true);
+  assert.equal(typeof uploadBody.avatarUpdatedAt, "number");
+  assert.equal(db.writes.length, 1);
+  assert.match(db.writes[0].query, /INSERT INTO account_profile_avatars/);
+  assert.equal(db.writes[0].values[0], "account-a");
+  assert.deepEqual([...db.writes[0].values[1]], [...jpeg]);
+
+  const fetched = await worker.fetch(
+    request("/api/v1/contacts/avatar?publicId=222222222"),
+    env(db),
+  );
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get("content-type"), "image/jpeg");
+  assert.equal(fetched.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual([...new Uint8Array(await fetched.arrayBuffer())], [...jpeg]);
+
+  const deleted = await worker.fetch(
+    request("/api/v1/contacts/avatar", "DELETE"),
+    env(db),
+  );
+  assert.equal(deleted.status, 200);
+  assert.match(db.writes[1].query, /DELETE FROM account_profile_avatars WHERE account_uuid/);
+  assert.equal(db.writes[1].values[0], "account-a");
+});
+
+test("avatar upload rejects SVG and images above the byte limit", async () => {
+  const db = createProfileDatabase();
+  const svg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>").toString("base64");
+  const invalid = await worker.fetch(
+    request("/api/v1/contacts/avatar", "PUT", { imageBase64: svg }),
+    env(db),
+  );
+  assert.equal(invalid.status, 400);
+  assert.equal(db.writes.length, 0);
+
+  const oversized = Buffer.alloc(256 * 1024 + 1);
+  oversized[0] = 0xff;
+  oversized[1] = 0xd8;
+  oversized[oversized.length - 2] = 0xff;
+  oversized[oversized.length - 1] = 0xd9;
+  const tooLarge = await worker.fetch(
+    request("/api/v1/contacts/avatar", "PUT", { imageBase64: oversized.toString("base64") }),
+    env(db),
+  );
+  assert.equal(tooLarge.status, 400);
+  assert.equal(db.writes.length, 0);
+});
+
+test("administrative identities cannot retrieve a messenger avatar", async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0x11, 0x22, 0xff, 0xd9]);
+  const db = createProfileDatabase({
+    targetIsAdmin: true,
+    avatar: { image_data: new Uint8Array(jpeg), byte_size: jpeg.length, updated_at: 1_800_000_000_000 },
+  });
+  const response = await worker.fetch(
+    request("/api/v1/contacts/avatar?publicId=222222222"),
+    env(db),
+  );
+  assert.equal(response.status, 404);
+});
+
 test("public contact profile exposes only display name, SKY ID and public relationship flags", async () => {
   const db = createProfileDatabase({ isContact: true, conversationId: "conversation-existing" });
   const response = await worker.fetch(request("/api/v1/contacts/profile?publicId=222222222"), env(db));
@@ -112,6 +224,7 @@ test("public contact profile exposes only display name, SKY ID and public relati
     publicId: "222222222",
     displayName: "Target User",
     verified: true,
+    avatarUpdatedAt: null,
     isContact: true,
     blockedByMe: false,
     blockedByThem: false,
