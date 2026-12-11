@@ -22,6 +22,41 @@ const SKY_ID_PATTERN = /^(?:1|[0-9]{9})$/u;
 const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
+/**
+ * Creates the original creator device's MLS group as soon as the server group
+ * exists. The creator must be able to send while an invited member is offline
+ * or has not published a KeyPackage yet; invitation/Welcome delivery remains
+ * a separate operation and adds members to this existing epoch.
+ *
+ * Returns true only when this call created the initial local group state.
+ */
+export async function ensureMlsConversationGroup(
+  manager: Pick<MlsGroupManager, "loadGroup" | "createGroup">,
+  conversationId: string,
+): Promise<boolean> {
+  const existing = await loadMlsConversationGroup(manager, conversationId);
+  if (existing) {
+    await existing.close();
+    return false;
+  }
+
+  let created: Awaited<ReturnType<typeof createMlsConversationGroup>> | null = null;
+  try {
+    created = await createMlsConversationGroup(manager, conversationId);
+    return true;
+  } catch (error) {
+    // Another tab/device session for the same registered creator device may
+    // have won the Web Lock and persisted the group first. Re-read it rather
+    // than treating a harmless concurrent initialization as a send failure.
+    const recovered = await loadMlsConversationGroup(manager, conversationId);
+    if (!recovered) throw error;
+    await recovered.close();
+    return false;
+  } finally {
+    await created?.close();
+  }
+}
+
 export interface PreparedMlsConversationInvitation {
   operationId: string;
   conversationId: string;
