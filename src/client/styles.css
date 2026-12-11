@@ -6286,3 +6286,11 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 .messenger-app:has(#main-view-contacts:not([hidden])) #main-search-toggle {
   display: none !important;
 }
+
+
+/* Internal MLS setup and delivery diagnostics stay invisible in the chat UI. */
+#mls-setup-panel,
+#mls-setup-status,
+#mls-message-status {
+  display: none !important;
+}
