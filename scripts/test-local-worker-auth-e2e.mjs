@@ -2501,11 +2501,13 @@ async function runThreeUserPwaMessagingE2E(
     );
 
     e2eStage = "refresh both accounts after accepting the contact";
+    e2eStage = "refresh the requester after contact acceptance";
     // Refresh the requester's own PWA state after acceptance; this verifies
     // the real UI reload/login path instead of seeding a conversation row.
     const restoredAId = await login(pageA, accountALogin, accountAPassword);
     if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
     await verifyMessengerSearch(pageA, accountBId);
+    e2eStage = "open the newly accepted direct conversation on account A";
     await openConversation(pageA, "SKY Local User");
 
     const earlyDraft = "PWA draft typed before the peer opens the chat";
@@ -2515,6 +2517,7 @@ async function runThreeUserPwaMessagingE2E(
       false,
       "The user may type immediately, but the message must not send before MLS is ready",
     );
+    e2eStage = "open the same direct conversation on account B";
     await openConversation(pageB, "SKY Local Owner");
 
     if (await pageA.locator(".mls-setup-actions").isVisible() ||
@@ -2523,6 +2526,7 @@ async function runThreeUserPwaMessagingE2E(
         await pageB.locator("#mls-key-package-list").isVisible()) {
       throw new Error("Direct chats must not expose technical MLS setup controls");
     }
+    e2eStage = "wait for automatic direct MLS Welcome on both accounts";
     // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
@@ -2534,6 +2538,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#message-history article").filter({ hasText: earlyDraft })
       .waitFor({ state: "visible", timeout: 25000 });
 
+    e2eStage = "send and receive normal direct messages";
     await sendAndReceive(
       pageA,
       pageB,
@@ -2545,6 +2550,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI reply B to A after MLS Welcome",
     );
 
+    e2eStage = "retry a direct message after a simulated offline delivery";
     // Simulate one failed application-packet POST. The encrypted outbox must
     // retry automatically; no manual retry button is part of the chat UI.
     let blockedApplicationDelivery = false;
@@ -2586,6 +2592,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000 },
     );
 
+    e2eStage = "reload account A and restore direct MLS history";
     // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
     // restore the same encrypted browser device + MLS state without a password.
     const afterReloadId = await login(pageA, accountALogin, accountAPassword);
