@@ -5615,7 +5615,7 @@ async function refreshOwnAvatarDisplay(): Promise<void> {
   const publicId = activeAccountPublicId;
   if (!publicId || activeAccountRole !== "user") return;
   try {
-    const profile = await messagingApi.profile(publicId);
+    const profile = await messagingApi.myProfile();
     if (activeAccountPublicId !== publicId) return;
     const name = topAccountName?.textContent?.trim() || "SKY";
     renderAvatarImage(profileAvatarPreview, publicId, profile.avatarUpdatedAt, conversationInitials(name));
