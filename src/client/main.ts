@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -3188,6 +3188,7 @@ let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
+const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
 const groupMemberDisplayNames = new Map<string, Map<string, string>>();
@@ -5764,6 +5765,36 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
       mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
       mlsKeyPackagePublishBusy) return;
+
+  // The original creator device owns the initial MLS epoch. Create that
+  // creator-only state immediately, instead of waiting for an invitee to open
+  // SKY and publish a KeyPackage. Otherwise an offline invitee leaves the
+  // freshly created group with no local group state and a permanently disabled
+  // composer. The exact server roster and creator-device check keep sibling
+  // devices from independently creating a competing MLS group.
+  if (conversation.kind === "group" &&
+      activeInvitationRole === "initiator" &&
+      activeGroupRosterVerified &&
+      activeGroupMembersResult?.isCreatorDevice === true &&
+      !activeMlsJoined) {
+    if (automaticMlsGroupInitializationInFlight.has(conversationId)) return;
+    automaticMlsGroupInitializationInFlight.add(conversationId);
+    try {
+      await ensureMlsConversationGroup(manager, conversationId);
+    } catch (error) {
+      console.warn("[SKY] Background MLS group initialization failed:", publicError(error));
+      if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+        scheduleMlsConversationSyncRetry(conversationId);
+      }
+      return;
+    } finally {
+      automaticMlsGroupInitializationInFlight.delete(conversationId);
+    }
+    if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+    await syncActiveMlsConversation();
+    if (activeConversationId !== conversationId || activeConversation !== conversation ||
+        !activeMlsJoined || mlsSyncBusy || mlsSendBusy || mlsInvitationBusy) return;
+  }
 
   if (activeMlsJoined) {
     clearMlsConversationSyncRetry(conversationId);
