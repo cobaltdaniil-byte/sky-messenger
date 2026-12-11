@@ -17,10 +17,12 @@ assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be availabl
 assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v15"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v16"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
+assert.ok(serverSource.includes('" .svg": "image/svg+xml"'.trim()),
+  "VDS must serve the vector dove with the correct SVG MIME type");
 assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
   stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
   "send control must keep the compact reference-matched circular size");
