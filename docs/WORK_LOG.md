@@ -2326,3 +2326,11 @@
 - Commit `c3c44e32d721395dc7527d9e5fdfae029cde4d1e` moves the exact-group ACK route and request observer before `contextC.setOffline(false)` and the third account's login. The route is now in place before automatic invitation sync can start. This is a test-only change.
 - New validation run `48836684832` is running for exact commit `c3c44e3`. Verify its three-user E2E and mobile layout step before closing this checkpoint.
 - VDS remains deployed at application commit `1551287f128111a28127140e3e2e82876aa9d187`; no runtime code, database or production data changed in this follow-up.
+
+## 2026-12-11 — checkpoint: context-level Welcome ACK interception
+
+- Validation run `48836684832` on commit `c3c44e3` confirmed that third-member group creation, MLS invitation finalization and ACK all completed successfully; server roster showed three joined members, no pending invitation, and browser/API error lists were empty. The E2E nevertheless timed out waiting for the intermediate `waiting_for_welcome_ack` state.
+- The trace showed the third browser's Welcome ACK POST reached HTTP 200 without being held by the page-level route matcher. This isolated the remaining problem to the Playwright interception layer rather than MLS acceptance or delivery.
+- Commit `a4dd67be21f869b368c4f247336dc8a82def6eee` changes the E2E harness only: the Welcome ACK matcher is now a precise path regular expression and is registered on `contextC` before reconnection/login. This covers the full browser context and avoids relying on the page-level glob matcher.
+- New validation run `48837569272` is running for exact commit `a4dd67b`. Check the three-user E2E and mobile layout step before closing this milestone.
+- Deployed application remains `1551287f128111a28127140e3e2e82876aa9d187` on VDS. No application/runtime files, PostgreSQL schema or user data were modified; no new VDS deployment was triggered.
