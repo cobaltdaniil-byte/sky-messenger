@@ -749,7 +749,7 @@ app.innerHTML = `
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
             </button>
             <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54A.49.49 0 0 0 13.88 2h-3.84a.49.49 0 0 0-.49.42L9.19 4.96a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.64 8.48a.5.5 0 0 0 .12.64L4.79 10.7a6.9 6.9 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.5.39 1.04.71 1.63.94l.36 2.54a.49.49 0 0 0 .49.42h3.84a.49.49 0 0 0 .49-.42l.36-2.54c.59-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/></svg></span>
               <span>Настройки</span>
             </button>
             <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
@@ -4208,16 +4208,19 @@ function renderConversations(conversations: ConversationEntry[]): void {
       button = document.createElement("button");
       button.type = "button";
       button.className = "conversation-button";
+      const avatarWrap = document.createElement("span");
+      avatarWrap.className = "conversation-avatar-wrap";
       const avatar = document.createElement("span");
       avatar.className = "conversation-list-avatar";
       avatar.setAttribute("aria-hidden", "true");
+      avatarWrap.append(avatar);
       const copy = document.createElement("span");
       copy.className = "conversation-copy";
       const name = document.createElement("strong");
       const details = document.createElement("span");
       details.className = "item-meta";
       copy.append(name, details);
-      button.append(avatar, copy);
+      button.append(avatarWrap, copy);
     }
 
     button.dataset.conversationId = conversation.conversation_uuid;
@@ -4269,6 +4272,16 @@ async function refreshUnreadConversationBadges(): Promise<void> {
       conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
     )) {
       const count = counts.get(button.dataset.conversationId ?? "") ?? 0;
+      let avatarWrap = button.querySelector<HTMLElement>(".conversation-avatar-wrap");
+      if (!avatarWrap) {
+        const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
+        if (avatar) {
+          avatarWrap = document.createElement("span");
+          avatarWrap.className = "conversation-avatar-wrap";
+          avatar.before(avatarWrap);
+          avatarWrap.append(avatar);
+        }
+      }
       let badge = button.querySelector<HTMLElement>(".unread-count");
       if (count === 0) {
         badge?.remove();
@@ -4276,8 +4289,8 @@ async function refreshUnreadConversationBadges(): Promise<void> {
       }
       if (!badge) {
         badge = document.createElement("span");
-        badge.className = "item-meta unread-count";
-        button.append(badge);
+        badge.className = "unread-count";
+        (avatarWrap ?? button).append(badge);
       }
       badge.textContent = String(count);
       badge.setAttribute("aria-label", count + " непрочитанных сообщений");
