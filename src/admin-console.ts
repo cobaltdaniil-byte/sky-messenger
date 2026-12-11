@@ -487,7 +487,7 @@ async function createAdminInvitation(
     displayName, role, expiresAt,
   });
   const invitationUrl = new URL("/admin/register", request.url);
-  invitationUrl.hash = "token=" + invitationToken;
+  invitationUrl.hash = new URLSearchParams({ token: invitationToken, login }).toString();
   return json({
     ok: true,
     invitation: {
