@@ -853,6 +853,10 @@ contactProfileDialog.innerHTML = `
       <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
     </div>
     <div class="profile-primary-actions">
+      <button class="profile-secondary-button contact-add-button" id="contact-profile-add" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Добавить в контакты</span>
+      </button>
       <button class="profile-primary-button" id="contact-profile-message" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg>
         <span>Написать</span>
@@ -3114,6 +3118,7 @@ const contactProfileQr = document.querySelector<HTMLElement>("#contact-profile-q
 const contactProfileVerified = document.querySelector<HTMLElement>("#contact-profile-verified");
 const contactProfileAliasNote = document.querySelector<HTMLElement>("#contact-profile-alias-note");
 const contactProfileMessageButton = document.querySelector<HTMLButtonElement>("#contact-profile-message");
+const contactProfileAddButton = document.querySelector<HTMLButtonElement>("#contact-profile-add");
 const profileMenuTrigger = document.querySelector<HTMLButtonElement>("#profile-menu-trigger");
 const profileActionsMenu = document.querySelector<HTMLElement>("#profile-actions-menu");
 let activeContactProfile: ContactProfile | null = null;
@@ -3169,6 +3174,7 @@ const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#c
 let activeChatCategory: "all" | "groups" = "all";
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
+let loadedContacts: ContactEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
 let groupMemberAddBusy = false;
@@ -3564,6 +3570,7 @@ async function refreshMessenger(): Promise<void> {
       messagingApi.conversations(),
     ]);
     if (refreshSequence !== messengerRefreshSequence || !accountMasterKey) return;
+    loadedContacts = contacts;
     acceptedContacts = contacts.filter((contact) => contact.status === "accepted");
     acceptedContactDirections = new Map(
       acceptedContacts.map((contact) => [contact.other_public_id, contact.direction]),
@@ -3666,6 +3673,27 @@ function renderContactProfile(profile: ContactProfile): void {
   if (blockAction) {
     blockAction.textContent = profile.blockedByMe ? "Разблокировать" : "Заблокировать";
   }
+  if (contactProfileAddButton) {
+    const relationship = loadedContacts.find((contact) =>
+      contact.other_public_id === profile.publicId);
+    const accepted = profile.isContact || relationship?.status === "accepted";
+    const pendingIncoming = relationship?.status === "pending" &&
+      relationship.direction === "incoming";
+    const pendingOutgoing = relationship?.status === "pending" &&
+      relationship.direction === "outgoing";
+    contactProfileAddButton.disabled = accepted || pendingOutgoing ||
+      profile.blockedByMe || profile.blockedByThem ||
+      activeAccountPublicId === profile.publicId;
+    const actionLabel = accepted
+      ? "В контактах"
+      : pendingOutgoing
+        ? "Запрос отправлен"
+        : pendingIncoming
+          ? "Принять запрос"
+          : "Добавить в контакты";
+    const actionText = contactProfileAddButton.querySelector("span");
+    if (actionText) actionText.textContent = actionLabel;
+  }
 }
 
 async function showContactProfile(publicId: string): Promise<void> {
@@ -3730,6 +3758,50 @@ async function openDirectConversationWithProfile(): Promise<void> {
   }
 }
 
+async function addContactFromProfile(): Promise<void> {
+  const profile = activeContactProfile;
+  const button = contactProfileAddButton;
+  if (!profile || !button || busy || profile.blockedByMe || profile.blockedByThem ||
+      activeAccountPublicId === profile.publicId) return;
+
+  const relationship = loadedContacts.find((contact) =>
+    contact.other_public_id === profile.publicId);
+  if (profile.isContact || relationship?.status === "accepted" ||
+      (relationship?.status === "pending" && relationship.direction === "outgoing")) return;
+
+  const acceptingIncoming = relationship?.status === "pending" &&
+    relationship.direction === "incoming";
+  busy = true;
+  button.disabled = true;
+  if (contactProfileStatus) {
+    contactProfileStatus.textContent = acceptingIncoming
+      ? "Принимаем запрос на добавление…"
+      : "Отправляем запрос на добавление…";
+  }
+
+  try {
+    if (acceptingIncoming) {
+      await messagingApi.acceptContact(profile.publicId);
+    } else {
+      await messagingApi.requestContact(profile.publicId);
+    }
+    await refreshMessenger();
+    const refreshedProfile = await messagingApi.profile(profile.publicId);
+    activeContactProfile = refreshedProfile;
+    renderContactProfile(refreshedProfile);
+    if (contactProfileStatus) {
+      contactProfileStatus.textContent = acceptingIncoming
+        ? "Контакт добавлен."
+        : "Запрос отправлен.";
+    }
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+    button.disabled = false;
+  } finally {
+    busy = false;
+  }
+}
+
 async function copyProfileText(value: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
@@ -3769,6 +3841,9 @@ contactSearchForm?.addEventListener("submit", async (event) => {
   } finally {
     if (contactSearchSubmit) contactSearchSubmit.disabled = false;
   }
+});
+contactProfileAddButton?.addEventListener("click", () => {
+  void addContactFromProfile();
 });
 contactProfileMessageButton?.addEventListener("click", () => {
   void openDirectConversationWithProfile();
