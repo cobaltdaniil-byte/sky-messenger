@@ -233,7 +233,7 @@ jobs:
           journalctl -u sky-messenger --since "120 minutes ago" --no-pager -o cat |
             awk '
               /\[sky-api\] request failed \{/ { printing = 1; print; next }
-              printing && /^[[:space:]]*(method|route|errorName|databaseCode|databaseConstraint|databaseTable|databaseColumn):/ { print; next }
+              printing && /^[[:space:]]*(method|route|errorName|databaseCode|databaseConstraint|databaseTable|databaseColumn|message):/ { print; next }
               printing && /^[[:space:]]*}/ { printing = 0; print; next }
             ' |
             sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}/<uuid>/g; s/[0-9]{9}/<sky-id>/g' |
