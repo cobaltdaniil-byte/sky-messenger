@@ -1,6 +1,17 @@
 name: VDS Node backend validation
 
 on:
+  pull_request:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - "src/**"
+      - "scripts/test-mobile-layout.mjs"
+      - ".github/workflows/vds-node-ci.yml"
+      - "index.html"
+      - "package.json"
+      - "tsconfig.json"
+      - "tsconfig.test-build.json"
   push:
     branches:
       - feature/vds-node-migration
@@ -63,6 +74,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
+      - name: Install Chromium for mobile layout regression
+        run: npx playwright install --with-deps chromium
       - name: Typecheck application and VDS server
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
@@ -224,3 +237,5 @@ jobs:
         run: npm run db:migrate:postgres
       - name: Build PWA assets
         run: npm run build
+      - name: Verify mobile app layouts at phone widths
+        run: node scripts/test-mobile-layout.mjs
