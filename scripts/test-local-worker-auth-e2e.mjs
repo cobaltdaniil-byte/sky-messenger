@@ -2328,11 +2328,13 @@ async function runThreeUserPwaMessagingE2E(
   }
 
   async function verifyMessengerSearch(page, peerPublicId) {
-    await page.locator('[data-main-nav="contacts"]').click();
-    await waitForContactsLoaded(page);
-    const contact = page.locator("#contact-list .messenger-item")
-      .filter({ has: page.getByText("SKY ID " + peerPublicId, { exact: true }) });
-    await contact.waitFor({ state: "visible", timeout: 15000 });
+    // The global search is available from the Chats view; it is collapsed in
+    // Contacts and while a conversation is open.
+    await page.locator('[data-main-nav="chats"]').click();
+    await waitForConversationsLoaded(page);
+    const conversation = page.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: "SKY Local User" });
+    await conversation.waitFor({ state: "visible", timeout: 15000 });
 
     const search = page.locator("#main-search");
     const searchToggle = page.locator("#main-search-toggle");
@@ -2341,23 +2343,12 @@ async function runThreeUserPwaMessagingE2E(
     }
     await search.waitFor({ state: "visible", timeout: 5000 });
     await search.fill(peerPublicId);
-    await contact.waitFor({ state: "visible", timeout: 10000 });
-    await search.fill("sky-no-match-" + peerPublicId);
-    await contact.waitFor({ state: "hidden", timeout: 10000 });
-    await search.fill("");
-    await contact.waitFor({ state: "visible", timeout: 10000 });
-
-    await page.locator('[data-main-nav="chats"]').click();
-    await waitForConversationsLoaded(page);
-    const conversation = page.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: "SKY Local User" });
-    await conversation.waitFor({ state: "visible", timeout: 15000 });
-    await search.fill("SKY Local User");
     await conversation.waitFor({ state: "visible", timeout: 10000 });
     await search.fill("sky-no-match-" + peerPublicId);
     await conversation.waitFor({ state: "hidden", timeout: 10000 });
     await search.fill("");
     await conversation.waitFor({ state: "visible", timeout: 10000 });
+    await searchToggle.click();
   }
 
   async function openConversation(page, peerName) {
