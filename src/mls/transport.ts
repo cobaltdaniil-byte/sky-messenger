@@ -210,7 +210,7 @@ async function isDirectConversationBlocked(
 async function consumeRateLimit(
   db: D1Database,
   accountUuid: string,
-  action: "key-package-publish" | "key-package-claim" | "delivery-send" | "delivery-poll",
+  action: "key-package-claim" | "delivery-send" | "delivery-poll",
   limit: number,
   windowMs: number,
   now: number,
@@ -232,6 +232,31 @@ async function consumeRateLimit(
   return result.meta.changes === 1;
 }
 
+async function consumeDeviceKeyPackageRateLimit(
+  db: D1Database,
+  accountUuid: string,
+  deviceUuid: string,
+  limit: number,
+  windowMs: number,
+  now: number,
+): Promise<boolean> {
+  const windowStart = Math.floor(now / windowMs) * windowMs;
+  const result = await db.prepare(`
+    INSERT INTO mls_device_rate_limits (
+      account_uuid, device_uuid, action, window_start, hits
+    ) VALUES (?, ?, 'key-package-publish', ?, 1)
+    ON CONFLICT(account_uuid, device_uuid, action, window_start)
+    DO UPDATE SET hits = mls_device_rate_limits.hits + 1
+    WHERE mls_device_rate_limits.hits < ?
+  `).bind(accountUuid, deviceUuid, windowStart, limit).run();
+
+  // Prune stale counters only for the publishing device.
+  await db.prepare(
+    "DELETE FROM mls_device_rate_limits WHERE account_uuid = ? AND device_uuid = ? AND window_start < ?",
+  ).bind(accountUuid, deviceUuid, now - 24 * 60 * 60 * 1000).run();
+
+  return result.meta.changes === 1;
+}
 function parseCursor(value: string | null): { createdAt: number; deliveryId: string } | null {
   if (value === null || value === "") return { createdAt: 0, deliveryId: "" };
   const match = value.match(/^([0-9]{1,16}):([0-9a-f-]{36})$/i);
@@ -384,9 +409,6 @@ async function publishKeyPackage(
 
   const now = Date.now();
   await db.prepare("DELETE FROM mls_key_packages WHERE expires_at <= ?").bind(now).run();
-  const publishRateAllowed = await consumeRateLimit(
-    db, account.accountUuid, "key-package-publish", 20, 60 * 60 * 1000, now,
-  );
 
   const device = await db.prepare(`
     SELECT signing_public_key
@@ -394,6 +416,12 @@ async function publishKeyPackage(
     WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
   `).bind(deviceId, account.accountUuid).first<{ signing_public_key: string }>();
   if (!device) return json({ error: "device_not_active" }, 403);
+
+  // KeyPackages are device-owned and replenished per device; one device must
+  // not exhaust another device's publishing budget on the same account.
+  const publishRateAllowed = await consumeDeviceKeyPackageRateLimit(
+    db, account.accountUuid, deviceId, 20, 60 * 60 * 1000, now,
+  );
 
   const digest = await digestMlsRequestBody(body.bytes);
   const validSignature = await verifyKeyPackageAttestation(
