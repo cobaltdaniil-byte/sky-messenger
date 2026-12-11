@@ -104,11 +104,10 @@ jobs:
           SELECT 'group_pending_invites=' || count(*) FROM conversation_group_pending_invites;
           SELECT 'mls_delivery_rate_limits_24h=' || count(*) FROM mls_rate_limits WHERE action IN ('delivery-send','delivery-poll','key-package-claim','key-package-publish') AND window_start > (extract(epoch from now()) * 1000)::bigint - 86400000;
           SQL
-          echo "=== recent API request failures (last 24 hours; identifiers redacted) ==="
-          journalctl -u sky-messenger --since "24 hours ago" --no-pager -o short-iso |
-            grep -E '\[sky-api\] request failed|sky-messenger-api|FATAL|SQLSTATE' |
+          echo "=== complete recent service log context (last 60 minutes; identifiers redacted) ==="
+          journalctl -u sky-messenger --since "60 minutes ago" --no-pager -o short-iso |
             sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}/<uuid>/g; s/[0-9]{9}/<sky-id>/g' |
-            tail -n 120 || true
+            tail -n 220 || true
           echo "=== end of read-only diagnostics ==="
           REMOTE
 
