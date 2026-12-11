@@ -215,6 +215,19 @@ jobs:
             INNER JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid
             INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
             WHERE c.kind = 'group' AND d.packet_type = 'application' AND r.delivered_at IS NOT NULL;
+          SELECT 'SCHEMA_LATEST_MIGRATION=' || coalesce(max(version), 'none')
+            FROM sky_schema_migrations;
+          SELECT 'MLS_CHECK_CONSTRAINT=' || relation.relname || '.' || constraint_row.conname || ':' ||
+                 pg_get_constraintdef(constraint_row.oid)
+            FROM pg_constraint constraint_row
+            INNER JOIN pg_class relation ON relation.oid = constraint_row.conrelid
+            WHERE constraint_row.contype = 'c'
+              AND relation.relname IN (
+                'mls_rate_limits', 'mls_device_request_nonces',
+                'mls_device_delivery_receipts', 'mls_delivery_receipts',
+                'mls_deliveries', 'mls_key_packages'
+              )
+            ORDER BY relation.relname, constraint_row.conname;
           SQL
           echo "=== recent API request failures; identifiers redacted ==="
           journalctl -u sky-messenger --since "120 minutes ago" --no-pager -o cat |
