@@ -15,9 +15,15 @@ assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persi
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
+assert.ok(appSource.includes('id="main-search-toggle"') &&
+  appSource.includes('setMainSearchOpen(!messengerTopbar?.classList.contains("search-open"))'),
+  "chat search must open and close from the magnifier beside the SKY logo");
+assert.ok(stylesSource.includes(".messenger-topbar:not(.search-open) > .messenger-search") &&
+  stylesSource.includes(".messenger-topbar.search-open > .messenger-search"),
+  "chat search field must stay hidden until the magnifier is pressed");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v19"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v20"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
@@ -71,8 +77,8 @@ const fixture = `<!doctype html>
       <section id="account-panel">
         <div class="messenger-app">
           <header class="messenger-topbar">
-            <div class="messenger-brand"><span class="messenger-brand-mark">S</span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span></div>
-            <label class="messenger-search"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
+            <div class="messenger-brand"><span class="messenger-brand-mark">S</span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
+            <label class="messenger-search" id="main-search-field"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
             <div class="messenger-account-chip"><span class="messenger-account-avatar">S</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
           </header>
           <div class="messenger-main-area">
@@ -260,6 +266,8 @@ try {
           listNameFontSize: getComputedStyle(document.querySelector(".conversation-copy > strong")).fontSize,
           listMetaAlign: getComputedStyle(document.querySelector(".conversation-copy > .item-meta")).textAlign,
           searchDisplay: getComputedStyle(document.querySelector(".messenger-search")).display,
+          searchToggleDisplay: getComputedStyle(document.querySelector("#main-search-toggle")).display,
+          topbarDisplay: getComputedStyle(document.querySelector(".messenger-topbar")).display,
           categoryTabsHeight: measured(document.querySelector(".chat-category-tabs"))?.height ?? 0,
           categoryButtonFontSize: getComputedStyle(document.querySelector(".chat-category")).fontSize,
           unreadBadgePlacement: (() => {
@@ -307,12 +315,31 @@ try {
           `category bar must be compact at ${width}px: ${report.categoryTabsHeight}`);
         assert.ok(Number.parseFloat(report.categoryButtonFontSize) >= 12,
           `category text must remain readable and keep its existing size at ${width}px: ${report.categoryButtonFontSize}`);
-        assert.notEqual(report.searchDisplay, "none",
-          `global search must remain available on Chats at ${width}px`);
+        assert.equal(report.searchDisplay, "none",
+          `chat search field must stay visually collapsed until the magnifier is tapped at ${width}px`);
+        assert.notEqual(report.searchToggleDisplay, "none",
+          `chat search magnifier must stay visible beside the SKY logo at ${width}px`);
+        const expandedSearch = await page.evaluate(() => {
+          const topbar = document.querySelector(".messenger-topbar");
+          topbar?.classList.add("search-open");
+          const result = getComputedStyle(document.querySelector(".messenger-search")).display;
+          topbar?.classList.remove("search-open");
+          return result;
+        });
+        assert.equal(expandedSearch, "flex",
+          `search field must appear after the magnifier is pressed at ${width}px`);
       }
       if (["contacts", "calls", "profile", "open-chat"].includes(mode)) {
         assert.equal(report.searchDisplay, "none",
           `global chat/contact search must be hidden in ${mode} at ${width}px`);
+      }
+      if (["contacts", "calls", "profile"].includes(mode)) {
+        assert.equal(report.searchToggleDisplay, "none",
+          `the chat-only magnifier must be hidden in ${mode} at ${width}px`);
+      }
+      if (mode === "open-chat") {
+        assert.equal(report.topbarDisplay, "none",
+          `the entire topbar, including the magnifier, must be hidden while a conversation is open at ${width}px`);
       }
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,

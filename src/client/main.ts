@@ -181,8 +181,13 @@ app.innerHTML = `
                 <strong>SKY</strong>
                 <span>Твоё пространство общения</span>
               </span>
+              <button class="messenger-search-toggle" id="main-search-toggle" type="button"
+                aria-label="Открыть поиск по чатам и контактам" title="Поиск по чатам и контактам"
+                aria-controls="main-search" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+              </button>
             </div>
-            <label class="messenger-search">
+            <label class="messenger-search" id="main-search-field">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
               <span class="visually-hidden">Поиск по чатам и контактам</span>
               <input id="main-search" type="search" autocomplete="off" placeholder="Поиск по чатам и контактам" />
@@ -1046,6 +1051,7 @@ const settingsCopyStatus = document.querySelector<HTMLElement>("#settings-copy-s
 const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
 const topAccountId = document.querySelector<HTMLElement>("#messenger-top-id");
 const mainSearchInput = document.querySelector<HTMLInputElement>("#main-search");
+const mainSearchToggle = document.querySelector<HTMLButtonElement>("#main-search-toggle");
 const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
 const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
 const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
@@ -1501,13 +1507,14 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
 type MainViewName = "chats" | "contacts" | "calls" | "profile" | "admin";
 
 function showMainView(name: MainViewName): void {
+  if (name !== "chats") setMainSearchOpen(false);
   const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
   for (const panel of mainViewPanels) {
     panel.hidden = panel !== activePanel;
   }
 
-  // Keep the search/account header available while browsing Chats or Contacts.
-  // The same element is moved rather than cloned, so its listeners and ID remain unique.
+  // Keep the account header attached to the active section. The search control
+  // itself is exposed only from the Chats list; the header is moved, not cloned.
   if (messengerTopbar) {
     if (name === "chats" && chatSidebarRoot) {
       chatSidebarRoot.prepend(messengerTopbar);
@@ -3282,6 +3289,37 @@ function filterMessengerLists(rawQuery: string): void {
     item.hidden = query.length > 0 && !(item.textContent ?? "").toLocaleLowerCase().includes(query);
   }
 }
+
+function setMainSearchOpen(open: boolean): void {
+  if (!messengerTopbar || !mainSearchToggle) return;
+  const chatsPanel = mainViewPanels.find((panel) => panel.dataset.mainView === "chats");
+  const conversationPanel = document.querySelector<HTMLElement>("#conversation-preview");
+  const shouldOpen = open && Boolean(chatsPanel && !chatsPanel.hidden) &&
+    Boolean(!conversationPanel || conversationPanel.hidden);
+  messengerTopbar.classList.toggle("search-open", shouldOpen);
+  mainSearchToggle.setAttribute("aria-expanded", String(shouldOpen));
+  mainSearchToggle.setAttribute(
+    "aria-label",
+    shouldOpen ? "Закрыть поиск по чатам и контактам" : "Открыть поиск по чатам и контактам",
+  );
+  mainSearchToggle.title = shouldOpen ? "Закрыть поиск" : "Поиск по чатам и контактам";
+  if (shouldOpen) {
+    window.requestAnimationFrame(() => mainSearchInput?.focus());
+    return;
+  }
+  if (mainSearchInput) mainSearchInput.value = "";
+  filterMessengerLists("");
+}
+
+mainSearchToggle?.addEventListener("click", () => {
+  setMainSearchOpen(!messengerTopbar?.classList.contains("search-open"));
+});
+
+mainSearchInput?.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  setMainSearchOpen(false);
+  mainSearchToggle?.focus();
+});
 
 mainSearchInput?.addEventListener("input", () => {
   filterMessengerLists(mainSearchInput.value);
@@ -6059,6 +6097,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
 });
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
+  setMainSearchOpen(false);
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
     pendingActiveMlsSyncConversationId = null;
