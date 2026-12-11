@@ -1377,7 +1377,7 @@ function setAvailability(registration: boolean, authentication: boolean): void {
   }
 }
 
-function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user"): void {
+function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user", verified = false): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (adminSetupPanel) adminSetupPanel.hidden = true;
@@ -1392,8 +1392,14 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
 
   if (accountPanel) accountPanel.hidden = false;
   if (accountHeading) accountHeading.textContent = message;
-  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
-  if (topAccountName) topAccountName.textContent = name;
+  if (accountCopy) {
+    accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id}`));
+    if (verified) accountCopy.append(createVerifiedBadge());
+  }
+  if (topAccountName) {
+    topAccountName.replaceChildren(document.createTextNode(name));
+    if (verified) topAccountName.append(createVerifiedBadge());
+  }
   if (topAccountId) topAccountId.textContent = "SKY ID " + id;
   if (mainSearchInput) mainSearchInput.value = "";
   if (logoutButton) logoutButton.disabled = false;
@@ -2287,6 +2293,7 @@ function mountRecoveryEnrollment(
   masterKey: CryptoKey,
   recoveryKeyEnvelope: string,
   role: "owner" | "admin" | "moderator" | "support" | "user",
+  verified: boolean,
 ): void {
   if (!recoveryRoot) {
     setStatus(
@@ -2307,7 +2314,7 @@ function mountRecoveryEnrollment(
     onComplete: async (phrase) => {
       await authFlow.enrollRecoveryPhrase(phrase, masterKey, recoveryKeyEnvelope);
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен", role);
+      showAccount(name, id, "Вход выполнен", role, verified);
       setStatus(
         "Прежний код восстановления подтверждён. Фраза не отправлялась серверу.",
         "online",
@@ -2315,7 +2322,7 @@ function mountRecoveryEnrollment(
     },
     onCancel: () => {
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен", role);
+      showAccount(name, id, "Вход выполнен", role, verified);
       setStatus(
         "Recovery phrase не настроена. Аккаунт остаётся доступен, но для включения восстановления потребуется повторный вход.",
         "offline",
@@ -2411,7 +2418,7 @@ async function restoreRememberedSession(): Promise<void> {
 
   accountMasterKey = stored.masterKey;
   activeAccountPublicId = account.id;
-  showAccount(account.name, account.id, "Сессия восстановлена", account.role);
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified);
   setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
 
   try {
@@ -3102,12 +3109,23 @@ function getContactDisplayName(publicId: string | null, fallback: string): strin
   return readContactLabels()[publicId] || fallback;
 }
 
+function createVerifiedBadge(): HTMLSpanElement {
+  const badge = document.createElement("span");
+  badge.className = "verified-badge";
+  badge.textContent = "✓";
+  badge.title = "Подтверждённый аккаунт";
+  badge.setAttribute("role", "img");
+  badge.setAttribute("aria-label", "Подтверждённый аккаунт");
+  return badge;
+}
+
 function renderContactProfile(profile: ContactProfile): void {
   if (!contactProfileName || !contactProfileId || !contactProfileQr ||
       !contactProfileAvatar || !contactProfileStatus) return;
   const alias = readContactLabels()[profile.publicId] ?? "";
   const displayName = alias || profile.displayName || "Пользователь SKY";
-  contactProfileName.textContent = displayName;
+  contactProfileName.replaceChildren(document.createTextNode(displayName));
+  if (profile.verified) contactProfileName.append(createVerifiedBadge());
   contactProfileAvatar.textContent = conversationInitials(displayName);
   contactProfileId.textContent = profile.publicId;
   if (contactProfileIdCopy) contactProfileIdCopy.textContent = profile.publicId;
@@ -3333,6 +3351,7 @@ function renderContacts(contacts: ContactEntry[]): void {
   const fingerprint = JSON.stringify(contacts.map((contact) => [
     contact.other_public_id,
     contact.other_display_name ?? "",
+    contact.other_verified,
     contact.status,
     contact.direction,
   ]));
@@ -3344,7 +3363,8 @@ function renderContacts(contacts: ContactEntry[]): void {
     const item = document.createElement("div");
     item.className = "messenger-item";
     const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
-    appendText(item, "strong", name);
+    const nameElement = appendText(item, "strong", name);
+    if (contact.other_verified === 1) nameElement.append(createVerifiedBadge());
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
     const addAction = (
       label: string,
@@ -3722,7 +3742,10 @@ function renderConversations(conversations: ConversationEntry[]): void {
       avatar.dataset.kind = conversation.kind;
     }
     const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
-    if (name && name.textContent !== title) name.textContent = title;
+    if (name) {
+      name.replaceChildren(document.createTextNode(title));
+      if (!isGroup && conversation.other_verified === 1) name.append(createVerifiedBadge());
+    }
     const details = button.querySelector<HTMLElement>(".conversation-copy > .item-meta");
     if (details && details.textContent !== subtitle) details.textContent = subtitle;
 
@@ -5456,7 +5479,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   const title = conversation.kind === "group"
     ? conversation.group_name || "Группа"
     : conversation.other_display_name || "Переписка";
-  conversationTitle.textContent = title;
+  conversationTitle.replaceChildren(document.createTextNode(title));
+  if (conversation.kind === "direct" && conversation.other_verified === 1) {
+    conversationTitle.append(createVerifiedBadge());
+  }
   if (conversationAvatar) {
     conversationAvatar.textContent = conversationInitials(title);
     conversationAvatar.dataset.kind = conversation.kind;
@@ -5611,7 +5637,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
     const rememberMessage = await persistAccountKeyForDevice(recovered.account.id, recovered.masterKey);
     accountMasterKey = recovered.masterKey;
     activeAccountPublicId = recovered.account.id;
-    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role);
+    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role, recovered.account.verified);
     try {
       await ensureActiveDevice(recovered.account.id, recovered.masterKey);
       setStatus(
@@ -5662,7 +5688,7 @@ loginForm?.addEventListener("submit", async (event) => {
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
     if (passwordInput) passwordInput.value = "";
-    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role);
+    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role, result.account.verified);
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
       setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено. " + rememberMessage, "online");
@@ -5678,6 +5704,7 @@ loginForm?.addEventListener("submit", async (event) => {
         result.masterKey,
         result.recoveryKeyEnvelope,
         result.account.role,
+        result.account.verified,
       );
     }
   } catch (error) {
@@ -5746,7 +5773,7 @@ registerForm?.addEventListener("submit", async (event) => {
         activeAccountPublicId = completed.account.id;
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
-        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role);
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role, completed.account.verified);
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Регистрация завершена, устройство подтверждено. " + rememberMessage, "online");
@@ -5831,7 +5858,7 @@ adminSetupForm?.addEventListener("submit", async (event) => {
         adminPortalMode = "login";
         window.history.replaceState(null, "", "/admin");
         if (recoveryRoot) recoveryRoot.hidden = true;
-        showAccount(completed.account.name, completed.account.id, "Владелец SKY создан", completed.account.role);
+        showAccount(completed.account.name, completed.account.id, "Владелец SKY создан", completed.account.role, completed.account.verified);
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Первичная настройка завершена. Админ-панель готова. " + rememberMessage, "online");
