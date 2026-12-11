@@ -462,6 +462,14 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
     INNER JOIN accounts target ON target.account_uuid = report.target_account_uuid
     LEFT JOIN admin_principals assignee ON assignee.admin_id = report.assigned_to_admin_id
     WHERE (? IS NULL OR report.status = ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = report.reporter_account_uuid
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = report.target_account_uuid
+      )
     ORDER BY CASE report.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,
       report.created_at DESC
     LIMIT ?
@@ -681,9 +689,21 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
   }
   const safeCategory = category as typeof allowedCategories[number];
   const target = await env.DB.prepare(`
-    SELECT account_uuid FROM accounts WHERE public_id = ?
+    SELECT account.account_uuid
+    FROM accounts account
+    WHERE account.public_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = account.account_uuid
+      )
     UNION ALL
-    SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = ?
+    SELECT alias.account_uuid
+    FROM account_public_id_aliases alias
+    WHERE alias.alias_public_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = alias.account_uuid
+      )
     LIMIT 1
   `).bind(targetSkyId, targetSkyId).first<{ account_uuid: string }>();
   if (!target) return fail(404, "target_not_found", "Пользователь не найден.");
