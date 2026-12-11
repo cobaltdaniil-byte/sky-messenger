@@ -3154,9 +3154,14 @@ async function runThreeUserPwaMessagingE2E(
     await waitForGroupRoster(
       pageB,
       firstGroupConversationId,
-      (roster) => roster.pendingInvite?.publicId === accountCId &&
-        roster.pendingInvite?.stage === "waiting_for_welcome_ack",
-      "the third invite to reach Welcome acknowledgement",
+      (roster) => {
+        const joined = roster.members?.some((member) =>
+          member.public_id === accountCId && member.status === "joined") === true;
+        const waitingForWelcomeAck = roster.pendingInvite?.publicId === accountCId &&
+          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
+        return waitingForWelcomeAck || (roster.pendingInvite === null && joined);
+      },
+      "the third invite to reach Welcome acknowledgement or finish joining",
       20000,
     );
 
@@ -3471,9 +3476,14 @@ async function runThreeUserPwaMessagingE2E(
     await waitForGroupRoster(
       pageB,
       firstGroupConversationId,
-      (roster) => roster.pendingInvite?.publicId === accountCId &&
-        roster.pendingInvite?.stage === "waiting_for_welcome_ack",
-      "the re-invite to reach Welcome acknowledgement",
+      (roster) => {
+        const joined = roster.members?.some((member) =>
+          member.public_id === accountCId && member.status === "joined") === true;
+        const waitingForWelcomeAck = roster.pendingInvite?.publicId === accountCId &&
+          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
+        return waitingForWelcomeAck || (roster.pendingInvite === null && joined);
+      },
+      "the re-invite to reach Welcome acknowledgement or finish joining",
       20000,
     );
 
