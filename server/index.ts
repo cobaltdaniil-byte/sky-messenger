@@ -239,7 +239,14 @@ async function start(): Promise<void> {
       const tooLarge = error instanceof Error && error.message === "request_body_too_large";
       if (!tooLarge) {
         const details = error && typeof error === "object"
-          ? error as { name?: unknown; message?: unknown; code?: unknown }
+          ? error as {
+              name?: unknown;
+              message?: unknown;
+              code?: unknown;
+              constraint?: unknown;
+              table?: unknown;
+              column?: unknown;
+            }
           : {};
         const route = (incoming.url ?? "/").split("?")[0]!
           .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id")
@@ -250,6 +257,9 @@ async function start(): Promise<void> {
           errorName: typeof details.name === "string" ? details.name : "UnknownError",
           databaseCode: typeof details.code === "string" && /^[A-Z0-9]{5}$/.test(details.code)
             ? details.code : undefined,
+          databaseConstraint: typeof details.constraint === "string" ? details.constraint : undefined,
+          databaseTable: typeof details.table === "string" ? details.table : undefined,
+          databaseColumn: typeof details.column === "string" ? details.column : undefined,
           message: typeof details.message === "string" ? details.message : "unknown error",
         });
       }
