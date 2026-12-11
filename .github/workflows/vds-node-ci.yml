@@ -85,7 +85,7 @@ jobs:
         run: npm test
       - name: Verify SQLite D1 migration and MLS rate-limit constraints
         run: python3 scripts/check_migration.py
-      - name: Apply the 29 D1 migrations and PostgreSQL-only schema corrections
+      - name: Apply the 30 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
         run: |
@@ -149,7 +149,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 29, "all 29 migrations must be applied");
+            assert.equal(migrations.rowCount, 30, "all 30 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -174,7 +174,7 @@ jobs:
                 )
             `);
             assert.equal(required.rowCount, 23, "critical account, MLS, backup, independent admin, runtime and profile tables must exist");
-            console.log("PostgreSQL schema verified: 29 migrations, 46 security triggers, 23 critical tables.");
+            console.log("PostgreSQL schema verified: 30 migrations, 46 security triggers, 23 critical tables.");
           } finally {
             await pool.end();
           }
