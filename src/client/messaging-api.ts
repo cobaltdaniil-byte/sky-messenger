@@ -5,7 +5,7 @@ export interface ContactEntry {
   created_at: number;
   other_public_id: string;
   other_display_name: string;
-  other_verified: number;
+  other_verified: number | string;
   direction: "incoming" | "outgoing";
 }
 
@@ -25,7 +25,7 @@ export interface ConversationEntry {
   created_at: number;
   other_public_id: string | null;
   other_display_name: string | null;
-  other_verified: number | null;
+  other_verified: number | string | null;
   group_name: string | null;
   created_by_device_uuid: string | null;
   created_by_public_id: string | null;
