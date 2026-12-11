@@ -2347,3 +2347,12 @@
 - Commit `d559fa75b72bf28c3104e1b013cc95bce32e9af4` corrects the matcher to include `https?://[^/]+` before the exact conversation ACK path. This remains a test-harness-only correction.
 - Validation run `48838041496` has been queued for commit `d559fa7`. The previous run `48837569272` for `a4dd67b` was still active at the time of this checkpoint; its result should be inspected separately, but it does not include this newest matcher fix.
 - VDS remains at deployed application commit `1551287f128111a28127140e3e2e82876aa9d187`. No application/runtime code, production database or `main` changes are part of these test-only commits.
+
+
+## 2026-12-12 — checkpoint: refresh group roster before MLS invitation setup
+
+- Live VDS diagnostics on 2026-12-11 confirmed the service healthy, 5 accounts, 6 active devices, 2 existing groups, and 2 invitations still at `waiting_for_key_package`. The two invitation targets had active devices and visible, unclaimed KeyPackages; the creator-side query could see the packages. No application deliveries had been recorded. The diagnostic was read-only; it did not alter groups, memberships, or user data.
+- Root cause in `src/client/main.ts`: after `addGroupMember()`, the client called `refreshMessenger()` and immediately ran MLS setup while `activeGroupMembersResult` still held the old roster with `pendingInvite = null`. The setup therefore skipped KeyPackage discovery. Only the `finally` block refreshed the group roster, but did not rerun setup. The background invitation queue intentionally skips the currently open group, so it could not recover this active-chat case.
+- Commit `1d69ff3892fa495f69209ba7039a35b05dfbb336` refreshes the authoritative group roster before automatic MLS setup and verifies the active group state before continuing. This is a client-only code fix; no migration or data reset is included.
+- GitHub Actions runs `48857360331` (VDS deploy) and `48857360332` (VDS backend/E2E validation) were triggered by this commit and were in progress when this checkpoint was written. Verify both results, especially the three-user group invite and encrypted message E2E, before calling the issue resolved.
+- Change is isolated to `feature/vds-node-migration`; `main` is unchanged. The two existing VDS groups and all PostgreSQL records must remain untouched.
