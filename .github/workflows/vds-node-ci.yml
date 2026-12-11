@@ -10,6 +10,7 @@ on:
       - "migrations/**"
       - "scripts/check_migration.py"
       - "scripts/check_admin_migration.py"
+      - "scripts/check-mls-postgres-transport.mjs"
       - "test/**"
       - "index.html"
       - "vite.config.ts"
