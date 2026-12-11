@@ -1977,3 +1977,13 @@
 - CI run `48742477546` на `8f565fb3a84163c6559e5a0e60a4b9125b930282` прошёл typecheck, все unit tests, 27 миграций, ручную проверку verified-флага и MLS PostgreSQL polling. Последний guard остановился только на устаревшем ожидании 49 триггеров; в новой схеме корректное значение 46, поскольку migration 0027 удаляет три retired role-sync triggers.
 - В workflow исправлены ожидание на 46 активных триггеров и сообщение о 21 критической таблице. Commit: `4ef8992c1e8784f071b4dfbcab210a7fa4970f95`. Новый CI run на этом коммите ещё не подтверждён как completed.
 - Следующий контроль: дождаться полного CI для commit `4ef8992`, убедиться в успешном migration guard, auth rate-limit upsert, безопасном D1 preflight/import test, idempotency и PWA build; затем проверить живые `/admin` и обычный пользовательский вход отдельно, не сливая PR.
+
+
+### Полный CI подтверждён и финальная фильтрация жалоб
+
+- CI run `48742685344` на `4ef8992c1e8784f071b4dfbcab210a7fa4970f95` завершился `success`. Подтверждены: TypeScript, тесты, 27 D1 миграций, PostgreSQL-only schema, обновление regular-user verification с rollback тестовой строки, authenticated MLS polling, 27 migrations / 46 triggers / 21 критическая таблица, auth rate-limit upsert, D1 dry-run, guarded import с binary preservation, idempotent повторный импорт/миграции и PWA build.
+- После этого повторно проверены оставшиеся API для legacy admin-shadow: список пользователей и устройства уже исключали admin principal, однако отправка пользовательской жалобы могла найти старый shadow SKY ID, а список жалоб мог отобразить его как обычного пользователя.
+- В `src/admin-console.ts` lookup цели жалобы теперь исключает `admin_principals` как по текущему public ID, так и по прежним alias ID. В выдаче модераторам исключаются исторические жалобы, чья reporter/target запись является административным shadow. Старые записи в БД не удаляются.
+- Добавлен регрессионный тест: обычный пользователь не может отправить жалобу на старый SKY ID admin-shadow; сервер отвечает `target_not_found`, никаких записей жалобы не создаётся.
+- Коммиты текущего мини-этапа: `9811bf799b1875e9b56b679185bcab88060668e6` (server filter) и `115b75a9f28a563a50d5cdaa6bb4d28f6a6a5196` (test). VDS deploy и новый CI для этих коммитов ожидаются/выполняются на момент записи.
+- PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; основная ветка `main` не менялась.
