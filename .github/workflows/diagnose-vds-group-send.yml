@@ -217,17 +217,43 @@ jobs:
             WHERE c.kind = 'group' AND d.packet_type = 'application' AND r.delivered_at IS NOT NULL;
           SELECT 'SCHEMA_LATEST_MIGRATION=' || coalesce(max(version), 'none')
             FROM sky_schema_migrations;
-          SELECT 'MLS_CHECK_CONSTRAINT=' || relation.relname || '.' || constraint_row.conname || ':' ||
+          SELECT 'POSTGRES_DIAGNOSTIC_PATH=' || current_database() || ':' ||
+                 current_user || ':' || current_schema() || ':' || current_setting('search_path');
+          SELECT 'RATE_LIMITS_TABLE=' || table_schema || '.' || table_name
+            FROM information_schema.tables
+            WHERE table_name = 'mls_rate_limits'
+            ORDER BY table_schema;
+          SELECT 'MLS_CHECK_CONSTRAINT=' || namespace.nspname || '.' || relation.relname || '.' || constraint_row.conname || ':' ||
                  pg_get_constraintdef(constraint_row.oid)
             FROM pg_constraint constraint_row
             INNER JOIN pg_class relation ON relation.oid = constraint_row.conrelid
+            INNER JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
             WHERE constraint_row.contype = 'c'
               AND relation.relname IN (
                 'mls_rate_limits', 'mls_device_request_nonces',
                 'mls_device_delivery_receipts', 'mls_delivery_receipts',
                 'mls_deliveries', 'mls_key_packages'
               )
-            ORDER BY relation.relname, constraint_row.conname;
+            ORDER BY namespace.nspname, relation.relname, constraint_row.conname;
+          SET ROLE sky_messenger;
+          SET search_path TO "$user", public;
+          SELECT 'APP_DATABASE_PATH=' || current_database() || ':' ||
+                 current_user || ':' || current_schema() || ':' || current_setting('search_path');
+          SELECT 'APP_RATE_LIMITS_TABLE=' || table_schema || '.' || table_name
+            FROM information_schema.tables
+            WHERE table_name = 'mls_rate_limits'
+            AND table_schema = ANY(current_schemas(true))
+            ORDER BY table_schema;
+          SELECT 'APP_RATE_LIMIT_CHECK=' || namespace.nspname || '.' || relation.relname || '.' || constraint_row.conname || ':' ||
+                 pg_get_constraintdef(constraint_row.oid)
+            FROM pg_constraint constraint_row
+            INNER JOIN pg_class relation ON relation.oid = constraint_row.conrelid
+            INNER JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
+            WHERE constraint_row.contype = 'c'
+              AND relation.relname = 'mls_rate_limits'
+              AND namespace.nspname = ANY(current_schemas(true))
+            ORDER BY namespace.nspname, constraint_row.conname;
+          RESET ROLE;
           SQL
           echo "=== recent API request failures; identifiers redacted ==="
           journalctl -u sky-messenger --since "120 minutes ago" --no-pager -o cat |
