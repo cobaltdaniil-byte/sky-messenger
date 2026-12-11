@@ -49,6 +49,27 @@ test("do not create a fresh MLS epoch when another group member has already join
   }), false);
 });
 
+test("allow creator-only epoch initialization after an unadvanced invite is cancelled", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: null,
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "not_joined" },
+    ],
+  }), true);
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: null,
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "pending" },
+    ],
+  }), false);
+});
+
 test("do not initialize a fresh MLS epoch after an invite has advanced to Welcome", () => {
   assert.equal(canInitializeCreatorOnlyMlsGroup({
     isCreatorDevice: true,
