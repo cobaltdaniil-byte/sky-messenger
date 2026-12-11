@@ -119,6 +119,56 @@ assert connection.execute(
     "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
 ).fetchone() == (2,)
 
+# Legacy admin devices are revoked while their records and messenger history stay stored.
+for device_uuid, account_uuid in (
+    ("40000000-0000-4000-8000-000000000011", "owner-account"),
+    ("40000000-0000-4000-8000-000000000012", "user-account"),
+):
+    connection.execute(
+        """
+        INSERT INTO account_devices (
+          device_uuid, account_uuid, signing_public_key,
+          signing_key_fingerprint, created_at, last_seen_at
+        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        """,
+        (device_uuid, account_uuid),
+    )
+
+# 0027 removes legacy role-sync triggers and blocks old shadow messenger identities.
+connection.executescript(
+    (root / "migrations" / "0027_admin_identity_isolation.sql").read_text(encoding="utf-8")
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM accounts WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM account_devices WHERE account_uuid IN ('owner-account', 'user-account') AND revoked_at IS NOT NULL"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'account_admin_roles_sync_admin_%'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'admin_principals_single_active_owner'"
+).fetchone() == (1,)
+
+# A future legacy role assignment must not produce an admin principal.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('target-account', 'support', 'owner-account', 11, 11)
+    """
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_principals WHERE opaque_user_identifier = 'target-account'"
+).fetchone() == (0,)
+
 # Legacy admin device credentials are revoked, but rows and user history remain.
 for device_uuid, account_uuid in (
     ("40000000-0000-4000-8000-000000000011", "owner-account"),
