@@ -172,15 +172,15 @@ async function startOwnerRegistration(request: Request, env: Env): Promise<Respo
     const loginDigest = await keyedDigest(
       configured.authIndexSecret, "sky-login-index-v1", login,
     );
-    const [existingPrincipal, existingChallenge] = await Promise.all([
+    const [existingPrincipal, existingInvite] = await Promise.all([
       configured.db.prepare(
         "SELECT 1 AS present FROM admin_principals WHERE login_digest = ? LIMIT 1",
       ).bind(loginDigest).first<{ present: number }>(),
       configured.db.prepare(
-        "SELECT 1 AS present FROM admin_registration_challenges WHERE login_digest = ? AND expires_at > ? LIMIT 1",
+        "SELECT 1 AS present FROM admin_registration_invites WHERE login_digest = ? AND expires_at > ? LIMIT 1",
       ).bind(loginDigest, Date.now()).first<{ present: number }>(),
     ]);
-    if (existingPrincipal || existingChallenge) {
+    if (existingPrincipal || existingInvite) {
       return fail(409, "admin_login_unavailable", "Этот логин уже занят в административной системе.");
     }
 
@@ -192,17 +192,32 @@ async function startOwnerRegistration(request: Request, env: Env): Promise<Respo
       registrationRequest: body.registrationRequest,
     });
     const registrationTicket = randomToken();
-    const ticketHash = await sha256Base64Url(registrationTicket);
+    const inviteHash = await sha256Base64Url(registrationTicket);
     const now = Date.now();
-    await configured.db.prepare(`
-      INSERT INTO admin_registration_challenges (
-        ticket_hash, admin_id, opaque_user_identifier, login_digest,
-        display_name, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    const inserted = await configured.db.prepare(`
+      INSERT INTO admin_registration_invites (
+        invite_token_hash, admin_id, opaque_user_identifier, login_digest,
+        display_name, role, created_by_admin_id, created_at, expires_at
+      )
+      SELECT ?, ?, ?, ?, ?, 'owner', NULL, ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM system_state WHERE id = 1 AND owner_claimed = 0
+      )
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals
+          WHERE role = 'owner' AND disabled_at IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_registration_invites
+          WHERE role = 'owner' AND expires_at > ?
+        )
     `).bind(
-      ticketHash, adminId, opaqueUserIdentifier, loginDigest,
-      displayName, now, now + 5 * 60 * 1000,
+      inviteHash, adminId, opaqueUserIdentifier, loginDigest,
+      displayName, now, now + 5 * 60 * 1000, now,
     ).run();
+    if (inserted.meta.changes !== 1) {
+      return fail(409, "admin_setup_conflict", "Первичная настройка уже выполняется или уже завершена.");
+    }
 
     return json({
       registrationTicket,
@@ -221,110 +236,31 @@ async function finishOwnerRegistration(request: Request, env: Env): Promise<Resp
   const body = await readJsonObject(request, 48 * 1024);
   if (!body) return fail(400, "invalid_request", "Проверь данные регистрации администратора.");
 
-  const registrationTicket = typeof body.registrationTicket === "string"
-    ? body.registrationTicket : "";
-  if (!/^[A-Za-z0-9_-]{43}$/u.test(registrationTicket) ||
-      !isOpaqueIdentifier(body.registrationRecord)) {
+  const registrationTicket = readInviteToken(body.registrationTicket);
+  const login = normalizeLogin(body.login);
+  if (!registrationTicket || !login || !isOpaqueIdentifier(body.registrationRecord)) {
     return fail(400, "invalid_registration", "Данные регистрации администратора недействительны.");
   }
-
-  const ticketHash = await sha256Base64Url(registrationTicket);
-  const challenge = await configured.db.prepare(`
-    SELECT admin_id, opaque_user_identifier, login_digest, display_name, expires_at
-    FROM admin_registration_challenges
-    WHERE ticket_hash = ?
-  `).bind(ticketHash).first<{
-    admin_id: string;
-    opaque_user_identifier: string;
-    login_digest: string;
-    display_name: string;
-    expires_at: number;
-  }>();
-  const now = Date.now();
-  if (!challenge || challenge.expires_at <= now) {
-    return fail(410, "admin_registration_expired", "Время регистрации истекло. Получи новую одноразовую ссылку.");
+  const invite = await findAdminInvite(configured.db, registrationTicket);
+  if (!invite || invite.role !== "owner") {
+    return fail(410, "admin_registration_expired", "Ссылка первичной настройки недействительна или уже использована.");
+  }
+  if (!(await ownerSetupIsAvailable(configured.db))) {
+    return fail(409, "admin_setup_already_completed", "Первоначальная настройка администратора уже завершена.");
   }
 
-  const token = randomToken();
-  const tokenHash = await sha256Base64Url(token);
-  try {
-    const results = await configured.db.batch([
-      configured.db.prepare(`
-        UPDATE admin_registration_challenges
-        SET expires_at = 0
-        WHERE ticket_hash = ? AND expires_at > ?
-      `).bind(ticketHash, now),
-      configured.db.prepare(`
-        INSERT INTO admin_principals (
-          admin_id, opaque_user_identifier, login_digest,
-          opaque_registration_record, display_name, role, created_at
-        )
-        SELECT challenge.admin_id, challenge.opaque_user_identifier,
-          challenge.login_digest, ?, challenge.display_name, 'owner', ?
-        FROM admin_registration_challenges challenge
-        INNER JOIN system_state state ON state.id = 1 AND state.owner_claimed = 0
-        WHERE challenge.ticket_hash = ? AND challenge.expires_at = 0
-          AND NOT EXISTS (
-            SELECT 1 FROM admin_principals
-            WHERE role = 'owner' AND disabled_at IS NULL
-          )
-      `).bind(body.registrationRecord, now, ticketHash),
-      configured.db.prepare(`
-        UPDATE system_state
-        SET owner_claimed = 1
-        WHERE id = 1 AND owner_claimed = 0
-          AND EXISTS (
-            SELECT 1 FROM admin_principals
-            WHERE admin_id = ? AND role = 'owner' AND disabled_at IS NULL
-          )
-      `).bind(challenge.admin_id),
-      configured.db.prepare(`
-        INSERT INTO admin_identity_audit_log (
-          actor_admin_id, action, target_type, target_id, details_json, created_at
-        )
-        SELECT ?, 'admin.setup.completed', 'admin', ?, '{}', ?
-        WHERE EXISTS (
-          SELECT 1 FROM admin_principals
-          WHERE admin_id = ? AND role = 'owner' AND disabled_at IS NULL
-        )
-      `).bind(challenge.admin_id, challenge.admin_id, now, challenge.admin_id),
-      configured.db.prepare(`
-        INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at)
-        SELECT ?, ?, ?, ?
-        WHERE EXISTS (
-          SELECT 1 FROM admin_principals
-          WHERE admin_id = ? AND role = 'owner' AND disabled_at IS NULL
-        )
-          AND EXISTS (
-            SELECT 1 FROM system_state WHERE id = 1 AND owner_claimed = 1
-          )
-      `).bind(
-        tokenHash, challenge.admin_id, now,
-        now + SESSION_LIFETIME_SECONDS * 1000,
-        challenge.admin_id,
-      ),
-      configured.db.prepare(`
-        DELETE FROM admin_registration_challenges
-        WHERE ticket_hash = ? AND expires_at = 0
-      `).bind(ticketHash),
-    ]);
-    if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1 ||
-        results[2]?.meta.changes !== 1 || results[4]?.meta.changes !== 1 ||
-        results[5]?.meta.changes !== 1) {
-      return fail(409, "admin_setup_conflict", "Первичная настройка уже завершена или ссылка больше не действует.");
-    }
-
-    return json(
-      {
-        ok: true,
-        admin: { id: challenge.admin_id, displayName: challenge.display_name, role: "owner" },
-      },
-      200,
-      { "Set-Cookie": adminSessionCookie(token) },
-    );
-  } catch {
-    return fail(503, "admin_registration_unavailable", "Не удалось создать защищённую административную сессию.");
-  }
+  const headers = new Headers(request.headers);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  const delegated = new Request(request.url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      token: registrationTicket,
+      login,
+      registrationRecord: body.registrationRecord,
+    }),
+  });
+  return finishAdminRegistration(delegated, env);
 }
 
 interface AdminRegistrationInviteRow {
