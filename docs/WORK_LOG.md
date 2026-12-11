@@ -2389,3 +2389,11 @@
 - UI commit `e182d02388c7d0efe3def77cd69b1421d7de87e8` adds a Russian explanation directly below the group composer after opening an unjoined group. It distinguishes the original creator device, a sibling device of the creator account, and a pending invitee. This is diagnostic UX only; it does not unlock unsafe sending.
 - Validation/deployment workflows for `e182d023` were started: CI run `48862391412`; VDS schema/build deployment run `48862391408`. Await their final results before claiming deployed.
 - Next: use the visible composer reason to determine whether this session is the original creator device. If it is a sibling device, implement a targeted same-account MLS Welcome/rejoin flow; never bypass Welcome or create a fresh epoch on the sibling device.
+
+## 2026-12-11 — visible group composer diagnostic deployed
+
+- Commit `36c7f2626025745187678a4d459926ccfb9b2afd` moved `#mls-message-status` outside the hidden composer form. The message remains visible even when the input and Send button are hidden.
+- The commit includes the TypeScript narrowing fix from `61fb076`; CI run `48862892499` has passed TypeScript, PostgreSQL conversion/migration tests, MLS rate-limit checks, D1 import/idempotency checks and PWA build. The three-user Chromium E2E step is still running; mobile layout step remains pending.
+- A follow-up deployment workflow initially failed only because the GitHub-hosted runner's optional Microsoft apt feed returned HTTP 403. Commit `53c83f53365bb9e0668fdc126a63b0f43bc18561` disables that optional feed on the ephemeral runner only.
+- VDS deployment run `48863064317` completed successfully for `53c83f53`: SSH host identity verified, all 30 PostgreSQL migrations verified, and latest app build/launch succeeded. No user database rows, conversations or messages were reset.
+- Next: user hard-refreshes and reads the visible status below the conversation composer. Use that result to distinguish original creator device from sibling creator device or pending invitee. Sending remains locked until the exact device has safe MLS membership.
