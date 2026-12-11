@@ -1317,7 +1317,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 }
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
-  if (adminPortalMode === "setup") return;
+  if (adminPortalMode === "setup" || adminPortalMode === "register") return;
   if (adminPortalMode === "login") {
     if (name !== "login") return;
     if (tabList) tabList.hidden = true;
@@ -2603,7 +2603,7 @@ async function persistAccountKeyForDevice(
 }
 
 async function restoreRememberedSession(): Promise<void> {
-  if (adminPortalMode === "setup") return;
+  if (adminPortalMode === "setup" || adminPortalMode === "register") return;
   if (adminPortalMode === "login") {
     try {
       const admin = await adminAuthFlow.getCurrentAdmin();
@@ -2784,13 +2784,76 @@ async function prepareAdminSetupPortal(): Promise<void> {
   }
 }
 
+async function prepareAdminInvitationPortal(): Promise<void> {
+  if (adminPortalMode !== "register") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = false;
+
+  const fragment = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : "";
+  const parameters = new URLSearchParams(fragment);
+  const suppliedToken = parameters.get("token") ?? "";
+  const suppliedLogin = parameters.get("login") ?? "";
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  const heading = adminSetupPanel?.querySelector("h2");
+  const description = adminSetupPanel?.querySelector<HTMLElement>(".section-copy");
+  if (heading) heading.textContent = "Регистрация административной учётной записи";
+  if (description) description.textContent =
+    "Это отдельный вход в систему управления SKY. Пользовательский аккаунт, SKY ID, устройство и переписки не создаются.";
+  if (adminSetupSubmit) adminSetupSubmit.textContent = "Создать административную учётную запись";
+
+  if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm ||
+      !adminSetupNameInput || !adminSetupLoginInput || !adminSetupPasswordInput) {
+    adminSetupAvailable = false;
+    if (adminSetupForm) adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "В ссылке нет действительного кода приглашения. Попроси владельца SKY создать новую ссылку.";
+    return;
+  }
+
+  adminInvitationToken = suppliedToken;
+  adminBootstrapTokenInput.value = suppliedToken;
+  if (suppliedLogin) {
+    adminSetupLoginInput.value = suppliedLogin;
+    adminSetupLoginInput.readOnly = true;
+  }
+  adminSetupNameInput.readOnly = true;
+  if (adminSetupMessage) adminSetupMessage.textContent = "Проверяем приглашение…";
+
+  try {
+    const invitation = await adminAuthFlow.inspectInvitation(suppliedToken);
+    adminSetupNameInput.value = invitation.displayName;
+    adminSetupAvailable = true;
+    adminSetupForm.hidden = false;
+    const roleLabel = adminRoleLabel(invitation.role);
+    if (adminSetupMessage) {
+      adminSetupMessage.textContent =
+        "Приглашение действительно: роль «" + roleLabel + "», срок до " +
+        adminDate(invitation.expiresAt) + ". Введи логин из приглашения и придумай пароль.";
+    }
+  } catch (error) {
+    adminSetupAvailable = false;
+    adminSetupForm.hidden = true;
+    if (adminSetupMessage) {
+      adminSetupMessage.textContent = "Приглашение недействительно или истекло: " + publicError(error);
+    }
+  }
+}
+
 async function bootstrapApplication(): Promise<void> {
   busy = true;
   try {
     prepareAdminLoginPortal();
     await prepareAdminSetupPortal();
+    await prepareAdminInvitationPortal();
     await refreshAuthAvailability();
-    if (adminPortalMode !== "setup") await restoreRememberedSession();
+    if (adminPortalMode !== "setup" && adminPortalMode !== "register") await restoreRememberedSession();
   } finally {
     busy = false;
     setAvailability(canRegister, canLogin);
