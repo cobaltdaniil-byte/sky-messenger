@@ -1,9 +1,9 @@
-const STATIC_CACHE = "sky-static-v14";
+const STATIC_CACHE = "sky-static-v15";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE)
-      .then((cache) => cache.addAll(["/", "/manifest.webmanifest", "/favicon.svg", "/chat-bg-light.svg", "/chat-bg-dark.svg", "/sky-send-dove.svg"]))
+      .then((cache) => cache.addAll(["/", "/manifest.webmanifest", "/favicon.svg", "/chat-bg-light.svg", "/chat-bg-dark.svg", "/sky-send-dove-v15.svg"]))
       .then(() => self.skipWaiting())
   );
 });
@@ -40,7 +40,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(STATIC_CACHE);
     try {
-      const response = await fetch(request);
+      const response = await fetch(new Request(request, { cache: "no-cache" }));
       const cacheControl = response.headers.get("Cache-Control") || "";
       if (response.ok && !/no-store/i.test(cacheControl)) {
         await cache.put(request, response.clone());

@@ -9,10 +9,18 @@ assert.equal(cssFiles.length, 1, "expected exactly one built application stylesh
 const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
 const stylesSource = readFileSync(join(process.cwd(), "src/client/styles.css"), "utf8");
 const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
+const serviceWorkerSource = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
+const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8");
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
+assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
+assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
+assert.ok(serviceWorkerSource.includes("sky-static-v15"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
+assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
+  "stable public assets must be revalidated while hashed build assets may remain immutable");
 assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
   stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
   "send control must keep the compact reference-matched circular size");
@@ -24,9 +32,9 @@ assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status
 assert.ok(stylesSource.includes("#mls-message-form #mls-message-input {") &&
   stylesSource.includes("resize: none !important;"),
   "message composer must not expose the native textarea resize grip");
-const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove.svg"), "utf8");
+const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v15.svg"), "utf8");
 assert.match(doveSvg, /data:image\/png;base64,/, "the send icon must use the exact screenshot-derived SKY dove");
-for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove.svg"]) {
+for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v15.svg"]) {
   assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
     `missing theme asset: ${asset}`);
 }
@@ -67,7 +75,7 @@ const fixture = `<!doctype html>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
-                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove.svg" alt=""></button></div>
+                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v15.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
                   </form>
                 </section>
@@ -246,7 +254,7 @@ try {
           `${theme} chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
-        assert.equal(themeReport.dove, "/sky-send-dove.svg", "send button must retain the official dove");
+        assert.equal(themeReport.dove, "/sky-send-dove-v15.svg", "send button must retain the official dove");
         if (mode === "open-chat") {
           assert.ok(themeReport.sendSize >= 44,
             `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);

@@ -393,7 +393,7 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" disabled aria-label="Отправить сообщение">
-                      <img class="mls-send-dove" src="/sky-send-dove.svg" alt="" aria-hidden="true" />
+                      <img class="mls-send-dove" src="/sky-send-dove-v15.svg" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
@@ -6662,7 +6662,10 @@ void bootstrapApplication();
 
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.register("/sw.js").catch(() => {
+    void navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+      updateViaCache: "none",
+    }).then((registration) => registration.update()).catch(() => {
       // Installation is optional; the application remains usable without offline caching.
     });
   });

@@ -2144,3 +2144,15 @@
 - Итоговая проверка исправления: CI run `48764261954` — SUCCESS на SHA `27c0894`. Пройдены typecheck, unit/PG, миграционные проверки, PWA build и мобильные проверки обоих режимов для чатов, открытого чата, контактов, звонков и настроек на 320/360/375/390/412/430/760 px; отдельная проверка composer подтверждает `resize=none`.
 - Публикация UI-исправлений на VDS: run `48763796166` — SUCCESS, deployed build `00a9520`, `DEPLOYMENT_OK https://msg.cobaltinc.ru/`. Build включает SVG-обёртку с оригинальным голубем из приложенного скриншота, CSS с отключённой ручкой textarea и PWA cache v14.
 - Финальные статусы проверены: CI `completed/success`; VDS deploy `completed/success`. База сохранена, миграций данных не было; число аккаунтов до и после — 4.
+
+
+## 2026-12-11 — корневая причина старой кнопки: HTTP immutable cache
+
+- По фактическому серверному коду найден источник того, что телефон после перезапуска продолжал показывать прежнюю кнопку: `server/index.ts` выставлял `Cache-Control: public, max-age=31536000, immutable` для КАЖДОГО не-HTML ресурса. Это включало `/sky-send-dove.svg`, `/sw.js`, manifest и фоны. Поэтому смена номера Cache Storage не гарантировала обновление: браузер мог отдавать годовую копию из своего HTTP cache.
+- Исправлена политика: годовой immutable-кэш теперь получают только content-hashed файлы внутри `/assets/` (Vite JS/CSS); `index.html`, `sw.js`, manifest, SVG/PNG и прочие стабильные публичные пути получают `Cache-Control: no-cache, must-revalidate`.
+- Голубю назначен новый адрес `/sky-send-dove-v15.svg` — это гарантированно другой HTTP URL, старый годовой кэш не подходит.
+- Service Worker обновлён до `sky-static-v15`, новая иконка включена в precache, сетевой запрос выполняется с `cache: no-cache`.
+- Регистрация Service Worker теперь использует `updateViaCache: "none"` и явно вызывает `registration.update()` при запуске PWA.
+- Deploy script теперь проверяет реальные HTTP Cache-Control заголовки для `/`, `/sw.js`, manifest и новой иконки; выпуск не объявляет успешным, пока заголовки не соответствуют `no-cache, must-revalidate`.
+- Playwright/VDS regression тест дополнен проверками новой версии иконки, обновления service worker и политики кеширования.
+- В этом выпуске исправлена именно причина обновления старых ресурсов; существующий размер кнопки 42×42 px, логика отправки и база PostgreSQL не меняются.

@@ -249,6 +249,17 @@ printf '%s' "$HTTPS_STATUS" | node --input-type=module -e '
 '
 curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
 
+# Verify stable public resources do not carry the one-year immutable policy.
+for STATIC_PATH in "/" "/sw.js" "/manifest.webmanifest" "/sky-send-dove-v15.svg"; do
+  CACHE_CONTROL="$(curl --silent --show-error --fail --dump-header - --output /dev/null "https://$DOMAIN$STATIC_PATH" |
+    awk 'tolower($1) == "cache-control:" { $1=""; sub(/^[[:space:]]+/, ""); sub(/\r$/, ""); print; exit }')"
+  [[ "$CACHE_CONTROL" == "no-cache, must-revalidate" ]] || {
+    printf '[vds] Unexpected Cache-Control on %s: %s\n' "$STATIC_PATH" "$CACHE_CONTROL" >&2
+    fail "Stable PWA resource is not revalidated."
+  }
+done
+
+printf '[vds] STATIC_CACHE_POLICY_OK\n'
 printf '[vds] DEPLOYMENT_OK https://%s/\n' "$DOMAIN"
 BUILD_COMMIT="$(git -c safe.directory="$APP_DIR" -C "$APP_DIR" rev-parse --short HEAD)"
 printf '[vds] Build commit: %s\n' "$BUILD_COMMIT"

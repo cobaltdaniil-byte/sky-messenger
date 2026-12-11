@@ -139,8 +139,17 @@ async function assetsFetch(request: Request): Promise<Response> {
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
     });
-    if (extension === ".html") headers.set("Cache-Control", "no-cache");
-    else headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    // Only Vite's content-hashed build assets are immutable. Public files,
+    // the PWA shell, manifest and service worker keep stable URLs and must be
+    // revalidated so installed phones cannot pin an obsolete icon or worker.
+    const isFingerprintedBuildAsset =
+      relative.startsWith("assets/") && /-[a-z0-9_-]{8,}\.[a-z0-9]+$/i.test(relative);
+    headers.set(
+      "Cache-Control",
+      isFingerprintedBuildAsset
+        ? "public, max-age=31536000, immutable"
+        : "no-cache, must-revalidate",
+    );
     return new Response(body, { status: 200, headers });
   } catch {
     return new Response("Application assets are not built.", { status: 503 });
