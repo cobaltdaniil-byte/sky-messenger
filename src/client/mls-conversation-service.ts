@@ -23,6 +23,19 @@ const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /**
+ * A joined group creator must continue discovering packages for pending invites.
+ * A joined direct-chat initiator has no pending peer to invite.
+ */
+export function shouldDiscoverMlsKeyPackages(
+  conversationKind: "direct" | "group",
+  invitationRole: "initiator" | "recipient" | null,
+  joined: boolean,
+): boolean {
+  return invitationRole === "initiator" &&
+    (conversationKind === "group" || !joined);
+}
+
+/**
  * Creates the original creator device's MLS group as soon as the server group
  * exists. The creator must be able to send while an invited member is offline
  * or has not published a KeyPackage yet; invitation/Welcome delivery remains
