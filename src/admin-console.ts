@@ -1,6 +1,6 @@
 import type { Env, D1Database } from "./env.js";
-import { randomToken, sha256Base64Url } from "./auth/encoding.js";
-import { normalizeDisplayName, readJsonObject } from "./auth/validation.js";
+import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
+import { normalizeDisplayName, normalizeLogin, readJsonObject } from "./auth/validation.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { resolveAuthenticatedAdmin, type AuthenticatedAdmin } from "./admin-auth.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -375,6 +375,146 @@ async function updateUser(
     }
   }
   return json({ ok: true, accountId: accountUuid, changed });
+}
+
+async function listAdminInvitations(db: D1Database): Promise<Response> {
+  const now = Date.now();
+  const [admins, invitations] = await Promise.all([
+    db.prepare(`
+      SELECT admin_id, display_name, role, created_at, disabled_at
+      FROM admin_principals
+      ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,
+        created_at ASC
+    `).all<{
+      admin_id: string; display_name: string; role: "owner" | "admin" | "moderator" | "support";
+      created_at: number; disabled_at: number | null;
+    }>(),
+    db.prepare(`
+      SELECT invitation.admin_id, invitation.display_name, invitation.role,
+        invitation.created_at, invitation.expires_at, creator.display_name AS created_by_name
+      FROM admin_registration_invites invitation
+      LEFT JOIN admin_principals creator ON creator.admin_id = invitation.created_by_admin_id
+      WHERE invitation.role <> 'owner' AND invitation.expires_at > ?
+      ORDER BY invitation.created_at DESC
+    `).bind(now).all<{
+      admin_id: string; display_name: string; role: "admin" | "moderator" | "support";
+      created_at: number; expires_at: number; created_by_name: string | null;
+    }>(),
+  ]);
+  return json({
+    ok: true,
+    administrators: (admins.results ?? []).map((row) => ({
+      id: row.admin_id,
+      displayName: row.display_name,
+      role: row.role,
+      createdAt: row.created_at,
+      disabledAt: row.disabled_at,
+    })),
+    invitations: (invitations.results ?? []).map((row) => ({
+      id: row.admin_id,
+      displayName: row.display_name,
+      role: row.role,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      createdBy: row.created_by_name,
+    })),
+  });
+}
+
+async function createAdminInvitation(
+  request: Request,
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, 8 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь данные приглашения.");
+  const login = normalizeLogin(body.login);
+  const displayName = normalizeDisplayName(body.displayName);
+  const role = body.role;
+  if (!login || !displayName ||
+      (role !== "admin" && role !== "moderator" && role !== "support")) {
+    return fail(
+      400,
+      "invalid_invitation",
+      "Укажи имя, логин и роль: администратор, модератор или поддержка.",
+    );
+  }
+  if (!env.AUTH_INDEX_SECRET) {
+    return fail(503, "admin_auth_not_configured", "Система административных учётных записей не настроена.");
+  }
+
+  const loginDigest = await keyedDigest(
+    env.AUTH_INDEX_SECRET, "sky-login-index-v1", login,
+  );
+  const [existingAdmin, existingInvite] = await Promise.all([
+    db.prepare(
+      "SELECT 1 AS present FROM admin_principals WHERE login_digest = ? LIMIT 1",
+    ).bind(loginDigest).first<{ present: number }>(),
+    db.prepare(
+      "SELECT 1 AS present FROM admin_registration_invites WHERE login_digest = ? AND expires_at > ? LIMIT 1",
+    ).bind(loginDigest, Date.now()).first<{ present: number }>(),
+  ]);
+  if (existingAdmin || existingInvite) {
+    return fail(409, "admin_login_unavailable", "Этот логин уже занят в административной системе.");
+  }
+
+  const invitationToken = randomToken();
+  const invitationHash = await sha256Base64Url(invitationToken);
+  const adminId = crypto.randomUUID();
+  const opaqueUserIdentifier = crypto.randomUUID();
+  const now = Date.now();
+  const expiresAt = now + 24 * 60 * 60 * 1000;
+  try {
+    const result = await db.prepare(`
+      INSERT INTO admin_registration_invites (
+        invite_token_hash, admin_id, opaque_user_identifier, login_digest,
+        display_name, role, created_by_admin_id, created_at, expires_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      invitationHash, adminId, opaqueUserIdentifier, loginDigest,
+      displayName, role, actor.adminId, now, expiresAt,
+    ).run();
+    if (result.meta.changes !== 1) {
+      return fail(409, "admin_invitation_conflict", "Не удалось создать приглашение. Попробуй ещё раз.");
+    }
+  } catch {
+    return fail(409, "admin_invitation_conflict", "Приглашение для этого логина уже существует.");
+  }
+
+  await audit(db, actor, "admin.invitation.created", "admin", adminId, {
+    displayName, role, expiresAt,
+  });
+  const invitationUrl = new URL("/admin/register", request.url);
+  invitationUrl.hash = "token=" + invitationToken;
+  return json({
+    ok: true,
+    invitation: {
+      id: adminId,
+      displayName,
+      role,
+      expiresAt,
+      registrationUrl: invitationUrl.toString(),
+    },
+  }, 201);
+}
+
+async function revokeAdminInvitation(
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  adminId: string,
+): Promise<Response> {
+  if (!UUID_PATTERN.test(adminId)) return fail(400, "invalid_invitation_id", "Некорректный ID приглашения.");
+  const result = await db.prepare(`
+    DELETE FROM admin_registration_invites
+    WHERE admin_id = ? AND role <> 'owner' AND expires_at > ?
+  `).bind(adminId, Date.now()).run();
+  if (result.meta.changes !== 1) {
+    return fail(404, "invitation_not_found", "Активное приглашение не найдено.");
+  }
+  await audit(db, actor, "admin.invitation.revoked", "admin", adminId);
+  return json({ ok: true, invitationId: adminId, revoked: true });
 }
 
 async function listDevices(db: D1Database, accountUuid: string): Promise<Response> {
@@ -762,6 +902,7 @@ export async function handleAdminConsoleRequest(
     path === "/reports" ? "reports:read" :
     path.startsWith("/reports/") ? "reports:manage" :
     path === "/audit" ? "audit:read" :
+    path === "/admin-invitations" || path.startsWith("/admin-invitations/") ? "roles:manage" :
     path === "/bots" ? (request.method === "GET" ? "bots:read" : "bots:manage") :
     path.startsWith("/bots/") ? "bots:manage" : "stats:read";
   const authorized = await authorize(request, env, permission);
@@ -796,6 +937,16 @@ export async function handleAdminConsoleRequest(
   if (reportMatch && request.method === "PATCH") return updateReport(request, db, actor, reportMatch[1]!);
 
   if (path === "/audit" && request.method === "GET") return listAudit(db, url);
+  if (path === "/admin-invitations" && request.method === "GET") {
+    return listAdminInvitations(db);
+  }
+  if (path === "/admin-invitations" && request.method === "POST") {
+    return createAdminInvitation(request, db, actor, env);
+  }
+  const invitationMatch = path.match(/^\\/admin-invitations\\/([0-9a-f-]+)$/iu);
+  if (invitationMatch && request.method === "DELETE") {
+    return revokeAdminInvitation(db, actor, invitationMatch[1]!);
+  }
   if (path === "/bots" && request.method === "GET") return listBots(db);
   if (path === "/bots" && request.method === "POST") return createBot(request, db, actor);
   const botMatch = path.match(/^\/bots\/([0-9a-f-]+)$/iu);
