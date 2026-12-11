@@ -25,8 +25,15 @@ async function findAccountByPublicId(
 ): Promise<{ account_uuid: string } | null> {
   // A retired SKY ID is no longer a public lookup key. Historical aliases remain
   // private MLS credential identities only, so existing group credentials keep working.
-  return db.prepare("SELECT account_uuid FROM accounts WHERE public_id = ?")
-    .bind(publicId).first<{ account_uuid: string }>();
+  return db.prepare(`
+    SELECT account_uuid
+    FROM accounts
+    WHERE public_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = accounts.account_uuid
+      )
+  `).bind(publicId).first<{ account_uuid: string }>();
 }
 
 const CONTACT_REQUEST_LIMIT = 20;
@@ -165,6 +172,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       SELECT account_uuid, public_id, display_name, is_verified
       FROM accounts
       WHERE public_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = accounts.account_uuid
+        )
       LIMIT 1
     `).bind(publicId).first<{
       account_uuid: string;
@@ -246,6 +257,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       SELECT account_uuid, public_id, display_name
       FROM accounts
       WHERE public_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = accounts.account_uuid
+        )
       LIMIT 1
     `).bind(body.publicId).first<{
       account_uuid: string;
@@ -503,6 +518,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       FROM contact_requests cr
       JOIN accounts a ON a.account_uuid =
         CASE WHEN cr.requester_uuid = ? THEN cr.recipient_uuid ELSE cr.requester_uuid END
+       AND NOT EXISTS (
+         SELECT 1 FROM admin_principals principal
+         WHERE principal.opaque_user_identifier = a.account_uuid
+       )
       WHERE (cr.requester_uuid = ? OR cr.recipient_uuid = ?)
       ORDER BY cr.created_at DESC LIMIT 200
     `).bind(account.accountUuid, account.accountUuid, account.accountUuid, account.accountUuid)
