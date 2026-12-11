@@ -3060,6 +3060,9 @@ async function refreshMessenger(): Promise<void> {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
     await openPendingGroupInvitesAutomatically(refreshSequence);
+    // Recover durable ciphertext outboxes after login/page reload. Retry timers are
+    // intentionally in-memory, but the queue itself survives in IndexedDB.
+    void retryLoadedMlsConversationOutboxes(true);
   } catch (error) {
     if (refreshSequence !== messengerRefreshSequence) return;
     if (contactList.childElementCount === 0) {
@@ -3790,6 +3793,27 @@ function clearAllMlsOutboxRetryTimers(): void {
   mlsOutboxRetryTimers.clear();
 }
 
+let lastMlsOutboxRecoverySweepAt = 0;
+
+async function retryLoadedMlsConversationOutboxes(force = false): Promise<void> {
+  const manager = mlsGroupManager;
+  if (!manager || !activeDeviceSession || !navigator.onLine) return;
+  const now = Date.now();
+  if (!force && now - lastMlsOutboxRecoverySweepAt < 10_000) return;
+  lastMlsOutboxRecoverySweepAt = now;
+
+  // Outbox payloads are already encrypted and immutable. Sweep known
+  // conversations after login and when connectivity returns so a page reload
+  // cannot strand a durable message merely because its old timer was lost.
+  for (const conversation of [...loadedConversations]) {
+    if (manager !== mlsGroupManager || !navigator.onLine) return;
+    await retryMlsConversationOutboxAutomatically(
+      manager,
+      conversation.conversation_uuid,
+    );
+  }
+}
+
 function retryDueMlsOutboxes(): void {
   const manager = mlsGroupManager;
   if (!manager || !navigator.onLine) return;
@@ -3799,6 +3823,7 @@ function retryDueMlsOutboxes(): void {
       void retryMlsConversationOutboxAutomatically(manager, conversationId);
     }
   }
+  void retryLoadedMlsConversationOutboxes();
 }
 
 window.addEventListener("online", retryDueMlsOutboxes);
