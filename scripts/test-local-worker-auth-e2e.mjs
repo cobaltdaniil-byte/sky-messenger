@@ -3119,83 +3119,36 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(blockedConcurrentInvite.payload.error, "group_invite_pending",
       "The server must reject a second pending group invitation even if the UI is bypassed");
 
-    // Before the invitee publishes a KeyPackage, the creator may safely cancel
-    // the pending slot. The member row must disappear so the same contact can
-    // be invited again without leaving a stale conversation member behind.
-    const pendingThirdMemberRow = pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
-    const cancelPendingInviteButton = pendingThirdMemberRow.locator(".group-member-cancel-button");
-    await cancelPendingInviteButton.waitFor({ state: "visible", timeout: 15000 });
-    pageB.once("dialog", (dialog) => void dialog.accept());
-    await cancelPendingInviteButton.click();
+    // The creator now checks for an already-published KeyPackage immediately
+    // after reserving the pending invite. The server may reach waiting_for_welcome_ack
+    // before the invitee comes back online.
+    e2eStage = "verify automatic Commit/Welcome for an already-published KeyPackage";
     await pageB.waitForFunction(
-      (publicId) => {
-        const form = document.querySelector("#group-member-add-form");
-        const status = document.querySelector("#group-members-status")?.textContent ?? "";
-        const rows = [...document.querySelectorAll("#group-members-list .group-member-item")];
-        return form instanceof HTMLFormElement && !form.hidden &&
-          status.includes("Можно добавить ещё одного участника.") &&
-          !rows.some((row) => row.textContent?.includes("SKY ID " + publicId));
+      async ({ conversationId, memberPublicId }) => {
+        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
+        if (!response.ok) return false;
+        const roster = await response.json();
+        return roster.pendingInvite?.publicId === memberPublicId &&
+          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
       },
-      accountCId,
+      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
       { timeout: 20000 },
     );
 
-    // The same contact may now be re-invited; the next pending slot is fresh.
-    await pageB.locator("#group-member-add-select").selectOption(accountCId);
-    await pageB.locator("#group-member-add-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Подключаем") === true,
-      null,
-      { timeout: 15000 },
-    );
+    const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
+      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberPublicId }),
+      });
+      return { status: response.status, payload: await response.json() };
+    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
+    assert.equal(lateCancellation.status, 409);
+    assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
+      "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
 
-    // Register the ACK barrier while the third browser is still offline.
-    // Its login/startup sync can accept Welcome immediately after reconnecting,
-    // so registering after login would miss the first ACK and see "joined".
-    // Playwright applies RegExp matchers to the full request URL, including origin.
-    const groupWelcomeAckPattern = new RegExp(
-      "https?://[^/]+/api/v1/conversations/" + firstGroupConversationId +
-        "/mls/deliveries/[^/]+/ack$",
-    );
-    let groupWelcomeAckIntercepted = false;
-    let releaseGroupWelcomeAck = null;
-    let resolveGroupWelcomeAckIntercepted = null;
-    const groupWelcomeAckInterceptedPromise = new Promise((resolve) => {
-      resolveGroupWelcomeAckIntercepted = resolve;
-    });
-    const groupWelcomeAckGate = new Promise((resolve) => {
-      releaseGroupWelcomeAck = resolve;
-    });
-    await contextC.route(groupWelcomeAckPattern, async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
-        return;
-      }
-      // Hold every retry of the Welcome ACK until the creator has inspected
-      // the waiting_for_welcome_ack state. Releasing only the first request
-      // would let a concurrent retry advance the invite prematurely.
-      groupWelcomeAckIntercepted = true;
-      resolveGroupWelcomeAckIntercepted?.();
-      await groupWelcomeAckGate;
-      await route.continue();
-    });
-    const groupWelcomeAckRequest = pageC.waitForRequest((request) => {
-      try {
-        const url = new URL(request.url());
-        return request.method() === "POST" &&
-          url.pathname.startsWith(
-            "/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/",
-          ) &&
-          url.pathname.endsWith("/ack");
-      } catch {
-        return false;
-      }
-    }, { timeout: 30000 });
-
-    // Bring the invitee back online only after the new pending invitation exists.
-    // The ACK route is already installed before the login/startup sync begins.
+    // The invited browser was offline while the creator found its existing
+    // KeyPackage. Bring it online now; it must accept the targeted Welcome.
     await contextC.setOffline(false);
     const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
     if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
@@ -3228,7 +3181,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 10000 },
     );
     assert.equal(await pageC.locator("#group-member-add-form").isVisible(), false,
-      "A pending invitee must not see the creator-only add-member form");
+      "A non-creator invitee must not see the creator-only add-member form");
     const unauthorizedGroupMemberAdd = await pageC.evaluate(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
@@ -3256,7 +3209,7 @@ async function runThreeUserPwaMessagingE2E(
     );
     assert.equal(unauthorizedInviteCancellation.status, 403);
     assert.equal(unauthorizedInviteCancellation.payload.error, "group_creator_device_required",
-      "An invitee must not cancel its own pending invitation through the group-management API");
+      "A joined invitee must not manage or remove its own group membership");
     assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false);
     assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
     const inviteeDeviceInventory = await pageC.evaluate(async () => {
@@ -3268,85 +3221,22 @@ async function runThreeUserPwaMessagingE2E(
       .find((device) => device.isCurrentDevice === true);
     assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
 
-    // Do not start the Welcome-ack deadline while the invitee is still finishing
-    // its asynchronous group-open/KeyPackage publication. First prove that the
-    // creator can see a package owned by the exact invited account and device.
-    await pageB.waitForFunction(
-      async ({ conversationId, memberPublicId, deviceId }) => {
-        const response = await fetch(
-          "/api/v1/conversations/" + conversationId + "/mls/key-packages?limit=20",
-          { cache: "no-store" },
-        );
-        if (!response.ok) return false;
-        const payload = await response.json();
-        return payload.keyPackages?.some((item) =>
-          item.ownerPublicId === memberPublicId && item.deviceId === deviceId) === true;
-      },
-      {
-        conversationId: firstGroupConversationId,
-        memberPublicId: accountCId,
-        deviceId: inviteeCurrentDevice.id,
-      },
-      { timeout: 30000, polling: 500 },
-    );
-
-    e2eStage = "wait for third invitee Welcome ACK and verify cancellation gate";
     await pageB.waitForFunction(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
         if (!response.ok) return false;
-        const payload = await response.json();
-        return payload.pendingInvite?.publicId === memberPublicId &&
-          payload.pendingInvite?.stage === "waiting_for_welcome_ack";
+        const roster = await response.json();
+        return roster.pendingInvite === null && roster.members.some((item) =>
+          item.public_id === memberPublicId && item.status === "joined");
       },
       { conversationId: firstGroupConversationId, memberPublicId: accountCId },
-      { timeout: 20000 },
+      { timeout: 30000 },
     );
+    await pageB.locator("#group-members-refresh").click();
+    await waitForComposer(pageC);
+    await waitForComposer(pageB);
+    await waitForComposer(pageA);
 
-    // Wait for both the browser request and the Playwright route callback.
-    // The request event fires just before the callback runs, so awaiting only
-    // page.waitForRequest() can race the callback's flag update.
-    await groupWelcomeAckRequest;
-    await groupWelcomeAckInterceptedPromise;
-    assert.equal(groupWelcomeAckIntercepted, true,
-      "The third invitee must reach the targeted Welcome ACK before the cancellation gate is checked");
-    const pendingAfterWelcomeCreation = await pageB.evaluate(async (conversationId) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-      return { status: response.status, payload: await response.json() };
-    }, firstGroupConversationId);
-    const inviteeDevicesAfterWelcomeCreation = await pageC.evaluate(async () => {
-      const response = await fetch("/api/v1/devices");
-      return { status: response.status, payload: await response.json() };
-    });
-    assert.equal(pendingAfterWelcomeCreation.status, 200);
-    assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.publicId, accountCId,
-      "The serialized pending slot must still belong to the exact third invitee: " +
-        JSON.stringify(pendingAfterWelcomeCreation.payload));
-    const inviteUiStatus = await pageB.locator("#mls-setup-status").textContent();
-    assert.equal(pendingAfterWelcomeCreation.payload.pendingInvite?.stage, "waiting_for_welcome_ack",
-      "After the targeted Commit/Welcome is stored, the invite is no longer cancellable: " +
-        JSON.stringify({
-          group: pendingAfterWelcomeCreation.payload,
-          inviteeDevices: inviteeDevicesAfterWelcomeCreation,
-          inviteUiStatus,
-        }));
-    const lateCancellation = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberPublicId }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
-    assert.equal(lateCancellation.status, 409);
-    assert.equal(lateCancellation.payload.error, "group_invite_already_advanced",
-      "A pending invite cannot be cancelled after its MLS Commit/Welcome has been created");
-
-    // Now allow the already-received targeted Welcome to be ACKed. This lets
-    // the invitation complete normally and proves the temporary hold did not
-    // prevent the third device from joining the group.
-    assert.equal(typeof releaseGroupWelcomeAck, "function");
-    releaseGroupWelcomeAck();
     // Keep the route installed after opening the gate: ACK retries may still be
     // in flight, and unroute() can race their pending route.continue() calls.
     // The resolved gate now lets every subsequent ACK pass through normally.
