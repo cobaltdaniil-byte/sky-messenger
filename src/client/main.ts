@@ -44,11 +44,13 @@ import {
 const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
 let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? null;
 
-type AdminPortalMode = "login" | "setup" | null;
+type AdminPortalMode = "login" | "setup" | "register" | null;
 let adminPortalMode: AdminPortalMode =
   window.location.pathname === "/admin/setup" ? "setup" :
-    window.location.pathname === "/admin" ? "login" : null;
+    window.location.pathname === "/admin/register" ? "register" :
+      window.location.pathname === "/admin" ? "login" : null;
 let adminSetupAvailable = false;
+let adminInvitationToken = "";
 
 const app = document.querySelector<HTMLElement>("#app");
 
