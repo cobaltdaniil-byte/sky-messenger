@@ -36,6 +36,27 @@ export function shouldDiscoverMlsKeyPackages(
 }
 
 /**
+ * An initial creator-only MLS epoch may be created only while the server says
+ * the original creator is the sole joined account and its first invite has not
+ * yet been bound to a KeyPackage. Never create a fresh epoch over an existing
+ * multi-member group whose local creator state is missing.
+ */
+export function canInitializeCreatorOnlyMlsGroup(input: {
+  isCreatorDevice: boolean;
+  activeAccountPublicId: string | null;
+  pendingInviteStage: "waiting_for_key_package" | "waiting_for_welcome_ack" | null;
+  members: readonly {
+    public_id: string;
+    status: "joined" | "pending" | "not_joined";
+  }[];
+}): boolean {
+  if (!input.isCreatorDevice || !input.activeAccountPublicId ||
+      input.pendingInviteStage !== "waiting_for_key_package") return false;
+  const joined = input.members.filter((member) => member.status === "joined");
+  return joined.length === 1 && joined[0]?.public_id === input.activeAccountPublicId;
+}
+
+/**
  * Creates the original creator device's MLS group as soon as the server group
  * exists. The creator must be able to send while an invited member is offline
  * or has not published a KeyPackage yet; invitation/Welcome delivery remains
