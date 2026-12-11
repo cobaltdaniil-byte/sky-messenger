@@ -76,7 +76,7 @@ export interface AdminReport {
   updatedAt: number;
   reporter: { skyId: string; displayName: string };
   target: { skyId: string; displayName: string };
-  assignedSkyId: string | null;
+  assignedAdminName: string | null;
 }
 export interface AdminAuditEvent {
   id: number;
@@ -98,7 +98,7 @@ export interface AdminBot {
   rateLimitPerMinute: number;
   createdAt: number;
   updatedAt: number;
-  createdBySkyId: string;
+  createdByName: string;
 }
 export interface AdminBotCreated {
   ok: true;
