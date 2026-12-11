@@ -3907,3 +3907,43 @@ input::placeholder { color: #a4b5c1; }
     display: none !important;
   }
 }
+
+/* Mobile section refinements: conversation list without avatars and full-width settings. */
+@media (max-width: 760px) {
+  /* Avatars belong to the opened conversation, not the conversation list. */
+  .chat-sidebar .conversation-list-avatar {
+    display: none !important;
+  }
+
+  .chat-sidebar .conversation-button {
+    gap: 0;
+  }
+
+  /* Keep Settings aligned with the full-width Chats, Contacts and Calls views.
+     The top bar stays edge-to-edge; only the settings content gets side gutters. */
+  #main-view-profile {
+    display: flex !important;
+    flex: 1 1 0%;
+    align-self: stretch;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0 0 calc(22px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  #main-view-profile > .messenger-topbar {
+    align-self: stretch;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  #main-view-profile > :not(.messenger-topbar) {
+    margin-left: 14px;
+    margin-right: 14px;
+  }
+}
