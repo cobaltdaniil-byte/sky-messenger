@@ -2284,3 +2284,14 @@
 - Браузерный E2E обновлён: все три запроса на контакт создаются через реальный поиск и профиль, затем проверяются отмена, отклонение и принятие. После этого сценарий продолжает тестирование прямого MLS и группового чата, включая отправку сообщения после Welcome.
 - Коммиты в этой ветке: `b248fbd6b21dc88fba80f4e34d1754b2d5ff9958` (действие в профиле), `ce2a1f28b6116fdb813ea347205eed3a2329ba8a` (стили), `74c438fa087dc1dbfd763a02c73990c12571ffae` (E2E). Новый CI run `48830593418` запущен на последнем SHA; итоговый статус ещё ожидается.
 - Не считать отправку в продакшене подтверждённой до успешного browser E2E и отдельной проверки на опубликованной версии VDS.
+
+
+## 2026-12-11 — checkpoint: group messaging fix deployed to VDS
+
+- PR #16 was merged into `feature/vds-node-migration` only. Merge commit: `1551287f128111a28127140e3e2e82876aa9d187`. `main` was not changed.
+- GitHub Actions VDS deployment run `48832809231` completed **SUCCESS** for that exact merge commit.
+- SSH host-key fingerprint matched the provider-confirmed value before deployment. The isolated VDS checkout was pinned to the merge commit.
+- PostgreSQL migration state verified on VDS: `MIGRATIONS=29`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=4`. Deployment log confirms existing PostgreSQL data was preserved and no Cloudflare D1 snapshot was imported.
+- Build and public HTTPS checks completed: OPAQUE authentication/registration configured, Node API health passed, `https://msg.cobaltinc.ru/` and `/health` returned successfully, static PWA cache policy verified. Deploy log: `DEPLOYMENT_OK https://msg.cobaltinc.ru/`; deployed build commit `1551287`.
+- Browser E2E is **not yet green**. The latest three-user Chromium run `48832517491` reached the direct-chat pre-Welcome draft check and failed because the test expected the Send button to be disabled. The current client deliberately permits a direct-chat Send intent to be queued locally while Welcome is pending; the form handler does not queue or transmit the message until MLS is joined. The test assertion is stale and must be updated to validate this queued-intent behavior, then continue through the group-create / group-message scenario.
+- No claim is made that group message delivery has been verified end-to-end on VDS. Continue from the current deployed commit, fix the stale browser assertion, rerun E2E, and deploy any subsequent code changes through the same VDS workflow.
