@@ -3947,3 +3947,209 @@ input::placeholder { color: #a4b5c1; }
     margin-right: 14px;
   }
 }
+
+/* Settings page: account identity, privacy and session controls. */
+.settings-identity-panel,
+.settings-privacy-panel,
+.settings-session-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 18px;
+  border: 1px solid #e3edf4;
+  border-radius: 17px;
+  background: #fff;
+  box-shadow: 0 5px 18px rgba(34, 111, 153, .035);
+}
+
+.settings-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-section-heading h3,
+.settings-session-panel h3 {
+  margin: 0;
+  color: #31566d;
+  font-size: .96rem;
+}
+
+.settings-section-heading p,
+.settings-session-panel p {
+  margin: 5px 0 0;
+  color: #78909f;
+  font-size: .76rem;
+  line-height: 1.5;
+}
+
+.settings-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-identity-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid #e8f0f5;
+  border-radius: 12px;
+  background: #f9fcfe;
+}
+
+.settings-identity-field span {
+  color: #8499a6;
+  font-size: .7rem;
+}
+
+.settings-identity-field strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #274c64;
+  font-size: .9rem;
+  font-weight: 750;
+}
+
+.settings-identity-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.settings-identity-actions .small-action {
+  margin: 0;
+}
+
+.settings-copy-status {
+  min-height: 1.2em;
+  margin: 0;
+  color: #458263;
+  font-size: .73rem;
+}
+
+.settings-privacy-row {
+  display: grid;
+  grid-template-columns: 35px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 0;
+  border-top: 1px solid #edf2f6;
+}
+
+.settings-privacy-icon {
+  display: grid;
+  width: 35px;
+  height: 35px;
+  place-items: center;
+  border-radius: 11px;
+  color: #2787bd;
+  background: #edf7fd;
+  font-size: 1.2rem;
+  font-weight: 750;
+}
+
+.settings-privacy-row strong {
+  color: #3c6177;
+  font-size: .8rem;
+}
+
+.settings-privacy-row p {
+  margin: 4px 0 0;
+  color: #8195a2;
+  font-size: .73rem;
+  line-height: 1.45;
+}
+
+.settings-state-label {
+  padding: 5px 8px;
+  border-radius: 999px;
+  color: #347b5c;
+  background: #edf8f2;
+  font-size: .66rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.settings-session-panel {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  margin-top: 4px;
+  margin-bottom: 0;
+  background: #f9fcfe;
+}
+
+.settings-logout-button {
+  flex: 0 0 auto;
+  margin: 0;
+  color: #a64e52;
+  border: 1px solid #f0d7d7;
+  border-radius: 10px;
+  background: #fff8f8;
+}
+
+#main-view-profile > .profile-heading {
+  margin-bottom: 18px;
+}
+
+#main-view-profile > .profile-heading .eyebrow {
+  margin: 0 0 6px;
+  color: #69a8cc;
+  font-size: .67rem;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+
+#main-view-profile > .profile-heading h2 {
+  color: #31566d;
+  font-size: 1.3rem;
+}
+
+@media (max-width: 620px) {
+  .settings-identity-panel,
+  .settings-privacy-panel,
+  .settings-session-panel {
+    gap: 12px;
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .settings-identity-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-privacy-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  .settings-privacy-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .settings-state-label {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .settings-session-panel {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .settings-logout-button {
+    justify-self: stretch;
+    text-align: center;
+  }
+
+  .settings-identity-actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
