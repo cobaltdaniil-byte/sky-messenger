@@ -53,7 +53,12 @@ const fixture = `<!doctype html>
                     <div class="conversation-heading-copy"><h3>Контакт</h3><p>Защищённая переписка</p></div>
                     <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
                   </header>
-                  <main id="message-history"></main>
+                  <main id="message-history">
+                    <article class="message-placeholder message-bubble is-mine">
+                      <p class="message-body">Проверочное сообщение</p>
+                      <div class="message-meta-row"><time class="message-time item-meta">14:32</time><span class="message-receipt is-read">✓✓</span></div>
+                    </article>
+                  </main>
                   <section id="group-members-panel" hidden></section>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
@@ -228,6 +233,8 @@ try {
             sendBackground: getComputedStyle(send).backgroundImage,
             dove: send.querySelector("img")?.getAttribute("src"),
             sendSize: Math.round(send.getBoundingClientRect().width),
+            clockColor: getComputedStyle(document.querySelector(".message-time")).color,
+            clockBackground: getComputedStyle(document.querySelector(".message-time")).backgroundColor,
           };
         }, theme);
         assert.ok(themeReport.background.includes(theme === "dark" ? "chat-bg-dark.svg" : "chat-bg-light.svg"),
@@ -235,6 +242,14 @@ try {
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
         assert.equal(themeReport.dove, "/sky-send-dove.svg", "send button must retain the official dove");
+        if (theme === "dark") {
+          assert.notEqual(themeReport.clockBackground, "rgba(0, 0, 0, 0)",
+            `dark theme message time must have its own dark surface at ${width}px: ${JSON.stringify(themeReport)}`);
+          assert.ok(themeReport.clockBackground.includes("4, 17, 32"),
+            `dark theme message time surface must not remain white at ${width}px: ${JSON.stringify(themeReport)}`);
+          assert.equal(themeReport.clockColor, "rgb(228, 242, 255)",
+            `dark theme message time text must be high contrast at ${width}px: ${JSON.stringify(themeReport)}`);
+        }
         if (mode === "open-chat") {
           assert.ok(themeReport.sendSize >= 44,
             `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);
