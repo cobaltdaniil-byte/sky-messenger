@@ -23,16 +23,20 @@ const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /**
- * A joined group creator must continue discovering packages for pending invites.
- * A joined direct-chat initiator has no pending peer to invite.
+ * A group creator discovers KeyPackages only while the exact pending invite
+ * still waits for one. Once Welcome is issued or acknowledged, polling the
+ * package endpoint is unnecessary and can exhaust the MLS delivery rate limit.
  */
 export function shouldDiscoverMlsKeyPackages(
   conversationKind: "direct" | "group",
   invitationRole: "initiator" | "recipient" | null,
   joined: boolean,
+  pendingInviteStage: "waiting_for_key_package" | "waiting_for_welcome_ack" | null = null,
 ): boolean {
-  return invitationRole === "initiator" &&
-    (conversationKind === "group" || !joined);
+  if (invitationRole !== "initiator") return false;
+  return conversationKind === "group"
+    ? pendingInviteStage === "waiting_for_key_package"
+    : !joined;
 }
 
 /**
