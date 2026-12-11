@@ -21,6 +21,25 @@ export interface AdminRegistrationFinishInput {
   login: string;
   registrationRecord: string;
 }
+export interface AdminInvitationDetails {
+  displayName: string;
+  role: "admin" | "moderator" | "support";
+  expiresAt: number;
+}
+export interface InvitedAdminRegistrationStartInput {
+  token: string;
+  login: string;
+  registrationRequest: string;
+}
+export interface InvitedAdminRegistrationStartResult {
+  registrationResponse: string;
+  serverStaticPublicKey: string;
+}
+export interface InvitedAdminRegistrationFinishInput {
+  token: string;
+  login: string;
+  registrationRecord: string;
+}
 interface LoginStartInput {
   login: string;
   startLoginRequest: string;
@@ -108,6 +127,52 @@ export const adminAuthApi = {
     }, (value) => {
       const body = record(value);
       if (body.ok !== true) throw new Error("Не удалось создать административную личность.");
+      return parseAdmin(body.admin);
+    });
+  },
+  inspectInvitation(token: string): Promise<AdminInvitationDetails> {
+    return request(root + "/registration/check", {
+      method: "POST", body: JSON.stringify({ token }),
+    }, (value) => {
+      const body = record(value);
+      if (body.ok !== true) throw new Error("Приглашение администратора недействительно.");
+      const invitation = record(body.invitation);
+      const role = invitation.role;
+      if (role !== "admin" && role !== "moderator" && role !== "support") {
+        throw new Error("Приглашение содержит недопустимую административную роль.");
+      }
+      const expiresAt = invitation.expiresAt;
+      if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
+        throw new Error("Сервер вернул некорректный срок приглашения.");
+      }
+      return {
+        displayName: stringField(invitation, "displayName"),
+        role,
+        expiresAt,
+      };
+    });
+  },
+  startInvitedRegistration(input: InvitedAdminRegistrationStartInput): Promise<InvitedAdminRegistrationStartResult> {
+    return request(root + "/registration/start", {
+      method: "POST", body: JSON.stringify(input),
+    }, (value) => {
+      const body = record(value);
+      const expiresInSeconds = body.expiresInSeconds;
+      if (typeof expiresInSeconds !== "number" || !Number.isFinite(expiresInSeconds)) {
+        throw new Error("Сервер вернул некорректный срок регистрации.");
+      }
+      return {
+        registrationResponse: stringField(body, "registrationResponse"),
+        serverStaticPublicKey: stringField(body, "serverStaticPublicKey"),
+      };
+    });
+  },
+  finishInvitedRegistration(input: InvitedAdminRegistrationFinishInput): Promise<AdminIdentity> {
+    return request(root + "/registration/finish", {
+      method: "POST", body: JSON.stringify(input),
+    }, (value) => {
+      const body = record(value);
+      if (body.ok !== true) throw new Error("Не удалось создать административную учётную запись.");
       return parseAdmin(body.admin);
     });
   },
