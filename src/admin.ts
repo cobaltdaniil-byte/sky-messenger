@@ -1,8 +1,6 @@
 import type { Env } from "./env.js";
-import {
-  originIsAllowed,
-  resolveAuthenticatedAccount,
-} from "./auth/handlers.js";
+import { originIsAllowed } from "./auth/handlers.js";
+import { resolveAuthenticatedAdmin } from "./admin-auth.js";
 
 type Plan = "free" | "paid";
 type MetricStatus = "ready" | "partial" | "not_connected" | "unavailable";
@@ -498,7 +496,7 @@ export async function handleAdminRequest(
     return json({ error: "method_not_allowed", message: "Метод запроса не поддерживается." }, 405);
   }
 
-  const account = await resolveAuthenticatedAccount(request, env);
+  const account = await resolveAuthenticatedAdmin(request, env);
   if (!account) return json({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
   if (account.role !== "owner") {
     return json({ error: "owner_required", message: "Доступ разрешён только владельцу SKY." }, 403);
