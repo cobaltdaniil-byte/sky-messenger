@@ -1,6 +1,7 @@
 name: Diagnose SKY VDS group message sending
 
 # Read-only live VDS snapshot; this workflow never changes accounts, chats, or delivery rows.
+# Re-run after background creator-side group invitation reconciliation rollout.
 
 on:
   workflow_dispatch:
