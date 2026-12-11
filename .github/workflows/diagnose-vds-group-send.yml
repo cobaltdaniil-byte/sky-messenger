@@ -103,6 +103,29 @@ jobs:
             INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
             WHERE c.kind = 'group' AND d.packet_type = 'application'
               AND d.created_at > (extract(epoch from now()) * 1000)::bigint - 3600000;
+          SELECT 'GROUP_APPLICATION_DELIVERIES_ALL_TIME=' || count(*)
+            FROM mls_deliveries d
+            INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
+            WHERE c.kind = 'group' AND d.packet_type = 'application';
+          SELECT 'GROUP_MLS_GROUPS_WITH_ZERO_JOINED_DEVICES=' || count(*)
+            FROM (
+              SELECT c.conversation_uuid
+              FROM conversations c
+              LEFT JOIN conversation_group_devices d
+                ON d.conversation_uuid = c.conversation_uuid
+              WHERE c.kind = 'group'
+              GROUP BY c.conversation_uuid
+              HAVING count(d.device_uuid) = 0
+            ) empty_groups;
+          SELECT 'GROUP_MLS_MIN_JOINED_DEVICES_PER_GROUP=' || coalesce(min(member_count), 0)
+            FROM (
+              SELECT c.conversation_uuid, count(d.device_uuid) AS member_count
+              FROM conversations c
+              LEFT JOIN conversation_group_devices d
+                ON d.conversation_uuid = c.conversation_uuid
+              WHERE c.kind = 'group'
+              GROUP BY c.conversation_uuid
+            ) group_counts;
           SELECT 'GROUP_APPLICATION_RECEIPTS_PENDING=' || count(*)
             FROM mls_device_delivery_receipts r
             INNER JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid
