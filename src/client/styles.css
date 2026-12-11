@@ -6127,8 +6127,8 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   display: block;
   width: 100%;
   min-width: 0;
-  margin-left: auto;
-  text-align: right;
+  margin-left: 0;
+  text-align: left;
 }
 
 /* Show each contact's real avatar at the left of the chat list on phones. */
@@ -6150,4 +6150,25 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     flex: 1 1 0%;
     min-width: 0;
   }
+}
+
+
+/* Chat list: keep the display name prominent and the SKY ID on the right. */
+.chat-sidebar .conversation-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chat-sidebar .conversation-copy > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1.02rem;
+}
+.chat-sidebar .conversation-copy > .item-meta {
+  flex: 0 1 auto;
+  max-width: 46%;
+  margin-left: auto;
+  font-size: .78rem;
+  text-align: right;
 }

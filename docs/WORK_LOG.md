@@ -2200,3 +2200,12 @@
 
 - Final CI confirmation: `48770721527` — `success`; all 35 viewport/mode combinations passed, including chat-list avatar visibility, header avatar visibility, full-width contact title and right-aligned SKY ID.
 - VDS deployment confirmation: `48770714270` — `success`; build `ea1a0a0` is live at `https://msg.cobaltinc.ru/`. PostgreSQL remained at 28 applied migrations and 4 accounts; no account or history data was reset.
+
+
+## 2026-12-11 — список чатов и возврат SKY ID в личной переписке
+
+- В боковом списке переписок имя контакта сделано крупнее, а SKY ID перенесён вправо в ту же строку.
+- В открытой личной переписке SKY ID снова выравнивается слева непосредственно под именем собеседника.
+- Обновлены мобильные проверки: строка списка, размер имени, выравнивание ID в списке и исходное положение ID в шапке личного чата.
+- Service Worker обновлён до `sky-static-v18`, чтобы PWA запросила новую сборку и не оставила старые стили в кеше.
+- Правка подготовлена непосредственно в ветке `feature/vds-node-migration`; без переноса чужой ветки, без изменения API, базы данных и пользовательских данных.

@@ -17,7 +17,7 @@ assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be availabl
 assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v17"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v18"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
@@ -66,7 +66,7 @@ const fixture = `<!doctype html>
                   <section class="stories-panel" id="stories-panel"></section>
                   <nav class="chat-category-tabs" id="chat-category-tabs"></nav>
                   <div class="main-view-heading"><h2>Чаты</h2></div>
-                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-list-avatar">A</span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">Сообщение</span></span></button></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-list-avatar">A</span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
                 <div class="chat-empty-panel"></div>
                 <section class="conversation-preview" id="conversation-preview" hidden>
@@ -240,6 +240,9 @@ try {
           listAvatarWidth: measured(document.querySelector(".conversation-list-avatar"))?.width ?? 0,
           headerAvatarDisplay: getComputedStyle(document.querySelector(".conversation-avatar")).display,
           headerSubtitleAlign: getComputedStyle(document.querySelector("#conversation-subtitle")).textAlign,
+          listCopyDisplay: getComputedStyle(document.querySelector(".conversation-copy")).display,
+          listNameFontSize: getComputedStyle(document.querySelector(".conversation-copy > strong")).fontSize,
+          listMetaAlign: getComputedStyle(document.querySelector(".conversation-copy > .item-meta")).textAlign,
           headerTitleWidth: measured(document.querySelector("#conversation-title"))?.width ?? 0,
           headerCopyWidth: measured(document.querySelector(".conversation-heading-copy"))?.width ?? 0,
           boxes,
@@ -260,6 +263,12 @@ try {
           `chat list avatar is hidden at ${width}px`);
         assert.ok(report.listAvatarWidth >= 40,
           `chat list avatar is too small at ${width}px: ${report.listAvatarWidth}`);
+        assert.equal(report.listCopyDisplay, "flex",
+          `chat list identity row must use a horizontal flex layout at ${width}px`);
+        assert.ok(Number.parseFloat(report.listNameFontSize) >= 16,
+          `chat list display name must be enlarged at ${width}px: ${report.listNameFontSize}`);
+        assert.equal(report.listMetaAlign, "right",
+          `chat list SKY ID must be aligned right at ${width}px`);
       }
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
@@ -268,8 +277,8 @@ try {
           `message composer still exposes a resize handle at ${width}px: ${report.composerResize}`);
         assert.notEqual(report.headerAvatarDisplay, "none",
           `conversation header avatar is hidden at ${width}px`);
-        assert.equal(report.headerSubtitleAlign, "right",
-          `SKY ID should be aligned to the right at ${width}px`);
+        assert.equal(report.headerSubtitleAlign, "left",
+          `personal-chat SKY ID should stay under the name on the left at ${width}px`);
         assert.ok(report.headerTitleWidth >= report.headerCopyWidth - 1,
           `contact name should span the heading width at ${width}px: ${JSON.stringify(report)}`);
       }
