@@ -267,6 +267,7 @@ try {
           listMetaAlign: getComputedStyle(document.querySelector(".conversation-copy > .item-meta")).textAlign,
           searchDisplay: getComputedStyle(document.querySelector(".messenger-search")).display,
           searchToggleDisplay: getComputedStyle(document.querySelector("#main-search-toggle")).display,
+          topbarDisplay: getComputedStyle(document.querySelector(".messenger-topbar")).display,
           categoryTabsHeight: measured(document.querySelector(".chat-category-tabs"))?.height ?? 0,
           categoryButtonFontSize: getComputedStyle(document.querySelector(".chat-category")).fontSize,
           unreadBadgePlacement: (() => {
@@ -331,8 +332,14 @@ try {
       if (["contacts", "calls", "profile", "open-chat"].includes(mode)) {
         assert.equal(report.searchDisplay, "none",
           `global chat/contact search must be hidden in ${mode} at ${width}px`);
+      }
+      if (["contacts", "calls", "profile"].includes(mode)) {
         assert.equal(report.searchToggleDisplay, "none",
           `the chat-only magnifier must be hidden in ${mode} at ${width}px`);
+      }
+      if (mode === "open-chat") {
+        assert.equal(report.topbarDisplay, "none",
+          `the entire topbar, including the magnifier, must be hidden while a conversation is open at ${width}px`);
       }
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
