@@ -5026,7 +5026,8 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 .conversation-avatar,
 .conversation-list-avatar,
 .profile-large-avatar,
-.profile-avatar-preview {
+.profile-avatar-preview,
+.messenger-account-avatar {
   position: relative;
   overflow: hidden;
 }
