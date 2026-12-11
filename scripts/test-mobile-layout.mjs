@@ -201,6 +201,7 @@ try {
           appWidth: measured(document.querySelector(".messenger-app")),
           activeWidth: measured(active),
           overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
+          composerResize: getComputedStyle(document.querySelector("#mls-message-input")).resize,
           boxes,
           layoutDebug,
           hiddenPanelLeaks,
@@ -217,6 +218,8 @@ try {
       if (mode === "open-chat") {
         assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
           `opened conversation is not full-width at ${width}px: ${JSON.stringify(report)}`);
+        assert.equal(report.composerResize, "none",
+          `message composer still exposes a resize handle at ${width}px: ${report.composerResize}`);
       }
       assert.equal(report.offenders.length, 0,
         `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
