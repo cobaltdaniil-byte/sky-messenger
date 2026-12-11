@@ -327,6 +327,183 @@ async function finishOwnerRegistration(request: Request, env: Env): Promise<Resp
   }
 }
 
+interface AdminRegistrationInviteRow {
+  admin_id: string;
+  opaque_user_identifier: string;
+  login_digest: string;
+  display_name: string;
+  role: "owner" | "admin" | "moderator" | "support";
+  expires_at: number;
+}
+
+function readInviteToken(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value) ? value : null;
+}
+
+async function findAdminInvite(
+  db: D1Database,
+  token: string,
+): Promise<AdminRegistrationInviteRow | null> {
+  const inviteHash = await sha256Base64Url(token);
+  return db.prepare(`
+    SELECT admin_id, opaque_user_identifier, login_digest,
+      display_name, role, expires_at
+    FROM admin_registration_invites
+    WHERE invite_token_hash = ? AND expires_at > ?
+  `).bind(inviteHash, Date.now()).first<AdminRegistrationInviteRow>();
+}
+
+async function inspectAdminRegistration(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAdminAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+  const body = await readJsonObject(request, 8 * 1024);
+  const token = readInviteToken(body?.token);
+  if (!token) return fail(400, "invalid_invitation", "Ссылка приглашения недействительна.");
+  if (!(await consumeAdminRateLimit(
+    configured.db, configured.authIndexSecret, request, "registration-check", 8,
+  ))) {
+    return fail(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+  const invite = await findAdminInvite(configured.db, token);
+  if (!invite) return fail(404, "invitation_not_found", "Приглашение недействительно или уже использовано.");
+  return json({
+    ok: true,
+    invitation: {
+      displayName: invite.display_name,
+      role: invite.role,
+      expiresAt: invite.expires_at,
+    },
+  });
+}
+
+async function startAdminRegistration(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAdminAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+  const body = await readJsonObject(request, 32 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь данные приглашения.");
+  const token = readInviteToken(body.token);
+  const login = normalizeLogin(body.login);
+  if (!token || !login || !isOpaqueIdentifier(body.registrationRequest)) {
+    return fail(400, "invalid_registration", "Проверь логин и данные защищённой регистрации.");
+  }
+  if (!(await consumeAdminRateLimit(
+    configured.db, configured.authIndexSecret, request, "registration-start", 6,
+  ))) {
+    return fail(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+  const invite = await findAdminInvite(configured.db, token);
+  if (!invite) return fail(404, "invitation_not_found", "Приглашение недействительно или уже использовано.");
+  const loginDigest = await keyedDigest(
+    configured.authIndexSecret, "sky-login-index-v1", login,
+  );
+  if (loginDigest !== invite.login_digest) {
+    return fail(400, "invitation_login_mismatch", "Логин не совпадает с тем, который указал владелец SKY.");
+  }
+  try {
+    const { registrationResponse } = opaque.server.createRegistrationResponse({
+      serverSetup: configured.serverSetup,
+      userIdentifier: invite.opaque_user_identifier,
+      registrationRequest: body.registrationRequest,
+    });
+    return json({
+      registrationResponse,
+      serverStaticPublicKey: opaque.server.getPublicKey(configured.serverSetup),
+      expiresInSeconds: 120,
+    });
+  } catch {
+    return fail(400, "registration_unavailable", "Не удалось начать защищённую регистрацию администратора.");
+  }
+}
+
+async function finishAdminRegistration(request: Request, env: Env): Promise<Response> {
+  const configured = await requireAdminAuthEnvironment(env);
+  if (!configured.ok) return configured.response;
+  const body = await readJsonObject(request, 32 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь данные регистрации.");
+  const token = readInviteToken(body.token);
+  const login = normalizeLogin(body.login);
+  const registrationRecord = isOpaqueIdentifier(body.registrationRecord)
+    ? body.registrationRecord : null;
+  if (!token || !login || !registrationRecord) {
+    return fail(400, "invalid_registration", "Данные регистрации администратора недействительны.");
+  }
+  if (!(await consumeAdminRateLimit(
+    configured.db, configured.authIndexSecret, request, "registration-finish", 6,
+  ))) {
+    return fail(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
+  }
+  const invite = await findAdminInvite(configured.db, token);
+  if (!invite) return fail(404, "invitation_not_found", "Приглашение недействительно или уже использовано.");
+  const loginDigest = await keyedDigest(
+    configured.authIndexSecret, "sky-login-index-v1", login,
+  );
+  if (loginDigest !== invite.login_digest) {
+    return fail(400, "invitation_login_mismatch", "Логин не совпадает с приглашением владельца SKY.");
+  }
+
+  const inviteHash = await sha256Base64Url(token);
+  const now = Date.now();
+  const sessionToken = randomToken();
+  const sessionHash = await sha256Base64Url(sessionToken);
+  try {
+    const results = await configured.db.batch([
+      configured.db.prepare(`
+        INSERT INTO admin_principals (
+          admin_id, opaque_user_identifier, login_digest,
+          opaque_registration_record, display_name, role, created_at
+        )
+        SELECT admin_id, opaque_user_identifier, login_digest,
+          ?, display_name, role, ?
+        FROM admin_registration_invites
+        WHERE invite_token_hash = ? AND expires_at > ?
+          AND login_digest = ? AND NOT EXISTS (
+            SELECT 1 FROM admin_principals existing
+            WHERE existing.admin_id = admin_registration_invites.admin_id
+               OR existing.login_digest = admin_registration_invites.login_digest
+          )
+        ON CONFLICT DO NOTHING
+      `).bind(registrationRecord, now, inviteHash, now, loginDigest),
+      configured.db.prepare(`
+        INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at)
+        SELECT ?, admin_id, ?, ?
+        FROM admin_registration_invites
+        WHERE invite_token_hash = ? AND expires_at > ?
+          AND EXISTS (
+            SELECT 1 FROM admin_principals principal
+            WHERE principal.admin_id = admin_registration_invites.admin_id
+              AND principal.opaque_user_identifier = admin_registration_invites.opaque_user_identifier
+          )
+      `).bind(
+        sessionHash, now, now + SESSION_LIFETIME_SECONDS * 1000,
+        inviteHash, now,
+      ),
+      configured.db.prepare(`
+        DELETE FROM admin_registration_invites
+        WHERE invite_token_hash = ? AND EXISTS (
+          SELECT 1 FROM admin_sessions WHERE token_hash = ?
+        )
+      `).bind(inviteHash, sessionHash),
+    ]);
+    if (results[0]?.meta.changes !== 1 ||
+        results[1]?.meta.changes !== 1 ||
+        results[2]?.meta.changes !== 1) {
+      return fail(409, "invitation_already_used", "Приглашение уже использовано или истекло.");
+    }
+    const admin = await configured.db.prepare(`
+      SELECT admin_id, display_name, role
+      FROM admin_principals WHERE admin_id = ? AND disabled_at IS NULL
+    `).bind(invite.admin_id).first<AuthenticatedAdmin>();
+    if (!admin) return fail(409, "registration_conflict", "Не удалось завершить создание администратора.");
+    return json(
+      { ok: true, admin: { id: admin.adminId, displayName: admin.displayName, role: admin.role } },
+      201,
+      { "Set-Cookie": adminSessionCookie(sessionToken) },
+    );
+  } catch {
+    return fail(409, "registration_conflict", "Не удалось завершить регистрацию. Проверь приглашение и попробуй снова.");
+  }
+}
+
 async function startAdminLogin(request: Request, env: Env): Promise<Response> {
   const configured = await requireAdminAuthEnvironment(env);
   if (!configured.ok) return configured.response;
@@ -557,6 +734,15 @@ export async function handleAdminAuthRequest(
     }
     if (endpoint === "setup/finish") {
       return request.method === "POST" ? await finishOwnerRegistration(request, env) : methodNotAllowed("POST");
+    }
+    if (endpoint === "registration/check") {
+      return request.method === "POST" ? await inspectAdminRegistration(request, env) : methodNotAllowed("POST");
+    }
+    if (endpoint === "registration/start") {
+      return request.method === "POST" ? await startAdminRegistration(request, env) : methodNotAllowed("POST");
+    }
+    if (endpoint === "registration/finish") {
+      return request.method === "POST" ? await finishAdminRegistration(request, env) : methodNotAllowed("POST");
     }
     if (endpoint === "login/start") {
       return request.method === "POST" ? await startAdminLogin(request, env) : methodNotAllowed("POST");
