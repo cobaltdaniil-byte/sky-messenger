@@ -210,7 +210,7 @@ async function isDirectConversationBlocked(
 async function consumeRateLimit(
   db: D1Database,
   accountUuid: string,
-  action: "key-package-claim" | "key-package-list" | "delivery-send" | "delivery-poll" | "delivery-ack" | "conversation-read" | "message-receipts" | "unread-counts",
+  action: "key-package-claim" | "delivery-send" | "delivery-poll",
   limit: number,
   windowMs: number,
   now: number,
@@ -566,7 +566,7 @@ async function listKeyPackages(
   const now = Date.now();
   await db.prepare("DELETE FROM mls_deliveries WHERE conversation_uuid = ? AND expires_at <= ?")
     .bind(conversationId, now).run();
-  if (!(await consumeRateLimit(db, account.accountUuid, "key-package-list", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const rawLimit = url.searchParams.get("limit");
@@ -2119,7 +2119,7 @@ async function acknowledgeDelivery(
   if ("response" in requestingDevice) return requestingDevice.response;
 
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-ack", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
 
@@ -2279,7 +2279,7 @@ async function markConversationMessagesRead(
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "conversation-read", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const updated = await db.prepare([
@@ -2340,7 +2340,7 @@ async function listMessageReceiptSummaries(
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "message-receipts", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const placeholders = ids.map(() => "?").join(", ");
@@ -2397,7 +2397,7 @@ async function listUnreadConversationCounts(
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
   if ("response" in requestingDevice) return requestingDevice.response;
   const now = Date.now();
-  if (!(await consumeRateLimit(db, account.accountUuid, "unread-counts", 120, 60_000, now))) {
+  if (!(await consumeRateLimit(db, account.accountUuid, "delivery-poll", 120, 60_000, now))) {
     return json({ error: "rate_limited" }, 429);
   }
   const query = [
