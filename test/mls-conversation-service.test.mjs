@@ -12,6 +12,7 @@ import {
   queueMlsConversationMessage,
   sendMlsConversationMessage,
   shouldDiscoverMlsKeyPackages,
+  shouldRetryMlsGroupKeyPackageDiscovery,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { mlsConversationGroupRecordId, MlsWelcomeKeyPackageNotFoundError } from "../.test-build/src/client/mls-group-manager.js";
@@ -108,6 +109,29 @@ test("joined group creators continue discovering KeyPackages for pending invites
 test("joined direct-chat initiators stop discovering packages after the peer joins", () => {
   assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", true), false);
   assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", false), true);
+});
+
+test("group creator retries KeyPackage discovery when the invited member has not published yet", () => {
+  assert.equal(
+    shouldRetryMlsGroupKeyPackageDiscovery("group", "initiator", "waiting_for_key_package", false),
+    true,
+  );
+  assert.equal(
+    shouldRetryMlsGroupKeyPackageDiscovery("group", "initiator", "waiting_for_key_package", true),
+    false,
+  );
+  assert.equal(
+    shouldRetryMlsGroupKeyPackageDiscovery("group", "initiator", "waiting_for_welcome_ack", false),
+    false,
+  );
+  assert.equal(
+    shouldRetryMlsGroupKeyPackageDiscovery("direct", "initiator", "waiting_for_key_package", false),
+    false,
+  );
+  assert.equal(
+    shouldRetryMlsGroupKeyPackageDiscovery("group", "recipient", "waiting_for_key_package", false),
+    false,
+  );
 });
 
 test("recipients and devices without an invitation role do not discover invitations", () => {
