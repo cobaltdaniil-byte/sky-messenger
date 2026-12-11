@@ -1,0 +1,5298 @@
+import "./styles.css";
+import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
+import {
+  adminConsoleApi,
+  submitUserReport,
+  type AdminUser,
+  type AdminDevice,
+  type AdminReport,
+  type AdminAuditEvent,
+  type AdminBot,
+} from "./admin-console-api.js";
+import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
+import { authApi } from "./auth-api.js";
+import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
+import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
+import { getAuthAvailability } from "./auth-availability.js";
+import { authFlow } from "./auth-flow.js";
+import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
+import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
+import { isOpaqueClientConfigured } from "./opaque-client.js";
+import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
+import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
+import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
+import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
+import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
+import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
+import { countUnreadConversations } from "./unread-chat-count.js";
+import { mlsStateVault } from "./mls-vault.js";
+import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
+import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
+import { restoreMlsHistoryBackupFromStore } from "./mls-history-backup.js";
+import {
+  decodeMlsHistoryArchiveMessages,
+  mergeMlsConversationMessages,
+  wipeMlsHistoryArchiveMap,
+  renderMlsConversationMessages,
+  type MlsConversationDisplayMessage,
+  type MlsMessageAuthor,
+} from "./mls-history-view.js";
+
+const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
+let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? null;
+
+const app = document.querySelector<HTMLElement>("#app");
+
+if (!app) {
+  throw new Error("SKY application root is missing");
+}
+
+app.innerHTML = `
+  <main class="page-shell">
+    <section class="auth-card" aria-labelledby="brand-title">
+      <header class="brand-header">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" role="presentation">
+            <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+            <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <p class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</p>
+        <h1 id="brand-title">SKY</h1>
+        <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
+      </header>
+
+      <section class="install-panel" id="install-panel" hidden aria-live="polite">
+        <div>
+          <strong>Установи SKY на телефон</strong>
+          <p id="install-help">Открой SKY как приложение — с отдельной иконкой и полноэкранным режимом.</p>
+        </div>
+        <button class="install-button" id="install-button" type="button" hidden>Установить</button>
+      </section>
+
+      <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
+        <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
+        <button class="tab-button" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="panel-register" data-tab="register">Создать аккаунт</button>
+      </div>
+
+      <section id="panel-login" class="form-panel" role="tabpanel" aria-labelledby="tab-login">
+        <h2>С возвращением</h2>
+        <p class="section-copy">Войди в свой аккаунт SKY.</p>
+        <form id="login-form" autocomplete="on">
+          <label for="login-identifier">Логин</label>
+          <input id="login-identifier" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Твой логин" required />
+          <label for="login-password">Пароль</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Твой пароль" required />
+          <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
+          <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
+        </form>
+        <button class="text-button" type="button" data-tab="recoveryInfo">Восстановить доступ</button>
+      </section>
+
+      <section id="panel-register" class="form-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
+        <h2>Создай свой SKY</h2>
+        <p class="section-copy">Данные аккаунта защищаются на устройстве до передачи серверу.</p>
+        <form id="register-form" autocomplete="on">
+          <label for="register-name">Имя</label>
+          <input id="register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
+          <label for="register-login">Логин</label>
+          <input id="register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
+          <label for="register-phone">Номер телефона</label>
+          <input id="register-phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" placeholder="+7..." required />
+          <p class="field-help">Номер попадёт только в зашифрованный приватный профиль. Сервер не получит его открытым текстом.</p>
+          <label for="register-password">Пароль</label>
+          <input id="register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
+          <label for="owner-bootstrap-token">Код первоначальной настройки владельца</label>
+          <input id="owner-bootstrap-token" name="owner-bootstrap-token" type="password" autocomplete="off" placeholder="Заполняется только при создании первого аккаунта" />
+          <p class="field-help">Оставь поле пустым, если создаёшь обычный аккаунт. Код не сохраняется в приложении.</p>
+          <button class="primary-button" id="register-submit" type="submit" disabled>Регистрация временно отключена</button>
+          <p class="form-message" id="register-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
+        <h2>Восстановление доступа</h2>
+        <p class="section-copy">Введи логин и все 12 слов. Фраза проверяется и используется только локально; сервер получит одноразовую криптографическую подпись, но не сами слова и не производный секрет.</p>
+        <form id="recovery-form" autocomplete="off">
+          <label for="recovery-login">Логин аккаунта</label>
+          <input id="recovery-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="Твой логин" required />
+          <label for="recovery-phrase">Полная recovery phrase (12 слов по порядку)</label>
+          <textarea id="recovery-phrase" name="recovery-phrase" rows="4" maxlength="240" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Введи 12 слов через пробел" required></textarea>
+          <p class="field-help">Не вставляй фразу в чаты и не делай скриншоты. После восстановления она будет очищена из формы.</p>
+          <button class="primary-button" id="recovery-submit" type="submit" disabled>Восстановление временно отключено</button>
+          <p class="form-message" id="recovery-message" role="status" aria-live="polite"></p>
+        </form>
+        <p class="privacy-note">Recovery phrase восстанавливает master key и приватный профиль. История старых сообщений и MLS-состояние не восстанавливаются без отдельной зашифрованной резервной копии или передачи с доверенного устройства.</p>
+        <button class="text-button" type="button" data-tab="login">Вернуться ко входу</button>
+      </section>
+
+      <section id="recovery-root" class="form-panel" hidden></section>
+      <section id="account-panel" class="form-panel" hidden>
+        <div class="messenger-app">
+          <header class="messenger-topbar">
+            <div class="messenger-brand">
+              <span class="messenger-brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" role="presentation">
+                  <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+                  <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="messenger-brand-copy">
+                <strong>SKY</strong>
+                <span>Твоё пространство общения</span>
+              </span>
+            </div>
+            <label class="messenger-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+              <span class="visually-hidden">Поиск по чатам и контактам</span>
+              <input id="main-search" type="search" autocomplete="off" placeholder="Поиск по чатам и контактам" />
+            </label>
+            <div class="messenger-account-chip" aria-label="Текущий аккаунт">
+              <span class="messenger-account-avatar" aria-hidden="true">S</span>
+              <span class="messenger-account-meta">
+                <strong id="messenger-top-name">SKY</strong>
+                <span id="messenger-top-id">Аккаунт</span>
+              </span>
+            </div>
+          </header>
+
+          <div class="messenger-main-area">
+            <section class="main-view" id="main-view-chats" data-main-view="chats">
+              <div class="chat-workspace">
+                <aside class="chat-sidebar" id="chat-sidebar" aria-label="Список переписок">
+                <section class="stories-panel" id="stories-panel" aria-label="Истории">
+                <div class="stories-heading">
+                <div>
+                <h2>Истории</h2>
+                <p>Короткие моменты от твоих контактов</p>
+                </div>
+                <span class="feature-note">Публикации ещё не подключены</span>
+                </div>
+                <div class="stories-rail">
+                <button class="story-create" type="button" disabled aria-label="Моя история. Создание историй пока недоступно">
+                <span class="story-create-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </span>
+                <span>Моя история</span>
+                </button>
+                <p class="stories-empty">Здесь появятся истории твоих контактов</p>
+                </div>
+                </section>
+                
+                <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
+                <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
+                <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
+                <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
+                </nav>
+                  <div class="main-view-heading">
+                <div>
+                  <h2>Чаты</h2>
+                  <p>Личные и групповые переписки</p>
+                </div>
+                <button class="small-action group-create-toggle" id="group-create-toggle"
+                  type="button" aria-expanded="false" aria-controls="group-create-form"
+                  disabled hidden>Создать группу</button>
+              </div>
+              <form class="group-create-form group-link-join-form" id="group-link-join-form" hidden>
+                <strong>Приглашение в группу</strong>
+                <p class="privacy-note">По этой ссылке можно отправить запрос создателю группы. Доступ к сообщениям появится только после одобрения и защищённого подключения.</p>
+                <p class="form-message group-link-join-status" id="group-link-join-status" role="status" aria-live="polite"></p>
+                <div class="group-create-actions">
+                  <button class="install-button" id="group-link-join-submit" type="submit">Запросить вступление</button>
+                </div>
+              </form>
+              <form class="group-create-form" id="group-create-form" hidden>
+                <div class="group-create-fields">
+                  <label for="group-create-name">
+                    Название группы
+                    <input id="group-create-name" type="text" maxlength="64" autocomplete="off"
+                      placeholder="Например, Друзья" required />
+                  </label>
+                  <label for="group-create-member">
+                    Первый участник
+                    <select id="group-create-member" required>
+                      <option value="">Выбери подтверждённый контакт</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="privacy-note">Выбери первого участника группы. После создания ты сможешь приглашать другие подтверждённые контакты в разделе «Участники».</p>
+                <p class="form-message group-create-help" id="group-create-help" role="status" aria-live="polite"></p>
+                <div class="group-create-actions">
+                  <button class="install-button" id="group-create-submit" type="submit" disabled>Создать группу</button>
+                  <button class="small-action" id="group-create-cancel" type="button">Отмена</button>
+                </div>
+              </form>
+              <p class="form-message group-create-status" id="group-create-status" role="status" aria-live="polite"></p>
+              <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
+                <p class="empty-state">Загружаем переписки…</p>
+              </div>
+                </aside>
+                <section class="chat-empty-panel" id="chat-empty-panel">
+                  <div class="chat-empty-content">
+                    <span class="chat-empty-icon" aria-hidden="true">
+                      <svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/><path d="M16 17h16M16 23h10"/></svg>
+                    </span>
+                    <h3>Выбери переписку</h3>
+                    <p>Открой чат слева, чтобы продолжить общение.</p>
+                  </div>
+                </section>
+                <section class="conversation-preview" id="conversation-preview" hidden>
+                  <header class="conversation-header">
+                    <button class="chat-back-button" id="conversation-back-button" type="button"
+                      aria-label="Вернуться к списку переписок" title="Назад">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
+                    </button>
+                    <span class="conversation-avatar" id="conversation-avatar" aria-hidden="true">?</span>
+                    <div class="conversation-heading-copy" id="group-info-trigger"
+                      tabindex="-1" aria-controls="group-members-panel">
+                      <h3 id="conversation-title">Переписка</h3>
+                      <p id="conversation-subtitle">Защищённый чат</p>
+                    </div>
+                    <div class="conversation-header-actions">
+                      <button class="chat-header-action" type="button" disabled
+                        aria-label="Голосовой звонок — скоро" title="Голосовые звонки появятся после подключения медиосвязи">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
+                      </button>
+                      <button class="chat-header-action" type="button" disabled
+                        aria-label="Видеозвонок — скоро" title="Видеозвонки появятся после подключения медиосвязи">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
+                      </button>
+                    </div>
+                  </header>
+                <section class="group-members-panel" id="group-members-panel" hidden
+                  aria-labelledby="group-members-title">
+                  <div class="group-members-heading">
+                    <h4 id="group-members-title">Участники группы</h4>
+                    <button class="small-action" id="group-members-refresh" type="button">Обновить</button>
+                  </div>
+                  <p class="group-description-text" id="group-description-text">
+                    Описание не добавлено.
+                  </p>
+                  <form class="group-create-form group-rename-form" id="group-rename-form" hidden>
+                    <label for="group-rename-name">
+                      Название группы
+                      <input id="group-rename-name" type="text" maxlength="64"
+                        autocomplete="off" required />
+                    </label>
+                    <p class="form-message group-rename-status" id="group-rename-status"
+                      role="status" aria-live="polite"></p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-rename-submit"
+                        type="submit" disabled>Сохранить название</button>
+                    </div>
+                  </form>
+                  <form class="group-create-form group-description-form" id="group-description-form" hidden>
+                    <label for="group-description-input">
+                      Описание группы
+                      <textarea id="group-description-input" rows="3" maxlength="280"
+                        placeholder="Расскажи, для чего эта группа"></textarea>
+                    </label>
+                    <p class="form-message group-description-status" id="group-description-status"
+                      role="status" aria-live="polite"></p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-description-submit"
+                        type="submit" disabled>Сохранить описание</button>
+                    </div>
+                  </form>
+                  <section class="group-invite-link-panel" id="group-invite-link-panel" hidden>
+                    <h5>Приглашение по ссылке</h5>
+                    <label for="group-invite-link-expiry">Срок действия</label>
+                    <div class="group-create-actions">
+                      <select id="group-invite-link-expiry">
+                        <option value="24">24 часа</option>
+                        <option value="168" selected>7 дней</option>
+                        <option value="720">30 дней</option>
+                      </select>
+                      <button class="install-button" id="group-invite-link-create" type="button">Создать ссылку</button>
+                    </div>
+                    <input id="group-invite-link-value" type="text" readonly hidden aria-label="Ссылка-приглашение" />
+                    <div class="group-create-actions" id="group-invite-link-actions" hidden>
+                      <button class="small-action" id="group-invite-link-copy" type="button">Копировать ссылку</button>
+                      <button class="small-action" id="group-invite-link-revoke" type="button">Отозвать</button>
+                    </div>
+                    <p class="form-message group-invite-link-status" id="group-invite-link-status" role="status" aria-live="polite"></p>
+                  </section>
+                  <section class="group-join-requests-panel" id="group-join-requests-panel" hidden>
+                    <h5>Запросы на вступление</h5>
+                    <div class="messenger-list group-join-requests-list" id="group-join-requests-list"></div>
+                    <p class="form-message group-join-requests-status" id="group-join-requests-status" role="status" aria-live="polite"></p>
+                  </section>
+                  <p class="form-message group-members-status" id="group-members-status"
+                    role="status" aria-live="polite">Загружаем участников…</p>
+                  <div class="messenger-list group-members-list" id="group-members-list"></div>
+                  <form class="group-create-form group-member-add-form" id="group-member-add-form" hidden>
+                    <label for="group-member-add-select">
+                      Следующий участник
+                      <select id="group-member-add-select" required>
+                        <option value="">Выбери подтверждённый контакт</option>
+                      </select>
+                    </label>
+                    <p class="privacy-note">Добавь подтверждённый контакт. SKY подключит его к группе автоматически.</p>
+                    <div class="group-create-actions">
+                      <button class="install-button" id="group-member-add-submit" type="submit" disabled>Добавить участника</button>
+                    </div>
+                  </form>
+                </section>
+                <div id="message-history" class="message-history"></div>
+                <section class="mls-setup-panel" id="mls-setup-panel" hidden aria-label="Защищённое подключение устройств">
+                  <h4>Защита переписки</h4>
+                  <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
+                  <div class="mls-setup-actions" hidden>
+                    <button class="small-action" id="mls-publish-key-package" type="button">Опубликовать ключ моего устройства</button>
+                    <button class="small-action" id="mls-refresh-key-packages" type="button">Найти устройства собеседника</button>
+                    <button class="small-action" id="mls-sync-inbox" type="button">Проверить приглашения</button>
+                  </div>
+                  <div class="messenger-list" id="mls-key-package-list" hidden></div>
+                </section>
+                <form class="mls-message-form" id="mls-message-form" hidden>
+                  <label class="visually-hidden" for="mls-message-input">Сообщение</label>
+                  <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
+                  <div class="mls-message-actions">
+                    <button class="install-button mls-send-button" id="mls-message-send" type="submit" disabled aria-label="Отправить сообщение">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7.5 18-3.8-7.7L2 9.5 21 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.7 13.3 21 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                      <span class="visually-hidden">Отправить</span>
+                    </button>
+                  </div>
+                  <p class="form-message" id="mls-message-status" role="status" aria-live="polite"></p>
+                </form>
+                  <p class="privacy-note conversation-privacy-note">Сообщения в SKY защищены сквозным шифрованием.</p>
+                </section>
+              </div>
+            </section>
+
+            <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
+              <div class="main-view-heading">
+                <div>
+                  <h2>Контакты</h2>
+                  <p>Находи людей по публичному SKY ID</p>
+                </div>
+              </div>
+              <form class="contact-add-form" id="contact-add-form">
+                <label for="contact-sky-id">Добавить контакт по SKY ID</label>
+                <div class="contact-add-row">
+                  <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="SKY ID" required />
+                  <button class="install-button" type="submit">Найти</button>
+                </div>
+                <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
+              </form>
+              <div id="contact-list" class="messenger-list contact-list" aria-live="polite">
+                <p class="empty-state">Загружаем контакты…</p>
+              </div>
+              <section class="user-report-panel" aria-labelledby="user-report-title">
+                <h3 id="user-report-title">Пожаловаться на пользователя</h3>
+                <p>Жалоба отправляется модераторам. Не прикладывай секретные ключи или содержимое личной переписки.</p>
+                <form id="user-report-form" class="user-report-form">
+                  <label for="user-report-sky-id">SKY ID пользователя</label>
+                  <input id="user-report-sky-id" inputmode="numeric" maxlength="9" required placeholder="123456789" />
+                  <label for="user-report-category">Причина</label>
+                  <select id="user-report-category" required>
+                    <option value="spam">Спам</option><option value="harassment">Оскорбления или травля</option>
+                    <option value="impersonation">Выдаёт себя за другого</option><option value="scam">Мошенничество</option>
+                    <option value="inappropriate">Недопустимое поведение</option><option value="other">Другое</option>
+                  </select>
+                  <label for="user-report-details">Описание</label>
+                  <textarea id="user-report-details" rows="3" maxlength="2000" minlength="10" required placeholder="Опиши ситуацию (10–2000 символов)"></textarea>
+                  <button class="small-action" type="submit">Отправить жалобу</button>
+                </form>
+                <p class="form-message" id="user-report-status" role="status" aria-live="polite"></p>
+              </section>
+            </section>
+
+            <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
+              <div class="feature-placeholder">
+                <span class="feature-placeholder-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
+                </span>
+                <h2>Звонки и конференции</h2>
+                <p>Голосовые, видеозвонки и групповые конференции предусмотрены концепцией SKY. Этот раздел появится после завершения проверки защищённого медиасоединения.</p>
+              </div>
+            </section>
+
+            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
+              <div class="profile-heading">
+                <div>
+                  <p class="eyebrow">ПРОФИЛЬ И БЕЗОПАСНОСТЬ</p>
+                  <h2 id="account-heading">Настройки</h2>
+                  <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
+                </div>
+              </div>
+              <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-identity-title">Мой аккаунт</h3>
+                    <p>Данные, по которым тебя могут найти в SKY.</p>
+                  </div>
+                </div>
+                <div class="settings-identity-grid">
+                  <div class="settings-identity-field">
+                    <span>Имя</span>
+                    <strong id="settings-account-name">—</strong>
+                  </div>
+                  <div class="settings-identity-field">
+                    <span>SKY ID</span>
+                    <strong id="settings-account-id">—</strong>
+                  </div>
+                </div>
+                <div class="settings-identity-actions">
+                  <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
+                  <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
+                </div>
+              </section>
+              <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
+                    <p>Личные данные не должны становиться частью публичного профиля.</p>
+                  </div>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
+                  <div>
+                    <strong>Номер телефона</strong>
+                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
+                  </div>
+                  <span class="settings-state-label">Скрыт</span>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
+                  <div>
+                    <strong>Пароль и фраза восстановления</strong>
+                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                  </div>
+                  <span class="settings-state-label">Защищены</span>
+                </div>
+              </section>
+              <section class="device-management-panel" aria-labelledby="device-management-title">
+                <div class="device-management-heading">
+                  <div>
+                    <h3 id="device-management-title">Устройства</h3>
+                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                  </div>
+                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                </div>
+                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                <div class="device-management-list" id="device-management-list">
+                  <p class="empty-state">Список появится после подтверждения устройства.</p>
+                </div>
+              </section>
+              <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                <div class="history-backup-heading">
+                  <h3 id="history-backup-title">Резервная копия истории</h3>
+                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+                </div>
+                <div class="history-backup-actions">
+                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
+                </div>
+                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+              </section>
+              <section class="settings-session-panel" aria-labelledby="settings-session-title">
+                <div>
+                  <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
+                  <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
+                </div>
+                <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
+              </section>
+            </section>
+
+            <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
+              <div class="admin-heading">
+                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
+                <button class="small-action" id="admin-refresh" type="button">Обновить</button>
+              </div>
+              <div class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
+                <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true">Обзор</button>
+                <button type="button" data-admin-panel="users" role="tab" aria-selected="false">Пользователи</button>
+                <button type="button" data-admin-panel="reports" role="tab" aria-selected="false">Жалобы</button>
+                <button type="button" data-admin-panel="bots" role="tab" aria-selected="false">Боты</button>
+                <button type="button" data-admin-panel="roles" role="tab" aria-selected="false">Роли и права</button>
+                <button type="button" data-admin-panel="audit" role="tab" aria-selected="false">Журнал действий</button>
+                <button type="button" data-admin-panel="resources" role="tab" aria-selected="false">Ресурсы</button>
+              </div>
+              <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
+
+              <section class="admin-console-panel" data-admin-content="overview" id="admin-console-overview">
+                <div class="admin-stats-grid" id="admin-stats-grid">
+                  <article><span>Аккаунты</span><strong id="admin-stat-accounts">—</strong><small id="admin-stat-signups">Регистрации: —</small></article>
+                  <article><span>Верифицированы</span><strong id="admin-stat-verified">—</strong><small id="admin-stat-unverified">Ожидают: —</small></article>
+                  <article><span>Устройства</span><strong id="admin-stat-devices">—</strong><small>Активные зарегистрированные</small></article>
+                  <article><span>Группы</span><strong id="admin-stat-groups">—</strong><small>Групповые переписки</small></article>
+                  <article><span>Жалобы</span><strong id="admin-stat-reports">—</strong><small id="admin-stat-open-reports">Открытые: —</small></article>
+                  <article><span>Ограничения</span><strong id="admin-stat-restricted">—</strong><small>Блокировки и приостановки</small></article>
+                  <article><span>Боты</span><strong id="admin-stat-bots">—</strong><small id="admin-stat-active-bots">Активные: —</small></article>
+                  <article><span>Администраторы</span><strong id="admin-stat-admins">—</strong><small>Назначенные роли</small></article>
+                </div>
+                <p class="privacy-note">Админка показывает только метаданные аккаунтов и системные события. Сервер не предоставляет доступ к текстам, ключам или содержимому E2EE-переписок.</p>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="users" id="admin-console-users" hidden>
+                <div class="admin-section-heading">
+                  <div><h3>Пользователи SKY</h3><p>Поиск по SKY ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
+                  <button class="small-action" id="admin-users-refresh" type="button">Обновить</button>
+                </div>
+                <div class="admin-table-toolbar">
+                  <input id="admin-user-search" type="search" maxlength="80" placeholder="Например, 483920175 или имя" aria-label="Поиск пользователей" />
+                  <button class="small-action" id="admin-user-search-button" type="button">Найти</button>
+                </div>
+                <div class="admin-user-list" id="admin-users-list"><p class="empty-state">Выполни поиск пользователей.</p></div>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="reports" id="admin-console-reports" hidden>
+                <div class="admin-section-heading">
+                  <div><h3>Жалобы пользователей</h3><p>Разбор обращений без просмотра содержимого зашифрованных переписок.</p></div>
+                  <select id="admin-report-filter" aria-label="Фильтр жалоб">
+                    <option value="">Все статусы</option><option value="new">Новые</option>
+                    <option value="reviewing">На рассмотрении</option><option value="resolved">Решены</option><option value="rejected">Отклонены</option>
+                  </select>
+                </div>
+                <div class="admin-report-list" id="admin-reports-list"><p class="empty-state">Жалобы пока не загружены.</p></div>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="bots" id="admin-console-bots" hidden>
+                <div class="admin-section-heading"><div><h3>Каталог ботов</h3><p>Создание и модерация ботов. Новые боты по умолчанию выключены.</p></div></div>
+                <form class="admin-bot-form" id="admin-bot-form">
+                  <label>Название бота<input id="admin-bot-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
+                  <label>Описание<input id="admin-bot-description" maxlength="500" placeholder="Что умеет этот бот" /></label>
+                  <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
+                  <label>Разрешения
+                    <select id="admin-bot-permissions" multiple size="4" aria-label="Разрешения бота">
+                      <option value="messages:read">Чтение сообщений</option>
+                      <option value="messages:send">Отправка сообщений</option>
+                      <option value="groups:read">Просмотр групп</option>
+                      <option value="contacts:read">Просмотр контактов</option>
+                    </select>
+                  </label>
+                  <button class="small-action" type="submit" id="admin-bot-create">Создать выключенного бота</button>
+                </form>
+                <p class="form-message" id="admin-bot-status" role="status" aria-live="polite"></p>
+                <div class="admin-bot-token" id="admin-bot-token" hidden></div>
+                <div class="admin-bot-list" id="admin-bots-list"><p class="empty-state">Боты пока не загружены.</p></div>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="roles" id="admin-console-roles" hidden>
+                <div class="admin-section-heading"><div><h3>Роли и разрешения</h3><p>Владелец имеет полный доступ. Административные роли назначаются только владельцем.</p></div></div>
+                <div class="admin-role-grid">
+                  <article><strong>Владелец</strong><p>Полный доступ, назначение ролей, настройки безопасности, аудит и управление всеми разделами.</p></article>
+                  <article><strong>Администратор</strong><p>Пользователи, SKY ID, верификация, блокировки, устройства, жалобы, статистика, боты и аудит. Не может назначать владельцев или других администраторов.</p></article>
+                  <article><strong>Модератор</strong><p>Просмотр пользователей, проверка аккаунтов, обработка жалоб, статистика и журнал действий.</p></article>
+                  <article><strong>Поддержка</strong><p>Просмотр аккаунтов, зарегистрированных устройств и обращений. Без блокировок и изменения идентификаторов.</p></article>
+                </div>
+                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API.</p>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="audit" id="admin-console-audit" hidden>
+                <div class="admin-section-heading"><div><h3>Журнал действий</h3><p>Кто, когда и над каким объектом выполнил административное действие.</p></div>
+                  <button class="small-action" id="admin-audit-refresh" type="button">Обновить</button>
+                </div>
+                <div class="admin-audit-list" id="admin-audit-list"><p class="empty-state">Журнал пока не загружен.</p></div>
+              </section>
+
+              <section class="admin-console-panel" data-admin-content="resources" id="admin-console-resources" hidden>
+                <div class="admin-summary-row">
+                  <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
+                  <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
+                  <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+                </div>
+                <section class="admin-section" aria-labelledby="admin-workers-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-d1-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Чтение, запись, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-do-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-do-metrics"></div>
+                </section>
+                <section class="admin-section" aria-labelledby="admin-runtime-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, а не общая дневная квота.</p></div></div>
+                  <div class="admin-static-limits" id="admin-runtime-limits"></div>
+                </section>
+                <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
+                  <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится read-only токен Cloudflare Analytics.</p>
+                </section>
+              </section>
+            </section>
+          </div>
+
+          <nav class="messenger-bottom-nav" aria-label="Основная навигация">
+            <div class="rail-brand" aria-label="SKY Messenger">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M12 31.5h23.2a7.3 7.3 0 0 0 .4-14.6 12 12 0 0 0-22.8 2.2A6.3 6.3 0 0 0 12 31.5Z" fill="currentColor"/>
+                <path d="M17 25h14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+              <strong>SKY</strong>
+            </div>
+            <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span>
+              <span>Чаты</span>
+              <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
+            </button>
+            <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
+              <span>Группы</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="calls" aria-label="Звонки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg></span>
+              <span>Звонки</span>
+            </button>
+            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Истории — скоро">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></span>
+              <span>Истории</span>
+            </button>
+            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Боты — скоро">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
+              <span>Боты</span>
+            </button>
+            <span class="rail-nav-spacer" aria-hidden="true"></span>
+            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
+              <span>Контакты</span>
+            </button>
+            <button class="bottom-nav-item admin-nav-item" type="button" data-main-nav="admin" aria-label="Админ-панель" hidden>
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
+              <span>Админка</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
+              <span>Настройки</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <div class="server-status" id="server-status" role="status" aria-live="polite">
+        <span class="status-indicator" aria-hidden="true"></span>
+        Проверяем настройки безопасной авторизации…
+      </div>
+      <footer class="security-footer">
+        <span>SKY · защищённое пространство</span>
+        <span id="footer-state">Функции включаются после проверки сервера</span>
+      </footer>
+    </section>
+  </main>
+`;
+
+// Place the global header inside the chat list so the desktop workspace follows
+// the familiar messenger layout: navigation rail, searchable chat list, conversation.
+const messengerTopbar = document.querySelector<HTMLElement>(".messenger-topbar");
+const chatSidebarRoot = document.querySelector<HTMLElement>("#chat-sidebar");
+if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar);
+
+const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
+const tabList = document.querySelector<HTMLElement>(".tab-list");
+const panels = {
+  login: document.querySelector<HTMLElement>("#panel-login"),
+  register: document.querySelector<HTMLElement>("#panel-register"),
+  recoveryInfo: document.querySelector<HTMLElement>("#panel-recovery-info"),
+};
+
+const loginForm = document.querySelector<HTMLFormElement>("#login-form");
+const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const recoveryForm = document.querySelector<HTMLFormElement>("#recovery-form");
+const recoveryButton = document.querySelector<HTMLButtonElement>("#recovery-submit");
+const recoveryMessage = document.querySelector<HTMLElement>("#recovery-message");
+const recoveryLoginInput = document.querySelector<HTMLInputElement>("#recovery-login");
+const recoveryPhraseInput = document.querySelector<HTMLTextAreaElement>("#recovery-phrase");
+const loginButton = document.querySelector<HTMLButtonElement>("#login-submit");
+const registerButton = document.querySelector<HTMLButtonElement>("#register-submit");
+const loginMessage = document.querySelector<HTMLElement>("#login-message");
+const registerMessage = document.querySelector<HTMLElement>("#register-message");
+const statusElement = document.querySelector<HTMLElement>("#server-status");
+const footerState = document.querySelector<HTMLElement>("#footer-state");
+const recoveryRoot = document.querySelector<HTMLElement>("#recovery-root");
+const accountPanel = document.querySelector<HTMLElement>("#account-panel");
+const accountHeading = document.querySelector<HTMLElement>("#account-heading");
+const accountCopy = document.querySelector<HTMLElement>("#account-copy");
+const settingsAccountName = document.querySelector<HTMLElement>("#settings-account-name");
+const settingsAccountId = document.querySelector<HTMLElement>("#settings-account-id");
+const settingsCopySkyIdButton = document.querySelector<HTMLButtonElement>("#settings-copy-sky-id");
+const settingsCopyStatus = document.querySelector<HTMLElement>("#settings-copy-status");
+const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
+const topAccountId = document.querySelector<HTMLElement>("#messenger-top-id");
+const mainSearchInput = document.querySelector<HTMLInputElement>("#main-search");
+const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
+const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
+const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
+const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-view]")];
+const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
+const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tabs");
+const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const adminNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="admin"]');
+const adminRefreshButton = document.querySelector<HTMLButtonElement>("#admin-refresh");
+const adminPanelButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-admin-panel]")];
+const adminPanelContents = [...document.querySelectorAll<HTMLElement>("[data-admin-content]")];
+const adminUserSearch = document.querySelector<HTMLInputElement>("#admin-user-search");
+const adminUserSearchButton = document.querySelector<HTMLButtonElement>("#admin-user-search-button");
+const adminUsersRefreshButton = document.querySelector<HTMLButtonElement>("#admin-users-refresh");
+const adminUsersList = document.querySelector<HTMLElement>("#admin-users-list");
+const adminReportsList = document.querySelector<HTMLElement>("#admin-reports-list");
+const adminReportFilter = document.querySelector<HTMLSelectElement>("#admin-report-filter");
+const adminAuditList = document.querySelector<HTMLElement>("#admin-audit-list");
+const adminAuditRefreshButton = document.querySelector<HTMLButtonElement>("#admin-audit-refresh");
+const adminBotsList = document.querySelector<HTMLElement>("#admin-bots-list");
+const adminBotForm = document.querySelector<HTMLFormElement>("#admin-bot-form");
+const adminBotName = document.querySelector<HTMLInputElement>("#admin-bot-name");
+const adminBotDescription = document.querySelector<HTMLInputElement>("#admin-bot-description");
+const adminBotCommands = document.querySelector<HTMLInputElement>("#admin-bot-commands");
+const adminBotPermissions = document.querySelector<HTMLSelectElement>("#admin-bot-permissions");
+const adminBotStatus = document.querySelector<HTMLElement>("#admin-bot-status");
+const adminBotToken = document.querySelector<HTMLElement>("#admin-bot-token");
+const adminStatus = document.querySelector<HTMLElement>("#admin-status");
+const adminPlan = document.querySelector<HTMLElement>("#admin-plan");
+const adminAnalyticsState = document.querySelector<HTMLElement>("#admin-analytics-state");
+const adminUpdatedAt = document.querySelector<HTMLElement>("#admin-updated-at");
+const adminWorkersSource = document.querySelector<HTMLElement>("#admin-workers-source");
+const adminD1Source = document.querySelector<HTMLElement>("#admin-d1-source");
+const adminDoSource = document.querySelector<HTMLElement>("#admin-do-source");
+const adminWorkersMetrics = document.querySelector<HTMLElement>("#admin-workers-metrics");
+const adminD1Metrics = document.querySelector<HTMLElement>("#admin-d1-metrics");
+const adminDoMetrics = document.querySelector<HTMLElement>("#admin-do-metrics");
+const adminRuntimeLimits = document.querySelector<HTMLElement>("#admin-runtime-limits");
+const adminNotes = document.querySelector<HTMLElement>("#admin-notes");
+const adminAnalyticsHelp = document.querySelector<HTMLElement>("#admin-analytics-help");
+const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
+const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
+const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
+const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#history-backup-save");
+const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
+const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
+const historyBackupArchiveStore = createIndexedDbMlsHistoryArchiveStore();
+const accountKeyStore = createIndexedDbAccountKeyStore();
+let canLogin = false;
+let canRegister = false;
+let activeRecoveryDispose: (() => void) | null = null;
+let accountMasterKey: CryptoKey | null = null;
+let activeAccountPublicId: string | null = null;
+let activeAccountRole: "owner" | "admin" | "moderator" | "support" | "user" = "user";
+let adminRefreshBusy = false;
+let adminConsoleBusy = false;
+let activeAdminPanel = "overview";
+// A just-verified recovery phrase may prepare a local draft beside archived history.
+// This is memory-only and never authorizes MLS delivery before a fresh Welcome.
+let recoveryProofAllowsLocalDrafts = false;
+let activeDeviceSession: ActiveDeviceSession | null = null;
+let mlsGroupManager: MlsGroupManager | null = null;
+let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
+let activeMlsReadReceiptFingerprint = "";
+let disposePendingRegistration: (() => void) | null = null;
+let busy = false;
+let deviceManagementBusy = false;
+let historyBackupBusy = false;
+let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>();
+
+let liveSocket: WebSocket | null = null;
+let liveReconnectTimer: number | null = null;
+let liveConnectTimeout: number | null = null;
+let liveHeartbeatTimer: number | null = null;
+let livePongTimeout: number | null = null;
+let liveRetryDelay = 1000;
+let liveStopped = true;
+let liveAccountPublicId: string | null = null;
+
+function clearLiveSocketTimers(): void {
+  if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
+  if (liveConnectTimeout !== null) window.clearTimeout(liveConnectTimeout);
+  if (liveHeartbeatTimer !== null) window.clearInterval(liveHeartbeatTimer);
+  if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+  liveReconnectTimer = null;
+  liveConnectTimeout = null;
+  liveHeartbeatTimer = null;
+  livePongTimeout = null;
+}
+
+function openLiveEventsSocket(): void {
+  if (liveStopped || !liveAccountPublicId) return;
+  if (liveSocket && (liveSocket.readyState === WebSocket.OPEN ||
+      liveSocket.readyState === WebSocket.CONNECTING)) return;
+
+  const endpoint = new URL("/api/v1/live", window.location.href);
+  endpoint.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(endpoint);
+  liveSocket = socket;
+  // A stalled handshake must not leave the messenger permanently disconnected.
+  liveConnectTimeout = window.setTimeout(() => {
+    liveConnectTimeout = null;
+    if (liveSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+      socket.close(4000, "Live connection timed out");
+    }
+  }, 15_000);
+
+  socket.addEventListener("open", () => {
+    if (liveConnectTimeout !== null) window.clearTimeout(liveConnectTimeout);
+    liveConnectTimeout = null;
+    if (liveSocket !== socket || liveStopped) {
+      socket.close(1000, "Session changed");
+      return;
+    }
+    liveRetryDelay = 1000;
+    liveHeartbeatTimer = window.setInterval(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send("ping");
+        if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+        livePongTimeout = window.setTimeout(() => {
+          if (liveSocket === socket) socket.close(4000, "Live heartbeat timed out");
+        }, 10_000);
+      } catch {
+        socket.close();
+      }
+    }, 25_000);
+
+    // Reconcile active and background inboxes missed while this browser was offline or asleep.
+    void refreshMessenger().then(() => syncBackgroundMlsConversations());
+    if (activeConversation) void syncActiveMlsConversation();
+  });
+
+  socket.addEventListener("message", (message) => {
+    if (liveSocket !== socket) return;
+    if (message.data === "pong") {
+      if (livePongTimeout !== null) window.clearTimeout(livePongTimeout);
+      livePongTimeout = null;
+      return;
+    }
+
+    let event: unknown;
+    try { event = JSON.parse(String(message.data)); } catch { return; }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    const value = event as Record<string, unknown>;
+    if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
+         value.type !== "receipt.updated") ||
+        !(value.conversationId === null || typeof value.conversationId === "string")) return;
+
+    if (value.type === "receipt.updated") {
+      if (typeof value.conversationId === "string" &&
+          activeConversationId === value.conversationId &&
+          activeConversation && isActiveConversationViewVisible()) {
+        void refreshActiveMlsMessageReceipts();
+      }
+      return;
+    }
+
+    // The event already carries the conversation and timestamp. Update ordering
+    // locally rather than re-reading the whole conversation list from D1.
+    if (value.type === "message.created" &&
+        typeof value.conversationId === "string" &&
+        typeof value.createdAt === "number" && Number.isSafeInteger(value.createdAt)) {
+      const updatedConversation = loadedConversations.find(
+        (conversation) => conversation.conversation_uuid === value.conversationId,
+      );
+      if (updatedConversation) {
+        updatedConversation.latest_message_at = Math.max(
+          updatedConversation.latest_message_at ?? updatedConversation.created_at,
+          value.createdAt,
+        );
+        loadedConversations.sort((left, right) =>
+          (right.latest_message_at ?? right.created_at) -
+          (left.latest_message_at ?? left.created_at),
+        );
+        renderConversations(loadedConversations);
+      }
+    }
+
+    // Group membership changes must refresh the roster before MLS sync. For a
+    // same-device re-invite, pendingInvite must be known before an old local
+    // ClientState can make the composer look joined. Ordinary message events
+    // keep the fast path and do not wait for the full conversation-list refresh.
+    if (value.type === "conversation.changed" && typeof value.conversationId === "string") {
+      pendingGroupInviteCheckedAt.delete(value.conversationId);
+    }
+    // Message delivery already identifies the conversation. Do not reload the
+    // contacts and conversation lists for every new message; only structural
+    // changes need the full list refresh.
+    const messengerRefresh = value.type === "conversation.changed"
+      ? refreshMessenger()
+      : Promise.resolve();
+    if (typeof value.conversationId === "string") {
+      if (activeConversationId === value.conversationId && activeConversation &&
+          isActiveConversationViewVisible()) {
+        void (async () => {
+          if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
+            await messengerRefresh;
+          }
+          await syncActiveMlsConversation();
+          if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
+        })();
+      } else {
+        void messengerRefresh.then(() => syncBackgroundMlsConversation(value.conversationId as string));
+      }
+    }
+  });
+
+  socket.addEventListener("error", () => {
+    if (liveSocket === socket) socket.close();
+  });
+
+  socket.addEventListener("close", () => {
+    if (liveSocket !== socket) return;
+    liveSocket = null;
+    clearLiveSocketTimers();
+    if (liveStopped || !liveAccountPublicId) return;
+    const delay = liveRetryDelay;
+    liveRetryDelay = Math.min(liveRetryDelay * 2, 30_000);
+    liveReconnectTimer = window.setTimeout(() => {
+      liveReconnectTimer = null;
+      openLiveEventsSocket();
+    }, delay);
+  });
+}
+
+function startLiveEvents(accountPublicId: string): void {
+  stopLiveEvents();
+  liveStopped = false;
+  liveAccountPublicId = accountPublicId;
+  liveRetryDelay = 1000;
+  openLiveEventsSocket();
+}
+
+function pauseLiveEvents(): void {
+  if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
+  liveReconnectTimer = null;
+  clearLiveSocketTimers();
+  const socket = liveSocket;
+  liveSocket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Page suspended");
+}
+
+function stopLiveEvents(): void {
+  liveStopped = true;
+  liveAccountPublicId = null;
+  pauseLiveEvents();
+}
+
+async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
+  clearRestoredHistoryMessages();
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
+  activeMlsRenderedFingerprint = "";
+  activeMlsOutboundMessageIds = [];
+  activeMlsReceiptSummaryCache.clear();
+  backgroundMlsInboxCursors.clear();
+  backgroundMlsSyncInFlight.clear();
+
+  mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
+
+  mlsOutboxRetryInFlight.clear();
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  mlsGroupManager = null;
+  stopLiveEvents();
+  activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+  activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
+  startLiveEvents(accountPublicId);
+  mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
+  await refreshDeviceManagement();
+
+  let localRestoredCount: number | null = null;
+  try {
+    const cachedRecords = await restoreMlsHistoryBackupFromStore(
+      historyBackupArchiveStore,
+      masterKey,
+      accountPublicId,
+    );
+    if (cachedRecords) {
+      localRestoredCount = replaceRestoredHistoryMessages(cachedRecords);
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent =
+        "Локальный архив не удалось проверить: " + publicError(error);
+    }
+  }
+
+  // Always check the server's active revision, even when a local cache exists.
+  // This updates a second device after another device has uploaded newer history.
+  try {
+    const remote = await mlsHistoryBackupApi.download({
+      accountPublicId,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+    });
+    if (remote) {
+      const restoredCount = replaceRestoredHistoryMessages(remote.records);
+      if (historyBackupStatus) {
+        historyBackupStatus.textContent = restoredCount > 0
+          ? `Зашифрованная история синхронизирована. Сообщений в переписках: ${restoredCount}.`
+          : "Резервная копия проверена, но отображаемых сообщений в ней нет.";
+      }
+    } else if (historyBackupStatus) {
+      historyBackupStatus.textContent = localRestoredCount !== null
+        ? `Локальная резервная копия открыта. Сообщений в переписках: ${localRestoredCount}; новой серверной копии пока нет.`
+        : "Резервной копии истории этого аккаунта пока нет.";
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = localRestoredCount !== null
+        ? `Открыта локальная резервная копия (${localRestoredCount} сообщений); серверную версию проверить не удалось: ${publicError(error)}`
+        : "Не удалось восстановить зашифрованную историю: " + publicError(error);
+    }
+  }
+  updateHistoryBackupControls();
+}
+
+function showTab(name: "login" | "register" | "recoveryInfo"): void {
+  if (tabList) tabList.hidden = false;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+
+  for (const [panelName, panel] of Object.entries(panels)) {
+    if (panel) panel.hidden = panelName !== name;
+  }
+
+  for (const button of tabButtons) {
+    const active = button.dataset.tab === name;
+    if (button.classList.contains("tab-button")) {
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+    }
+  }
+}
+
+type MainViewName = "chats" | "contacts" | "calls" | "profile" | "admin";
+
+function showMainView(name: MainViewName): void {
+  const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
+  for (const panel of mainViewPanels) {
+    panel.hidden = panel !== activePanel;
+  }
+
+  // Keep the search/account header available while browsing Chats or Contacts.
+  // The same element is moved rather than cloned, so its listeners and ID remain unique.
+  if (messengerTopbar) {
+    if (name === "chats" && chatSidebarRoot) {
+      chatSidebarRoot.prepend(messengerTopbar);
+    } else if (activePanel) {
+      activePanel.prepend(messengerTopbar);
+    }
+  }
+
+  for (const button of mainNavButtons) {
+    const active = button.dataset.mainNav === name;
+    button.classList.toggle("is-active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  if (storiesPanel) storiesPanel.hidden = name !== "chats";
+  if (chatCategoryTabs) chatCategoryTabs.hidden = name !== "chats";
+}
+
+function updateUnreadChatBadge(count: number): void {
+  if (!unreadChatBadge) return;
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  unreadChatBadge.hidden = safeCount === 0;
+  unreadChatBadge.textContent = safeCount > 0 ? String(safeCount) : "";
+  unreadChatBadge.setAttribute("aria-label", safeCount + " непрочитанных чатов");
+  chatsNavButton?.setAttribute(
+    "aria-label",
+    safeCount > 0 ? "Чаты, непрочитанных переписок: " + safeCount : "Чаты",
+  );
+}
+
+function setStatus(message: string, state: "online" | "offline" | "locked"): void {
+  if (!statusElement) return;
+  statusElement.dataset.state = state;
+  statusElement.textContent = message;
+}
+
+function setAvailability(registration: boolean, authentication: boolean): void {
+  canRegister = registration;
+  canLogin = authentication;
+
+  if (loginButton) {
+    loginButton.disabled = !canLogin || busy;
+    loginButton.textContent = canLogin ? "Войти" : "Вход временно отключён";
+  }
+  if (registerButton) {
+    registerButton.disabled = !canRegister || busy;
+    registerButton.textContent = canRegister ? "Создать аккаунт" : "Регистрация временно отключена";
+  }
+  if (recoveryButton) {
+    recoveryButton.disabled = !canLogin || busy;
+    recoveryButton.textContent = canLogin ? "Восстановить доступ" : "Восстановление временно отключено";
+  }
+}
+
+function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user"): void {
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (accountPanel) accountPanel.hidden = false;
+  if (accountHeading) accountHeading.textContent = "Настройки";
+  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`;
+  if (settingsAccountName) settingsAccountName.textContent = name;
+  if (settingsAccountId) settingsAccountId.textContent = id;
+  if (settingsCopySkyIdButton) settingsCopySkyIdButton.disabled = !id;
+  if (settingsCopyStatus) settingsCopyStatus.textContent = "";
+  if (topAccountName) topAccountName.textContent = name;
+  if (topAccountId) topAccountId.textContent = "SKY ID " + id;
+  showMainView("chats");
+  if (mainSearchInput) mainSearchInput.value = "";
+  if (logoutButton) logoutButton.disabled = false;
+  activeAccountRole = role;
+  refreshAdminPanelAccess();
+  if (adminNavButton) adminNavButton.hidden = role === "user";
+  if (role === "user" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
+    showMainView("chats");
+  }
+}
+
+
+function formatAdminValue(value: number, unit: string): string {
+  const safe = Math.max(0, value);
+  if (unit === "байт") {
+    if (safe >= 1_000_000_000) return (safe / 1_000_000_000).toFixed(2) + " GB";
+    if (safe >= 1_000_000) return (safe / 1_000_000).toFixed(1) + " MB";
+    if (safe >= 1_000) return (safe / 1_000).toFixed(1) + " KB";
+  }
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(safe) + " " + unit;
+}
+function adminMetricCard(metric: AdminMetric): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "admin-metric-card";
+  card.dataset.status = metric.status;
+  const heading = document.createElement("div");
+  heading.className = "admin-metric-heading";
+  const label = document.createElement("strong");
+  label.textContent = metric.label;
+  const period = document.createElement("span");
+  period.textContent = metric.period;
+  heading.append(label, period);
+
+  const values = document.createElement("div");
+  values.className = "admin-metric-values";
+  const used = document.createElement("div");
+  used.className = "admin-metric-used";
+  const usedLabel = document.createElement("span");
+  usedLabel.textContent = "Использовано";
+  const usedValue = document.createElement("strong");
+  usedValue.textContent = metric.used === null ? "Нет данных" : formatAdminValue(metric.used, metric.unit);
+  used.append(usedLabel, usedValue);
+  const remaining = document.createElement("div");
+  remaining.className = "admin-metric-remaining";
+  const remainingLabel = document.createElement("span");
+  remainingLabel.textContent = metric.limitKind === "included"
+    ? "Осталось до платного объёма"
+    : "Осталось";
+  const remainingValue = document.createElement("strong");
+  remainingValue.textContent = metric.remaining === null
+    ? metric.limit === null ? "Нет общего лимита" : "Не рассчитано"
+    : formatAdminValue(metric.remaining, metric.unit);
+  remaining.append(remainingLabel, remainingValue);
+  values.append(used, remaining);
+  card.append(heading, values);
+
+  if (metric.used !== null && metric.limit !== null && metric.limit > 0) {
+    const progress = document.createElement("div");
+    progress.className = "admin-progress";
+    progress.setAttribute("role", "progressbar");
+    progress.setAttribute("aria-label", metric.label);
+    progress.setAttribute("aria-valuemin", "0");
+    progress.setAttribute("aria-valuemax", "100");
+    const fill = document.createElement("span");
+    const percentage = Math.min(100, Math.max(0, metric.used / metric.limit * 100));
+    fill.style.width = percentage.toFixed(2) + "%";
+    progress.setAttribute("aria-valuenow", percentage.toFixed(1));
+    if (percentage >= 90) progress.dataset.level = "critical";
+    else if (percentage >= 75) progress.dataset.level = "warning";
+    progress.append(fill);
+    card.append(progress);
+  }
+  const limit = document.createElement("p");
+  limit.className = "admin-metric-limit";
+  limit.textContent = metric.limit === null
+    ? "Лимит: не установлен"
+    : (metric.limitKind === "included" ? "Включено: " : "Предел: ") + formatAdminValue(metric.limit, metric.unit);
+  card.append(limit);
+  if (metric.note) {
+    const note = document.createElement("p");
+    note.className = "admin-metric-note";
+    note.textContent = metric.note;
+    card.append(note);
+  }
+  return card;
+}
+function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMetric[], group: AdminMetric["group"]): void {
+  if (!container) return;
+  container.replaceChildren();
+  const matches = metrics.filter((metric) => metric.group === group);
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Показатели пока не получены.";
+    container.append(empty);
+    return;
+  }
+  for (const item of matches) container.append(adminMetricCard(item));
+}
+function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
+  if (!adminRuntimeLimits) return;
+  const rows: Array<[string, string, string]> = [
+    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию · максимум 5 мин", "На один вызов"],
+    ["Память одного isolate", "128 MB", "На один isolate"],
+    ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
+    ["D1-запросов из одного Worker-вызова", plan === "free" ? "50" : "1 000", "На один вызов"],
+    ["Размер одной D1-базы", plan === "free" ? "500 MB" : "10 GB", "На одну базу"],
+    ["Хранилище D1 всего", plan === "free" ? "5 GB" : "1 TB", "Технический максимум аккаунта"],
+    ["Количество D1-баз", plan === "free" ? "10" : "1 000 000", "Технический максимум аккаунта"],
+    ["Классы Durable Objects", plan === "free" ? "100" : "500", "На аккаунт"],
+    ["Хранилище Durable Objects", plan === "free" ? "5 GB" : "Без общего лимита", "На аккаунт"],
+    ["Хранилище одного Durable Object", plan === "free" ? "1 GB" : "10 GB", "На один объект"],
+    ["D1 Time Travel", plan === "free" ? "7 дней" : "30 дней", "Глубина восстановления"],
+  ];
+  adminRuntimeLimits.replaceChildren();
+  for (const [label, value, context] of rows) {
+    const row = document.createElement("div");
+    row.className = "admin-runtime-limit";
+    const title = document.createElement("span");
+    title.textContent = label;
+    const amount = document.createElement("strong");
+    amount.textContent = value;
+    const detail = document.createElement("small");
+    detail.textContent = context;
+    row.append(title, amount, detail);
+    adminRuntimeLimits.append(row);
+  }
+}
+function renderAdminDashboard(result: AdminLimitsResult): void {
+  if (adminPlan) adminPlan.textContent = result.plan === "free" ? "Workers Free" : "Workers Paid";
+  if (adminAnalyticsState) {
+    adminAnalyticsState.textContent = result.analyticsConnected
+      ? Object.values(result.sources).every((state) => state === "ready") ? "Подключён" : "Подключён частично"
+      : "Не подключён";
+  }
+  if (adminUpdatedAt) {
+    adminUpdatedAt.textContent = new Date(result.asOf).toLocaleString("ru-RU", {
+      dateStyle: "short", timeStyle: "medium", timeZone: "Europe/Vilnius",
+    }) + " (Вильнюс)";
+  }
+  if (adminWorkersSource) adminWorkersSource.textContent = result.sources.workers === "ready" ? "Данные получены" : "Нет данных";
+  if (adminD1Source) {
+    adminD1Source.textContent = result.sources.d1 === "ready"
+      ? "Данные получены"
+      : result.sources.d1 === "partial" ? "Данные частично" : "Нет данных";
+  }
+  if (adminDoSource) adminDoSource.textContent = result.sources.durableObjects === "ready" ? "Данные получены" : "Нет данных";
+  renderAdminMetricGroup(adminWorkersMetrics, result.metrics, "workers");
+  renderAdminMetricGroup(adminD1Metrics, result.metrics, "d1");
+  renderAdminMetricGroup(adminDoMetrics, result.metrics, "durable_objects");
+  renderAdminRuntimeLimits(result.plan);
+  if (adminNotes) {
+    adminNotes.replaceChildren();
+    for (const noteText of result.notes) {
+      const item = document.createElement("li");
+      item.textContent = noteText;
+      adminNotes.append(item);
+    }
+  }
+  if (adminAnalyticsHelp) {
+    adminAnalyticsHelp.textContent = result.analyticsConnected
+      ? "Analytics API подключён. Показатели Cloudflare могут поступать с задержкой."
+      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только права Account Analytics Read и D1 Metadata Read; workflow сохранит его как Worker Secret, браузер его не получит.";
+  }
+  if (adminStatus) {
+    adminStatus.textContent = result.analyticsConnected
+      ? "Показатели загружены из Cloudflare Analytics. Для ограничений без счётчика остаток не рассчитывается."
+      : "Пределы тарифа показаны. Фактическое использование появится после подключения read-only Analytics API.";
+  }
+}
+async function refreshAdminDashboard(): Promise<void> {
+  if (activeAccountRole !== "owner" || adminRefreshBusy) return;
+  adminRefreshBusy = true;
+  if (adminRefreshButton) adminRefreshButton.disabled = true;
+  if (adminStatus) adminStatus.textContent = "Запрашиваем Cloudflare Analytics…";
+  try {
+    renderAdminDashboard(await loadAdminLimits());
+  } catch (error) {
+    if (adminStatus) adminStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить лимиты.";
+  } finally {
+    adminRefreshBusy = false;
+    if (adminRefreshButton) adminRefreshButton.disabled = false;
+  }
+}
+
+function adminSetStatus(message: string, isError = false): void {
+  if (!adminStatus) return;
+  adminStatus.textContent = message;
+  adminStatus.dataset.state = isError ? "error" : "ready";
+}
+
+function adminDate(value: number | null): string {
+  return value === null ? "—" : new Date(value).toLocaleString("ru-RU", {
+    dateStyle: "short", timeStyle: "short",
+  });
+}
+
+function adminActionButton(label: string, action: () => void | Promise<void>, kind = "small-action"): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = kind;
+  button.textContent = label;
+  button.addEventListener("click", () => { void action(); });
+  return button;
+}
+
+function renderAdminOverview(stats: {
+  accounts: number; verified: number; unverified: number; signupsToday: number;
+  signups7d: number; activeDevices: number; groups: number; reports: number;
+  openReports: number; administrators: number; bots: number; activeBots: number;
+  restrictedAccounts: number;
+}): void {
+  const values: Array<[string, number]> = [
+    ["admin-stat-accounts", stats.accounts],
+    ["admin-stat-verified", stats.verified],
+    ["admin-stat-unverified", stats.unverified],
+    ["admin-stat-devices", stats.activeDevices],
+    ["admin-stat-groups", stats.groups],
+    ["admin-stat-reports", stats.reports],
+    ["admin-stat-open-reports", stats.openReports],
+    ["admin-stat-restricted", stats.restrictedAccounts],
+    ["admin-stat-bots", stats.bots],
+    ["admin-stat-active-bots", stats.activeBots],
+    ["admin-stat-admins", stats.administrators],
+  ];
+  for (const [id, value] of values) {
+    const element = document.querySelector<HTMLElement>("#" + id);
+    if (element) {
+      const prefix = id.includes("open-reports") ? "Открытые: " :
+        id.includes("unverified") ? "Ожидают: " :
+        id.includes("signups") ? "Регистрации: " : "";
+      element.textContent = prefix + new Intl.NumberFormat("ru-RU").format(value);
+    }
+  }
+  const signups = document.querySelector<HTMLElement>("#admin-stat-signups");
+  if (signups) signups.textContent =
+    "Сегодня: " + stats.signupsToday + " · за 7 дней: " + stats.signups7d;
+}
+
+async function refreshAdminOverview(): Promise<void> {
+  const result = await adminConsoleApi.overview();
+  renderAdminOverview(result.stats);
+  adminSetStatus("Обзор обновлён · " + adminDate(Date.parse(result.asOf)));
+}
+
+async function updateAdminUser(accountId: string, changes: Record<string, unknown>): Promise<void> {
+  try {
+    await adminConsoleApi.updateUser(accountId, changes);
+    adminSetStatus("Изменения пользователя сохранены.");
+    await refreshAdminUsers(adminUserSearch?.value ?? "");
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить пользователя.", true);
+  }
+}
+
+function renderAdminDeviceList(container: HTMLElement, devices: AdminDevice[], accountId: string): void {
+  const list = document.createElement("div");
+  list.className = "admin-device-list";
+  if (!devices.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "У устройств пока нет записей.";
+    list.append(empty);
+  }
+  for (const device of devices) {
+    const row = document.createElement("article");
+    row.className = "admin-device-row";
+    const identity = document.createElement("div");
+    const id = document.createElement("strong");
+    id.textContent = device.id;
+    const meta = document.createElement("small");
+    meta.textContent = "Создано: " + adminDate(device.createdAt) +
+      " · Последняя активность: " + adminDate(device.lastSeenAt);
+    const fingerprint = document.createElement("small");
+    fingerprint.textContent = "Ключ: " + device.fingerprint.slice(0, 12) + "…";
+    identity.append(id, meta, fingerprint);
+    row.append(identity);
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = device.active ? "Активно" : "Отозвано";
+    row.append(status);
+    if (device.active && (activeAccountRole === "owner" || activeAccountRole === "admin")) {
+      row.append(adminActionButton("Отозвать устройство", async () => {
+        if (!window.confirm("Завершить сессии этого устройства?")) return;
+        try {
+          await adminConsoleApi.revokeDevice(accountId, device.id);
+          adminSetStatus("Устройство отозвано, его серверные сессии завершены.");
+          const fresh = await adminConsoleApi.devices(accountId);
+          renderAdminDeviceList(container, fresh.devices, accountId);
+        } catch (error) {
+          adminSetStatus(error instanceof Error ? error.message : "Не удалось отозвать устройство.", true);
+        }
+      }, "small-action danger-action"));
+    }
+    list.append(row);
+  }
+  container.replaceChildren(list);
+}
+
+function renderAdminUsers(users: AdminUser[]): void {
+  if (!adminUsersList) return;
+  adminUsersList.replaceChildren();
+  if (!users.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Пользователи по этому запросу не найдены.";
+    adminUsersList.append(empty);
+    return;
+  }
+
+  for (const user of users) {
+    const card = document.createElement("article");
+    card.className = "admin-user-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const identity = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = user.displayName;
+    const skyId = document.createElement("span");
+    skyId.textContent = "SKY ID " + user.skyId;
+    identity.append(name, skyId);
+    const state = document.createElement("span");
+    state.className = "admin-status-chip";
+    state.textContent = user.status === "active" ? "Активен" :
+      user.status === "suspended" ? "Приостановлен" : "Заблокирован";
+    heading.append(identity, state);
+    card.append(heading);
+
+    const facts = document.createElement("p");
+    facts.className = "admin-user-facts";
+    facts.textContent = (user.verified ? "Верифицирован" : "Не верифицирован") +
+      " · Роль: " + user.role +
+      " · Устройств: " + user.activeDevices +
+      " · Создан: " + adminDate(user.createdAt) +
+      " · Активность: " + adminDate(user.lastSeenAt);
+    card.append(facts);
+    if (user.statusReason) {
+      const reason = document.createElement("p");
+      reason.className = "admin-user-reason";
+      reason.textContent = "Причина ограничения: " + user.statusReason;
+      card.append(reason);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "admin-user-actions";
+
+    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator") {
+      actions.append(adminActionButton(
+        user.verified ? "Снять верификацию" : "Верифицировать",
+        () => updateAdminUser(user.id, { verified: !user.verified }),
+      ));
+    }
+
+    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+      const idInput = document.createElement("input");
+      idInput.className = "admin-inline-input";
+      idInput.inputMode = "numeric";
+      idInput.maxLength = 9;
+      idInput.value = user.skyId;
+      idInput.setAttribute("aria-label", "Новый SKY ID для " + user.displayName);
+      actions.append(idInput, adminActionButton("Сменить SKY ID", async () => {
+        await updateAdminUser(user.id, { skyId: idInput.value.trim() });
+      }));
+      const reasonInput = document.createElement("input");
+      reasonInput.className = "admin-inline-input";
+      reasonInput.maxLength = 500;
+      reasonInput.placeholder = "Причина ограничения";
+      reasonInput.setAttribute("aria-label", "Причина ограничения " + user.displayName);
+      actions.append(reasonInput, adminActionButton(
+        user.status === "active" ? "Заблокировать" : "Снять блокировку",
+        async () => {
+          if (user.status === "active" && reasonInput.value.trim().length < 3) {
+            adminSetStatus("Перед блокировкой укажи причину (минимум 3 символа).", true);
+            reasonInput.focus();
+            return;
+          }
+          await updateAdminUser(user.id, user.status === "active"
+            ? { status: "banned", reason: reasonInput.value.trim() }
+            : { status: "active" });
+        },
+        user.status === "active" ? "small-action danger-action" : "small-action",
+      ));
+
+      if (activeAccountRole === "owner") {
+        const roleSelect = document.createElement("select");
+        roleSelect.className = "admin-inline-select";
+        const roleOptions: Array<[string, string]> = [
+          ["user", "Обычный пользователь"], ["admin", "Администратор"],
+          ["moderator", "Модератор"], ["support", "Поддержка"],
+        ];
+        for (const [value, label] of roleOptions) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          roleSelect.append(option);
+        }
+        roleSelect.value = user.role === "owner" ? "user" : user.role;
+        roleSelect.disabled = user.role === "owner";
+        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+          await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
+        }));
+      }
+    }
+
+    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support") {
+      actions.append(adminActionButton("Устройства", async () => {
+        const existing = card.querySelector<HTMLElement>(".admin-device-detail");
+        if (existing) { existing.remove(); return; }
+        const detail = document.createElement("div");
+        detail.className = "admin-device-detail";
+        detail.textContent = "Загружаем устройства…";
+        card.append(detail);
+        try {
+          const result = await adminConsoleApi.devices(user.id);
+          renderAdminDeviceList(detail, result.devices, user.id);
+        } catch (error) {
+          detail.textContent = error instanceof Error ? error.message : "Не удалось загрузить устройства.";
+        }
+      }));
+    }
+    card.append(actions);
+    adminUsersList.append(card);
+  }
+}
+
+async function refreshAdminUsers(query = ""): Promise<void> {
+  if (!adminUsersList) return;
+  adminUsersList.textContent = "Загружаем список пользователей…";
+  const result = await adminConsoleApi.users(query);
+  renderAdminUsers(result.users);
+  adminSetStatus("Найдено пользователей: " + result.users.length);
+}
+
+function renderAdminReports(reports: AdminReport[]): void {
+  if (!adminReportsList) return;
+  adminReportsList.replaceChildren();
+  if (!reports.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Жалоб с таким статусом нет.";
+    adminReportsList.append(empty);
+    return;
+  }
+  for (const report of reports) {
+    const card = document.createElement("article");
+    card.className = "admin-report-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const title = document.createElement("strong");
+    title.textContent = report.category + " · " + report.target.displayName + " (SKY ID " + report.target.skyId + ")";
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = report.status;
+    heading.append(title, status);
+    const details = document.createElement("p");
+    details.textContent = report.details;
+    const meta = document.createElement("small");
+    meta.textContent = "Отправитель: " + report.reporter.displayName + " · " +
+      adminDate(report.createdAt);
+    card.append(heading, details, meta);
+    if (report.resolutionNote) {
+      const note = document.createElement("p");
+      note.className = "admin-user-reason";
+      note.textContent = "Комментарий модератора: " + report.resolutionNote;
+      card.append(note);
+    }
+    if ((report.status === "new" || report.status === "reviewing") &&
+        activeAccountRole !== "support") {
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      const resolution = document.createElement("input");
+      resolution.className = "admin-inline-input";
+      resolution.maxLength = 1000;
+      resolution.placeholder = "Комментарий к решению";
+      resolution.setAttribute("aria-label", "Комментарий по жалобе");
+      actions.append(resolution);
+      actions.append(adminActionButton("Взять в работу", async () => {
+        await updateAdminReport(report.id, { status: "reviewing" });
+      }));
+      actions.append(adminActionButton("Решить", async () => {
+        if (resolution.value.trim().length < 3) {
+          adminSetStatus("Добавь комментарий к решению жалобы.", true);
+          resolution.focus();
+          return;
+        }
+        await updateAdminReport(report.id, { status: "resolved", resolutionNote: resolution.value.trim() });
+      }));
+      actions.append(adminActionButton("Отклонить", async () => {
+        if (resolution.value.trim().length < 3) {
+          adminSetStatus("Укажи причину отклонения жалобы.", true);
+          resolution.focus();
+          return;
+        }
+        await updateAdminReport(report.id, { status: "rejected", resolutionNote: resolution.value.trim() });
+      }, "small-action danger-action"));
+      card.append(actions);
+    }
+    adminReportsList.append(card);
+  }
+}
+
+async function updateAdminReport(
+  reportId: string,
+  changes: { status: "reviewing" | "resolved" | "rejected"; resolutionNote?: string },
+): Promise<void> {
+  try {
+    await adminConsoleApi.updateReport(reportId, changes);
+    adminSetStatus("Статус жалобы обновлён.");
+    await refreshAdminReports();
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось обновить жалобу.", true);
+  }
+}
+
+async function refreshAdminReports(): Promise<void> {
+  if (!adminReportsList) return;
+  adminReportsList.textContent = "Загружаем жалобы…";
+  const result = await adminConsoleApi.reports(adminReportFilter?.value ?? "");
+  renderAdminReports(result.reports);
+  adminSetStatus("Жалоб загружено: " + result.reports.length);
+}
+
+function renderAdminBots(bots: AdminBot[]): void {
+  if (!adminBotsList) return;
+  adminBotsList.replaceChildren();
+  if (!bots.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Пока нет зарегистрированных ботов.";
+    adminBotsList.append(empty);
+    return;
+  }
+  for (const bot of bots) {
+    const card = document.createElement("article");
+    card.className = "admin-bot-card";
+    const heading = document.createElement("div");
+    heading.className = "admin-user-heading";
+    const name = document.createElement("strong");
+    name.textContent = bot.name + " · " + bot.botId;
+    const status = document.createElement("span");
+    status.className = "admin-status-chip";
+    status.textContent = bot.status === "active" ? "Активен" : bot.status === "disabled" ? "Выключен" : "Заблокирован";
+    heading.append(name, status);
+    const description = document.createElement("p");
+    description.textContent = bot.description || "Без описания.";
+    const meta = document.createElement("small");
+    meta.textContent = "Команды: " + (bot.commands.length ? bot.commands.join(", ") : "не заданы") +
+      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt);
+    card.append(heading, description, meta);
+    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      if (bot.status !== "blocked") {
+        actions.append(adminActionButton(
+          bot.status === "active" ? "Выключить" : "Включить",
+          async () => {
+            await updateAdminBot(bot.id, { status: bot.status === "active" ? "disabled" : "active" });
+          },
+        ));
+        actions.append(adminActionButton("Заблокировать", async () => {
+          await updateAdminBot(bot.id, { status: "blocked" });
+        }, "small-action danger-action"));
+      }
+      card.append(actions);
+    }
+    adminBotsList.append(card);
+  }
+}
+
+async function updateAdminBot(botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status">>): Promise<void> {
+  try {
+    await adminConsoleApi.updateBot(botId, changes);
+    adminSetStatus("Настройки бота сохранены.");
+    await refreshAdminBots();
+    await refreshAdminOverview();
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить бота.", true);
+  }
+}
+
+async function refreshAdminBots(): Promise<void> {
+  if (!adminBotsList) return;
+  adminBotsList.textContent = "Загружаем каталог ботов…";
+  const result = await adminConsoleApi.bots();
+  renderAdminBots(result.bots);
+  adminSetStatus("Ботов в каталоге: " + result.bots.length);
+}
+
+function renderAdminAudit(events: AdminAuditEvent[]): void {
+  if (!adminAuditList) return;
+  adminAuditList.replaceChildren();
+  if (!events.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Административных действий пока нет.";
+    adminAuditList.append(empty);
+    return;
+  }
+  for (const event of events) {
+    const row = document.createElement("article");
+    row.className = "admin-audit-row";
+    const action = document.createElement("strong");
+    action.textContent = event.action;
+    const actor = document.createElement("span");
+    actor.textContent = event.actor.displayName + " · SKY ID " + event.actor.skyId;
+    const target = document.createElement("small");
+    target.textContent = event.targetType + " · " + event.targetId;
+    const date = document.createElement("small");
+    date.textContent = adminDate(event.createdAt);
+    row.append(action, actor, target, date);
+    adminAuditList.append(row);
+  }
+}
+
+async function refreshAdminAudit(): Promise<void> {
+  if (!adminAuditList) return;
+  adminAuditList.textContent = "Загружаем журнал действий…";
+  const result = await adminConsoleApi.audit();
+  renderAdminAudit(result.events);
+  adminSetStatus("Событий в журнале: " + result.events.length);
+}
+
+function setAdminPanel(name: string): void {
+  activeAdminPanel = name;
+  for (const button of adminPanelButtons) {
+    const active = button.dataset.adminPanel === name;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  for (const panel of adminPanelContents) panel.hidden = panel.dataset.adminContent !== name;
+}
+
+function refreshAdminPanelAccess(): void {
+  for (const button of adminPanelButtons) {
+    const panel = button.dataset.adminPanel;
+    button.hidden =
+      (panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
+      (panel === "resources" && activeAccountRole !== "owner") ||
+      (panel === "audit" && activeAccountRole === "support");
+  }
+  if (adminBotForm) adminBotForm.hidden = activeAccountRole !== "owner" && activeAccountRole !== "admin";
+}
+
+async function refreshAdminPanel(): Promise<void> {
+  if (activeAccountRole === "user" || adminConsoleBusy) return;
+  adminConsoleBusy = true;
+  if (adminRefreshButton) adminRefreshButton.disabled = true;
+  try {
+    switch (activeAdminPanel) {
+      case "overview": await refreshAdminOverview(); break;
+      case "users": await refreshAdminUsers(adminUserSearch?.value ?? ""); break;
+      case "reports": await refreshAdminReports(); break;
+      case "bots": await refreshAdminBots(); break;
+      case "audit": await refreshAdminAudit(); break;
+      case "resources":
+        if (activeAccountRole === "owner") await refreshAdminDashboard();
+        break;
+      case "roles": adminSetStatus("Роли проверяются сервером при каждом запросе."); break;
+      default: setAdminPanel("overview"); await refreshAdminOverview();
+    }
+  } catch (error) {
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить раздел администрирования.", true);
+  } finally {
+    adminConsoleBusy = false;
+    if (adminRefreshButton) adminRefreshButton.disabled = false;
+  }
+}
+
+for (const button of adminPanelButtons) {
+  button.addEventListener("click", () => {
+    const panel = button.dataset.adminPanel;
+    if (!panel) return;
+    if ((panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
+        (panel === "resources" && activeAccountRole !== "owner")) return;
+    setAdminPanel(panel);
+    void refreshAdminPanel();
+  });
+}
+
+adminRefreshButton?.addEventListener("click", () => { void refreshAdminPanel(); });
+adminUsersRefreshButton?.addEventListener("click", () => {
+  void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить пользователей.", true));
+});
+adminUserSearchButton?.addEventListener("click", () => {
+  void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Поиск пользователей не выполнен.", true));
+});
+adminUserSearch?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void refreshAdminUsers(adminUserSearch.value).catch((error) =>
+      adminSetStatus(error instanceof Error ? error.message : "Поиск пользователей не выполнен.", true));
+  }
+});
+adminReportFilter?.addEventListener("change", () => {
+  void refreshAdminReports().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить жалобы.", true));
+});
+adminAuditRefreshButton?.addEventListener("click", () => {
+  void refreshAdminAudit().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить аудит.", true));
+});
+adminBotForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions) return;
+  if (activeAccountRole !== "owner" && activeAccountRole !== "admin") return;
+  const name = adminBotName.value.trim();
+  const description = adminBotDescription.value.trim();
+  const commands = adminBotCommands.value.split(",").map((value) => value.trim()).filter(Boolean);
+  const permissions = [...adminBotPermissions.selectedOptions].map((option) => option.value);
+  const submit = adminBotForm.querySelector<HTMLButtonElement>('[type="submit"]');
+  if (submit) submit.disabled = true;
+  if (adminBotStatus) adminBotStatus.textContent = "Создаём бота…";
+  if (adminBotToken) adminBotToken.hidden = true;
+  try {
+    const result = await adminConsoleApi.createBot({ name, description, commands, permissions });
+    if (adminBotStatus) adminBotStatus.textContent = "Бот создан и выключен. Токен показывается только один раз.";
+    if (adminBotToken) {
+      adminBotToken.replaceChildren();
+      const label = document.createElement("p");
+      label.textContent = "Скопируй токен сейчас — повторно он не отображается.";
+      const tokenValue = document.createElement("code");
+      tokenValue.textContent = result.token;
+      const copy = adminActionButton("Скопировать токен", async () => {
+        try {
+          await navigator.clipboard.writeText(result.token);
+          if (adminBotStatus) adminBotStatus.textContent = "Токен скопирован.";
+        } catch {
+          if (adminBotStatus) adminBotStatus.textContent = "Не удалось скопировать. Выдели токен вручную.";
+        }
+      });
+      adminBotToken.append(label, tokenValue, copy);
+      adminBotToken.hidden = false;
+    }
+    adminBotForm.reset();
+    await refreshAdminBots();
+    await refreshAdminOverview();
+  } catch (error) {
+    if (adminBotStatus) adminBotStatus.textContent =
+      error instanceof Error ? error.message : "Не удалось создать бота.";
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
+
+function formatDeviceTimestamp(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
+}
+
+function renderManagedDevices(devices: ManagedDevice[]): void {
+  if (!deviceManagementList) return;
+  deviceManagementList.replaceChildren();
+  if (devices.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Для аккаунта ещё не зарегистрировано ни одного устройства.";
+    deviceManagementList.append(empty);
+    return;
+  }
+
+  for (const device of devices) {
+    const item = document.createElement("article");
+    item.className = "messenger-item device-item";
+    item.dataset.deviceId = device.id;
+    item.dataset.currentDevice = String(device.isCurrentDevice);
+
+    const heading = document.createElement("div");
+    heading.className = "device-item-heading";
+    const title = document.createElement("strong");
+    title.textContent = device.isCurrentDevice ? "Это текущее устройство" : "Устройство аккаунта";
+    heading.append(title);
+
+    const state = document.createElement("span");
+    state.className = "device-state";
+    if (device.revokedAt !== null) {
+      state.dataset.state = "revoked";
+      state.textContent = `Отозвано ${formatDeviceTimestamp(device.revokedAt)}`;
+    } else if (device.isCurrentDevice) {
+      state.dataset.state = "current";
+      state.textContent = "Текущая сессия";
+    } else {
+      state.dataset.state = "active";
+      state.textContent = "Активно";
+    }
+    heading.append(state);
+    item.append(heading);
+
+    const fingerprint = document.createElement("span");
+    fingerprint.className = "item-meta";
+    fingerprint.textContent = `Отпечаток ключа: ${device.fingerprint.slice(0, 12)}…`;
+    item.append(fingerprint);
+
+    const created = document.createElement("span");
+    created.className = "item-meta";
+    created.textContent = `Добавлено: ${formatDeviceTimestamp(device.createdAt)}`;
+    item.append(created);
+
+    const lastSeen = document.createElement("span");
+    lastSeen.className = "item-meta";
+    lastSeen.textContent = `Последнее подтверждение: ${formatDeviceTimestamp(device.lastSeenAt)}`;
+    item.append(lastSeen);
+
+    if (device.revokedAt === null && !device.isCurrentDevice) {
+      const revokeButton = document.createElement("button");
+      revokeButton.type = "button";
+      revokeButton.className = "small-action device-revoke-button";
+      revokeButton.dataset.deviceId = device.id;
+      revokeButton.textContent = "Отозвать устройство";
+      revokeButton.disabled = deviceManagementBusy;
+      revokeButton.addEventListener("click", async () => {
+        if (deviceManagementBusy || !window.confirm(
+          "Отозвать это устройство? Его сессия завершится, а доступ к новым MLS-доставкам будет закрыт.",
+        )) return;
+        await revokeManagedDevice(device.id);
+      });
+      item.append(revokeButton);
+    } else if (device.revokedAt !== null && !device.isCurrentDevice && mlsGroupManager) {
+      const retryButton = document.createElement("button");
+      retryButton.type = "button";
+      retryButton.className = "small-action device-mls-retry-button";
+      retryButton.dataset.deviceId = device.id;
+      retryButton.textContent = "Повторить MLS-проверку";
+      retryButton.disabled = deviceManagementBusy;
+      retryButton.addEventListener("click", () => void retryManagedDeviceMlsCleanup(device.id));
+      item.append(retryButton);
+    }
+
+    deviceManagementList.append(item);
+  }
+}
+
+function setDeviceManagementBusy(value: boolean): void {
+  deviceManagementBusy = value;
+  if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = value || !activeDeviceSession;
+  for (const button of deviceManagementList?.querySelectorAll<HTMLButtonElement>("button") ?? []) {
+    button.disabled = value;
+  }
+}
+
+
+async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string> {
+  const manager = mlsGroupManager;
+  if (!manager) {
+    return "Проверка MLS недоступна в этой сессии. Серверный отзыв устройства уже выполнен.";
+  }
+  try {
+    const result = await manager.removeDeviceFromConversations(deviceId);
+    const submitted = result.groups.filter((group) => group.deliveryStatus === "submitted").length;
+    const queued = result.groups.filter((group) => group.deliveryStatus === "queued").length;
+    const awaitingCoordinator = result.groups.filter((group) =>
+      group.deliveryStatus === "awaiting_coordinator"
+    ).length;
+    const removedLeaves = result.groups.reduce((total, group) => total + group.removedLeafIndices.length, 0);
+    if (result.groups.length === 0) {
+      return "Проверка MLS завершена: просмотрено локальных групп: " + result.scannedConversationGroups +
+        ". Leaf этого устройства в них не найден. Группы, сохранённые только на других устройствах аккаунта, здесь не проверялись.";
+    }
+    return "Проверка MLS завершена: локальных групп с Remove Commit: " + result.groups.length +
+      "; исключено leaf: " + removedLeaves +
+      "; транспорт принял Commit: " + submitted +
+      "; осталось в зашифрованной очереди: " + queued +
+      "; ожидают Commit другого устройства: " + awaitingCoordinator +
+      ". Каждое активное устройство проверяет только собственное локальное хранилище; другие устройства выполнят проверку при следующем обновлении списка.";
+  } catch (error) {
+    return "Проверка MLS не завершена: " + publicError(error) +
+      ". Серверный отзыв уже выполнен; повтори проверку кнопкой ниже.";
+  }
+}
+
+async function retryManagedDeviceMlsCleanup(deviceId: string): Promise<void> {
+  if (deviceManagementBusy || !mlsGroupManager) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Повторяем MLS-проверку локальных групп…";
+  try {
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = await attemptManagedDeviceMlsCleanup(deviceId);
+    }
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
+async function refreshDeviceManagement(): Promise<void> {
+  if (!deviceManagementList || deviceManagementBusy || !activeDeviceSession) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Обновляем список устройств…";
+  try {
+    const devices = await deviceManagementApi.listDevices();
+    renderManagedDevices(devices);
+    const revokedDevices = devices.filter((device) =>
+      device.revokedAt !== null && !device.isCurrentDevice
+    );
+    const automaticChecks: string[] = [];
+    for (const device of revokedDevices) {
+      automaticChecks.push(await attemptManagedDeviceMlsCleanup(device.id));
+    }
+    if (deviceManagementStatus) {
+      const inventorySummary = devices.length === 1
+        ? "Найдено одно устройство. Текущую сессию нельзя отозвать из неё самой."
+        : `Найдено устройств: ${devices.length}. Текущее устройство отмечено отдельно.`;
+      const revocationSummary = automaticChecks.length > 0
+        ? " Проверка MLS для отозванных устройств: " + automaticChecks.join(" ")
+        : "";
+      deviceManagementStatus.textContent = inventorySummary + revocationSummary;
+    }
+  } catch (error) {
+    if (deviceManagementStatus) {
+      deviceManagementStatus.textContent = "Не удалось загрузить список устройств: " + publicError(error);
+    }
+    deviceManagementList.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Попробуй обновить список.";
+    deviceManagementList.append(empty);
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
+
+async function revokeManagedDevice(deviceId: string): Promise<void> {
+  if (deviceManagementBusy) return;
+  setDeviceManagementBusy(true);
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "Отзываем устройство и завершаем его сессию…";
+  try {
+    let result: Awaited<ReturnType<typeof deviceManagementApi.revokeDevice>>;
+    try {
+      result = await deviceManagementApi.revokeDevice(deviceId);
+    } catch (error) {
+      if (deviceManagementStatus) {
+        deviceManagementStatus.textContent = "Не удалось отозвать устройство: " + publicError(error);
+      }
+      return;
+    }
+
+    let inventoryWarning = "";
+    try {
+      const devices = await deviceManagementApi.listDevices();
+      renderManagedDevices(devices);
+    } catch (error) {
+      inventoryWarning = " Список устройств не удалось обновить: " + publicError(error) + ".";
+    }
+
+    const cleanupSummary = await attemptManagedDeviceMlsCleanup(deviceId);
+    if (deviceManagementStatus) {
+      const revokedSummary = result.alreadyRevoked
+        ? "Устройство уже отозвано на сервере; его авторизационная сессия завершена."
+        : "Устройство отозвано на сервере; его авторизационная сессия завершена.";
+      deviceManagementStatus.textContent = revokedSummary + " " + cleanupSummary + inventoryWarning;
+    }
+  } finally {
+    setDeviceManagementBusy(false);
+  }
+}
+
+deviceManagementRefreshButton?.addEventListener("click", () => {
+  void refreshDeviceManagement();
+});
+
+settingsCopySkyIdButton?.addEventListener("click", async () => {
+  const skyId = settingsAccountId?.textContent?.trim() ?? "";
+  if (!skyId || skyId === "—") return;
+  settingsCopySkyIdButton.disabled = true;
+  try {
+    await navigator.clipboard.writeText(skyId);
+    if (settingsCopyStatus) settingsCopyStatus.textContent = "SKY ID скопирован.";
+  } catch {
+    if (settingsCopyStatus) settingsCopyStatus.textContent =
+      "Не удалось скопировать автоматически. Выдели SKY ID выше и скопируй вручную.";
+  } finally {
+    settingsCopySkyIdButton.disabled = false;
+  }
+});
+
+function mountRecoveryEnrollment(
+  name: string,
+  id: string,
+  masterKey: CryptoKey,
+  recoveryKeyEnvelope: string,
+  role: "owner" | "admin" | "moderator" | "support" | "user",
+): void {
+  if (!recoveryRoot) {
+    setStatus(
+      "Вход выполнен, но мастер настройки recovery phrase недоступен. Повтори вход, чтобы завершить настройку восстановления.",
+      "offline",
+    );
+    return;
+  }
+
+  activeRecoveryDispose?.();
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (tabList) tabList.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  recoveryRoot.hidden = false;
+
+  activeRecoveryDispose = mountRecoveryEnrollmentPrompt({
+    container: recoveryRoot,
+    onComplete: async (phrase) => {
+      await authFlow.enrollRecoveryPhrase(phrase, masterKey, recoveryKeyEnvelope);
+      activeRecoveryDispose = null;
+      showAccount(name, id, "Вход выполнен", role);
+      setStatus(
+        "Прежний код восстановления подтверждён. Фраза не отправлялась серверу.",
+        "online",
+      );
+    },
+    onCancel: () => {
+      activeRecoveryDispose = null;
+      showAccount(name, id, "Вход выполнен", role);
+      setStatus(
+        "Recovery phrase не настроена. Аккаунт остаётся доступен, но для включения восстановления потребуется повторный вход.",
+        "offline",
+      );
+    },
+  });
+}
+
+function showFormError(target: HTMLElement | null, message: string): void {
+  if (target) target.textContent = message;
+}
+
+function publicError(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Не удалось выполнить операцию. Попробуй ещё раз.";
+}
+
+
+async function persistAccountKeyForDevice(
+  accountPublicId: string,
+  masterKey: CryptoKey,
+): Promise<string> {
+  try {
+    const proof = await createAccountKeyStoreProof(masterKey, accountPublicId);
+    await accountKeyStore.put({
+      accountPublicId,
+      masterKey,
+      proof,
+      savedAt: Date.now(),
+    });
+    return "Это устройство запомнено автоматически. При следующем запуске SKY вход восстановится без повторного ввода пароля.";
+  } catch (error) {
+    try {
+      await accountKeyStore.remove(accountPublicId);
+    } catch {
+      // Do not hide the original storage failure.
+    }
+    return "Вход работает, но браузер не смог сохранить защищённый ключ для автоматического входа: " + publicError(error);
+  }
+}
+
+async function restoreRememberedSession(): Promise<void> {
+  let account: Awaited<ReturnType<typeof authApi.getCurrentAccount>>;
+  try {
+    account = await authApi.getCurrentAccount();
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+    if (status === 401 || status === 503) return;
+    setStatus("Не удалось проверить сохранённую серверную сессию: " + publicError(error), "offline");
+    return;
+  }
+
+  let stored: Awaited<ReturnType<typeof accountKeyStore.get>>;
+  try {
+    stored = await accountKeyStore.get(account.id);
+  } catch (error) {
+    setStatus(
+      "Серверная сессия найдена, но локальное хранилище ключа недоступно. Войди с паролем: " + publicError(error),
+      "locked",
+    );
+    return;
+  }
+
+  if (!stored) {
+    setStatus(
+      "Серверная сессия активна, но ключ этого браузера не сохранён. Войди с паролем, чтобы разблокировать аккаунт.",
+      "locked",
+    );
+    return;
+  }
+
+  if (!(await verifyAccountKeyStoreProof(stored.masterKey, account.id, stored.proof))) {
+    try {
+      await accountKeyStore.remove(account.id);
+    } catch {
+      // The invalid record is never used even if IndexedDB refuses cleanup.
+    }
+    setStatus(
+      "Локальный ключ не прошёл проверку для этого аккаунта. Для безопасности войди с паролем ещё раз.",
+      "locked",
+    );
+    return;
+  }
+
+  accountMasterKey = stored.masterKey;
+  activeAccountPublicId = account.id;
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role);
+  setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
+
+  try {
+    await ensureActiveDevice(account.id, stored.masterKey);
+    setStatus("Сессия восстановлена автоматически. Устройство подтверждено.", "online");
+  } catch (error) {
+    setStatus(
+      "Сессия восстановлена, но устройство пока не подтверждено: " + publicError(error),
+      "offline",
+    );
+  }
+  await refreshMessenger();
+}
+
+async function bootstrapApplication(): Promise<void> {
+  busy = true;
+  try {
+    await refreshAuthAvailability();
+    await restoreRememberedSession();
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+}
+
+async function refreshAuthAvailability(): Promise<void> {
+  const opaquePinned = isOpaqueClientConfigured();
+  try {
+    const status = await authApi.getStatus();
+    const availability = getAuthAvailability(status, opaquePinned);
+    setAvailability(availability.canRegister, availability.canLogin);
+
+    if (availability.reason === "opaque_key_unpinned") {
+      setStatus("Авторизация закрыта: публичный ключ OPAQUE-сервера ещё не закреплён в сборке.", "locked");
+      if (footerState) footerState.textContent = "Ожидается закрепление ключа сервера";
+      return;
+    }
+
+    if (availability.reason === "server_not_configured") {
+      setStatus("Сервер авторизации ещё не настроен. Регистрация и вход остаются выключенными.", "locked");
+      if (footerState) footerState.textContent = "Ожидается настройка сервера";
+      return;
+    }
+
+    if (availability.reason === "features_disabled") {
+      setStatus("Сервер отвечает, но функции входа и регистрации ещё не включены.", "online");
+      if (footerState) footerState.textContent = "Функции пока закрыты";
+      return;
+    }
+
+    setStatus("Защищённая авторизация настроена.", "online");
+    if (footerState) footerState.textContent = "Авторизация доступна";
+  } catch {
+    setAvailability(false, false);
+    setStatus("Сервер пока недоступен. Интерфейс работает в предварительном режиме.", "offline");
+    if (footerState) footerState.textContent = "Сервер недоступен";
+  }
+}
+
+for (const button of tabButtons) {
+  button.addEventListener("click", () => {
+    const tab = button.dataset.tab;
+    if (tab === "login" || tab === "register" || tab === "recoveryInfo") {
+      showTab(tab);
+    }
+  });
+}
+
+for (const button of mainNavButtons) {
+  button.addEventListener("click", () => {
+    const view = button.dataset.mainNav;
+    if (view === "chats" || view === "contacts" || view === "calls" || view === "profile") {
+      showMainView(view);
+    } else if (view === "admin" && activeAccountRole !== "user") {
+      showMainView("admin");
+      setAdminPanel("overview");
+      refreshAdminPanelAccess();
+      void refreshAdminPanel();
+    }
+  });
+}
+
+
+const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form");
+const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
+const contactMessage = document.querySelector<HTMLElement>("#contact-message");
+const contactList = document.querySelector<HTMLElement>("#contact-list");
+const userReportForm = document.querySelector<HTMLFormElement>("#user-report-form");
+const userReportSkyId = document.querySelector<HTMLInputElement>("#user-report-sky-id");
+const userReportCategory = document.querySelector<HTMLSelectElement>("#user-report-category");
+const userReportDetails = document.querySelector<HTMLTextAreaElement>("#user-report-details");
+const userReportStatus = document.querySelector<HTMLElement>("#user-report-status");
+const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const groupCategoryButton = document.querySelector<HTMLButtonElement>('#chat-category-tabs [data-chat-category="groups"]');
+const groupRailButton = document.querySelector<HTMLButtonElement>("[data-rail-groups]");
+const groupCreateToggle = document.querySelector<HTMLButtonElement>("#group-create-toggle");
+const groupCreateForm = document.querySelector<HTMLFormElement>("#group-create-form");
+const groupCreateName = document.querySelector<HTMLInputElement>("#group-create-name");
+const groupCreateMember = document.querySelector<HTMLSelectElement>("#group-create-member");
+const groupCreateSubmit = document.querySelector<HTMLButtonElement>("#group-create-submit");
+const groupCreateCancel = document.querySelector<HTMLButtonElement>("#group-create-cancel");
+const groupCreateHelp = document.querySelector<HTMLElement>("#group-create-help");
+const groupCreateStatus = document.querySelector<HTMLElement>("#group-create-status");
+const groupMembersPanel = document.querySelector<HTMLElement>("#group-members-panel");
+const groupLinkJoinForm = document.querySelector<HTMLFormElement>("#group-link-join-form");
+const groupLinkJoinSubmit = document.querySelector<HTMLButtonElement>("#group-link-join-submit");
+const groupLinkJoinStatus = document.querySelector<HTMLElement>("#group-link-join-status");
+const groupInviteLinkPanel = document.querySelector<HTMLElement>("#group-invite-link-panel");
+const groupInviteLinkExpiry = document.querySelector<HTMLSelectElement>("#group-invite-link-expiry");
+const groupInviteLinkCreate = document.querySelector<HTMLButtonElement>("#group-invite-link-create");
+const groupInviteLinkValue = document.querySelector<HTMLInputElement>("#group-invite-link-value");
+const groupInviteLinkActions = document.querySelector<HTMLElement>("#group-invite-link-actions");
+const groupInviteLinkCopy = document.querySelector<HTMLButtonElement>("#group-invite-link-copy");
+const groupInviteLinkRevoke = document.querySelector<HTMLButtonElement>("#group-invite-link-revoke");
+const groupInviteLinkStatus = document.querySelector<HTMLElement>("#group-invite-link-status");
+const groupJoinRequestsPanel = document.querySelector<HTMLElement>("#group-join-requests-panel");
+const groupJoinRequestsList = document.querySelector<HTMLElement>("#group-join-requests-list");
+const groupJoinRequestsStatus = document.querySelector<HTMLElement>("#group-join-requests-status");
+const groupRenameForm = document.querySelector<HTMLFormElement>("#group-rename-form");
+const groupRenameInput = document.querySelector<HTMLInputElement>("#group-rename-name");
+const groupRenameSubmit = document.querySelector<HTMLButtonElement>("#group-rename-submit");
+const groupRenameStatus = document.querySelector<HTMLElement>("#group-rename-status");
+const groupDescriptionText = document.querySelector<HTMLElement>("#group-description-text");
+const groupDescriptionForm = document.querySelector<HTMLFormElement>("#group-description-form");
+const groupDescriptionInput = document.querySelector<HTMLTextAreaElement>("#group-description-input");
+const groupDescriptionSubmit = document.querySelector<HTMLButtonElement>("#group-description-submit");
+const groupDescriptionStatus = document.querySelector<HTMLElement>("#group-description-status");
+const groupMembersRefresh = document.querySelector<HTMLButtonElement>("#group-members-refresh");
+const groupMembersStatus = document.querySelector<HTMLElement>("#group-members-status");
+const groupMembersList = document.querySelector<HTMLElement>("#group-members-list");
+const groupMemberAddForm = document.querySelector<HTMLFormElement>("#group-member-add-form");
+const groupMemberAddSelect = document.querySelector<HTMLSelectElement>("#group-member-add-select");
+const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-member-add-submit");
+const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#chat-category-tabs [data-chat-category]")];
+let activeChatCategory: "all" | "groups" = "all";
+let groupConversationsAvailable = false;
+let loadedConversations: ConversationEntry[] = [];
+let acceptedContacts: ContactEntry[] = [];
+let groupCreationBusy = false;
+let groupMemberAddBusy = false;
+let groupRenameBusy = false;
+let groupRenameDirty = false;
+let groupDescriptionBusy = false;
+let groupDescriptionDirty = false;
+let activeGroupInviteLinkId: string | null = null;
+let activeGroupInviteLinkConversationId: string | null = null;
+let activeGroupInviteLinkUrl: string | null = null;
+const groupInviteLinkMemory = new Map<string, { inviteLinkId: string; inviteUrl: string }>();
+let groupInviteLinkBusy = false;
+let groupMembersRequestSequence = 0;
+let activeGroupMembersResult: Awaited<ReturnType<typeof messagingApi.groupMembers>> | null = null;
+let activeGroupPendingRejoin = false;
+let activeGroupRosterVerified = false;
+let groupDetailsExpanded = false;
+const automaticGroupInvitationInFlight = new Set<string>();
+const automaticGroupInvitationRetryAt = new Map<string, number>();
+const pendingGroupInviteCheckedAt = new Map<string, number>();
+const groupMemberSelections = new Map<string, string>();
+const groupMemberDisplayNames = new Map<string, Map<string, string>>();
+
+function updateGroupMemberAddSubmitState(): void {
+  if (!groupMemberAddSubmit) return;
+  const hasSelectedContact = Boolean(groupMemberAddSelect?.value);
+  const state = activeGroupMembersResult;
+  const canInvite = Boolean(
+    state?.canInvite && state.isCreatorDevice && mlsGroupManager && activeDeviceSession,
+  );
+  groupMemberAddSubmit.disabled = !canInvite || groupMemberAddBusy || !hasSelectedContact;
+}
+
+groupMemberAddSelect?.addEventListener("change", () => {
+  const conversationId = activeConversationId;
+  if (conversationId && groupMemberAddSelect) {
+    const selectedMemberPublicId = groupMemberAddSelect.value;
+    if (selectedMemberPublicId) {
+      groupMemberSelections.set(conversationId, selectedMemberPublicId);
+    } else {
+      groupMemberSelections.delete(conversationId);
+    }
+  }
+  updateGroupMemberAddSubmitState();
+});
+
+interface PendingGroupCreation {
+  conversationId: string;
+  groupName: string;
+  memberPublicId: string;
+}
+
+let pendingGroupCreation: PendingGroupCreation | null = null;
+let pendingGroupCreationAccountId: string | null = null;
+
+function pendingGroupCreationStorageKey(accountPublicId: string): string {
+  return "sky.pending-group-creation.v1:" + accountPublicId;
+}
+
+function restorePendingGroupCreationForActiveAccount(): void {
+  const accountPublicId = activeAccountPublicId;
+  if (!accountPublicId || pendingGroupCreationAccountId === accountPublicId) return;
+
+  pendingGroupCreationAccountId = accountPublicId;
+  pendingGroupCreation = null;
+  try {
+    const serialized = sessionStorage.getItem(pendingGroupCreationStorageKey(accountPublicId));
+    if (!serialized) return;
+    const value: unknown = JSON.parse(serialized);
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    const validConversationId = typeof record.conversationId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
+        .test(record.conversationId);
+    const validGroupName = typeof record.groupName === "string" &&
+      Array.from(record.groupName.trim()).length >= 1 &&
+      Array.from(record.groupName.trim()).length <= 64;
+    const validMemberId = typeof record.memberPublicId === "string" &&
+      /^(1|[0-9]{9})$/u.test(record.memberPublicId);
+    if (validConversationId && validGroupName && validMemberId) {
+      pendingGroupCreation = {
+        conversationId: record.conversationId as string,
+        groupName: (record.groupName as string).trim(),
+        memberPublicId: record.memberPublicId as string,
+      };
+    }
+  } catch {
+    // Session storage is optional; the in-memory retry remains available.
+  }
+}
+
+function persistPendingGroupCreation(accountPublicId: string, pending: PendingGroupCreation): void {
+  try {
+    sessionStorage.setItem(pendingGroupCreationStorageKey(accountPublicId), JSON.stringify(pending));
+  } catch {
+    // The operation still remains retryable in memory for this page session.
+  }
+}
+
+function clearPendingGroupCreation(accountPublicId: string): void {
+  try {
+    sessionStorage.removeItem(pendingGroupCreationStorageKey(accountPublicId));
+  } catch {
+    // The operation is also cleared from memory; stale storage is validated on next load.
+  }
+  if (pendingGroupCreationAccountId === accountPublicId) {
+    pendingGroupCreation = null;
+    pendingGroupCreationAccountId = accountPublicId;
+  }
+}
+
+function filterMessengerLists(rawQuery: string): void {
+  const query = rawQuery.trim().toLocaleLowerCase();
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>("button.conversation-button") ?? []) {
+    button.hidden = query.length > 0 && !(button.textContent ?? "").toLocaleLowerCase().includes(query);
+  }
+  for (const item of contactList?.querySelectorAll<HTMLElement>(".messenger-item") ?? []) {
+    item.hidden = query.length > 0 && !(item.textContent ?? "").toLocaleLowerCase().includes(query);
+  }
+}
+
+mainSearchInput?.addEventListener("input", () => {
+  filterMessengerLists(mainSearchInput.value);
+});
+const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
+const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
+const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
+const conversationAvatar = document.querySelector<HTMLElement>("#conversation-avatar");
+const conversationHeaderActions = document.querySelector<HTMLElement>(".conversation-header-actions");
+const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
+const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
+const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
+const messengerApp = document.querySelector<HTMLElement>(".messenger-app");
+const messageHistory = document.querySelector<HTMLElement>("#message-history");
+const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
+const mlsSetupPanel = document.querySelector<HTMLElement>("#mls-setup-panel");
+const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
+const mlsSetupActions = document.querySelector<HTMLElement>(".mls-setup-actions");
+const mlsPublishButton = document.querySelector<HTMLButtonElement>("#mls-publish-key-package");
+const mlsRefreshPackagesButton = document.querySelector<HTMLButtonElement>("#mls-refresh-key-packages");
+const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox");
+const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-form");
+const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
+const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
+const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
+
+function clearRestoredHistoryMessages(): void {
+  wipeMlsHistoryArchiveMap(restoredHistoryMessages);
+  restoredHistoryMessages = new Map();
+}
+
+function replaceRestoredHistoryMessages(records: MlsHistoryArchiveRecord[]): number {
+  const next = decodeMlsHistoryArchiveMessages(records);
+  clearRestoredHistoryMessages();
+  restoredHistoryMessages = next;
+  let count = 0;
+  for (const messages of next.values()) count += messages.length;
+  return count;
+}
+
+function appendText(parent: HTMLElement, tag: string, text: string, className = ""): HTMLElement {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+function updateHistoryBackupControls(): void {
+  const ready = Boolean(accountMasterKey && activeDeviceSession) && !historyBackupBusy;
+  if (historyBackupSaveButton) historyBackupSaveButton.disabled = !ready;
+  if (historyBackupDownloadButton) historyBackupDownloadButton.disabled = !ready;
+  if (historyBackupBusy || !historyBackupStatus) return;
+  if (!accountMasterKey) {
+    historyBackupStatus.textContent = "Войди в аккаунт, чтобы управлять резервной копией.";
+  } else if (!activeDeviceSession) {
+    historyBackupStatus.textContent = "Для резервной копии нужно подтверждённое криптографическое устройство.";
+  }
+}
+
+historyBackupSaveButton?.addEventListener("click", async () => {
+  const session = activeDeviceSession;
+  const masterKey = accountMasterKey;
+  if (!session || !masterKey || historyBackupBusy) return;
+
+  historyBackupBusy = true;
+  if (historyBackupStatus) historyBackupStatus.textContent = "Шифруем завершённую историю и загружаем зашифрованную копию…";
+  updateHistoryBackupControls();
+
+  try {
+    const result = await mlsHistoryBackupApi.upload({
+      session,
+      vault: mlsStateVault,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+      pendingUploadStore: historyBackupArchiveStore,
+    });
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = result.cachedLocally
+        ? `Резервная копия сохранена. Ревизия ${result.revision}; локальный зашифрованный кэш обновлён.`
+        : `Ревизия ${result.revision} сохранена на сервере. Локальный кэш не обновлён, но серверная копия доступна.`;
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = "Не удалось создать резервную копию: " + publicError(error);
+    }
+  } finally {
+    historyBackupBusy = false;
+    updateHistoryBackupControls();
+  }
+});
+
+historyBackupDownloadButton?.addEventListener("click", async () => {
+  const session = activeDeviceSession;
+  const masterKey = accountMasterKey;
+  if (!session || !masterKey || historyBackupBusy) return;
+
+  historyBackupBusy = true;
+  if (historyBackupStatus) historyBackupStatus.textContent =
+    "Скачиваем архив, проверяем подпись, контрольные суммы и расшифровку…";
+  updateHistoryBackupControls();
+
+  let restoredRecords: MlsHistoryArchiveRecord[] = [];
+  try {
+    const result = await mlsHistoryBackupApi.download({
+      accountPublicId: session.accountPublicId,
+      masterKey,
+      archiveStore: historyBackupArchiveStore,
+    });
+    if (!result) {
+      if (historyBackupStatus) historyBackupStatus.textContent =
+        "На сервере пока нет резервной копии этого аккаунта.";
+      return;
+    }
+    restoredRecords = result.records;
+    const messageCount = replaceRestoredHistoryMessages(restoredRecords);
+    restoredRecords = [];
+
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = result.cachedLocally
+        ? `Архив проверен: ревизия ${result.revision}. В переписки восстановлено сообщений: ${messageCount}; зашифрованная копия сохранена локально.`
+        : `Архив проверен: ревизия ${result.revision}. В переписки восстановлено сообщений: ${messageCount}; локальный кэш не обновлён.`;
+    }
+
+    const conversationId = activeConversationId;
+    if (conversationId) {
+      const archived = restoredHistoryMessages.get(conversationId) ?? [];
+      if (archived.length > 0) renderMlsMessages(mergeMlsConversationMessages([], archived));
+      if (mlsGroupManager) void syncActiveMlsConversation();
+    }
+  } catch (error) {
+    if (historyBackupStatus) {
+      historyBackupStatus.textContent = "Не удалось скачать или восстановить архив: " + publicError(error);
+    }
+  } finally {
+    for (const record of restoredRecords) record.payload.fill(0);
+    historyBackupBusy = false;
+    updateHistoryBackupControls();
+  }
+});
+
+function updateGroupCreationControls(): void {
+  restorePendingGroupCreationForActiveAccount();
+  const pending = pendingGroupCreationAccountId === activeAccountPublicId
+    ? pendingGroupCreation
+    : null;
+  if (groupCreateToggle) {
+    groupCreateToggle.disabled =
+      !groupConversationsAvailable || !mlsGroupManager || groupCreationBusy;
+    groupCreateToggle.textContent = pending ? "Продолжить создание группы" : "Создать группу";
+  }
+  if (!groupCreateMember || !groupCreateSubmit) return;
+
+  const previousSelection = groupCreateMember.value;
+  groupCreateMember.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = acceptedContacts.length
+    ? "Выбери подтверждённый контакт"
+    : "Нет подтверждённых контактов";
+  groupCreateMember.append(placeholder);
+
+  for (const contact of acceptedContacts) {
+    const option = document.createElement("option");
+    option.value = contact.other_public_id;
+    option.textContent = (contact.other_display_name || "Пользователь SKY") +
+      " · SKY ID " + contact.other_public_id;
+    groupCreateMember.append(option);
+  }
+  const preferredSelection = pending?.memberPublicId ?? previousSelection;
+  if (acceptedContacts.some((contact) => contact.other_public_id === preferredSelection)) {
+    groupCreateMember.value = preferredSelection;
+  }
+  if (groupCreateName) {
+    groupCreateName.readOnly = Boolean(pending);
+    if (pending) groupCreateName.value = pending.groupName;
+  }
+  groupCreateMember.disabled = acceptedContacts.length === 0 || groupCreationBusy || Boolean(pending);
+  const pendingContactAvailable = !pending ||
+    acceptedContacts.some((contact) => contact.other_public_id === pending.memberPublicId);
+  groupCreateSubmit.disabled =
+    acceptedContacts.length === 0 || groupCreationBusy || !pendingContactAvailable;
+  groupCreateSubmit.textContent = pending ? "Повторить создание" : "Создать группу";
+  if (groupCreateHelp) {
+    groupCreateHelp.textContent = pending
+      ? "Предыдущий ответ сервера не получен. Повтори попытку с теми же данными: будет использован прежний ID, чтобы не создать дубликат."
+      : acceptedContacts.length
+        ? "Выбери первого участника. После создания чат откроется автоматически."
+        : "Сначала добавь контакт в разделе «Контакты» и дождись подтверждения запроса.";
+  }
+  if (pending && groupCreateStatus && !groupCreateStatus.textContent) {
+    groupCreateStatus.textContent =
+      "Есть незавершённая попытка создания группы. Продолжи её с теми же данными.";
+  }
+}
+
+let messengerRefreshSequence = 0;
+
+async function openPendingGroupInvitesAutomatically(refreshSequence: number): Promise<void> {
+  const accountPublicId = activeAccountPublicId;
+  if (!accountPublicId || !mlsGroupManager ||
+      document.visibilityState !== "visible" || !navigator.onLine) return;
+
+  for (const conversation of loadedConversations) {
+    if (conversation.kind !== "group" ||
+        conversation.created_by_public_id === accountPublicId ||
+        conversation.conversation_uuid === activeConversationId) continue;
+
+    const lastChecked = pendingGroupInviteCheckedAt.get(conversation.conversation_uuid) ?? 0;
+    if (Date.now() - lastChecked < 10_000) continue;
+    pendingGroupInviteCheckedAt.set(conversation.conversation_uuid, Date.now());
+
+    try {
+      const roster = await messagingApi.groupMembers(conversation.conversation_uuid);
+      if (refreshSequence !== messengerRefreshSequence ||
+          activeAccountPublicId !== accountPublicId) return;
+      if (roster.pendingInvite?.publicId !== accountPublicId) continue;
+
+      showMainView("chats");
+      setActiveChatCategory("groups");
+      await openConversation(conversation);
+      return;
+    } catch {
+      pendingGroupInviteCheckedAt.delete(conversation.conversation_uuid);
+    }
+  }
+
+  if (pendingGroupInviteCheckedAt.size > 200) {
+    const oldest = pendingGroupInviteCheckedAt.keys().next().value;
+    if (oldest !== undefined) pendingGroupInviteCheckedAt.delete(oldest);
+  }
+}
+
+async function refreshMessenger(): Promise<void> {
+  if (!accountMasterKey || !contactList || !conversationList) return;
+  const refreshSequence = ++messengerRefreshSequence;
+  try {
+    const [contacts, conversationResult] = await Promise.all([
+      messagingApi.contacts(),
+      messagingApi.conversations(),
+    ]);
+    if (refreshSequence !== messengerRefreshSequence || !accountMasterKey) return;
+    acceptedContacts = contacts.filter((contact) => contact.status === "accepted");
+    acceptedContactDirections = new Map(
+      acceptedContacts.map((contact) => [contact.other_public_id, contact.direction]),
+    );
+    groupConversationsAvailable = conversationResult.groupFeaturesAvailable;
+    if (groupCategoryButton) {
+      groupCategoryButton.disabled = !groupConversationsAvailable;
+      groupCategoryButton.setAttribute(
+        "aria-label",
+        groupConversationsAvailable ? "Группы" : "Группы — ожидается настройка тестовой базы",
+      );
+    }
+    if (groupRailButton) {
+      groupRailButton.disabled = !groupConversationsAvailable;
+      groupRailButton.title = groupConversationsAvailable
+        ? "Открыть групповые чаты"
+        : "Групповые чаты станут доступны после настройки сервера";
+    }
+    loadedConversations = conversationResult.conversations;
+    updateGroupCreationControls();
+    if (!groupConversationsAvailable && activeChatCategory === "groups") {
+      setActiveChatCategory("all");
+    }
+    renderContacts(contacts);
+    renderConversations(loadedConversations);
+    await refreshUnreadConversationBadges();
+    if (activeConversation?.kind === "group" && !conversationPreview?.hidden) {
+      await refreshGroupMembers(activeConversation.conversation_uuid);
+    }
+    await openPendingGroupInvitesAutomatically(refreshSequence);
+  } catch (error) {
+    if (refreshSequence !== messengerRefreshSequence) return;
+    if (contactList.childElementCount === 0) {
+      appendText(contactList, "p", publicError(error), "empty-state");
+    }
+    if (conversationList.querySelectorAll("button.conversation-button").length === 0 &&
+        !conversationList.querySelector(".empty-state")) {
+      appendText(conversationList, "p", "Не удалось загрузить переписки.", "empty-state");
+    }
+    groupConversationsAvailable = false;
+    updateGroupCreationControls();
+  }
+}
+
+let renderedContactsFingerprint: string | null = null;
+
+function renderContacts(contacts: ContactEntry[]): void {
+  if (!contactList) return;
+  const fingerprint = JSON.stringify(contacts.map((contact) => [
+    contact.other_public_id,
+    contact.other_display_name ?? "",
+    contact.status,
+    contact.direction,
+  ]));
+  if (fingerprint === renderedContactsFingerprint && contactList.childElementCount > 0) return;
+  contactList.replaceChildren();
+  renderedContactsFingerprint = fingerprint;
+  if (!contacts.length) appendText(contactList, "p", "Пока нет контактов.", "empty-state");
+  for (const contact of contacts) {
+    const item = document.createElement("div");
+    item.className = "messenger-item";
+    const name = contact.other_display_name || "Пользователь SKY";
+    appendText(item, "strong", name);
+    appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
+    const addAction = (
+      label: string,
+      action: () => Promise<unknown>,
+      successMessage: string,
+    ): void => {
+      const button = appendText(item, "button", label, "small-action") as HTMLButtonElement;
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await action();
+          await refreshMessenger();
+          if (contactMessage) contactMessage.textContent = successMessage;
+        } catch (error) {
+          button.disabled = false;
+          if (contactMessage) contactMessage.textContent = publicError(error);
+        }
+      });
+    };
+
+    if (contact.status === "pending" && contact.direction === "incoming") {
+      appendText(item, "span", "Входящий запрос", "item-meta");
+      addAction("Принять", () => messagingApi.acceptContact(contact.other_public_id), "Контакт добавлен.");
+      addAction("Отклонить", () => messagingApi.declineContactRequest(contact.other_public_id), "Запрос отклонён.");
+    } else if (contact.status === "pending" && contact.direction === "outgoing") {
+      appendText(item, "span", "Запрос отправлен", "item-meta");
+      addAction("Отменить запрос", () => messagingApi.cancelContactRequest(contact.other_public_id), "Запрос отменён.");
+    } else {
+      appendText(item, "span", contact.status === "accepted" ? "В контактах" : "Недоступен", "item-meta");
+    }
+    contactList.append(item);
+  }
+}
+
+function setActiveChatCategory(category: "all" | "groups"): void {
+  if (category === "groups" && !groupConversationsAvailable) return;
+  activeChatCategory = category;
+  for (const button of chatCategoryButtons) {
+    const active = button.dataset.chatCategory === category;
+    button.classList.toggle("is-active", active);
+    if (active) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  groupRailButton?.classList.toggle("is-active", category === "groups");
+  if (groupCreateToggle) groupCreateToggle.hidden = category !== "groups";
+  if (category !== "groups" && groupCreateForm) {
+    groupCreateForm.hidden = true;
+    groupCreateToggle?.setAttribute("aria-expanded", "false");
+  }
+  renderConversations(loadedConversations);
+}
+
+for (const button of chatCategoryButtons) {
+  button.addEventListener("click", () => {
+    const category = button.dataset.chatCategory;
+    if (category === "all" || category === "groups") setActiveChatCategory(category);
+  });
+}
+
+groupRailButton?.addEventListener("click", () => {
+  if (groupRailButton.disabled) return;
+  showMainView("chats");
+  setActiveChatCategory("groups");
+});
+
+groupCreateToggle?.addEventListener("click", () => {
+  if (groupCreateToggle.disabled || !groupCreateForm) return;
+  groupCreateForm.hidden = !groupCreateForm.hidden;
+  groupCreateToggle.setAttribute("aria-expanded", String(!groupCreateForm.hidden));
+  if (!groupCreateForm.hidden) groupCreateName?.focus();
+});
+
+groupCreateCancel?.addEventListener("click", () => {
+  if (!pendingGroupCreation) groupCreateForm?.reset();
+  else updateGroupCreationControls();
+  if (groupCreateForm) groupCreateForm.hidden = true;
+  groupCreateToggle?.setAttribute("aria-expanded", "false");
+  if (groupCreateStatus && !pendingGroupCreation) groupCreateStatus.textContent = "";
+});
+
+groupCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const manager = mlsGroupManager;
+  const session = activeDeviceSession;
+  if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
+      !groupCreateName || !groupCreateMember || !groupCreateSubmit) return;
+
+  const groupName = groupCreateName.value.trim();
+  const memberPublicId = groupCreateMember.value;
+  const accountPublicId = activeAccountPublicId;
+  const groupNameLength = Array.from(groupName).length;
+  if (groupNameLength < 1 || groupNameLength > 64) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Название группы должно содержать от 1 до 64 символов.";
+    return;
+  }
+  if (!accountPublicId) return;
+  if (!acceptedContacts.some((contact) =>
+    contact.status === "accepted" && contact.other_public_id === memberPublicId)) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Выбери контакт, с которым уже подтверждена связь.";
+    return;
+  }
+
+  if (pendingGroupCreation &&
+      (pendingGroupCreationAccountId !== accountPublicId ||
+       pendingGroupCreation.groupName !== groupName ||
+       pendingGroupCreation.memberPublicId !== memberPublicId)) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Предыдущая попытка ещё не подтверждена. Повтори её с тем же названием и участником.";
+    return;
+  }
+  if (!pendingGroupCreation) {
+    pendingGroupCreation = {
+      conversationId: crypto.randomUUID(),
+      groupName,
+      memberPublicId,
+    };
+    pendingGroupCreationAccountId = accountPublicId;
+    persistPendingGroupCreation(accountPublicId, pendingGroupCreation);
+  }
+
+  groupCreationBusy = true;
+  groupCreateSubmit.textContent = "Создаём группу…";
+  if (groupCreateStatus) groupCreateStatus.textContent =
+    "Создаём группу и фиксируем приглашение для выбранного контакта…";
+  updateGroupCreationControls();
+  try {
+    const attempt = pendingGroupCreation;
+    if (!attempt) throw new Error("Не удалось восстановить ID попытки создания группы.");
+    const created = await messagingApi.createGroup(
+      attempt.conversationId,
+      attempt.groupName,
+      attempt.memberPublicId,
+    );
+    clearPendingGroupCreation(accountPublicId);
+    groupCreateForm.reset();
+    groupCreateForm.hidden = true;
+    groupCreateToggle?.setAttribute("aria-expanded", "false");
+    setActiveChatCategory("groups");
+    await refreshMessenger();
+
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === created.conversationId && item.kind === "group");
+    if (conversation) {
+      await openConversation(conversation);
+      if (groupCreateStatus) {
+        groupCreateStatus.textContent = created.duplicate
+          ? "Эта группа уже была создана ранее. Чат открыт."
+          : "Группа «" + created.groupName + "» создана. Чат открыт.";
+      }
+    } else if (groupCreateStatus) {
+      groupCreateStatus.textContent = "Группа создана, но список пока не обновился. Обнови переписки.";
+    }
+  } catch (error) {
+    if (groupCreateStatus) groupCreateStatus.textContent =
+      "Нет подтверждения от сервера. Повтори отправку: сохранён прежний ID запроса, чтобы не создать дубликат. " +
+      publicError(error);
+  } finally {
+    groupCreationBusy = false;
+    updateGroupCreationControls();
+  }
+});
+
+if (pendingGroupInviteToken && groupLinkJoinForm) {
+  groupLinkJoinForm.hidden = false;
+}
+
+groupLinkJoinForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const token = pendingGroupInviteToken;
+  if (!token || !groupLinkJoinSubmit || !groupLinkJoinStatus) return;
+  if (!activeDeviceSession) {
+    groupLinkJoinStatus.textContent = "Сначала войди в SKY и подтверди это устройство.";
+    return;
+  }
+  groupLinkJoinSubmit.disabled = true;
+  groupLinkJoinSubmit.textContent = "Отправляем запрос…";
+  groupLinkJoinStatus.textContent = "Проверяем ссылку и отправляем запрос создателю группы…";
+  try {
+    const result = await messagingApi.redeemGroupInviteLink(token);
+    pendingGroupInviteToken = null;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (groupLinkJoinStatus) {
+      groupLinkJoinStatus.textContent = result.duplicate
+        ? "Ты уже отправлял запрос в группу «" + result.groupName + "». Дождись решения создателя."
+        : "Запрос на вступление в группу «" + result.groupName +
+          "» отправлен. Доступ появится после одобрения и принятия защищённого приглашения.";
+    }
+  } catch (error) {
+    groupLinkJoinStatus.textContent = publicError(error);
+  } finally {
+    if (groupLinkJoinSubmit) {
+      groupLinkJoinSubmit.disabled = !pendingGroupInviteToken;
+      groupLinkJoinSubmit.textContent = pendingGroupInviteToken ? "Запросить вступление" : "Запрос отправлен";
+    }
+  }
+});
+
+groupInviteLinkCreate?.addEventListener("click", async () => {
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.isCreatorDevice ||
+      !activeDeviceSession || groupInviteLinkBusy || !groupInviteLinkExpiry) return;
+  const expiry = Number(groupInviteLinkExpiry.value);
+  if (expiry !== 24 && expiry !== 168 && expiry !== 720) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Выбери срок действия ссылки.";
+    return;
+  }
+  groupInviteLinkBusy = true;
+  groupInviteLinkCreate.disabled = true;
+  groupInviteLinkCreate.textContent = "Создаём…";
+  if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Создаём новую ссылку. Предыдущая активная ссылка будет отозвана.";
+  try {
+    const result = await messagingApi.createGroupInviteLink(
+      conversation.conversation_uuid,
+      expiry as 24 | 168 | 720,
+    );
+    activeGroupInviteLinkId = result.inviteLinkId;
+    activeGroupInviteLinkConversationId = conversation.conversation_uuid;
+    activeGroupInviteLinkUrl = result.inviteUrl;
+    groupInviteLinkMemory.set(conversation.conversation_uuid, {
+      inviteLinkId: result.inviteLinkId,
+      inviteUrl: result.inviteUrl,
+    });
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.value = result.inviteUrl;
+      groupInviteLinkValue.hidden = false;
+    }
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent = "Ссылка действует до " +
+        new Date(result.expiresAt).toLocaleString("ru-RU") +
+        " и принимает не более " + result.maxUses + " запросов. Переход по ней сам по себе не добавляет участника.";
+    }
+  } catch (error) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = publicError(error);
+  } finally {
+    groupInviteLinkBusy = false;
+    groupInviteLinkCreate.disabled = false;
+    groupInviteLinkCreate.textContent = "Создать новую ссылку";
+  }
+});
+
+groupInviteLinkCopy?.addEventListener("click", async () => {
+  const value = groupInviteLinkValue?.value;
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Ссылка скопирована.";
+  } catch {
+    groupInviteLinkValue?.focus();
+    groupInviteLinkValue?.select();
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent =
+      "Не удалось скопировать автоматически. Ссылка выделена — скопируй её вручную.";
+  }
+});
+
+groupInviteLinkRevoke?.addEventListener("click", async () => {
+  const conversation = activeConversation;
+  const inviteLinkId = activeGroupInviteLinkId;
+  if (!conversation || conversation.kind !== "group" || !inviteLinkId ||
+      activeGroupInviteLinkConversationId !== conversation.conversation_uuid ||
+      groupInviteLinkBusy) return;
+  if (!window.confirm("Отозвать активную ссылку? Все новые запросы по ней будут отклоняться.")) return;
+  groupInviteLinkBusy = true;
+  groupInviteLinkRevoke.disabled = true;
+  if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Отзываем ссылку…";
+  try {
+    await messagingApi.revokeGroupInviteLink(conversation.conversation_uuid, inviteLinkId);
+    activeGroupInviteLinkId = null;
+    activeGroupInviteLinkConversationId = null;
+    activeGroupInviteLinkUrl = null;
+    groupInviteLinkMemory.delete(conversation.conversation_uuid);
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.value = "";
+      groupInviteLinkValue.hidden = true;
+    }
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Ссылка отозвана. Создай новую, когда понадобится.";
+  } catch (error) {
+    if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = publicError(error);
+  } finally {
+    groupInviteLinkBusy = false;
+    groupInviteLinkRevoke.disabled = false;
+  }
+});
+
+let conversationListClickHandlerAttached = false;
+
+function renderConversations(conversations: ConversationEntry[]): void {
+  if (!conversationList) return;
+  if (!conversationListClickHandlerAttached) {
+    conversationList.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest<HTMLButtonElement>("button.conversation-button");
+      const conversationId = button?.dataset.conversationId;
+      if (!conversationId) return;
+      const conversation = loadedConversations.find(
+        (item) => item.conversation_uuid === conversationId,
+      );
+      if (conversation) void openConversation(conversation);
+    });
+    conversationListClickHandlerAttached = true;
+  }
+
+  const visible = activeChatCategory === "groups"
+    ? conversations.filter((conversation) => conversation.kind === "group")
+    : conversations;
+  const existingButtons = Array.from(
+    conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
+  );
+  const existingById = new Map(
+    existingButtons.map((button) => [button.dataset.conversationId ?? "", button]),
+  );
+
+  if (visible.length === 0) {
+    for (const button of existingButtons) button.remove();
+    const emptyText = activeChatCategory === "groups"
+      ? "Групповых переписок пока нет."
+      : "Переписок пока нет.";
+    let empty = conversationList.querySelector<HTMLElement>(".empty-state");
+    if (!empty) {
+      conversationList.replaceChildren();
+      empty = document.createElement("p");
+      empty.className = "empty-state";
+      conversationList.append(empty);
+    }
+    empty.textContent = emptyText;
+    return;
+  }
+
+  conversationList.querySelector(".empty-state")?.remove();
+  const retainedIds = new Set<string>();
+
+  visible.forEach((conversation, index) => {
+    const isGroup = conversation.kind === "group";
+    const title = isGroup
+      ? conversation.group_name || "Группа"
+      : conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`;
+    const subtitle = isGroup
+      ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
+      : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
+
+    let button = existingById.get(conversation.conversation_uuid);
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-button";
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-list-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      const copy = document.createElement("span");
+      copy.className = "conversation-copy";
+      const name = document.createElement("strong");
+      const details = document.createElement("span");
+      details.className = "item-meta";
+      copy.append(name, details);
+      button.append(avatar, copy);
+    }
+
+    button.dataset.conversationId = conversation.conversation_uuid;
+    button.dataset.conversationKind = conversation.kind;
+    button.classList.toggle("is-active", activeConversationId === conversation.conversation_uuid);
+
+    const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
+    if (avatar) {
+      avatar.textContent = conversationInitials(title);
+      avatar.dataset.kind = conversation.kind;
+    }
+    const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
+    if (name && name.textContent !== title) name.textContent = title;
+    const details = button.querySelector<HTMLElement>(".conversation-copy > .item-meta");
+    if (details && details.textContent !== subtitle) details.textContent = subtitle;
+
+    const currentAtIndex = conversationList.children.item(index);
+    if (currentAtIndex !== button) {
+      conversationList.insertBefore(button, currentAtIndex);
+    }
+    retainedIds.add(conversation.conversation_uuid);
+  });
+
+  for (const button of existingButtons) {
+    const id = button.dataset.conversationId ?? "";
+    if (!retainedIds.has(id)) button.remove();
+  }
+  filterMessengerLists(mainSearchInput?.value ?? "");
+}
+
+
+async function refreshUnreadConversationBadges(): Promise<void> {
+  const transport = activeMlsReceiptTransport;
+  if (!transport || !conversationList || document.visibilityState !== "visible") return;
+  try {
+    const unread = await transport.getUnreadConversationCounts();
+    if (transport !== activeMlsReceiptTransport || !conversationList) return;
+    updateUnreadChatBadge(countUnreadConversations(unread));
+    const counts = new Map(unread.map((item) => [item.conversationId, item.unreadCount]));
+    for (const button of Array.from(
+      conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),
+    )) {
+      const count = counts.get(button.dataset.conversationId ?? "") ?? 0;
+      let badge = button.querySelector<HTMLElement>(".unread-count");
+      if (count === 0) {
+        badge?.remove();
+        continue;
+      }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "item-meta unread-count";
+        button.append(badge);
+      }
+      badge.textContent = String(count);
+      badge.setAttribute("aria-label", count + " непрочитанных сообщений");
+    }
+  } catch {
+    // Unread metadata is supplementary; its failure must not block the conversation list.
+  }
+}
+
+let activeConversationId: string | null = null;
+let activeConversation: ConversationEntry | null = null;
+let activeMlsRenderedFingerprint = "";
+let activeMlsOutboundMessageIds: string[] = [];
+const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
+const backgroundMlsInboxCursors = new Map<string, string>();
+const backgroundMlsSyncInFlight = new Set<string>();
+const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
+const mlsOutboxRetryTimers = new Map<string, number>();
+const mlsOutboxRetryInFlight = new Set<string>();
+
+function clearMlsOutboxRetryTimer(conversationId: string): void {
+  const timer = mlsOutboxRetryTimers.get(conversationId);
+  if (timer !== undefined) window.clearTimeout(timer);
+  mlsOutboxRetryTimers.delete(conversationId);
+}
+
+function clearAllMlsOutboxRetryTimers(): void {
+  for (const timer of mlsOutboxRetryTimers.values()) window.clearTimeout(timer);
+  mlsOutboxRetryTimers.clear();
+}
+
+function retryDueMlsOutboxes(): void {
+  const manager = mlsGroupManager;
+  if (!manager || !navigator.onLine) return;
+  const now = Date.now();
+  for (const [conversationId, schedule] of mlsOutboxRetrySchedules) {
+    if (schedule.retryAt <= now) {
+      void retryMlsConversationOutboxAutomatically(manager, conversationId);
+    }
+  }
+}
+
+window.addEventListener("online", retryDueMlsOutboxes);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") retryDueMlsOutboxes();
+});
+function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
+  return messages.map((message) => [
+    message.deliveryId,
+    message.direction,
+    String(message.createdAt),
+    message.archived ? "archive" : "live",
+    String(message.receiptSummary?.recipientCount ?? 0),
+    String(message.receiptSummary?.deliveredCount ?? 0),
+    String(message.receiptSummary?.readCount ?? 0),
+  ].join(":")).join("|");
+}
+let activeInvitationRole: "initiator" | "recipient" | null = null;
+let activeMlsInboxCursor: string | undefined;
+let mlsSyncBusy = false;
+let mlsPackageListBusy = false;
+let mlsSendBusy = false;
+let mlsInvitationBusy = false;
+let pendingActiveMlsSyncConversationId: string | null = null;
+let mlsKeyPackagePublishBusy = false;
+let activeMlsJoined = false;
+const publishedMlsKeyPackages = new Map<string, number>();
+const pendingRejoinKeyPackagesPublished = new Set<string>();
+const directMlsInvitationsStarted = new Set<string>();
+let pendingMlsDraftSendConversationId: string | null = null;
+
+function isActiveConversationViewVisible(): boolean {
+  const chatsPanel = mainViewPanels.find((panel) => panel.dataset.mainView === "chats");
+  return Boolean(
+    document.visibilityState === "visible" &&
+    chatsPanel && !chatsPanel.hidden &&
+    conversationPreview && !conversationPreview.hidden,
+  );
+}
+
+function canQueueRecoveredDirectMessage(): boolean {
+  return Boolean(
+    recoveryProofAllowsLocalDrafts &&
+    activeConversationId &&
+    activeConversation?.kind === "direct" &&
+    activeInvitationRole !== null &&
+    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
+  );
+}
+
+function flushPendingActiveMlsSync(): void {
+  const pendingConversationId = pendingActiveMlsSyncConversationId;
+  if (!pendingConversationId || mlsSendBusy || mlsInvitationBusy || mlsSyncBusy) return;
+  pendingActiveMlsSyncConversationId = null;
+  if (activeConversationId !== pendingConversationId || !activeConversation) return;
+  queueMicrotask(() => {
+    if (activeConversationId === pendingConversationId && !mlsSendBusy && !mlsInvitationBusy) {
+      void syncActiveMlsConversation();
+    }
+  });
+}
+
+function setMlsInvitationBusy(busy: boolean): void {
+  mlsInvitationBusy = busy;
+  if (!busy) flushPendingActiveMlsSync();
+  if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
+  if (mlsMessageSend) {
+    const canQueueDirectMessage = canQueueRecoveredDirectMessage();
+    mlsMessageSend.disabled =
+      busy || (!activeMlsJoined && !canQueueDirectMessage) ||
+      mlsSendBusy ||
+      pendingMlsDraftSendConversationId === activeConversationId;
+  }
+}
+
+async function waitForMlsGroupOperationIdle(timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (mlsSyncBusy || mlsSendBusy) {
+    if (Date.now() >= deadline) {
+      throw new Error(
+        "Фоновая MLS-операция не завершилась вовремя " +
+        "(sync=" + String(mlsSyncBusy) + ", send=" + String(mlsSendBusy) + "). " +
+        "Повтори приглашение после обновления переписки.",
+      );
+    }
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+  }
+}
+
+async function waitForMlsSyncIdle(): Promise<void> {
+  while (mlsSyncBusy) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+  }
+}
+
+async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void> {
+  if (!groupInviteLinkPanel || activeConversationId !== conversationId ||
+      !activeGroupMembersResult?.isCreatorDevice || !activeDeviceSession) {
+    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = true;
+    return;
+  }
+  groupInviteLinkPanel.hidden = false;
+  try {
+    const result = await messagingApi.groupInviteLink(conversationId);
+    if (activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+    if (!result.link) {
+      activeGroupInviteLinkId = null;
+      activeGroupInviteLinkConversationId = conversationId;
+      activeGroupInviteLinkUrl = null;
+      groupInviteLinkMemory.delete(conversationId);
+      if (groupInviteLinkValue) {
+        groupInviteLinkValue.value = "";
+        groupInviteLinkValue.hidden = true;
+      }
+      if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+      if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "Активной ссылки пока нет. Создай новую, когда понадобится.";
+      return;
+    }
+
+    const cachedLink = groupInviteLinkMemory.get(conversationId);
+    const sameLocalLink = Boolean(
+      cachedLink && cachedLink.inviteLinkId === result.link.invite_link_uuid,
+    );
+    if (!sameLocalLink) groupInviteLinkMemory.delete(conversationId);
+    activeGroupInviteLinkId = result.link.invite_link_uuid;
+    activeGroupInviteLinkConversationId = conversationId;
+    activeGroupInviteLinkUrl = sameLocalLink && cachedLink ? cachedLink.inviteUrl : null;
+    if (groupInviteLinkActions) groupInviteLinkActions.hidden = false;
+    if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = !sameLocalLink;
+    if (groupInviteLinkValue) {
+      groupInviteLinkValue.hidden = !sameLocalLink;
+      groupInviteLinkValue.value = activeGroupInviteLinkUrl ?? "";
+    }
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent = "Активная ссылка действует до " +
+        new Date(result.link.expires_at).toLocaleString("ru-RU") +
+        ". Запросов: " + result.link.uses_count + " из " + result.link.max_uses + "." +
+        (sameLocalLink
+          ? " Полная ссылка доступна на этом устройстве."
+          : " Полный URL не хранится на сервере. Для повторной отправки создай новую ссылку.");
+    }
+  } catch {
+    if (groupInviteLinkStatus) {
+      groupInviteLinkStatus.textContent =
+        "Управление ссылками появится после применения миграции приглашений на сервере.";
+    }
+  }
+}
+
+async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
+  if (!groupJoinRequestsPanel || !groupJoinRequestsList || !groupJoinRequestsStatus ||
+      activeConversationId !== conversationId || !activeGroupMembersResult?.isCreatorDevice ||
+      !activeDeviceSession) {
+    if (groupJoinRequestsPanel) groupJoinRequestsPanel.hidden = true;
+    return;
+  }
+  groupJoinRequestsPanel.hidden = false;
+  groupJoinRequestsStatus.textContent = "Проверяем запросы на вступление…";
+  try {
+    const result = await messagingApi.groupJoinRequests(conversationId);
+    if (activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+    groupJoinRequestsList.replaceChildren();
+    if (result.requests.length === 0) {
+      groupJoinRequestsStatus.textContent = "Запросов на вступление пока нет.";
+      return;
+    }
+    groupJoinRequestsStatus.textContent = "Запросы ожидают решения создателя группы.";
+    for (const joinRequest of result.requests) {
+      const item = document.createElement("div");
+      item.className = "messenger-item group-join-request-item";
+      appendText(item, "strong", joinRequest.display_name || "Пользователь SKY");
+      appendText(item, "span", "SKY ID " + joinRequest.public_id, "item-meta");
+      const actions = document.createElement("div");
+      actions.className = "group-create-actions";
+      const approve = document.createElement("button");
+      approve.type = "button";
+      approve.className = "install-button";
+      approve.textContent = "Одобрить";
+      const decline = document.createElement("button");
+      decline.type = "button";
+      decline.className = "small-action";
+      decline.textContent = "Отклонить";
+      const decide = async (decision: "approve" | "decline") => {
+        if (groupMemberAddBusy || activeConversationId !== conversationId) return;
+        const prompt = decision === "approve"
+          ? "Одобрить запрос? Пользователь попадёт в список ожидающих, а MLS Welcome всё равно потребуется отдельно."
+          : "Отклонить запрос на вступление?";
+        if (!window.confirm(prompt)) return;
+        groupMemberAddBusy = true;
+        approve.disabled = true;
+        decline.disabled = true;
+        groupJoinRequestsStatus.textContent = decision === "approve"
+          ? "Готовим адресованное защищённое приглашение…"
+          : "Отклоняем запрос…";
+        try {
+          await messagingApi.decideGroupJoinRequest(conversationId, joinRequest.request_uuid, decision);
+          await refreshGroupMembers(conversationId);
+          await refreshMessenger();
+          if (groupJoinRequestsStatus && activeConversationId === conversationId) {
+            groupJoinRequestsStatus.textContent = decision === "approve"
+              ? "Запрос одобрен. Участник добавлен в ожидающие и должен принять адресованный ему MLS Welcome."
+              : "Запрос отклонён.";
+          }
+        } catch (error) {
+          groupJoinRequestsStatus.textContent = publicError(error);
+          approve.disabled = false;
+          decline.disabled = false;
+        } finally {
+          groupMemberAddBusy = false;
+          if (groupMemberAddSubmit) updateGroupMemberAddSubmitState();
+        }
+      };
+      approve.addEventListener("click", () => void decide("approve"));
+      decline.addEventListener("click", () => void decide("decline"));
+      actions.append(approve, decline);
+      item.append(actions);
+      groupJoinRequestsList.append(item);
+    }
+  } catch {
+    groupJoinRequestsList.replaceChildren();
+    groupJoinRequestsStatus.textContent =
+      "Запросы по ссылке пока недоступны на этом сервере. Обновление схемы приглашений ещё не применено.";
+  }
+}
+
+async function refreshGroupMembers(conversationId: string): Promise<void> {
+  if (!groupMembersPanel || !groupMembersList || !groupMembersStatus ||
+      activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+
+  const requestId = ++groupMembersRequestSequence;
+  groupMembersPanel.hidden = !groupDetailsExpanded;
+  if (groupMembersRefresh) groupMembersRefresh.disabled = true;
+  groupMembersStatus.textContent = "Обновляем список участников…";
+  try {
+    const result = await messagingApi.groupMembers(conversationId);
+    if (requestId !== groupMembersRequestSequence ||
+        activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
+
+    activeGroupMembersResult = result;
+    const knownDisplayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+    for (const member of result.members) {
+      if (member.display_name.trim()) {
+        if (member.public_id) knownDisplayNames.set(member.public_id, member.display_name.trim());
+        for (const identityPublicId of member.identity_public_ids ?? []) {
+          knownDisplayNames.set(identityPublicId, member.display_name.trim());
+        }
+      }
+    }
+    groupMemberDisplayNames.set(conversationId, knownDisplayNames);
+    activeGroupRosterVerified = true;
+    activeGroupPendingRejoin = Boolean(
+      activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
+    );
+    // Keep an unclaimed rejoin KeyPackage cached if an invite is cancelled;
+    // it remains valid until expiry and can be reused by the next invite.
+    // Successful Welcome acceptance clears this marker in the MLS sync path.
+    if (activeConversation) activeConversation.group_name = result.groupName;
+    if (conversationTitle) conversationTitle.textContent = result.groupName;
+    if (conversationSubtitle) {
+      conversationSubtitle.textContent = `${result.members.length} участников · защищённая группа`;
+    }
+    if (conversationAvatar) conversationAvatar.textContent = conversationInitials(result.groupName);
+    const listedGroup = loadedConversations.find((item) => item.conversation_uuid === conversationId);
+    if (listedGroup && listedGroup.group_name !== result.groupName) {
+      listedGroup.group_name = result.groupName;
+      renderConversations(loadedConversations);
+    }
+    if (groupRenameForm) groupRenameForm.hidden = !result.canEditDetails || !activeDeviceSession;
+    if (groupRenameInput && !groupRenameDirty && !groupRenameBusy) {
+      groupRenameInput.value = result.groupName;
+    }
+    if (groupRenameSubmit) {
+      groupRenameSubmit.disabled = groupRenameBusy;
+      groupRenameSubmit.textContent = groupRenameBusy ? "Сохраняем…" : "Сохранить название";
+    }
+    if (groupDescriptionText) {
+      groupDescriptionText.textContent = result.description || "Описание не добавлено.";
+    }
+    if (groupDescriptionForm) {
+      groupDescriptionForm.hidden = !result.canEditDetails || !activeDeviceSession;
+    }
+    if (groupDescriptionInput && !groupDescriptionDirty && !groupDescriptionBusy) {
+      groupDescriptionInput.value = result.description;
+    }
+    if (groupDescriptionSubmit) {
+      groupDescriptionSubmit.disabled = groupDescriptionBusy;
+      groupDescriptionSubmit.textContent = groupDescriptionBusy ? "Сохраняем…" : "Сохранить описание";
+    }
+    groupMembersList.replaceChildren();
+    const memberIds = new Set(result.members.map((item) => item.public_id));
+    for (const member of result.members) {
+      const item = document.createElement("div");
+      item.className = "messenger-item group-member-item";
+      appendText(item, "strong", member.display_name || "Пользователь SKY");
+      appendText(item, "span", "SKY ID " + member.public_id, "item-meta");
+      const roleText = member.role === "owner"
+        ? "Создатель группы"
+        : member.role === "admin" ? "Администратор" : "Участник";
+      appendText(item, "span", roleText, "item-meta");
+      if (member.status === "joined" && member.public_id !== activeAccountPublicId &&
+          result.canManageAdmins) {
+        const roleButton = document.createElement("button");
+        roleButton.type = "button";
+        roleButton.className = "small-action group-admin-role-button";
+        roleButton.textContent = member.role === "admin"
+          ? "Снять права администратора"
+          : "Назначить администратором";
+        roleButton.disabled = groupMemberAddBusy;
+        roleButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || activeConversationId !== conversationId) return;
+          const nextRole = member.role === "admin" ? "member" : "admin";
+          const actionText = nextRole === "admin" ? "назначить администратором" : "снять права администратора у";
+          if (!window.confirm(actionText + " пользователя " +
+              (member.display_name || member.public_id) + "?")) return;
+          groupMemberAddBusy = true;
+          roleButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          groupMembersStatus.textContent = "Сохраняем права участника…";
+          let roleUpdateMessage: string;
+          try {
+            await messagingApi.setGroupAdmin(conversationId, member.public_id, nextRole);
+            roleUpdateMessage = nextRole === "admin"
+              ? "Права администратора назначены. Он сможет менять название и описание группы."
+              : "Права администратора сняты.";
+          } catch (error) {
+            roleUpdateMessage = publicError(error);
+          } finally {
+            groupMemberAddBusy = false;
+            if (groupMemberAddSubmit) updateGroupMemberAddSubmitState();
+            if (activeConversationId === conversationId) await refreshGroupMembers(conversationId);
+          }
+          if (activeConversationId === conversationId && groupMembersStatus) {
+            groupMembersStatus.textContent = roleUpdateMessage;
+          }
+        });
+        item.append(roleButton);
+      }
+      const statusText = member.status === "joined"
+        ? "В группе"
+        : member.status === "pending"
+          ? "Подключается"
+          : "Не подключён";
+      appendText(item, "span", statusText, "item-meta");
+      const canCancelBeforeKeyPackage =
+        result.isCreatorDevice &&
+        result.pendingInvite?.publicId === member.public_id &&
+        result.pendingInvite.stage === "waiting_for_key_package" &&
+        Boolean(mlsGroupManager && activeDeviceSession);
+      if (member.status === "pending" && canCancelBeforeKeyPackage) {
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "small-action group-member-cancel-button";
+        cancelButton.textContent = "Отменить приглашение";
+        cancelButton.disabled = groupMemberAddBusy;
+        cancelButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || !window.confirm(
+            "Отменить приглашение? Это возможно, пока создатель ещё не отправил MLS Commit и Welcome.",
+          )) return;
+          groupMemberAddBusy = true;
+          cancelButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          if (groupMembersStatus) {
+            groupMembersStatus.textContent = "Проверяем, что MLS-приглашение ещё не началось…";
+          }
+          try {
+            await messagingApi.cancelGroupMemberInvite(conversationId, member.public_id);
+            if (groupMembersStatus) {
+              groupMembersStatus.textContent =
+                "Приглашение отменено до криптографического подключения. Контакт удалён из ожидающих участников.";
+            }
+          } catch (error) {
+            if (groupMembersStatus) {
+              groupMembersStatus.textContent = publicError(error);
+            }
+          } finally {
+            groupMemberAddBusy = false;
+            await refreshGroupMembers(conversationId);
+            await refreshMessenger();
+          }
+        });
+        item.append(cancelButton);
+      }
+      if (member.status === "joined" && member.public_id !== activeAccountPublicId &&
+          result.isCreatorDevice && mlsGroupManager && activeDeviceSession) {
+        const removeButton = document.createElement("button");
+        removeButton.type = "button";
+        removeButton.className = "small-action group-member-remove-button";
+        removeButton.textContent = "Удалить из группы";
+        removeButton.disabled = groupMemberAddBusy;
+        removeButton.addEventListener("click", async () => {
+          if (groupMemberAddBusy || !window.confirm(
+            "Удалить " + (member.display_name || "этого участника") +
+            " из группы? Он потеряет доступ к новым сообщениям этой группы, но его аккаунт и остальные чаты останутся без изменений.",
+          )) return;
+
+          const manager = mlsGroupManager;
+          if (!manager || activeConversationId !== conversationId) return;
+          groupMemberAddBusy = true;
+          removeButton.disabled = true;
+          if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
+          groupMembersStatus.textContent = "Обновляем защищённый состав группы…";
+          let removalError: string | null = null;
+          let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
+          try {
+            groupSession = await loadMlsConversationGroup(manager, conversationId);
+            if (!groupSession) throw new Error("Защищённое состояние группы на этом устройстве не найдено.");
+            await groupSession.removeMember(member.public_id, conversationId);
+            await groupSession.flushOutbox(conversationId, undefined, member.public_id);
+          } catch (error) {
+            removalError = publicError(error);
+          } finally {
+            try {
+              await groupSession?.close();
+            } catch {
+              // The durable outbox remains the source of truth if the session closes unexpectedly.
+            }
+            groupMemberAddBusy = false;
+            await refreshGroupMembers(conversationId);
+            await refreshMessenger();
+            if (removalError && groupMembersStatus) {
+              groupMembersStatus.textContent =
+                "Не удалось подтвердить удаление: " + removalError +
+                ". Операция сохранена на устройстве; повторное нажатие продолжит её без создания второго Commit.";
+            }
+          }
+        });
+        item.append(removeButton);
+      }
+      groupMembersList.append(item);
+    }
+
+    if (activeGroupInviteLinkConversationId !== conversationId) {
+      activeGroupInviteLinkId = null;
+      activeGroupInviteLinkConversationId = null;
+      activeGroupInviteLinkUrl = null;
+      if (groupInviteLinkValue) { groupInviteLinkValue.value = ""; groupInviteLinkValue.hidden = true; }
+      if (groupInviteLinkCopy) groupInviteLinkCopy.hidden = false;
+      if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
+      if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "";
+    }
+    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    await refreshGroupInviteLinkInfo(conversationId);
+    await refreshGroupJoinRequests(conversationId);
+
+    const canInvite = result.canInvite && result.isCreatorDevice &&
+      Boolean(mlsGroupManager && activeDeviceSession);
+    if (groupMemberAddForm) groupMemberAddForm.hidden = !canInvite;
+    if (groupMemberAddSelect) {
+      // Preserve a selection made just before this event-driven roster refresh
+      // completed so it cannot reset the required select before submit.
+      const selectedMemberPublicId =
+        groupMemberSelections.get(conversationId) || groupMemberAddSelect.value;
+      groupMemberAddSelect.replaceChildren();
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Выбери подтверждённый контакт";
+      groupMemberAddSelect.append(placeholder);
+      const availableContacts = acceptedContacts.filter((contact) =>
+        !memberIds.has(contact.other_public_id));
+      for (const contact of availableContacts) {
+        const option = document.createElement("option");
+        option.value = contact.other_public_id;
+        option.textContent = (contact.other_display_name || "Пользователь SKY") +
+          " · SKY ID " + contact.other_public_id;
+        groupMemberAddSelect.append(option);
+      }
+      if (availableContacts.some((contact) =>
+        contact.other_public_id === selectedMemberPublicId)) {
+        groupMemberAddSelect.value = selectedMemberPublicId;
+        groupMemberSelections.set(conversationId, selectedMemberPublicId);
+      } else {
+        groupMemberSelections.delete(conversationId);
+      }
+      groupMemberAddSelect.disabled = !canInvite || availableContacts.length === 0 || groupMemberAddBusy;
+      updateGroupMemberAddSubmitState();
+    }
+
+    if (result.pendingInvite) {
+      groupMembersStatus.textContent =
+        "Подключаем " + result.pendingInvite.displayName + " к группе…";
+    } else if (canInvite) {
+      const availableCount = acceptedContacts.filter((contact) =>
+        !memberIds.has(contact.other_public_id)).length;
+      groupMembersStatus.textContent = availableCount > 0
+        ? "Можно добавить ещё одного участника."
+        : "Других контактов для добавления пока нет.";
+    } else if (result.isCreatorDevice) {
+      groupMembersStatus.textContent = "Управление участниками доступно на устройстве, где создана группа.";
+    } else {
+      groupMembersStatus.textContent = "Управление участниками недоступно на этом устройстве.";
+    }
+  } catch (error) {
+    if (requestId === groupMembersRequestSequence &&
+        activeConversationId === conversationId) {
+      activeGroupMembersResult = null;
+      activeGroupRosterVerified = false;
+      activeGroupPendingRejoin = false;
+      groupMembersList.replaceChildren();
+      if (groupMemberAddForm) groupMemberAddForm.hidden = true;
+      groupMembersStatus.textContent = "Не удалось загрузить участников: " + publicError(error);
+    }
+  } finally {
+    if (requestId === groupMembersRequestSequence && groupMembersRefresh) {
+      groupMembersRefresh.disabled = false;
+    }
+  }
+}
+
+groupMembersRefresh?.addEventListener("click", () => {
+  if (activeConversation?.kind === "group") {
+    void refreshGroupMembers(activeConversation.conversation_uuid);
+  }
+});
+
+groupRenameInput?.addEventListener("input", () => {
+  groupRenameDirty = true;
+  if (groupRenameStatus) groupRenameStatus.textContent = "";
+});
+
+groupRenameForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
+      !activeDeviceSession || !groupRenameInput || groupRenameBusy) return;
+
+  const groupName = groupRenameInput.value.trim();
+  const groupNameLength = Array.from(groupName).length;
+  if (groupNameLength < 1 || groupNameLength > 64) {
+    if (groupRenameStatus) {
+      groupRenameStatus.textContent = "Название группы должно содержать от 1 до 64 символов.";
+    }
+    return;
+  }
+  if (groupName === state.groupName) {
+    groupRenameDirty = false;
+    groupRenameInput.value = state.groupName;
+    if (groupRenameStatus) groupRenameStatus.textContent = "Название уже установлено.";
+    return;
+  }
+
+  groupRenameBusy = true;
+  groupRenameInput.disabled = true;
+  if (groupRenameSubmit) {
+    groupRenameSubmit.disabled = true;
+    groupRenameSubmit.textContent = "Сохраняем…";
+  }
+  if (groupRenameStatus) groupRenameStatus.textContent = "Сохраняем новое название…";
+  try {
+    const updated = await messagingApi.renameGroup(conversation.conversation_uuid, groupName);
+    groupRenameDirty = false;
+    conversation.group_name = updated.groupName;
+    if (conversationTitle) conversationTitle.textContent = updated.groupName;
+    if (conversationAvatar) conversationAvatar.textContent = conversationInitials(updated.groupName);
+    const listedGroup = loadedConversations.find(
+      (item) => item.conversation_uuid === conversation.conversation_uuid,
+    );
+    if (listedGroup) listedGroup.group_name = updated.groupName;
+    renderConversations(loadedConversations);
+    await refreshMessenger();
+    if (groupRenameStatus) groupRenameStatus.textContent = "Название группы сохранено.";
+  } catch (error) {
+    if (groupRenameStatus) groupRenameStatus.textContent = publicError(error);
+  } finally {
+    groupRenameBusy = false;
+    groupRenameInput.disabled = false;
+    if (groupRenameSubmit) {
+      groupRenameSubmit.disabled = false;
+      groupRenameSubmit.textContent = "Сохранить название";
+    }
+  }
+});
+
+groupDescriptionInput?.addEventListener("input", () => {
+  groupDescriptionDirty = true;
+  if (groupDescriptionStatus) groupDescriptionStatus.textContent = "";
+});
+
+groupDescriptionForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
+      !activeDeviceSession || !groupDescriptionInput || groupDescriptionBusy) return;
+
+  const description = groupDescriptionInput.value.trim();
+  if (Array.from(description).length > 280) {
+    if (groupDescriptionStatus) {
+      groupDescriptionStatus.textContent = "Описание группы не должно превышать 280 символов.";
+    }
+    return;
+  }
+  if (description === state.description) {
+    groupDescriptionDirty = false;
+    groupDescriptionInput.value = state.description;
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Описание уже установлено.";
+    return;
+  }
+
+  groupDescriptionBusy = true;
+  groupDescriptionInput.disabled = true;
+  if (groupDescriptionSubmit) {
+    groupDescriptionSubmit.disabled = true;
+    groupDescriptionSubmit.textContent = "Сохраняем…";
+  }
+  if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Сохраняем описание группы…";
+  try {
+    const updated = await messagingApi.updateGroupDescription(
+      conversation.conversation_uuid,
+      description,
+    );
+    groupDescriptionDirty = false;
+    if (activeGroupMembersResult?.conversationId === conversation.conversation_uuid) {
+      activeGroupMembersResult = { ...activeGroupMembersResult, description: updated.description };
+    }
+    if (groupDescriptionText) {
+      groupDescriptionText.textContent = updated.description || "Описание не добавлено.";
+    }
+    await refreshMessenger();
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = "Описание группы сохранено.";
+  } catch (error) {
+    if (groupDescriptionStatus) groupDescriptionStatus.textContent = publicError(error);
+  } finally {
+    groupDescriptionBusy = false;
+    groupDescriptionInput.disabled = false;
+    if (groupDescriptionSubmit) {
+      groupDescriptionSubmit.disabled = false;
+      groupDescriptionSubmit.textContent = "Сохранить описание";
+    }
+  }
+});
+
+groupMemberAddForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const conversation = activeConversation;
+  const state = activeGroupMembersResult;
+  const manager = mlsGroupManager;
+  if (!conversation || conversation.kind !== "group" || !state?.canInvite ||
+      !state.isCreatorDevice || !manager || !activeDeviceSession ||
+      !groupMemberAddSelect || groupMemberAddBusy) return;
+
+  const memberPublicId = groupMemberAddSelect.value;
+  if (!acceptedContacts.some((contact) =>
+    contact.status === "accepted" && contact.other_public_id === memberPublicId)) {
+    if (groupMembersStatus) {
+      groupMembersStatus.textContent = "Выбери контакт, с которым уже подтверждена связь.";
+    }
+    return;
+  }
+
+  groupMemberAddBusy = true;
+  if (groupMemberAddSubmit) {
+    groupMemberAddSubmit.disabled = true;
+    groupMemberAddSubmit.textContent = "Добавляем…";
+  }
+  if (groupMembersStatus) groupMembersStatus.textContent =
+    "Добавляем участника в группу…";
+  try {
+    const result = await messagingApi.addGroupMember(
+      conversation.conversation_uuid,
+      memberPublicId,
+    );
+    groupMemberSelections.delete(conversation.conversation_uuid);
+    if (groupMemberAddSelect) groupMemberAddSelect.value = "";
+    if (groupMembersStatus) {
+      groupMembersStatus.textContent = result.status === "joined"
+        ? "Этот участник уже в группе."
+        : result.duplicate
+          ? "Этот контакт уже добавляется в группу."
+          : "Участник добавлен. SKY подключит его автоматически.";
+    }
+    await refreshMessenger();
+  } catch (error) {
+    if (groupMembersStatus) groupMembersStatus.textContent = publicError(error);
+  } finally {
+    groupMemberAddBusy = false;
+    if (groupMemberAddSubmit) groupMemberAddSubmit.textContent = "Добавить участника";
+    if (activeConversation?.kind === "group") {
+      await refreshGroupMembers(activeConversation.conversation_uuid);
+    }
+  }
+});
+
+async function inviteMlsKeyPackage(
+  available: Awaited<ReturnType<MlsGroupManager["listKeyPackages"]>>[number],
+): Promise<boolean> {
+  const currentManager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!currentManager || !conversation || !mlsSetupStatus || mlsInvitationBusy) return false;
+  const conversationId = conversation.conversation_uuid;
+  setMlsInvitationBusy(true);
+  let invitationFlushed = false;
+  try {
+    // A background sync may hold the group's exclusive Web Lock. Reserve the
+    // invitation first so no new sync/send starts, then wait for the lease.
+    mlsSetupStatus.textContent = "Ожидаем завершения фоновой синхронизации…";
+    await waitForMlsGroupOperationIdle();
+    if (activeConversationId !== conversationId ||
+        activeConversation?.conversation_uuid !== conversationId) {
+      throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
+    }
+    mlsSetupStatus.textContent = "Создаём защищённые Commit и Welcome…";
+    await prepareMlsConversationInvitation(
+      currentManager,
+      conversationId,
+      available.ownerPublicId,
+      available.packageId,
+      crypto.randomUUID(),
+      (stage) => {
+        if (activeConversationId !== conversationId || !mlsSetupStatus) return;
+        const progressMessages = {
+          "loading-operation": "Проверяем сохранённое приглашение…",
+          "saving-operation": "Сохраняем защищённую запись приглашения…",
+          "claiming-key-package": "Подтверждаем одноразовый ключ устройства участника…",
+          "opening-group": "Открываем защищённое состояние группы…",
+          "creating-commit-welcome": "Формируем MLS Commit и Welcome…",
+          "validating-key-package": "Проверяем криптографическую подпись KeyPackage…",
+          "creating-commit": "Создаём MLS Commit и адресованный Welcome…",
+          "persisting-state": "Надёжно сохраняем новую эпоху MLS…",
+          "state-persisted": "Защищённое приглашение подготовлено…",
+          "closing-group": "Сохраняем новое состояние группы…",
+        } satisfies Record<typeof stage, string>;
+        mlsSetupStatus.textContent = progressMessages[stage];
+      },
+    );
+    mlsSetupStatus.textContent = "Передаём зашифрованные Commit и Welcome серверу…";
+    const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
+    if (activeConversationId === conversationId) {
+      mlsSetupStatus.textContent = conversation.kind === "group"
+        ? "Защищённое приглашение отправлено. Ожидаем принятия участником."
+        : "Защищённое подключение отправлено. Завершаем настройку переписки…";
+      if (delivered === 0) {
+        mlsSetupStatus.textContent = "Проверяем сохранённое приглашение и завершаем подключение…";
+      }
+    }
+    mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
+    invitationFlushed = true;
+  } catch (error) {
+    if (activeConversationId === conversationId && mlsSetupStatus) {
+      mlsSetupStatus.textContent = "Не удалось подключить защищённую переписку: " + publicError(error);
+    }
+  } finally {
+    setMlsInvitationBusy(false);
+  }
+
+  if (invitationFlushed && activeConversationId === conversationId) {
+    // Group administrators still choose each participant explicitly. A direct
+    // chat has exactly one peer, so its MLS handshake is completely automatic.
+    if (conversation.kind === "group") await refreshAvailableMlsKeyPackages();
+    await syncActiveMlsConversation();
+  }
+  return invitationFlushed;
+}
+
+async function refreshAvailableMlsKeyPackages(): Promise<void> {
+  const manager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!manager || !conversation || activeInvitationRole !== "initiator" ||
+      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy || mlsInvitationBusy ||
+      (conversation.kind !== "group" && activeMlsJoined)) return;
+  mlsPackageListBusy = true;
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
+  mlsKeyPackageList.replaceChildren();
+  if (conversation.kind === "group") {
+    mlsSetupStatus.textContent = "Обновляем список устройств приглашённых участников…";
+  } else {
+    mlsSetupStatus.textContent = "Автоматически подключаем защищённую переписку…";
+  }
+  try {
+    const packages = await manager.listKeyPackages(conversation.conversation_uuid, 20);
+    if (activeConversationId !== conversation.conversation_uuid) return;
+
+    if (conversation.kind !== "group") {
+      const peerPackage = packages.find((item) =>
+        item.ownerPublicId === conversation.other_public_id);
+      if (!peerPackage) {
+        mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+        return;
+      }
+      if (directMlsInvitationsStarted.has(conversation.conversation_uuid)) return;
+      directMlsInvitationsStarted.add(conversation.conversation_uuid);
+      const invited = await inviteMlsKeyPackage(peerPackage);
+      if (!invited) directMlsInvitationsStarted.delete(conversation.conversation_uuid);
+      return;
+    }
+
+    const pendingInvite = activeGroupMembersResult?.pendingInvite;
+    if (!pendingInvite || pendingInvite.stage !== "waiting_for_key_package") return;
+
+    // The server exposes one serialized pending member. Invite only a package
+    // belonging to that exact SKY ID; never offer an arbitrary device picker.
+    const inviteePackage = packages.find((item) =>
+      item.ownerPublicId === pendingInvite.publicId);
+    if (!inviteePackage) return;
+
+    const attemptKey = conversation.conversation_uuid + ":" +
+      pendingInvite.publicId + ":" + inviteePackage.packageId;
+    if (automaticGroupInvitationInFlight.has(attemptKey)) return;
+    const retryAt = automaticGroupInvitationRetryAt.get(attemptKey) ?? 0;
+    if (Date.now() < retryAt) return;
+
+    automaticGroupInvitationInFlight.add(attemptKey);
+    try {
+      const invited = await inviteMlsKeyPackage(inviteePackage);
+      if (invited) automaticGroupInvitationRetryAt.delete(attemptKey);
+      else automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
+    } finally {
+      automaticGroupInvitationInFlight.delete(attemptKey);
+    }
+  } catch (error) {
+    if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
+      mlsSetupStatus.textContent = "Не удалось подготовить защищённое подключение: " + publicError(error);
+    }
+  } finally {
+    mlsPackageListBusy = false;
+    if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = false;
+  }
+}
+
+async function publishActiveMlsKeyPackage(): Promise<void> {
+  const manager = mlsGroupManager;
+  const conversation = activeConversation;
+  if (!manager || !conversation || activeInvitationRole !== "recipient" ||
+      !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
+  const conversationId = conversation.conversation_uuid;
+  const isPendingRejoin = activeGroupPendingRejoin;
+  const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
+  // A re-invited device's previous KeyPackage was consumed by its first
+  // Welcome. Ignore that old cache once, but remember the fresh package so
+  // repeated live events cannot publish duplicate packages.
+  const rejoinPackageAlreadyPublished = pendingRejoinKeyPackagesPublished.has(conversationId);
+  if (publishedUntil > Date.now() &&
+      (!isPendingRejoin || rejoinPackageAlreadyPublished)) return;
+
+  mlsKeyPackagePublishBusy = true;
+  if (mlsPublishButton) mlsPublishButton.disabled = true;
+  mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
+  try {
+    const packageId = crypto.randomUUID();
+    const published = await manager.publishKeyPackage(packageId);
+    publishedMlsKeyPackages.set(conversationId, published.expiresAt);
+    if (isPendingRejoin) pendingRejoinKeyPackagesPublished.add(conversationId);
+    if (activeConversationId === conversationId) {
+      mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
+    }
+  } catch (error) {
+    if (activeConversationId === conversation.conversation_uuid) {
+      mlsSetupStatus.textContent = "Не удалось автоматически подключить устройство: " + publicError(error);
+    }
+  } finally {
+    mlsKeyPackagePublishBusy = false;
+    if (mlsPublishButton) mlsPublishButton.disabled = false;
+  }
+}
+
+
+function updateMlsComposerAvailability(joined: boolean): void {
+  activeMlsJoined = joined;
+  // A device with an existing group state may legitimately have no invitation
+  // role (for example, a sibling device of the creator). Joined membership,
+  // not the invitation role, grants the right to compose/send.
+  // A restored encrypted history archive is strictly read-only until this
+  // device accepts a fresh targeted Welcome. Do not expose the composer merely
+  // because this account originally initiated/received the direct conversation.
+  const hasReadOnlyArchivedHistory = Boolean(
+    activeConversationId &&
+    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
+  );
+  const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
+  const canQueueDirectMessage = canQueueRecoveredDirectMessage();
+  const canTypeDraft = Boolean(
+    mlsGroupManager && activeConversation &&
+    (joined || activeInvitationRole !== null) &&
+    archiveAllowsDraft,
+  );
+  if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
+  if (mlsMessageInput) {
+    mlsMessageInput.disabled = !canTypeDraft;
+    mlsMessageInput.placeholder = "Напиши сообщение…";
+  }
+  if (mlsMessageSend) {
+    // A personal chat can queue the user's explicit Send intent while Welcome
+    // is in flight. Group chats remain send-disabled until their own Welcome.
+    mlsMessageSend.disabled =
+      (!joined && !canQueueDirectMessage) ||
+      mlsSendBusy || mlsInvitationBusy ||
+      pendingMlsDraftSendConversationId === activeConversationId;
+  }
+}
+
+function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
+  if (!authorsByDeliveryId?.size) return "";
+  return [...authorsByDeliveryId.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName)
+    .join("|");
+}
+
+function renderMlsMessages(
+  messages: MlsConversationDisplayMessage[],
+  authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>,
+): void {
+  if (!messageHistory) return;
+  renderMlsConversationMessages(messageHistory, messages, {
+    // Sender labels add no value in a one-to-one conversation: bubble side
+    // already communicates who wrote each message.
+    showAuthorLabels: activeConversation?.kind === "group",
+    ...(authorsByDeliveryId ? { authorsByDeliveryId } : {}),
+  });
+  activeMlsRenderedFingerprint =
+    mlsMessagesFingerprint(messages) + "::authors:" + groupAuthorFingerprint(authorsByDeliveryId);
+}
+
+async function resolveGroupMessageAuthors(
+  conversationId: string,
+  messages: MlsConversationDisplayMessage[],
+): Promise<Map<string, MlsMessageAuthor>> {
+  const authors = new Map<string, MlsMessageAuthor>();
+  if (activeConversation?.kind !== "group" ||
+      activeConversationId !== conversationId ||
+      !messages.length) return authors;
+
+  const displayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+  const senderAccountByLeaf = new Map<number, string | null>();
+  const manager = mlsGroupManager;
+  let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
+
+  try {
+    for (const message of messages) {
+      let senderPublicId = message.direction === "outbound" ? activeAccountPublicId : null;
+      if (!senderPublicId && message.senderLeafIndex !== undefined && manager) {
+        const leafIndex = message.senderLeafIndex;
+        if (senderAccountByLeaf.has(leafIndex)) {
+          senderPublicId = senderAccountByLeaf.get(leafIndex) ?? null;
+        } else {
+          groupSession ??= await loadMlsConversationGroup(manager, conversationId);
+          const resolved = groupSession
+            ? await groupSession.resolveSenderAccountPublicId(leafIndex)
+            : null;
+          senderAccountByLeaf.set(leafIndex, resolved);
+          senderPublicId = resolved;
+        }
+      }
+
+      if (!senderPublicId) continue;
+      const displayName = displayNames.get(senderPublicId);
+      if (displayName) authors.set(message.deliveryId, { displayName });
+    }
+  } catch {
+    // Author decoration is best-effort; it must never hide verified message text.
+  } finally {
+    try {
+      await groupSession?.close();
+    } catch {
+      // The MLS state remains authoritative; a display lookup must not interrupt chat.
+    }
+  }
+
+  return authors;
+}
+
+async function refreshActiveMlsMessageReceipts(): Promise<void> {
+  const transport = activeMlsReceiptTransport;
+  const conversationId = activeConversationId;
+  const container = messageHistory;
+  const ids = activeMlsOutboundMessageIds;
+  if (!transport || !conversationId || !container || !ids.length ||
+      document.visibilityState !== "visible") return;
+
+  try {
+    const summaries = await transport.getMessageReceiptSummaries(conversationId, ids);
+    if (transport !== activeMlsReceiptTransport || conversationId !== activeConversationId) return;
+
+    for (const summary of summaries) {
+      activeMlsReceiptSummaryCache.set(
+        conversationId + ":" + summary.clientMessageId,
+        summary,
+      );
+      const item = Array.from(container.querySelectorAll<HTMLElement>(".message-bubble"))
+        .find((candidate) => candidate.dataset.deliveryId === summary.clientMessageId);
+      const receipt = item?.querySelector<HTMLElement>(".message-receipt");
+      if (!receipt) continue;
+
+      const allRead = summary.recipientCount > 0 &&
+        summary.readCount >= summary.recipientCount;
+      const delivered = summary.deliveredCount > 0;
+      receipt.classList.remove("is-sent", "is-delivered", "is-read");
+      if (allRead) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-read");
+        receipt.title = "Прочитано";
+      } else if (delivered) {
+        receipt.textContent = "✓✓";
+        receipt.classList.add("is-delivered");
+        receipt.title = summary.readCount > 0
+          ? "Прочитано " + summary.readCount + " из " + summary.recipientCount
+          : "Доставлено";
+      } else {
+        receipt.textContent = "✓";
+        receipt.classList.add("is-sent");
+        receipt.title = "Отправлено";
+      }
+      receipt.setAttribute("aria-label", receipt.title);
+    }
+  } catch {
+    // The durable receipt stays on the server and is read on the next chat sync.
+  }
+}
+
+const mlsSyncRunner = createCoalescedAsyncRunner();
+
+function isRetryableMlsOutboxError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  const match = message.match(/^mls_http_([0-9]{3})_/u);
+  if (!match) return true;
+  const status = Number(match[1]);
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+function scheduleMlsOutboxRetry(conversationId: string): void {
+  clearMlsOutboxRetryTimer(conversationId);
+  const previous = mlsOutboxRetrySchedules.get(conversationId);
+  const attempt = (previous?.attempt ?? 0) + 1;
+  const delay = Math.min(1_000 * (2 ** Math.min(attempt - 1, 5)), 30_000);
+  mlsOutboxRetrySchedules.set(conversationId, {
+    attempt,
+    retryAt: Date.now() + delay,
+  });
+
+  // Retry only the already-encrypted outbox packet that failed. This is a
+  // one-shot timer, not a periodic inbox or D1 polling loop.
+  const timer = window.setTimeout(() => {
+    mlsOutboxRetryTimers.delete(conversationId);
+    const manager = mlsGroupManager;
+    if (!manager || !navigator.onLine) return;
+    void retryMlsConversationOutboxAutomatically(manager, conversationId);
+  }, delay);
+  mlsOutboxRetryTimers.set(conversationId, timer);
+}
+
+async function retryMlsConversationOutboxAutomatically(
+  manager: MlsGroupManager,
+  conversationId: string,
+): Promise<void> {
+  if (!navigator.onLine || mlsOutboxRetryInFlight.has(conversationId)) return;
+  const scheduled = mlsOutboxRetrySchedules.get(conversationId);
+  if (scheduled && Date.now() < scheduled.retryAt) return;
+
+  mlsOutboxRetryInFlight.add(conversationId);
+  try {
+    const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    mlsOutboxRetrySchedules.delete(conversationId);
+    clearMlsOutboxRetryTimer(conversationId);
+    if (delivered > 0 && activeConversationId === conversationId && mlsMessageStatus &&
+        mlsMessageStatus.textContent.startsWith("Сообщение сохранено")) {
+      mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
+      mlsMessageStatus.removeAttribute("title");
+    }
+  } catch (error) {
+    if (isRetryableMlsOutboxError(error)) {
+      scheduleMlsOutboxRetry(conversationId);
+      if (activeConversationId === conversationId && mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторяет отправку автоматически.";
+        mlsMessageStatus.title = publicError(error);
+      }
+    } else {
+      mlsOutboxRetrySchedules.delete(conversationId);
+      clearMlsOutboxRetryTimer(conversationId);
+      if (activeConversationId === conversationId && mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(error);
+        mlsMessageStatus.title = publicError(error);
+      }
+    }
+  } finally {
+    mlsOutboxRetryInFlight.delete(conversationId);
+  }
+}
+
+async function syncBackgroundMlsConversation(conversationId: string): Promise<void> {
+  const manager = mlsGroupManager;
+  if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
+      !navigator.onLine || backgroundMlsSyncInFlight.has(conversationId)) return;
+  if (activeConversationId === conversationId && activeConversation &&
+      isActiveConversationViewVisible()) {
+    void syncActiveMlsConversation();
+    return;
+  }
+
+  backgroundMlsSyncInFlight.add(conversationId);
+  let acknowledgedAny = false;
+  try {
+    await retryMlsConversationOutboxAutomatically(manager, conversationId);
+    let cursor = backgroundMlsInboxCursors.get(conversationId);
+    // Drain in small pages so a burst of messages cannot leave older packets stranded.
+    for (let page = 0; page < 4; page += 1) {
+      const result = await syncMlsConversationInbox(manager, conversationId, {
+        ...(cursor === undefined ? {} : { after: cursor }),
+        deliveryLimit: 25,
+      });
+      acknowledgedAny ||= result.acknowledged > 0;
+      if (result.nextCursor !== null) {
+        cursor = result.nextCursor;
+        backgroundMlsInboxCursors.set(conversationId, cursor);
+      }
+      if (result.acknowledged < 25 || result.nextCursor === null) break;
+    }
+  } catch {
+    // Background delivery is best-effort; retain the cursor and retry on the next pass.
+  } finally {
+    backgroundMlsSyncInFlight.delete(conversationId);
+    if (acknowledgedAny) void refreshUnreadConversationBadges();
+  }
+}
+
+function syncBackgroundMlsConversations(): void {
+  if (!mlsGroupManager || document.visibilityState !== "visible" || !navigator.onLine) return;
+  for (const conversation of loadedConversations) {
+    if (conversation.conversation_uuid !== activeConversationId ||
+        !isActiveConversationViewVisible()) {
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
+    }
+  }
+}
+
+async function syncActiveMlsConversation(): Promise<void> {
+  await mlsSyncRunner.run(async () => {  
+    const manager = mlsGroupManager;
+    const conversation = activeConversation;
+    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+        document.visibilityState !== "visible") return;
+    if (mlsSendBusy || mlsInvitationBusy) {
+      // The event has been received; retry exactly once when the send/invite
+      // transaction releases the MLS state lock instead of polling the inbox.
+      pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
+      return;
+    }
+    mlsSyncBusy = true;
+    if (mlsSyncButton) mlsSyncButton.disabled = true;
+    let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
+    try {
+      await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
+        ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
+        // A pending Welcome for a sibling device must not interrupt this
+        // device's composer. Require a fresh Welcome only for a server-confirmed
+        // rejoin of the current account after group removal.
+        // Direct chats retain the original strict Welcome behavior; only a
+        // roster-verified group can safely skip a Welcome for a sibling device.
+        ...(conversation.kind === "group"
+          ? { requireFreshWelcome: activeGroupPendingRejoin }
+          : {}),
+      });
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      if (synced.nextCursor !== null) {
+        activeMlsInboxCursor = synced.nextCursor;
+        backgroundMlsInboxCursors.set(conversation.conversation_uuid, synced.nextCursor);
+      }
+      if (synced.acceptedWelcomes.length > 0) {
+        activeGroupPendingRejoin = false;
+        activeGroupRosterVerified = true;
+        pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+      }
+      // The server roster is authoritative when this same device has been
+      // removed and is now waiting for a fresh targeted Welcome. Its old local
+      // ClientState remains useful for history but must not unlock the composer.
+      const joined = synced.joined &&
+        (conversation.kind !== "group" || activeGroupRosterVerified) &&
+        !(
+          conversation.kind === "group" &&
+          activeInvitationRole === "recipient" &&
+          activeGroupPendingRejoin
+        );
+      updateMlsComposerAvailability(joined);
+  
+      const outboundMessageIds = synced.messages
+        .filter((message) => message.direction === "outbound")
+        .slice(-100)
+        .map((message) => message.deliveryId);
+      activeMlsOutboundMessageIds = outboundMessageIds;
+      let receiptSummaries: MlsMessageReceiptSummary[] = [];
+      if (outboundMessageIds.length > 0 && activeMlsReceiptTransport) {
+        try {
+          receiptSummaries = await activeMlsReceiptTransport.getMessageReceiptSummaries(
+            conversation.conversation_uuid,
+            outboundMessageIds,
+          );
+        } catch {
+          // Receipt metadata is supplementary; its outage must not hide message history.
+        }
+      }
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      for (const summary of receiptSummaries) {
+        activeMlsReceiptSummaryCache.set(
+          conversation.conversation_uuid + ":" + summary.clientMessageId,
+          summary,
+        );
+      }
+      while (activeMlsReceiptSummaryCache.size > 500) {
+        const oldestKey = activeMlsReceiptSummaryCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        activeMlsReceiptSummaryCache.delete(oldestKey);
+      }
+      const receiptSummaryById = new Map<string, MlsMessageReceiptSummary>(
+        receiptSummaries.map((summary) => [summary.clientMessageId, summary]),
+      );
+      const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
+      const displayMessages = mergeMlsConversationMessages(synced.messages, archivedMessages);
+      for (const message of displayMessages) {
+        if (!message.archived && message.direction === "outbound") {
+          const cacheKey = conversation.conversation_uuid + ":" + message.deliveryId;
+          const receiptSummary = receiptSummaryById.get(message.deliveryId) ??
+            activeMlsReceiptSummaryCache.get(cacheKey);
+          if (receiptSummary) message.receiptSummary = receiptSummary;
+        }
+      }
+      if (displayMessages.length > 0 || joined) {
+        const authorsByDeliveryId = conversation.kind === "group"
+          ? await resolveGroupMessageAuthors(conversation.conversation_uuid, displayMessages)
+          : undefined;
+        if (activeConversationId !== conversation.conversation_uuid) return;
+        const fingerprint = mlsMessagesFingerprint(displayMessages) +
+          "::authors:" + groupAuthorFingerprint(authorsByDeliveryId);
+        if (fingerprint !== activeMlsRenderedFingerprint || !messageHistory?.hasChildNodes()) {
+          renderMlsMessages(displayMessages, authorsByDeliveryId);
+        }
+      } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
+        messageHistory.replaceChildren();
+        appendText(messageHistory, "p", "Готовим чат. Сообщения появятся автоматически после подключения участников.", "empty-state");
+        activeMlsRenderedFingerprint = "__not-joined__";
+      }
+      const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
+        .slice(-100).map((message) => message.deliveryId).join(",");
+      if (inboundReadFingerprint && inboundReadFingerprint !== activeMlsReadReceiptFingerprint && activeMlsReceiptTransport) {
+        try {
+          await activeMlsReceiptTransport.markConversationRead(conversation.conversation_uuid);
+          activeMlsReadReceiptFingerprint = inboundReadFingerprint;
+          void refreshUnreadConversationBadges();
+        } catch {
+          // Retry on a later visible sync while this conversation remains open.
+        }
+      }
+      if (activeConversationId !== conversation.conversation_uuid) return;
+      if (synced.acceptedWelcomes.length > 0 && synced.skippedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Принято приглашений на этом устройстве: " + synced.acceptedWelcomes.length +
+          ". Ещё " + synced.skippedWelcomes.length + " Welcome оставлены без ACK для других устройств аккаунта.";
+      } else if (synced.acceptedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Защищённое подключение принято. Устройство вступило в MLS-группу.";
+      } else if (!joined && conversation.kind === "group" &&
+          activeInvitationRole === "recipient" && activeGroupPendingRejoin) {
+        mlsSetupStatus.textContent =
+          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()
+            ? "Устройство подготовлено. Ожидаем новое защищённое приглашение…"
+            : "Подготавливаем новое защищённое подключение к группе…";
+      } else if (synced.skippedWelcomes.length > 0) {
+        mlsSetupStatus.textContent = "Получены Welcome для других устройств аккаунта (" +
+          synced.skippedWelcomes.length + "). Доставка оставлена без ACK до получения целевым устройством.";
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "initiator") {
+        mlsSetupStatus.textContent = "Выбери участника группы. Его устройство подключится автоматически, когда он откроет приглашение.";
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === "recipient") {
+        mlsSetupStatus.textContent = "Подключаем тебя к группе автоматически…";
+      } else if (!joined && conversation.kind === "group" && activeInvitationRole === null) {
+        mlsSetupStatus.textContent = "Это другое устройство создателя группы. Оно не получает старое MLS-состояние автоматически; используй устройство, на котором группа была создана.";
+      } else if (!joined && activeInvitationRole === "initiator") {
+        mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+      } else if (!joined && activeInvitationRole === "recipient" &&
+          (publishedMlsKeyPackages.get(conversation.conversation_uuid) ?? 0) > Date.now()) {
+        mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
+      } else if (!joined && activeInvitationRole === "recipient") {
+        mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
+      } else if (!joined) {
+        mlsSetupStatus.textContent = "Защищённое подключение пока недоступно для этого устройства.";
+      } else if (synced.processed > 0 || synced.acknowledged > 0) {
+        mlsSetupStatus.textContent = "Защищённая синхронизация выполнена. Обработано: " +
+          synced.processed + ", подтверждено: " + synced.acknowledged + ".";
+      } else {
+        mlsSetupStatus.textContent = "Защищённая переписка синхронизирована.";
+      }
+    } catch (error) {
+      if (activeConversationId === conversation.conversation_uuid) {
+        mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
+      }
+    } finally {
+      for (const message of synced?.messages ?? []) {
+        message.message.fill(0);
+        message.authenticatedData.fill(0);
+      }
+      mlsSyncBusy = false;
+      if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
+      updateMlsComposerAvailability(activeMlsJoined);
+      if (activeMlsJoined &&
+          pendingMlsDraftSendConversationId === activeConversationId &&
+          mlsMessageInput?.value.trim()) {
+        pendingMlsDraftSendConversationId = null;
+        queueMicrotask(() => mlsMessageForm?.requestSubmit());
+      }
+    }
+  
+  });
+}
+
+function conversationInitials(value: string): string {
+  const parts = value.trim().split(/\s+/u).filter(Boolean);
+  const initials = parts.slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
+  return initials.toLocaleUpperCase() || "SK";
+}
+
+function closeConversation(): void {
+  if (conversationPreview) conversationPreview.hidden = true;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+  messengerApp?.classList.remove("has-open-conversation");
+  if (conversationBackButton) conversationBackButton.blur();
+  if (groupInfoTrigger) {
+    groupInfoTrigger.removeAttribute("role");
+    groupInfoTrigger.tabIndex = -1;
+    groupInfoTrigger.removeAttribute("aria-label");
+    groupInfoTrigger.setAttribute("aria-expanded", "false");
+    groupInfoTrigger.classList.remove("is-interactive");
+  }
+  groupDetailsExpanded = false;
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
+  groupMembersRequestSequence += 1;
+  activeConversationId = null;
+  activeConversation = null;
+  pendingActiveMlsSyncConversationId = null;
+  activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
+  activeGroupMembersResult = null;
+  activeGroupPendingRejoin = false;
+  activeGroupRosterVerified = false;
+  pendingMlsDraftSendConversationId = null;
+  updateMlsComposerAvailability(false);
+  if (messageHistory) messageHistory.replaceChildren();
+  if (mlsMessageInput) mlsMessageInput.value = "";
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
+    button.classList.remove("is-active");
+  }
+}
+
+conversationBackButton?.addEventListener("click", closeConversation);
+
+function toggleGroupDetails(): void {
+  if (!groupInfoTrigger || !groupMembersPanel || activeConversation?.kind !== "group") return;
+  groupDetailsExpanded = !groupDetailsExpanded;
+  groupMembersPanel.hidden = !groupDetailsExpanded;
+  groupInfoTrigger.setAttribute("aria-expanded", String(groupDetailsExpanded));
+}
+
+groupInfoTrigger?.addEventListener("click", toggleGroupDetails);
+groupInfoTrigger?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  if (groupInfoTrigger.getAttribute("role") !== "button") return;
+  event.preventDefault();
+  toggleGroupDetails();
+});
+
+mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
+mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableMlsKeyPackages());
+mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
+
+mlsMessageInput?.addEventListener("input", () => {
+  if (pendingMlsDraftSendConversationId !== activeConversationId ||
+      mlsMessageInput.value.trim().length > 0) return;
+  pendingMlsDraftSendConversationId = null;
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  updateMlsComposerAvailability(activeMlsJoined);
+});
+
+mlsMessageForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const manager = mlsGroupManager;
+  const conversationId = activeConversationId;
+  const text = mlsMessageInput?.value ?? "";
+  if (!manager || !conversationId || !mlsMessageInput ||
+      !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
+      text.trim().length === 0) return;
+  if (!activeMlsJoined) {
+    if (canQueueRecoveredDirectMessage()) {
+      pendingMlsDraftSendConversationId = conversationId;
+      if (mlsMessageSend) mlsMessageSend.disabled = true;
+      if (mlsMessageStatus) {
+        mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
+      }
+      return;
+    }
+    if (mlsMessageStatus) {
+      mlsMessageStatus.textContent =
+        "Чат ещё подключается. Отправка станет доступна автоматически.";
+    }
+    return;
+  }
+  const directConversation = activeConversation?.kind === "direct";
+  let plaintext = new Uint8Array(0);
+  mlsSendBusy = true;
+  updateMlsComposerAvailability(activeMlsJoined);
+  let queued = false;
+  try {
+    // Background inbox sync temporarily owns the MLS state lock. Wait only
+    // after an explicit Send click; the composer stays available during sync.
+    if (mlsSyncBusy) await waitForMlsSyncIdle();
+    if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
+
+    if (!activeMlsJoined) {
+      if (canQueueRecoveredDirectMessage()) {
+        pendingMlsDraftSendConversationId = conversationId;
+        if (mlsMessageStatus) {
+          mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
+        }
+      } else if (mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Защищённое подключение ещё завершается. Отправка станет доступна после его подтверждения.";
+      }
+      return;
+    }
+
+    // Read the field after the sync wait so text typed during reconciliation
+    // is not lost when the message is queued.
+    const submissionText = mlsMessageInput.value;
+    if (submissionText.trim().length === 0) return;
+    plaintext = new TextEncoder().encode(submissionText);
+    if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+      ? "Отправляем сообщение…"
+      : "Сохраняем зашифрованное сообщение на этом устройстве…";
+    await queueMlsConversationMessage(manager, conversationId, plaintext);
+    queued = true;
+    mlsMessageInput.value = "";
+    if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+      ? "Сообщение отправляется…"
+      : "Сообщение надёжно сохранено локально. Отправляем зашифрованный пакет…";
+    try {
+      const delivered = await flushMlsConversationOutbox(manager, conversationId);
+      if (activeConversationId === conversationId) {
+        if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
+          ? "Сообщение отправлено. Ждём подтверждения собеседника."
+          : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
+        mlsSendBusy = false;
+        updateMlsComposerAvailability(activeMlsJoined);
+        await syncActiveMlsConversation();
+      }
+    } catch (deliveryError) {
+      if (activeConversationId === conversationId) {
+        if (isRetryableMlsOutboxError(deliveryError)) {
+          scheduleMlsOutboxRetry(conversationId);
+        }
+        if (mlsMessageStatus) {
+          mlsMessageStatus.textContent = isRetryableMlsOutboxError(deliveryError)
+            ? "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторит отправку автоматически."
+            : "Сообщение сохранено на устройстве, но сервер отклонил отправку. Код: " + publicError(deliveryError);
+          mlsMessageStatus.title = publicError(deliveryError);
+        }
+      }
+    }
+  } catch (error) {
+    if (activeConversationId === conversationId && mlsMessageStatus) {
+      mlsMessageStatus.textContent = directConversation
+        ? "Не удалось отправить сообщение: " + publicError(error)
+        : queued
+          ? "Сообщение сохранено локально, но действие не завершилось: " + publicError(error)
+          : "Не удалось надёжно сохранить сообщение. Текст оставлен в поле: " + publicError(error);
+      if (queued && isRetryableMlsOutboxError(error)) scheduleMlsOutboxRetry(conversationId);
+      if (queued && mlsMessageStatus) {
+        mlsMessageStatus.textContent = "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторит отправку автоматически.";
+        mlsMessageStatus.title = publicError(error);
+      }
+    }
+  } finally {
+    plaintext.fill(0);
+    mlsSendBusy = false;
+    updateMlsComposerAvailability(activeMlsJoined);
+    flushPendingActiveMlsSync();
+  }
+});
+
+async function openConversation(conversation: ConversationEntry): Promise<void> {
+  if (!conversationPreview || !messageHistory || !conversationTitle) return;
+  if (activeConversationId !== conversation.conversation_uuid) {
+    pendingActiveMlsSyncConversationId = null;
+    if (mlsMessageInput) mlsMessageInput.value = "";
+    if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  }
+  activeConversationId = conversation.conversation_uuid;
+  pendingMlsDraftSendConversationId = null;
+  activeMlsReadReceiptFingerprint = "";
+  activeMlsRenderedFingerprint = "__loading__";
+  activeMlsOutboundMessageIds = [];
+  activeConversation = conversation;
+  activeGroupMembersResult = null;
+  activeGroupPendingRejoin = false;
+  activeGroupRosterVerified = conversation.kind !== "group";
+  groupDetailsExpanded = false;
+  groupMembersRequestSequence += 1;
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
+  // Group conversations stay focused on messaging; membership and MLS
+  // maintenance controls are not exposed in the conversation header.
+  // Group conversations stay visually focused on messages. The group name
+  // itself opens ordinary member/details information; no separate toolbar
+  // button or cryptographic action is exposed to members.
+  if (groupInfoTrigger) {
+    const isGroup = conversation.kind === "group";
+    if (isGroup) {
+      groupInfoTrigger.setAttribute("role", "button");
+      groupInfoTrigger.tabIndex = 0;
+      groupInfoTrigger.setAttribute("aria-label", "Открыть участников и информацию о группе");
+      groupInfoTrigger.classList.add("is-interactive");
+    } else {
+      groupInfoTrigger.removeAttribute("role");
+      groupInfoTrigger.tabIndex = -1;
+      groupInfoTrigger.removeAttribute("aria-label");
+      groupInfoTrigger.classList.remove("is-interactive");
+    }
+    groupInfoTrigger.setAttribute("aria-expanded", "false");
+  }
+  if (groupMembersPanel) groupMembersPanel.hidden = true;
+  activeMlsInboxCursor = backgroundMlsInboxCursors.get(conversation.conversation_uuid);
+  const direction = conversation.other_public_id
+    ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
+  if (conversation.kind === "group") {
+    const currentDeviceId = activeDeviceSession?.deviceId;
+    activeInvitationRole = conversation.created_by_device_uuid === currentDeviceId
+      ? "initiator"
+      : conversation.created_by_public_id === activeAccountPublicId
+        ? null
+        : "recipient";
+  } else {
+    // The account that accepted the contact request created the direct conversation.
+    // Use this durable conversation owner as the shared initiator decision so both
+    // browsers agree even if the cached contact list has not finished loading.
+    activeInvitationRole = conversation.created_by_public_id && activeAccountPublicId
+      ? conversation.created_by_public_id === activeAccountPublicId ? "initiator" : "recipient"
+      : direction === "incoming" ? "initiator"
+        : direction === "outgoing" ? "recipient" : null;
+  }
+  // Group chats stay focused on the conversation: call/video placeholders are not shown there.
+  if (conversationHeaderActions) conversationHeaderActions.hidden = conversation.kind === "group";
+  // MLS KeyPackage publication is an internal device task, never a user action.
+  if (mlsSetupPanel) mlsSetupPanel.hidden = true;
+  if (mlsPublishButton) mlsPublishButton.hidden = true;
+  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.hidden = true;
+  if (mlsSyncButton) mlsSyncButton.hidden = true;
+  if (mlsKeyPackageList) mlsKeyPackageList.hidden = true;
+  if (mlsSetupActions) mlsSetupActions.hidden = true;
+  conversationPreview.hidden = false;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = true;
+  messengerApp?.classList.add("has-open-conversation");
+  const title = conversation.kind === "group"
+    ? conversation.group_name || "Группа"
+    : conversation.other_display_name || "Переписка";
+  conversationTitle.textContent = title;
+  if (conversationAvatar) {
+    conversationAvatar.textContent = conversationInitials(title);
+    conversationAvatar.dataset.kind = conversation.kind;
+  }
+  if (conversationSubtitle) {
+    conversationSubtitle.textContent = conversation.kind === "group"
+      ? `${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0} участников · защищённая группа`
+      : conversation.other_public_id
+        ? `SKY ID ${conversation.other_public_id} · защищённая переписка`
+        : "Защищённая переписка";
+  }
+  for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
+    button.classList.toggle("is-active", button.dataset.conversationId === conversation.conversation_uuid);
+  }
+  messageHistory.replaceChildren();
+  updateMlsComposerAvailability(false);
+  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  if (!mlsGroupManager) {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
+  } else if (conversation.kind === "group" && activeInvitationRole === "initiator") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Это исходное устройство создателя группы. Найди ключ приглашённого участника, чтобы создать MLS-группу и отправить адресованные ему Commit и Welcome.";
+  } else if (conversation.kind === "group" && activeInvitationRole === "recipient") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Подключаем это устройство к группе автоматически…";
+  } else if (conversation.kind === "group") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Группа создана на другом устройстве этого аккаунта. Текущее устройство не получает MLS-доступ автоматически.";
+  } else if (activeInvitationRole === "initiator") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Автоматически подключаем защищённую переписку. Собеседнику достаточно открыть этот чат.";
+  } else if (activeInvitationRole === "recipient") {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Подготавливаем защищённую переписку автоматически…";
+  } else {
+    if (mlsSetupStatus) mlsSetupStatus.textContent =
+      "Не удалось определить роль участников. Защищённое подключение остановлено, чтобы не создать конфликтующие MLS-группы.";
+  }
+  if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+  const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
+  if (archivedMessages.length > 0) {
+    renderMlsMessages(mergeMlsConversationMessages([], archivedMessages));
+  } else {
+    appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
+  }
+  await Promise.all([
+    conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
+  ]);
+  // Restore/sync the group state first. Only devices that have not joined need
+  // a KeyPackage publication or a new direct-chat invitation.
+  await syncActiveMlsConversation();
+  if (activeConversationId !== conversation.conversation_uuid) return;
+  if (!activeMlsJoined) {
+    if (activeInvitationRole === "recipient") {
+      await publishActiveMlsKeyPackage();
+    } else if (activeInvitationRole === "initiator") {
+      await refreshAvailableMlsKeyPackages();
+    }
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (liveSocket?.readyState === WebSocket.OPEN) {
+    // A one-time resume reconciliation covers messages missed while the OS
+    // suspended the page, without adding a periodic D1 poll.
+    void refreshMessenger().then(() => {
+      syncBackgroundMlsConversations();
+      if (activeConversation) void syncActiveMlsConversation();
+    });
+  } else {
+    openLiveEventsSocket();
+  }
+});
+
+window.addEventListener("pageshow", () => {
+  openLiveEventsSocket();
+});
+
+window.addEventListener("offline", () => {
+  pauseLiveEvents();
+});
+
+window.addEventListener("online", () => {
+  // The WebSocket open handler performs one catch-up sync after reconnect.
+  openLiveEventsSocket();
+});
+
+window.addEventListener("pagehide", () => {
+  pauseLiveEvents();
+});
+
+contactForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!accountMasterKey || !contactInput || busy) return;
+  const publicId = contactInput.value.trim();
+  if (!/^(1|[0-9]{9})$/.test(publicId)) {
+    if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
+    return;
+  }
+  busy = true;
+  if (contactMessage) contactMessage.textContent = "Отправляем запрос…";
+  try {
+    await messagingApi.requestContact(publicId);
+    contactInput.value = "";
+    if (contactMessage) contactMessage.textContent = "Запрос отправлен.";
+    await refreshMessenger();
+  } catch (error) {
+    if (contactMessage) contactMessage.textContent = publicError(error);
+  } finally {
+    busy = false;
+  }
+});
+
+userReportForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!userReportSkyId || !userReportCategory || !userReportDetails || !userReportStatus || busy) return;
+  const targetSkyId = userReportSkyId.value.trim();
+  const details = userReportDetails.value.trim();
+  const category = userReportCategory.value as
+    "spam" | "harassment" | "impersonation" | "scam" | "inappropriate" | "other";
+  if (!/^[0-9]{9}$/u.test(targetSkyId) || details.length < 10 || details.length > 2000) {
+    userReportStatus.textContent = "Проверь SKY ID и описание жалобы (10–2000 символов).";
+    return;
+  }
+  busy = true;
+  userReportStatus.textContent = "Отправляем жалобу…";
+  try {
+    const result = await submitUserReport({ targetSkyId, category, details });
+    userReportStatus.textContent = result.message;
+    userReportForm.reset();
+  } catch (error) {
+    userReportStatus.textContent = publicError(error);
+  } finally {
+    busy = false;
+  }
+});
+
+recoveryForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canLogin || busy) return;
+
+  const login = (recoveryLoginInput?.value ?? "").trim();
+  let recoveryPhrase = recoveryPhraseInput?.value ?? "";
+  if (!login || !recoveryPhrase) {
+    showFormError(recoveryMessage, "Введи логин и полную 12-словную recovery phrase.");
+    return;
+  }
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(recoveryMessage, "Проверяем фразу локально и подтверждаем recovery challenge…");
+
+  try {
+    const recovered = await authFlow.recover({ login, recoveryPhrase });
+    // The full recovery phrase has just been verified locally and used to sign
+    // the server challenge. It allows a fresh device to prepare a local draft;
+    // actual MLS sending remains blocked until this device accepts its Welcome.
+    recoveryProofAllowsLocalDrafts = true;
+    recoveryPhrase = "";
+    if (recoveryPhraseInput) recoveryPhraseInput.value = "";
+    const rememberMessage = await persistAccountKeyForDevice(recovered.account.id, recovered.masterKey);
+    accountMasterKey = recovered.masterKey;
+    activeAccountPublicId = recovered.account.id;
+    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role);
+    try {
+      await ensureActiveDevice(recovered.account.id, recovered.masterKey);
+      setStatus(
+        "Master key восстановлен. Новое криптографическое устройство создано и подтверждено. " + rememberMessage,
+        "online",
+      );
+    } catch (deviceError) {
+      setStatus(
+        "Ключ аккаунта восстановлен, но новое устройство не подтверждено: " + publicError(deviceError) + " " + rememberMessage,
+        "offline",
+      );
+    }
+    await refreshMessenger();
+  } catch (error) {
+    showFormError(recoveryMessage, publicError(error));
+  } finally {
+    recoveryPhrase = "";
+    if (recoveryPhraseInput) recoveryPhraseInput.value = "";
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+loginForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canLogin || busy) return;
+
+  const login = (document.querySelector<HTMLInputElement>("#login-identifier")?.value ?? "").trim();
+  const passwordInput = document.querySelector<HTMLInputElement>("#login-password");
+  const password = passwordInput?.value ?? "";
+  if (!login || !password) return;
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(loginMessage, "Выполняем защищённый вход…");
+
+  try {
+    recoveryProofAllowsLocalDrafts = false;
+    const result = await authFlow.login({ login, password });
+    const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
+    accountMasterKey = result.masterKey;
+    activeAccountPublicId = result.account.id;
+    if (passwordInput) passwordInput.value = "";
+    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role);
+    try {
+      await ensureActiveDevice(result.account.id, result.masterKey);
+      setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено. " + rememberMessage, "online");
+    } catch (deviceError) {
+      // Keep login available, but MLS operations remain unavailable until this device is verified.
+      setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
+    }
+    await refreshMessenger();
+    if (!result.recoveryConfigured) {
+      mountRecoveryEnrollment(
+        result.account.name,
+        result.account.id,
+        result.masterKey,
+        result.recoveryKeyEnvelope,
+        result.account.role,
+      );
+    }
+  } catch (error) {
+    showFormError(loginMessage, publicError(error));
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+registerForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canRegister || busy) return;
+
+  const nameInput = document.querySelector<HTMLInputElement>("#register-name");
+  const loginInput = document.querySelector<HTMLInputElement>("#register-login");
+  const phoneInput = document.querySelector<HTMLInputElement>("#register-phone");
+  const passwordInput = document.querySelector<HTMLInputElement>("#register-password");
+  const ownerTokenInput = document.querySelector<HTMLInputElement>("#owner-bootstrap-token");
+
+  const displayName = (nameInput?.value ?? "").trim();
+  const login = (loginInput?.value ?? "").trim();
+  const phoneNumber = (phoneInput?.value ?? "").trim();
+  const password = passwordInput?.value ?? "";
+  const ownerBootstrapToken = ownerTokenInput?.value ?? "";
+
+  if (!displayName || !login || !phoneNumber || !password) {
+    showFormError(registerMessage, "Заполни имя, логин, номер телефона и пароль.");
+    return;
+  }
+
+  busy = true;
+  setAvailability(canRegister, canLogin);
+  showFormError(registerMessage, "Начинаем защищённую регистрацию…");
+
+  try {
+    const pending = await authFlow.beginRegistration({
+      login,
+      displayName,
+      password,
+      ...(ownerBootstrapToken ? { ownerBootstrapToken } : {}),
+      phoneSource: "manual",
+      privateProfile: { phoneNumber },
+    });
+
+    if (passwordInput) passwordInput.value = "";
+    if (ownerTokenInput) ownerTokenInput.value = "";
+    if (phoneInput) phoneInput.value = "";
+    if (nameInput) nameInput.value = "";
+    if (loginInput) loginInput.value = "";
+
+    for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+    if (accountPanel) accountPanel.hidden = true;
+    if (recoveryRoot) recoveryRoot.hidden = false;
+
+    if (!recoveryRoot) {
+      pending.dispose();
+      throw new Error("Не удалось открыть мастер восстановления.");
+    }
+
+    if (tabList) tabList.hidden = true;
+    activeRecoveryDispose?.();
+    disposePendingRegistration = () => pending.dispose();
+    activeRecoveryDispose = mountRecoverySetup({
+      container: recoveryRoot,
+      onComplete: async (phrase) => {
+        const completed = await pending.complete(phrase);
+        const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
+        accountMasterKey = completed.masterKey;
+        activeAccountPublicId = completed.account.id;
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role);
+        try {
+          await ensureActiveDevice(completed.account.id, completed.masterKey);
+          setStatus("Регистрация завершена, устройство подтверждено. " + rememberMessage, "online");
+        } catch (deviceError) {
+          // The account is already created; a later login can retry device registration.
+          setStatus(`Аккаунт создан, но устройство не подтверждено. Войди снова для повтора: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
+        }
+        await refreshMessenger();
+      },
+      onCancel: () => {
+        pending.dispose();
+        disposePendingRegistration = null;
+        activeRecoveryDispose = null;
+        showFormError(registerMessage, "");
+        showTab("register");
+      },
+    });
+  } catch (error) {
+    showFormError(registerMessage, publicError(error));
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    pendingCleanup();
+  } finally {
+    busy = false;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+function pendingCleanup(): void {
+  activeRecoveryDispose?.();
+  activeRecoveryDispose = null;
+  disposePendingRegistration?.();
+  disposePendingRegistration = null;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+}
+
+logoutButton?.addEventListener("click", async () => {
+  if (busy || historyBackupBusy) return;
+  busy = true;
+  if (logoutButton) logoutButton.disabled = true;
+  let serverRevoked = false;
+  let rememberedKeyRemoved = false;
+  const accountToForget = activeAccountPublicId ?? activeDeviceSession?.accountPublicId ?? null;
+  try {
+    await authApi.logout();
+    serverRevoked = true;
+  } catch {
+    // The local key is still cleared, but server-side revocation is not confirmed.
+  } finally {
+    if (accountToForget) {
+      try {
+        await accountKeyStore.remove(accountToForget);
+        rememberedKeyRemoved = true;
+      } catch {
+        // Keep the final status honest if IndexedDB could not remove the key.
+      }
+    }
+    stopLiveEvents();
+    activeMlsReceiptTransport = null;
+    activeMlsReadReceiptFingerprint = "";
+    updateUnreadChatBadge(0);
+    activeDeviceSession?.dispose();
+    activeDeviceSession = null;
+    mlsGroupManager = null;
+    accountMasterKey = null;
+    activeAccountPublicId = null;
+    activeAccountRole = "user";
+    if (adminNavButton) adminNavButton.hidden = true;
+    recoveryProofAllowsLocalDrafts = false;
+    activeConversationId = null;
+    activeConversation = null;
+    activeMlsRenderedFingerprint = "";
+    activeMlsOutboundMessageIds = [];
+    activeMlsReceiptSummaryCache.clear();
+    backgroundMlsInboxCursors.clear();
+    backgroundMlsSyncInFlight.clear();
+
+    mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
+
+    mlsOutboxRetryInFlight.clear();
+    pendingRejoinKeyPackagesPublished.clear();
+    publishedMlsKeyPackages.clear();
+    automaticGroupInvitationInFlight.clear();
+    automaticGroupInvitationRetryAt.clear();
+    pendingGroupInviteCheckedAt.clear();
+    activeInvitationRole = null;
+    activeMlsInboxCursor = undefined;
+    updateMlsComposerAvailability(false);
+    if (conversationPreview) conversationPreview.hidden = true;
+    if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+    messengerApp?.classList.remove("has-open-conversation");
+    if (contactList) contactList.replaceChildren();
+    if (conversationList) conversationList.replaceChildren();
+    if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+    if (deviceManagementList) deviceManagementList.replaceChildren();
+    if (deviceManagementStatus) deviceManagementStatus.textContent = "";
+    if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
+    clearRestoredHistoryMessages();
+    if (historyBackupStatus) historyBackupStatus.textContent = "";
+    updateHistoryBackupControls();
+    busy = false;
+    showTab("login");
+    setStatus(
+      serverRevoked && rememberedKeyRemoved
+        ? "Сервер подтвердил завершение сессии. Сохранённый ключ удалён из этого браузера."
+        : serverRevoked
+          ? "Серверная сессия завершена, но локальный ключ не удалось гарантированно удалить. Очисти данные сайта в настройках браузера."
+          : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
+      serverRevoked && rememberedKeyRemoved ? "locked" : "offline",
+    );
+    setAvailability(canRegister, canLogin);
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  pendingCleanup();
+  mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
+  activeConversationId = null;
+  activeConversation = null;
+  pendingActiveMlsSyncConversationId = null;
+  activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
+  updateMlsComposerAvailability(false);
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  mlsGroupManager = null;
+  clearRestoredHistoryMessages();
+  if (historyBackupStatus) historyBackupStatus.textContent = "";
+});
+
+void bootstrapApplication();
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+const installPanel = document.querySelector<HTMLElement>("#install-panel");
+const installButton = document.querySelector<HTMLButtonElement>("#install-button");
+const installHelp = document.querySelector<HTMLElement>("#install-help");
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+
+function isRunningAsInstalledApp(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+function configureInstallExperience(): void {
+  if (!installPanel || isRunningAsInstalledApp()) return;
+  const userAgent = navigator.userAgent;
+  const isAppleMobile = /iPhone|iPad|iPod/iu.test(userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (isAppleMobile) {
+    installPanel.hidden = false;
+    if (installHelp) installHelp.textContent =
+      "На iPhone нажми «Поделиться» в Safari, затем «На экран Домой» и подтверди добавление SKY.";
+    if (installButton) installButton.hidden = true;
+  }
+}
+
+configureInstallExperience();
+
+window.addEventListener("beforeinstallprompt", (event: Event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event as BeforeInstallPromptEvent;
+  if (installPanel) installPanel.hidden = false;
+  if (installHelp) installHelp.textContent =
+    "Добавь SKY на главный экран Android. Приложение откроется отдельно от вкладок браузера.";
+  if (installButton) installButton.hidden = false;
+});
+
+installButton?.addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  const prompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  installButton.disabled = true;
+  try {
+    await prompt.prompt();
+    await prompt.userChoice;
+  } finally {
+    installButton.disabled = false;
+    if (installPanel) installPanel.hidden = true;
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  if (installPanel) installPanel.hidden = true;
+});
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Installation is optional; the application remains usable without offline caching.
+    });
+  });
+}

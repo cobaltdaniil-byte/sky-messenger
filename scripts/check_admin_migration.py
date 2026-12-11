@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Exercise the additive SKY admin-console and public-ID alias migrations in SQLite."""
+from pathlib import Path
+import sqlite3
+
+root = Path(__file__).resolve().parents[1]
+connection = sqlite3.connect(":memory:")
+connection.execute("PRAGMA foreign_keys = ON")
+
+for name in (
+    "0001_auth.sql",
+    "0003_device_identities.sql",
+    "0012_device_bound_sessions.sql",
+    "0020_admin_console.sql",
+    "0021_public_id_aliases.sql",
+):
+    connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
+
+def account(account_uuid: str, public_id: str, *, owner: bool = False) -> None:
+    is_owner = 1 if owner else 0
+    connection.execute(
+        """
+        INSERT INTO accounts (
+          account_uuid, public_id, login_digest, display_name,
+          opaque_registration_record, password_key_envelope,
+          recovery_key_envelope, private_profile_envelope, phone_source,
+          is_owner, is_verified, role, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?)
+        """,
+        (
+            account_uuid, public_id, account_uuid + "-login", "Test " + public_id,
+            "opaque-registration", '{"version":1}', '{"version":1}', '{"version":1}',
+            is_owner, is_owner, "owner" if owner else "user", 1_800_000_000_000,
+        ),
+    )
+
+account("owner-account", "1", owner=True)
+account("user-account", "123456789")
+
+# Owner can assign a scoped role; role is not stored in the account's owner/user invariant.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('user-account', 'moderator', 'owner-account', 10, 10)
+    """
+)
+assert connection.execute(
+    "SELECT role FROM account_admin_roles WHERE account_uuid = 'user-account'"
+).fetchone() == ("moderator",)
+
+# Restriction records support permanent and temporary suspension/ban.
+connection.execute(
+    """
+    INSERT INTO account_controls (
+      account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_at
+    ) VALUES ('user-account', 'banned', 'test abuse', NULL, 'owner-account', 20)
+    """
+)
+assert connection.execute(
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
+).fetchone() == ("banned", "test abuse")
+connection.execute("DELETE FROM account_controls WHERE account_uuid = 'user-account'")
+
+# A report can be submitted by one account against another.
+connection.execute(
+    """
+    INSERT INTO abuse_reports (
+      report_uuid, reporter_account_uuid, target_account_uuid, category,
+      details, status, created_at, updated_at
+    ) VALUES (
+      '20000000-0000-4000-8000-000000000001',
+      'owner-account', 'user-account', 'spam',
+      'Repeated unsolicited messages', 'new', 30, 30
+    )
+    """
+)
+assert connection.execute(
+    "SELECT status FROM abuse_reports WHERE report_uuid = '20000000-0000-4000-8000-000000000001'"
+).fetchone() == ("new",)
+
+# Audit events are linked to a real actor account.
+connection.execute(
+    """
+    INSERT INTO admin_audit_log (
+      actor_account_uuid, action, target_type, target_id, details_json, created_at
+    ) VALUES ('owner-account', 'user.banned', 'account', 'user-account', '{}', 40)
+    """
+)
+assert connection.execute("SELECT COUNT(*) FROM admin_audit_log").fetchone() == (1,)
+
+# Bot tokens are represented only by a digest. New bots are disabled by default.
+connection.execute(
+    """
+    INSERT INTO managed_bots (
+      bot_uuid, bot_id, display_name, description, token_digest,
+      created_by_account_uuid, created_at, updated_at
+    ) VALUES (
+      '30000000-0000-4000-8000-000000000001',
+      'skybot_abcdef123456', 'Helper', 'Test bot', 'digest-only',
+      'owner-account', 50, 50
+    )
+    """
+)
+assert connection.execute(
+    "SELECT status, token_digest FROM managed_bots WHERE bot_id = 'skybot_abcdef123456'"
+).fetchone() == ("disabled", "digest-only")
+
+# Changing SKY ID preserves the old value as an alias, preventing reuse.
+connection.execute(
+    """
+    INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at)
+    VALUES ('123456789', 'user-account', 60)
+    """
+)
+connection.execute("UPDATE accounts SET public_id = '987654321' WHERE account_uuid = 'user-account'")
+assert connection.execute(
+    """
+    SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = '123456789'
+    """
+).fetchone() == ("user-account",)
+
+try:
+    connection.execute(
+        "INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at) VALUES ('987654321', 'owner-account', 70)"
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An alias must not collide with another account's current SKY ID")
+
+try:
+    connection.execute("UPDATE accounts SET public_id = '123456789' WHERE account_uuid = 'owner-account'")
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A current SKY ID must not collide with another account's preserved alias")
+
+# A session bound to a revoked device is automatically deleted by migration 0012.
+connection.execute(
+    """
+    INSERT INTO account_devices (
+      device_uuid, account_uuid, signing_public_key,
+      signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (
+      '40000000-0000-4000-8000-000000000001',
+      'user-account', 'A' || printf('%042d', 0),
+      'B' || printf('%042d', 0), 1, 1
+    )
+    """
+)
+connection.execute(
+    """
+    INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
+    VALUES ('session-hash', 'user-account', 1, 999999, '40000000-0000-4000-8000-000000000001')
+    """
+)
+connection.execute(
+    "UPDATE account_devices SET revoked_at = 2 WHERE device_uuid = '40000000-0000-4000-8000-000000000001'"
+)
+assert connection.execute("SELECT COUNT(*) FROM sessions WHERE token_hash = 'session-hash'").fetchone() == (0,)
+
+print("SKY admin console and legacy SKY ID alias migration checks passed.")

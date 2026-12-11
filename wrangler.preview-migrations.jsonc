@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "account_id": "34840354b98b0f4caf4017be274a15f2",
+  "d1_databases": [
+    {
+      "binding": "PREVIEW_DB",
+      "database_name": "sky-messenger-preview-db",
+      "database_id": "d751f63c-7e41-44ea-984e-986937988773",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

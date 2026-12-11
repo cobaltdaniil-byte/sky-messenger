@@ -5,8 +5,43 @@
   "compatibility_date": "2026-12-06",
   "workers_dev": true,
   "assets": {
-    "directory": "./public/",
+    "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/health", "/api/*"]
-  }
+    "run_worker_first": [
+      "/health",
+      "/api/*"
+    ]
+  },
+  "build": {
+    "command": "npm run build"
+  },
+  "previews": {
+    "vars": {
+      "AUTH_ENABLED": "true"
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "sky-messenger-preview-db",
+        "database_id": "d751f63c-7e41-44ea-984e-986937988773"
+      }
+    ]
+  },
+  "preview_urls": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_EVENTS",
+        "class_name": "LiveEventsDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-live-events",
+      "new_sqlite_classes": [
+        "LiveEventsDurableObject"
+      ]
+    }
+  ]
 }

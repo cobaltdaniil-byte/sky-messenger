@@ -1,0 +1,48 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "sky-messenger-pr-1",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-06",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/health",
+      "/api/*"
+    ]
+  },
+  "build": {
+    "command": "npm run build"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sky-messenger-preview-db",
+      "database_id": "d751f63c-7e41-44ea-984e-986937988773",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "AUTH_ENABLED": "true",
+    "OPAQUE_SERVER_PUBLIC_KEY": "vJYk807n_cNtRn3-5uD_LUzYBovaKJ_oNmRf1cSl0CM",
+    "CLOUDFLARE_ACCOUNT_ID": "34840354b98b0f4caf4017be274a15f2",
+    "CLOUDFLARE_PLAN": "free"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_EVENTS",
+        "class_name": "LiveEventsDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-live-events",
+      "new_sqlite_classes": [
+        "LiveEventsDurableObject"
+      ]
+    }
+  ]
+}

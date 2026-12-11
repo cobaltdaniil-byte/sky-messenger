@@ -1,2 +1,6 @@
-# Local-only example. Never put real secrets in this file or commit .dev.vars.
-# Runtime bindings and secrets will be added only when a reviewed feature needs them.
+# Local-only example. Never put real values in Git or chat.
+# The deployed Worker receives these values as Worker Secrets.
+OPAQUE_SERVER_SETUP=
+OPAQUE_DUMMY_REGISTRATION_RECORD=
+AUTH_INDEX_SECRET=
+OWNER_BOOTSTRAP_TOKEN=

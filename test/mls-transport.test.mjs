@@ -1,0 +1,2338 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+import { deviceRequestProofPayload } from "../.test-build/src/device-identity.js";
+import { defaultCredentialTypes, getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
+import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
+import { createMlsTransportApi } from "../.test-build/src/client/mls-transport-api.js";
+import { createMlsGroupManager } from "../.test-build/src/client/mls-group-manager.js";
+import { createMlsStateVault } from "../.test-build/src/client/mls-vault.js";
+import { createAccountKeyMaterial } from "../.test-build/src/client/key-envelopes.js";
+import {
+  flushMlsConversationOutbox,
+  prepareMlsConversationInvitation,
+  sendMlsConversationMessage,
+  syncMlsConversation,
+} from "../.test-build/src/client/mls-conversation-service.js";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const account = {
+  accountUuid: "account-uuid",
+  publicId: "123456789",
+  displayName: "Test",
+};
+const conversationId = "123e4567-e89b-42d3-a456-426614174000";
+const deviceId = "123e4567-e89b-42d3-a456-426614174001";
+const packageId = "123e4567-e89b-42d3-a456-426614174002";
+
+function baseHeaders(extra = {}) {
+  const headers = new Headers({
+    Origin: "https://sky.test",
+    Cookie: `__Host-sky_session=${"s".repeat(43)}`,
+  });
+  for (const [name, value] of Object.entries(extra)) {
+    headers.set(name, String(value));
+  }
+  return headers;
+}
+
+function makeRequest(path, options = {}) {
+  const headers = baseHeaders(options.headers);
+  if (options.origin) headers.set("Origin", options.origin);
+  return new Request("https://sky.test" + path, {
+    method: options.method ?? "GET",
+    headers,
+    ...(options.body === undefined ? {} : { body: options.body }),
+  });
+}
+
+async function makeRegisteredTestDevice(accountData, id) {
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+  const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+  const fingerprint = Buffer.from(digest).toString("base64url");
+  const session = {
+    accountPublicId: accountData.publicId,
+    deviceId: id,
+    fingerprint,
+    cipherSuite,
+    signatureKeyPair,
+    dispose() { signatureKeyPair.signKey.fill(0); },
+  };
+  return {
+    session,
+    device: {
+      deviceId: id,
+      accountUuid: accountData.accountUuid,
+      publicKey: Buffer.from(signatureKeyPair.publicKey).toString("base64url"),
+      fingerprint,
+      active: true,
+    },
+  };
+}
+
+function activateTestDevice(db, accountData, record) {
+  db.currentAccount = accountData;
+  db.device = record.device;
+  db.devices.set(record.device.deviceId, record.device);
+}
+
+async function makeSignedDeviceRequest(path, session, options = {}) {
+  const method = options.method ?? "GET";
+  const body = options.body;
+  const bodyBytes = body === undefined
+    ? new Uint8Array(0)
+    : body instanceof Uint8Array
+      ? body
+      : body instanceof ArrayBuffer
+        ? new Uint8Array(body)
+        : new TextEncoder().encode(String(body));
+  const bodyDigest = Buffer.from(
+    await crypto.subtle.digest("SHA-256", bodyBytes),
+  ).toString("base64url");
+  const timestamp = String(Date.now());
+  const nonce = crypto.randomUUID();
+  const url = new URL(path, "https://sky.test");
+  const requestHeaders = options.headers ?? {};
+  const requestBinding = method === "POST" && url.pathname.endsWith("/mls/deliveries")
+    ? [
+        requestHeaders["X-SKY-MLS-Type"] ?? "",
+        requestHeaders["Idempotency-Key"] ?? "",
+        requestHeaders["X-SKY-Recipient-ID"] ?? "",
+        requestHeaders["X-SKY-KeyPackage-ID"] ?? "",
+        requestHeaders["X-SKY-Exclude-Recipient-ID"] ?? "",
+        requestHeaders["X-SKY-MLS-Revocation-Target-ID"] ?? "",
+        requestHeaders["X-SKY-MLS-Group-Removal-Target-ID"] ?? "",
+      ].join("\n")
+    : "";
+  const proofPayload = deviceRequestProofPayload(
+    session.accountPublicId,
+    session.deviceId,
+    method,
+    url.pathname + url.search,
+    timestamp,
+    nonce,
+    bodyDigest,
+    requestBinding,
+  );
+  let signature;
+  try {
+    signature = await session.cipherSuite.signature.sign(
+      session.signatureKeyPair.signKey,
+      proofPayload,
+    );
+  } finally {
+    proofPayload.fill(0);
+  }
+  return makeRequest(path, {
+    ...options,
+    headers: {
+      ...requestHeaders,
+      "X-SKY-Device-ID": session.deviceId,
+      "X-SKY-Device-Timestamp": timestamp,
+      "X-SKY-Device-Nonce": nonce,
+      "X-SKY-Device-Signature": Buffer.from(signature).toString("base64url"),
+    },
+  });
+}
+
+class MemoryTransportDb {
+  constructor() {
+    this.authenticated = true;
+    this.currentAccount = account;
+    this.members = new Set([
+      conversationId + ":" + account.accountUuid,
+      conversationId + ":recipient-uuid",
+    ]);
+    this.device = null;
+    this.devices = new Map();
+    this.nonces = new Map();
+    this.packages = new Map();
+    this.deliveries = new Map();
+    this.exclusions = new Map();
+    this.coordinators = new Map();
+    this.groupMemberRemovalCoordinators = new Map();
+    this.groupCreators = new Map();
+    this.groupCreatorDevices = new Map();
+    this.receipts = new Map();
+    this.rates = new Map();
+    this.groupSchemaAvailable = false;
+    this.groupMemberRemovalSchemaAvailable = true;
+    this.groupConversations = new Set();
+    this.groupPendingInvites = new Map();
+    this.groupDevices = new Set();
+    this.failGroupDeviceInsertOnce = false;
+    this.publicIds = new Map([
+      [account.publicId, account.accountUuid],
+      ["987654321", "recipient-uuid"],
+    ]);
+  }
+
+  prepare(query) {
+    const sql = query.replace(/\s+/g, " ").trim();
+    let values = [];
+    const db = this;
+    return {
+      bind(...args) {
+        values = args;
+        return this;
+      },
+      async first() {
+        if (!db.groupMemberRemovalSchemaAvailable &&
+            sql.includes("mls_group_member_removal_coordinators")) {
+          throw new Error("no such table: mls_group_member_removal_coordinators");
+        }
+        if (sql.includes("FROM sqlite_master") && sql.includes("conversation_group_pending_invites")) {
+          return { installed: db.groupSchemaAvailable ? 2 : 0 };
+        }
+        if (sql.includes("FROM sessions")) {
+          return db.authenticated ? {
+            account_uuid: db.currentAccount.accountUuid,
+            public_id: db.currentAccount.publicId,
+            display_name: db.currentAccount.displayName,
+            device_uuid: db.currentAccount.deviceId ?? null,
+          } : null;
+        }
+        if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
+          const hasExpiryCheck = sql.includes("kp.expires_at > ?");
+          const [conversation, recipientPublicId, wantedPackageId, sender, timeOrExcluded, maybeExcluded] = values;
+          const now = hasExpiryCheck ? timeOrExcluded : null;
+          const excludedSender = hasExpiryCheck ? maybeExcluded : timeOrExcluded;
+          const recipientUuid = db.publicIds.get(recipientPublicId);
+          const pkg = db.packages.get(wantedPackageId);
+          return pkg && recipientUuid && recipientUuid !== sender &&
+            excludedSender === sender &&
+            (now === null || pkg.expiresAt > now) &&
+            pkg.accountUuid === recipientUuid &&
+            pkg.claimedBy === sender &&
+            pkg.claimedAt !== null &&
+            pkg.activeDevice &&
+            db.members.has(conversation + ":" + recipientUuid)
+            ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId }
+            : null;
+        }
+        if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
+          return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
+        }
+        if (sql.includes("FROM conversations conversation") &&
+            sql.includes("INNER JOIN conversation_groups group_info") &&
+            sql.includes("creator_device_active")) {
+          const [conversation] = values;
+          if (!db.groupConversations.has(conversation)) return null;
+          const creatorAccountUuid = db.groupCreators.get(conversation) ?? account.accountUuid;
+          const creatorDeviceId = db.groupCreatorDevices.get(conversation) ?? deviceId;
+          const creatorDevice = db.devices.get(creatorDeviceId);
+          return {
+            created_by: creatorAccountUuid,
+            created_by_device_uuid: creatorDeviceId,
+            creator_device_active: creatorDevice?.active ? 1 : 0,
+            creator_device_joined: db.groupDevices.has(
+              conversation + ":" + creatorAccountUuid + ":" + creatorDeviceId,
+            ) ? 1 : 0,
+          };
+        }
+        if (sql.startsWith("SELECT account_uuid FROM accounts WHERE public_id")) {
+          return db.publicIds.has(values[0]) ? { account_uuid: db.publicIds.get(values[0]) } : null;
+        }
+        if (sql.includes("SELECT joined.device_uuid") &&
+            sql.includes("FROM conversation_group_devices joined")) {
+          const [conversation, targetAccountUuid] = values;
+          for (const targetDevice of db.devices.values()) {
+            if (targetDevice.active && targetDevice.accountUuid === targetAccountUuid &&
+                db.groupDevices.has(conversation + ":" + targetAccountUuid + ":" + targetDevice.deviceId) &&
+                db.members.has(conversation + ":" + targetAccountUuid)) {
+              return { device_uuid: targetDevice.deviceId };
+            }
+          }
+          return null;
+        }
+        if (sql.startsWith("SELECT 1 AS pending FROM conversation_group_pending_invites")) {
+          return [...db.groupPendingInvites.values()].some((item) =>
+            item.conversationId === values[0]
+          ) ? { pending: 1 } : null;
+        }
+        if (sql.includes("FROM mls_device_revocation_coordinators") && sql.includes("UNION ALL") &&
+            sql.includes("FROM mls_group_member_removal_coordinators")) {
+          const [conversation, , excludedAccountUuid] = values;
+          const pendingDeviceRemoval = [...db.coordinators.values()].some((item) =>
+            item.conversationId === conversation && item.deliveryId === null
+          );
+          const pendingMemberRemoval = [...db.groupMemberRemovalCoordinators.values()].some((item) =>
+            item.conversationId === conversation && item.removedAccountUuid !== excludedAccountUuid &&
+            item.deliveryId === null
+          );
+          return pendingDeviceRemoval || pendingMemberRemoval ? { pending: 1 } : null;
+        }
+        if (sql.includes("SELECT removed_device_uuid, coordinator_account_uuid")) {
+          const [conversation, removedAccountUuid] = values;
+          const item = db.groupMemberRemovalCoordinators.get(conversation + ":" + removedAccountUuid);
+          return item ? {
+            removed_device_uuid: item.removedDeviceId,
+            coordinator_account_uuid: item.coordinatorAccountUuid,
+            coordinator_device_uuid: item.coordinatorDeviceId,
+            delivery_uuid: item.deliveryId,
+            claim_generation: item.generation,
+          } : null;
+        }
+        if (sql.startsWith("SELECT kind FROM conversations")) {
+          return { kind: db.groupConversations.has(values[0]) ? "group" : "direct" };
+        }
+        if (sql.startsWith("SELECT 1 AS ok FROM conversation_group_devices")) {
+          return db.groupDevices.has(values[0] + ":" + values[1] + ":" + values[2])
+            ? { ok: 1 } : null;
+        }
+        if (sql.includes("SELECT signing_public_key FROM account_devices")) {
+          const device = db.devices.get(values[0]) ??
+            (db.device?.deviceId === values[0] ? db.device : null);
+          return device && device.accountUuid === values[1] && device.active
+            ? { signing_public_key: device.publicKey }
+            : null;
+        }
+        if (sql.includes("SELECT device_uuid FROM account_devices") &&
+            sql.includes("revoked_at IS NOT NULL")) {
+          const [deviceId, accountUuid] = values;
+          const device = db.devices.get(deviceId);
+          return device && device.accountUuid === accountUuid && !device.active
+            ? { device_uuid: deviceId }
+            : null;
+        }
+        if (sql.includes("SELECT coordinator_device_uuid, delivery_uuid, claim_generation")) {
+          const [conversation, accountUuid, targetDeviceId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          return item && item.accountUuid === accountUuid ? {
+            coordinator_device_uuid: item.coordinatorDeviceId,
+            delivery_uuid: item.deliveryId,
+            claim_generation: item.generation,
+          } : null;
+        }
+        if (sql.includes("SELECT delivery_uuid FROM mls_device_revocation_coordinators")) {
+          const [conversation, accountUuid, targetDeviceId, coordinatorDeviceId, deliveryId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          return item && item.accountUuid === accountUuid &&
+            item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === deliveryId
+            ? { delivery_uuid: deliveryId }
+            : null;
+        }
+        if (sql.includes("SELECT account_uuid, device_uuid, payload_sha256, attestation_signature") &&
+            sql.includes("FROM mls_key_packages WHERE package_uuid")) {
+          const item = db.packages.get(values[0]);
+          return item ? {
+            account_uuid: item.accountUuid,
+            device_uuid: item.deviceId,
+            payload_sha256: item.digest,
+            attestation_signature: item.signature,
+            created_at: item.createdAt,
+            expires_at: item.expiresAt,
+          } : null;
+        }
+        if (sql.includes("SELECT COUNT(*) AS total FROM mls_key_packages")) {
+          const total = [...db.packages.values()].filter((item) =>
+            item.deviceId === values[0] &&
+            item.claimedAt === null &&
+            item.expiresAt > values[1]
+          ).length;
+          return { total };
+        }
+        if (sql.includes("FROM mls_deliveries") && sql.includes("client_message_id")) {
+          const [senderUuid, clientMessageId] = values;
+          const found = [...db.deliveries.values()].find((item) =>
+            item.senderUuid === senderUuid && item.clientMessageId === clientMessageId
+          );
+          const exclusion = found ? db.exclusions.get(found.deliveryId) : null;
+          const coordinator = found
+            ? [...db.coordinators.values()].find((item) => item.deliveryId === found.deliveryId)
+            : null;
+          const excludedPublicId = exclusion
+            ? [...db.publicIds.entries()].find(([, uuid]) => uuid === exclusion.excludedAccountUuid)?.[0] ?? null
+            : null;
+          return found ? {
+            delivery_uuid: found.deliveryId,
+            payload_sha256: found.digest,
+            created_at: found.createdAt,
+            conversation_uuid: found.conversationId,
+            packet_type: found.packetType,
+            recipient_uuid: found.recipientUuid ?? null,
+            key_package_uuid: found.keyPackageUuid ?? null,
+            excluded_account_uuid: exclusion?.excludedAccountUuid ?? null,
+            excluded_key_package_uuid: exclusion?.keyPackageUuid ?? null,
+            excluded_device_uuid: exclusion?.excludedDeviceUuid ?? null,
+            excluded_public_id: excludedPublicId,
+            revocation_target_device_uuid: coordinator?.targetDeviceId ?? null,
+            revocation_coordinator_device_uuid: coordinator?.coordinatorDeviceId ?? null,
+          } : null;
+        }
+        if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
+          const [conversation, wantedPackage, claimer, now] = values;
+          const item = db.packages.get(wantedPackage);
+          if (!item || item.claimedBy !== claimer || item.expiresAt <= now ||
+              !db.members.has(conversation + ":" + claimer) ||
+              !db.members.has(conversation + ":" + item.accountUuid) ||
+              !item.activeDevice) return null;
+          return {
+            payload: Array.from(item.payload),
+            payload_sha256: item.digest,
+            created_at: item.createdAt,
+            expires_at: item.expiresAt,
+            owner_public_id: item.ownerPublicId,
+            device_uuid: item.deviceId,
+            signing_key_fingerprint: item.signingKeyFingerprint,
+            signing_public_key: item.signingPublicKey,
+          };
+        }
+        if (sql.includes("SELECT delivered_at FROM mls_device_delivery_receipts")) {
+          const [deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          const delivery = db.deliveries.get(deliveryId);
+          if (!receipt || receipt.accountUuid !== accountUuid || !delivery ||
+              delivery.conversationId !== conversation || delivery.expiresAt <= expiresAt) return null;
+          return { delivered_at: receipt.deliveredAt };
+        }
+        return null;
+      },
+      async all() {
+        if (sql.includes("AS unread_count") && sql.includes("FROM mls_deliveries d")) {
+          const [senderUuid, now, memberAccount, deliveredAccount, readAccount] = values;
+          const counts = new Map();
+          for (const delivery of db.deliveries.values()) {
+            if (delivery.senderUuid === senderUuid || delivery.packetType !== "application" ||
+                delivery.expiresAt <= now ||
+                !db.members.has(delivery.conversationId + ":" + memberAccount)) continue;
+            const receipts = [...db.receipts.values()].filter((receipt) =>
+              receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === deliveredAccount &&
+              db.devices.get(receipt.deviceId)?.active === true
+            );
+            if ([...db.receipts.values()].some((receipt) =>
+              receipt.deliveryId === delivery.deliveryId && receipt.accountUuid === readAccount &&
+              receipt.readAt !== null && db.devices.get(receipt.deviceId)?.active === true
+            )) continue;
+            counts.set(delivery.conversationId, (counts.get(delivery.conversationId) ?? 0) + 1);
+          }
+          return { results: [...counts.entries()].map(([conversation_uuid, unread_count]) => ({
+            conversation_uuid, unread_count,
+          })) };
+        }
+        if (sql.includes("FROM mls_deliveries d") && sql.includes("client_message_id IN (")) {
+          const [conversation, senderUuid, now, ...clientMessageIds] = values;
+          const wantedIds = new Set(clientMessageIds);
+          const results = [];
+          for (const delivery of db.deliveries.values()) {
+            if (delivery.conversationId !== conversation || delivery.senderUuid !== senderUuid ||
+                delivery.packetType !== "application" || delivery.expiresAt <= now ||
+                !wantedIds.has(delivery.clientMessageId)) continue;
+            const recipientAccounts = new Set([...db.members]
+              .filter((entry) => entry.startsWith(conversation + ":"))
+              .map((entry) => entry.slice(conversation.length + 1))
+              .filter((id) => id !== delivery.senderUuid));
+            const deliveredAccounts = new Set();
+            const readAccounts = new Set();
+            for (const receipt of db.receipts.values()) {
+              if (receipt.deliveryId !== delivery.deliveryId ||
+                  receipt.accountUuid === delivery.senderUuid ||
+                  !recipientAccounts.has(receipt.accountUuid)) continue;
+              const device = db.devices.get(receipt.deviceId);
+              if (!device || !device.active) continue;
+              if (receipt.deliveredAt !== null) deliveredAccounts.add(receipt.accountUuid);
+              if (receipt.readAt !== null) readAccounts.add(receipt.accountUuid);
+            }
+            results.push({
+              client_message_id: delivery.clientMessageId,
+              recipient_count: recipientAccounts.size,
+              delivered_count: deliveredAccounts.size,
+              read_count: readAccounts.size,
+            });
+          }
+          return { results };
+        }
+        if (sql.includes("FROM mls_key_packages kp") &&
+            sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
+          const groupQuery = sql.includes("FROM conversation_group_pending_invites pending");
+          const [conversation, requester, now] = values;
+          const isGroupConversation = groupQuery && db.groupConversations.has(values[3]);
+          const pending = groupQuery ? db.groupPendingInvites.get(values[4]) ?? null : null;
+          const limit = values[groupQuery ? 5 : 3];
+          return {
+            results: [...db.packages.values()]
+              .filter((item) => item.accountUuid !== requester &&
+                item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
+                db.members.has(conversation + ":" + item.accountUuid) &&
+                (!isGroupConversation ||
+                  (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
+              .sort((a, b) => sql.includes("ORDER BY kp.created_at DESC")
+                ? b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId)
+                : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
+              .slice(0, limit)
+              .map((item) => ({
+                package_uuid: item.packageId,
+                public_id: item.ownerPublicId,
+                device_uuid: item.deviceId,
+                signing_key_fingerprint: item.signingKeyFingerprint,
+                signing_public_key: item.signingPublicKey,
+                payload_sha256: item.digest,
+                created_at: item.createdAt,
+                expires_at: item.expiresAt,
+              })),
+          };
+        }
+        if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.device_uuid = ?")) {
+          const [conversation, accountUuid, deviceId, now, afterAt, sameAt, afterId, limit] = values;
+          return {
+            results: [...db.deliveries.values()]
+              .filter((item) => {
+                const receipt = db.receipts.get(item.deliveryId + ":" + deviceId);
+                const after = item.createdAt > afterAt ||
+                  (item.createdAt === sameAt && item.deliveryId > afterId);
+                return item.conversationId === conversation &&
+                  receipt && receipt.accountUuid === accountUuid && receipt.deliveredAt === null &&
+                  item.expiresAt > now && after;
+              })
+              .sort((a, b) => a.createdAt - b.createdAt || a.deliveryId.localeCompare(b.deliveryId))
+              .slice(0, limit)
+              .map((item) => ({
+                delivery_uuid: item.deliveryId,
+                client_message_id: item.clientMessageId,
+                packet_type: item.packetType,
+                payload: Array.from(item.payload),
+                payload_sha256: item.digest,
+                created_at: item.createdAt,
+                expires_at: item.expiresAt,
+                key_package_uuid: item.keyPackageUuid ?? null,
+                sender_public_id: [...db.publicIds.entries()].find(([, uuid]) => uuid === item.senderUuid)?.[0] ?? account.publicId,
+              })),
+          };
+        }
+        return { results: [] };
+      },
+      async run() {
+        if (sql.startsWith("INSERT INTO mls_rate_limits")) {
+          const [accountUuid, action, windowStart, limit] = values;
+          const key = accountUuid + ":" + action + ":" + windowStart;
+          const hits = db.rates.get(key) ?? 0;
+          if (hits >= limit) return { success: true, meta: { changes: 0 } };
+          db.rates.set(key, hits + 1);
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_device_request_nonces WHERE")) {
+          const [deviceId, before] = values;
+          for (const [key, createdAt] of db.nonces) {
+            if (key.startsWith(deviceId + ":") && createdAt < before) db.nonces.delete(key);
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_device_request_nonces")) {
+          const [deviceId, nonce, createdAt] = values;
+          const key = deviceId + ":" + nonce;
+          if (db.nonces.has(key)) return { success: true, meta: { changes: 0 } };
+          db.nonces.set(key, createdAt);
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_group_member_removal_coordinators")) {
+          const [conversation, removedAccountUuid, removedDeviceId,
+            coordinatorAccountUuid, coordinatorDeviceId, createdAt] = values;
+          const key = conversation + ":" + removedAccountUuid;
+          const existing = db.groupMemberRemovalCoordinators.get(key);
+          const creatorAccountUuid = db.groupCreators.get(conversation) ?? account.accountUuid;
+          const creatorDeviceId = db.groupCreatorDevices.get(conversation) ?? deviceId;
+          const coordinator = db.devices.get(coordinatorDeviceId);
+          const removed = db.devices.get(removedDeviceId);
+          const hasOtherPendingRemoval = [...db.groupMemberRemovalCoordinators.values()].some((item) =>
+            item.conversationId === conversation && item.removedAccountUuid !== removedAccountUuid &&
+            item.deliveryId === null
+          );
+          const hasPendingDeviceRemoval = [...db.coordinators.values()].some((item) =>
+            item.conversationId === conversation && item.deliveryId === null
+          );
+          if (existing || db.groupPendingInvites.size > 0 && [...db.groupPendingInvites.values()].some((item) =>
+                item.conversationId === conversation) ||
+              hasOtherPendingRemoval || hasPendingDeviceRemoval ||
+              coordinatorAccountUuid !== creatorAccountUuid || coordinatorDeviceId !== creatorDeviceId ||
+              !coordinator || !coordinator.active || coordinator.accountUuid !== coordinatorAccountUuid ||
+              !removed || !removed.active || removed.accountUuid !== removedAccountUuid ||
+              !db.groupDevices.has(conversation + ":" + coordinatorAccountUuid + ":" + coordinatorDeviceId) ||
+              !db.groupDevices.has(conversation + ":" + removedAccountUuid + ":" + removedDeviceId) ||
+              !db.members.has(conversation + ":" + removedAccountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          db.groupMemberRemovalCoordinators.set(key, {
+            conversationId: conversation,
+            removedAccountUuid,
+            removedDeviceId,
+            coordinatorAccountUuid,
+            coordinatorDeviceId,
+            generation: 1,
+            deliveryId: null,
+            committedAt: null,
+            createdAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_device_revocation_coordinators")) {
+          const [conversation, accountUuid, targetDeviceId, coordinatorDeviceId, createdAt,
+            requesterId, requesterAccount, targetId, targetAccount, memberConversation, memberAccount] = values;
+          const requester = db.devices.get(requesterId);
+          const target = db.devices.get(targetId);
+          const key = conversation + ":" + targetDeviceId;
+          if (conversation !== memberConversation || accountUuid !== requesterAccount ||
+              accountUuid !== targetAccount || accountUuid !== memberAccount ||
+              !requester || !requester.active || requester.accountUuid !== accountUuid ||
+              !target || target.active || target.accountUuid !== accountUuid ||
+              !db.members.has(conversation + ":" + accountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (db.coordinators.has(key)) return { success: true, meta: { changes: 0 } };
+          db.coordinators.set(key, {
+            conversationId: conversation,
+            accountUuid,
+            targetDeviceId,
+            coordinatorDeviceId,
+            generation: 1,
+            deliveryId: null,
+            committedAt: null,
+            createdAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_revocation_coordinators SET coordinator_device_uuid = ?")) {
+          const [coordinatorDeviceId, conversation, accountUuid, targetDeviceId,
+            requesterId, requesterAccount, targetId, targetAccount, memberConversation, memberAccount] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const requester = db.devices.get(requesterId);
+          const target = db.devices.get(targetId);
+          if (!item || item.accountUuid !== accountUuid || item.coordinatorDeviceId !== null ||
+              item.deliveryId !== null || requesterId !== coordinatorDeviceId ||
+              requesterAccount !== accountUuid || targetAccount !== accountUuid ||
+              memberConversation !== conversation || memberAccount !== accountUuid ||
+              !requester || !requester.active || requester.accountUuid !== accountUuid ||
+              !target || target.active || target.accountUuid !== accountUuid ||
+              !db.members.has(conversation + ":" + accountUuid)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          item.coordinatorDeviceId = coordinatorDeviceId;
+          item.generation += 1;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_revocation_coordinators SET delivery_uuid = ?")) {
+          const [deliveryId, committedAt, conversation, accountUuid, targetDeviceId,
+            coordinatorDeviceId, requiredDeliveryId, deliveryConversation, deliverySender] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const delivery = db.deliveries.get(requiredDeliveryId);
+          const coordinator = db.devices.get(coordinatorDeviceId);
+          const target = db.devices.get(targetDeviceId);
+          if (!item || item.accountUuid !== accountUuid ||
+              item.coordinatorDeviceId !== coordinatorDeviceId || item.deliveryId !== null ||
+              requiredDeliveryId !== deliveryId || deliveryConversation !== conversation ||
+              deliverySender !== accountUuid || !delivery ||
+              delivery.conversationId !== conversation || delivery.senderUuid !== accountUuid ||
+              delivery.packetType !== "commit" || !coordinator || !coordinator.active ||
+              coordinator.accountUuid !== accountUuid || !target || target.active ||
+              target.accountUuid !== accountUuid) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          item.deliveryId = deliveryId;
+          item.committedAt = committedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_rate_limits")) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_key_packages")) {
+          const [now] = values;
+          for (const [id, item] of db.packages) {
+            if (item.expiresAt <= now) db.packages.delete(id);
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_deliveries")) {
+          const [conversation, now] = values;
+          for (const [id, item] of db.deliveries) {
+            if (item.conversationId === conversation && item.expiresAt <= now) {
+              db.deliveries.delete(id);
+              db.exclusions.delete(id);
+              for (const key of db.receipts.keys()) {
+                if (key.startsWith(id + ":")) db.receipts.delete(key);
+              }
+            }
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_key_packages")) {
+          const [id, accountUuid, deviceUuid, payload, digest, signature, createdAt, expiresAt] = values;
+          if (db.packages.has(id)) throw new Error("duplicate key package");
+          db.packages.set(id, {
+            packageId: id,
+            accountUuid,
+            deviceId: deviceUuid,
+            payload: new Uint8Array(payload),
+            digest,
+            signature,
+            createdAt,
+            expiresAt,
+            claimedBy: null,
+            claimedAt: null,
+            activeDevice: true,
+            ownerPublicId: db.currentAccount.publicId,
+            signingKeyFingerprint: db.device?.fingerprint ?? "",
+            signingPublicKey: db.device?.publicKey ?? "",
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
+          const [claimer, claimedAt, id, now, excludedAccount, conversation, requester, ownerConversation] = values;
+          const item = db.packages.get(id);
+          const canClaim = item &&
+            item.claimedAt === null &&
+            item.expiresAt > now &&
+            item.accountUuid !== excludedAccount &&
+            requester === claimer &&
+            ownerConversation === conversation &&
+            db.members.has(conversation + ":" + requester) &&
+            db.members.has(conversation + ":" + item.accountUuid) &&
+            item.activeDevice;
+          if (!canClaim) return { success: true, meta: { changes: 0 } };
+          item.claimedBy = claimer;
+          item.claimedAt = claimedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_deliveries")) {
+          const [deliveryId, conversation, sender, recipientUuid, keyPackageUuid, clientMessageId,
+            packetType, payload, digest, createdAt, expiresAt] = values;
+          if ([...db.deliveries.values()].some((item) =>
+            item.senderUuid === sender && item.clientMessageId === clientMessageId
+          )) throw new Error("duplicate idempotency key");
+          if (sql.includes("WHERE EXISTS")) {
+            const [, , ,] = [];
+            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId] = values.slice(11);
+            const item = db.coordinators.get(claimConversation + ":" + targetDeviceId);
+            const coordinator = db.devices.get(coordinatorDeviceId);
+            const target = db.devices.get(targetDeviceId);
+            if (!item || item.accountUuid !== claimAccount ||
+                item.coordinatorDeviceId !== coordinatorDeviceId || item.deliveryId !== null ||
+                claimConversation !== conversation || claimAccount !== sender ||
+                !coordinator || !coordinator.active || coordinator.accountUuid !== sender ||
+                !target || target.active || target.accountUuid !== sender) {
+              return { success: true, meta: { changes: 0 } };
+            }
+          }
+          db.deliveries.set(deliveryId, {
+            deliveryId,
+            conversationId: conversation,
+            senderUuid: sender,
+            recipientUuid,
+            keyPackageUuid,
+            clientMessageId,
+            packetType,
+            payload: new Uint8Array(payload),
+            digest,
+            createdAt,
+            expiresAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_delivery_exclusions")) {
+          const [deliveryId, excludedAccountUuid, excludedDeviceUuid, keyPackageUuid, createdAt] = values;
+          const delivery = db.deliveries.get(deliveryId);
+          const pkg = db.packages.get(keyPackageUuid);
+          const targetDevice = db.devices.get(excludedDeviceUuid);
+          if (!delivery || delivery.packetType !== "commit" ||
+              delivery.recipientUuid !== null || delivery.keyPackageUuid !== null ||
+              !pkg || pkg.accountUuid !== excludedAccountUuid || pkg.deviceId !== excludedDeviceUuid ||
+              pkg.claimedBy !== delivery.senderUuid || pkg.claimedAt === null ||
+              pkg.expiresAt <= createdAt || !pkg.activeDevice ||
+              !targetDevice || !targetDevice.active || targetDevice.accountUuid !== excludedAccountUuid ||
+              !db.members.has(delivery.conversationId + ":" + excludedAccountUuid)) {
+            throw new Error("invalid MLS delivery exclusion");
+          }
+          db.exclusions.set(deliveryId, {
+            excludedAccountUuid,
+            excludedDeviceUuid,
+            keyPackageUuid,
+            createdAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_device_delivery_receipts")) {
+          const [
+            deliveryId, conversation, senderDeviceId, recipientDeviceId, recipientDeviceIdAgain,
+            excludedDeviceId, excludedDeviceIdAgain,
+          ] = values;
+          if (sql.includes("mls_device_revocation_coordinators")) {
+            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId, requiredDeliveryId] = values.slice(7);
+            const item = db.coordinators.get(claimConversation + ":" + targetDeviceId);
+            if (!item || item.accountUuid !== claimAccount ||
+                item.coordinatorDeviceId !== coordinatorDeviceId ||
+                item.deliveryId !== requiredDeliveryId || requiredDeliveryId !== deliveryId ||
+                claimConversation !== conversation || coordinatorDeviceId !== senderDeviceId) {
+              return { success: true, meta: { changes: 0 } };
+            }
+          }
+          for (const device of db.devices.values()) {
+            if (device.active &&
+                db.members.has(conversation + ":" + device.accountUuid) &&
+                device.deviceId !== senderDeviceId &&
+                (recipientDeviceId === null || device.deviceId === recipientDeviceId) &&
+                recipientDeviceId === recipientDeviceIdAgain &&
+                (excludedDeviceId === null || device.deviceId !== excludedDeviceId) &&
+                excludedDeviceId === excludedDeviceIdAgain) {
+              db.receipts.set(deliveryId + ":" + device.deviceId, {
+                deliveryId,
+                accountUuid: device.accountUuid,
+                deviceId: device.deviceId,
+                deliveredAt: null,
+                readAt: null,
+              });
+            }
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_delivery_receipts SET read_at")) {
+          const [readAt, accountUuid, deviceId, conversation, senderUuid, expiresAt] = values;
+          let changes = 0;
+          for (const receipt of db.receipts.values()) {
+            const delivery = db.deliveries.get(receipt.deliveryId);
+            if (receipt.accountUuid === accountUuid && receipt.deviceId === deviceId &&
+                receipt.deliveredAt !== null && receipt.readAt === null &&
+                delivery && delivery.conversationId === conversation &&
+                delivery.senderUuid !== senderUuid && delivery.packetType === "application" &&
+                delivery.expiresAt > expiresAt) {
+              receipt.readAt = readAt;
+              changes += 1;
+            }
+          }
+          return { success: true, meta: { changes } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO conversation_group_devices")) {
+          if (db.failGroupDeviceInsertOnce) {
+            db.failGroupDeviceInsertOnce = false;
+            throw new Error("simulated group join transaction failure");
+          }
+          const [joinedAt, conversation, accountUuid, deviceId, deliveryId] = values;
+          const pending = db.groupPendingInvites.get(accountUuid) ??
+            db.groupPendingInvites.get(conversation + ":" + accountUuid);
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          if (pending && pending.conversationId === conversation &&
+              pending.accountUuid === accountUuid && pending.deviceId === deviceId &&
+              pending.welcomeDeliveryId === deliveryId && receipt &&
+              receipt.accountUuid === accountUuid && receipt.deliveredAt !== null) {
+            db.groupDevices.add(conversation + ":" + accountUuid + ":" + deviceId);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM conversation_group_pending_invites")) {
+          const [conversation, accountUuid, deviceId, deliveryId] = values;
+          const key = db.groupPendingInvites.has(accountUuid)
+            ? accountUuid : conversation + ":" + accountUuid;
+          const pending = db.groupPendingInvites.get(key);
+          if (pending && pending.conversationId === conversation &&
+              pending.deviceId === deviceId && pending.welcomeDeliveryId === deliveryId &&
+              db.groupDevices.has(conversation + ":" + accountUuid + ":" + deviceId)) {
+            db.groupPendingInvites.delete(key);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_delivery_receipts SET delivered_at")) {
+          const [now, deliveryId, accountUuid, deviceId, conversation, expiresAt] = values;
+          const delivery = db.deliveries.get(deliveryId);
+          const receipt = db.receipts.get(deliveryId + ":" + deviceId);
+          const groupWelcomeGuard = sql.includes("pending.welcome_delivery_uuid = d.delivery_uuid");
+          if (delivery && receipt && receipt.accountUuid === accountUuid &&
+              delivery.conversationId === conversation && delivery.expiresAt > expiresAt) {
+            if (groupWelcomeGuard && delivery.packetType === "welcome") {
+              const pending = [...db.groupPendingInvites.values()].some((item) =>
+                item.conversationId === conversation &&
+                item.accountUuid === accountUuid &&
+                item.deviceId === deviceId &&
+                item.welcomeDeliveryId === deliveryId
+              );
+              const alreadyJoined = db.groupDevices.has(conversation + ":" + accountUuid + ":" + deviceId);
+              if (!pending && !alreadyJoined) return { success: true, meta: { changes: 0 } };
+            }
+            receipt.deliveredAt ??= now;
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        throw new Error("Unexpected SQL in test database: " + sql);
+      },
+    };
+  }
+
+  async batch(statements) {
+    // D1.batch is atomic. Mirror rollback semantics for the transport route tests.
+    const snapshot = {
+      receipts: structuredClone(this.receipts),
+      groupDevices: structuredClone(this.groupDevices),
+      groupPendingInvites: structuredClone(this.groupPendingInvites),
+    };
+    const result = [];
+    try {
+      for (const statement of statements) result.push(await statement.run());
+      return result;
+    } catch (error) {
+      this.receipts = snapshot.receipts;
+      this.groupDevices = snapshot.groupDevices;
+      this.groupPendingInvites = snapshot.groupPendingInvites;
+      throw error;
+    }
+  }
+}
+
+async function makeDevice() {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateKey = pair.privateKey;
+  const publicKey = Buffer.from(publicKeyBytes).toString("base64url");
+  return { privateKey, publicKey };
+}
+
+async function attestationFor(privateKey, rawPayload) {
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", rawPayload)).toString("base64url");
+  const payload = encoder.encode([
+    "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+    account.publicId,
+    deviceId,
+    packageId,
+    digest,
+  ].join("\n"));
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, payload));
+  return { digest, signature: Buffer.from(signature).toString("base64url") };
+}
+
+test("revoked-device MLS coordinator elects one sender and accepts exactly one Remove Commit", async () => {
+  const db = new MemoryTransportDb();
+  const coordinatorA = await makeRegisteredTestDevice(account, deviceId);
+  const coordinatorB = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174010",
+  );
+  const target = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174011",
+  );
+  target.device.active = false;
+  activateTestDevice(db, account, coordinatorA);
+  db.devices.set(coordinatorB.device.deviceId, coordinatorB.device);
+  db.devices.set(target.device.deviceId, target.device);
+
+  const claimPath = `${CONVERSATION_PREFIX}${conversationId}/mls/device-revocations/${target.device.deviceId}/claim`;
+  const claim = async (record) => {
+    activateTestDevice(db, account, record);
+    const request = await makeSignedDeviceRequest(claimPath, record.session, { method: "POST" });
+    return handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+  };
+
+  try {
+    const firstClaim = await claim(coordinatorA);
+    assert.equal(firstClaim.status, 200);
+    assert.equal((await firstClaim.json()).status, "claimed");
+
+    const competingClaim = await claim(coordinatorB);
+    assert.equal(competingClaim.status, 200);
+    assert.equal((await competingClaim.json()).status, "owned_elsewhere");
+
+    const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+    const payload = Uint8Array.from([0x91, 0x22, 0x37, 0x44]);
+    const clientMessageId = "revocation-remove-commit-0001";
+    const send = async (record, body = payload, id = clientMessageId) => {
+      activateTestDevice(db, account, record);
+      return makeSignedDeviceRequest(path, record.session, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-SKY-MLS-Type": "commit",
+          "Idempotency-Key": id,
+          "X-SKY-MLS-Revocation-Target-ID": target.device.deviceId,
+        },
+        body,
+      });
+    };
+
+    const blockedRequest = await send(coordinatorB);
+    const blocked = await handleMlsTransportRequest(
+      blockedRequest, new URL(blockedRequest.url), { DB: db },
+    );
+    assert.equal(blocked.status, 409);
+    assert.equal((await blocked.json()).error, "device_revocation_coordinator_required");
+    assert.equal(db.deliveries.size, 0);
+    assert.equal(db.receipts.size, 0);
+
+    const acceptedRequest = await send(coordinatorA);
+    const accepted = await handleMlsTransportRequest(
+      acceptedRequest, new URL(acceptedRequest.url), { DB: db },
+    );
+    assert.equal(accepted.status, 201);
+    const acceptedBody = await accepted.json();
+    assert.equal(db.deliveries.size, 1);
+    assert.equal(db.coordinators.get(conversationId + ":" + target.device.deviceId).deliveryId, acceptedBody.deliveryId);
+    assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + coordinatorB.device.deviceId), true);
+    assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + target.device.deviceId), false);
+
+    const repeatedRequest = await send(coordinatorA);
+    const repeated = await handleMlsTransportRequest(
+      repeatedRequest, new URL(repeatedRequest.url), { DB: db },
+    );
+    assert.equal(repeated.status, 200);
+    assert.equal((await repeated.json()).duplicate, true);
+    assert.equal(db.deliveries.size, 1);
+
+    const competingCommitRequest = await send(
+      coordinatorA,
+      Uint8Array.from([0x12, 0x23, 0x34, 0x45]),
+      "revocation-remove-commit-0002",
+    );
+    const competingCommit = await handleMlsTransportRequest(
+      competingCommitRequest, new URL(competingCommitRequest.url), { DB: db },
+    );
+    assert.equal(competingCommit.status, 409);
+    assert.equal(db.deliveries.size, 1);
+
+    const committedClaim = await claim(coordinatorB);
+    assert.equal(committedClaim.status, 200);
+    assert.equal((await committedClaim.json()).status, "committed");
+  } finally {
+    coordinatorA.session.signatureKeyPair.signKey.fill(0);
+    coordinatorB.session.signatureKeyPair.signKey.fill(0);
+    target.session.signatureKeyPair.signKey.fill(0);
+  }
+});
+
+test("group member removal claim is restricted to the original creator device and serializes epoch changes", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  db.groupConversations.add(conversationId);
+
+  const ownerDevice = await makeRegisteredTestDevice(account, deviceId);
+  const siblingCreatorDevice = await makeRegisteredTestDevice(
+    account,
+    "123e4567-e89b-42d3-a456-426614174010",
+  );
+  const targetAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Target",
+  };
+  const targetDevice = await makeRegisteredTestDevice(
+    targetAccount,
+    "123e4567-e89b-42d3-a456-426614174011",
+  );
+  const secondTargetAccount = {
+    accountUuid: "third-account-uuid",
+    publicId: "222222222",
+    displayName: "Second target",
+  };
+  const secondTargetDevice = await makeRegisteredTestDevice(
+    secondTargetAccount,
+    "123e4567-e89b-42d3-a456-426614174012",
+  );
+
+  db.groupCreators.set(conversationId, account.accountUuid);
+  db.groupCreatorDevices.set(conversationId, ownerDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + account.accountUuid + ":" + ownerDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + targetAccount.accountUuid + ":" + targetDevice.device.deviceId);
+  db.groupDevices.add(conversationId + ":" + secondTargetAccount.accountUuid + ":" + secondTargetDevice.device.deviceId);
+  db.members.add(conversationId + ":" + secondTargetAccount.accountUuid);
+  db.publicIds.set(secondTargetAccount.publicId, secondTargetAccount.accountUuid);
+  db.devices.set(siblingCreatorDevice.device.deviceId, siblingCreatorDevice.device);
+  db.devices.set(targetDevice.device.deviceId, targetDevice.device);
+  db.devices.set(secondTargetDevice.device.deviceId, secondTargetDevice.device);
+
+  const createApiFor = (record) => createMlsTransportApi(async (input, init = {}) => {
+    activateTestDevice(db, account, record);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    return handleMlsTransportRequest(request, url, { DB: db });
+  }, record.session);
+
+  try {
+    const siblingApi = createApiFor(siblingCreatorDevice);
+    await assert.rejects(
+      () => siblingApi.claimGroupMemberRemoval(conversationId, targetAccount.publicId),
+      /group_creator_device_required/u,
+    );
+    assert.equal(db.groupMemberRemovalCoordinators.size, 0);
+
+    const ownerApi = createApiFor(ownerDevice);
+    const creatorBody = await ownerApi.claimGroupMemberRemoval(
+      conversationId, targetAccount.publicId,
+    );
+    assert.equal(creatorBody.status, "claimed");
+    assert.equal(creatorBody.conversationId, conversationId);
+    assert.equal(creatorBody.memberPublicId, targetAccount.publicId);
+    assert.equal(creatorBody.targetDeviceId, targetDevice.device.deviceId);
+
+    const duplicateClaim = await ownerApi.claimGroupMemberRemoval(
+      conversationId, targetAccount.publicId,
+    );
+    assert.equal(duplicateClaim.status, "claimed");
+    assert.equal(duplicateClaim.targetDeviceId, targetDevice.device.deviceId);
+    assert.equal(db.groupMemberRemovalCoordinators.size, 1);
+
+    await assert.rejects(
+      () => ownerApi.claimGroupMemberRemoval(conversationId, secondTargetAccount.publicId),
+      /group_operation_pending/u,
+    );
+    assert.equal(db.groupMemberRemovalCoordinators.size, 1);
+  } finally {
+    ownerDevice.session.signatureKeyPair.signKey.fill(0);
+    siblingCreatorDevice.session.signatureKeyPair.signKey.fill(0);
+    targetDevice.session.signatureKeyPair.signKey.fill(0);
+    secondTargetDevice.session.signatureKeyPair.signKey.fill(0);
+  }
+});
+
+test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {
+  const db = new MemoryTransportDb();
+  const signing = await makeDevice();
+  db.device = {
+    deviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  const payload = Uint8Array.from([1, 2, 3, 4, 5]);
+  const signed = await attestationFor(signing.privateKey, payload);
+  const headers = {
+    "Content-Type": "application/octet-stream",
+    "X-SKY-Package-ID": packageId,
+    "X-SKY-Device-ID": deviceId,
+    "X-SKY-Attestation": signed.signature,
+  };
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers,
+    body: payload,
+  });
+  const response = await handleMlsTransportRequest(
+    request,
+    new URL(request.url),
+    { DB: db },
+  );
+
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.packageId, packageId);
+  assert.equal(result.digest, signed.digest);
+  assert.equal(db.packages.size, 1);
+  assert.deepEqual(db.packages.get(packageId).payload, payload);
+
+  const invalidHeaders = {
+    ...headers,
+    "X-SKY-Package-ID": "123e4567-e89b-42d3-a456-426614174099",
+    "X-SKY-Attestation": Buffer.alloc(64).toString("base64url"),
+  };
+  const invalidRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: invalidHeaders,
+    body: payload,
+  });
+  const invalidResponse = await handleMlsTransportRequest(
+    invalidRequest,
+    new URL(invalidRequest.url),
+    { DB: db },
+  );
+  assert.equal(invalidResponse.status, 401);
+  assert.equal(db.packages.size, 1);
+
+  const repeatedRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers,
+    body: payload,
+  });
+  const repeatedResponse = await handleMlsTransportRequest(
+    repeatedRequest,
+    new URL(repeatedRequest.url),
+    { DB: db },
+  );
+  assert.equal(repeatedResponse.status, 200);
+  const repeated = await repeatedResponse.json();
+  assert.equal(repeated.duplicate, true);
+  assert.equal(repeated.packageId, packageId);
+  assert.equal(repeated.digest, signed.digest);
+  assert.equal(db.packages.size, 1, "an exact retry must not create another package");
+
+  const changedPayload = Uint8Array.from([5, 4, 3, 2, 1]);
+  const changedSignature = await attestationFor(signing.privateKey, changedPayload);
+  const changedRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: { ...headers, "X-SKY-Attestation": changedSignature.signature },
+    body: changedPayload,
+  });
+  const changedResponse = await handleMlsTransportRequest(
+    changedRequest,
+    new URL(changedRequest.url),
+    { DB: db },
+  );
+  assert.equal(changedResponse.status, 409);
+  assert.deepEqual(db.packages.get(packageId).payload, payload);
+});
+
+test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {
+  const db = new MemoryTransportDb();
+  const oversized = new Uint8Array(256 * 1024 + 1);
+  const packageRequest = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": deviceId,
+      "X-SKY-Attestation": "A".repeat(86),
+    },
+    body: oversized,
+  });
+  const packageResponse = await handleMlsTransportRequest(
+    packageRequest,
+    new URL(packageRequest.url),
+    { DB: db },
+  );
+  assert.equal(packageResponse.status, 413);
+
+  const deliveryRequest = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-oversized",
+    },
+    body: oversized,
+  });
+  const deliveryResponse = await handleMlsTransportRequest(
+    deliveryRequest,
+    new URL(deliveryRequest.url),
+    { DB: db },
+  );
+  assert.equal(deliveryResponse.status, 413);
+});
+
+const CONVERSATION_PREFIX = "/api/v1/conversations/";
+
+// Regression: ordinary direct delivery must stay usable before group-only migration 0016.
+test("MLS delivery send is idempotent and polling works before group-removal migration 0016", async () => {
+  const db = new MemoryTransportDb();
+  // Preview had migrations 0001-0013 applied while later group migrations
+  // were still pending. Ordinary direct messages must not query migration 0016.
+  db.groupMemberRemovalSchemaAvailable = false;
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174005");
+  activateTestDevice(db, account, sender);
+  activateTestDevice(db, recipientAccount, recipient);
+  const payload = Uint8Array.from([7, 9, 11, 13]);
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const send = (body = payload, packetType = "application") => {
+    activateTestDevice(db, account, sender);
+    return makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": packetType,
+        "Idempotency-Key": "client-message-id-0001",
+      },
+      body,
+    });
+  };
+
+  try {
+    const replayRequest = await send();
+    const replayCopy = replayRequest.clone();
+    const first = await handleMlsTransportRequest(replayRequest, new URL(replayRequest.url), { DB: db });
+    assert.equal(first.status, 201);
+    const replayed = await handleMlsTransportRequest(replayCopy, new URL(replayCopy.url), { DB: db });
+    assert.equal(replayed.status, 409);
+    assert.equal(await replayed.json().then(value => value.error), "device_request_replayed");
+    const firstBody = await first.json();
+    assert.equal(firstBody.duplicate, false);
+    assert.equal(db.deliveries.size, 1);
+    assert.equal(db.receipts.has(firstBody.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(firstBody.deliveryId + ":" + recipient.device.deviceId), true);
+
+    const tamperSource = await send();
+    const tamperedHeaders = Object.fromEntries(tamperSource.headers.entries());
+    tamperedHeaders["x-sky-mls-type"] = "commit";
+    const tamperedRequest = makeRequest(path, { method: "POST", headers: tamperedHeaders, body: payload });
+    const tampered = await handleMlsTransportRequest(tamperedRequest, new URL(tamperedRequest.url), { DB: db });
+    assert.equal(tampered.status, 401);
+    assert.equal(await tampered.json().then(value => value.error), "invalid_device_request_signature");
+
+    const repeatedRequest = await send();
+    const repeated = await handleMlsTransportRequest(
+      repeatedRequest, new URL(repeatedRequest.url), { DB: db },
+    );
+    assert.equal(repeated.status, 200);
+    assert.equal((await repeated.json()).duplicate, true);
+    assert.equal(db.deliveries.size, 1);
+
+    const conflictRequest = await send(Uint8Array.from([99, 98, 97]));
+    const conflict = await handleMlsTransportRequest(
+      conflictRequest, new URL(conflictRequest.url), { DB: db },
+    );
+    assert.equal(conflict.status, 409);
+    const wrongTypeRequest = await send(payload, "proposal");
+    const wrongType = await handleMlsTransportRequest(
+      wrongTypeRequest, new URL(wrongTypeRequest.url), { DB: db },
+    );
+    assert.equal(wrongType.status, 409);
+
+    activateTestDevice(db, recipientAccount, recipient);
+    const pollRequest = await makeSignedDeviceRequest(path + "?limit=10", recipient.session);
+    const polled = await handleMlsTransportRequest(pollRequest, new URL(pollRequest.url), { DB: db });
+    assert.equal(polled.status, 200);
+    const pollBody = await polled.json();
+    assert.equal(pollBody.deliveries.length, 1);
+    assert.equal(pollBody.deliveries[0].keyPackageId, null);
+    assert.deepEqual(Buffer.from(pollBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
+
+    const deliveryId = pollBody.deliveries[0].deliveryId;
+    const ackRequest = await makeSignedDeviceRequest(`${path}/${deliveryId}/ack`, recipient.session, { method: "POST" });
+    const ack = await handleMlsTransportRequest(ackRequest, new URL(ackRequest.url), { DB: db });
+    assert.equal(ack.status, 200);
+    const afterAck = await makeSignedDeviceRequest(path, recipient.session);
+    const afterAckResponse = await handleMlsTransportRequest(afterAck, new URL(afterAck.url), { DB: db });
+    assert.equal((await afterAckResponse.json()).deliveries.length, 0);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
+});
+
+test("group Welcome receipt and device membership commit atomically and remain retryable", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  db.groupConversations.add(conversationId);
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(
+    recipientAccount, "123e4567-e89b-42d3-a456-426614174006",
+  );
+  activateTestDevice(db, account, sender);
+  db.devices.set(recipient.device.deviceId, recipient.device);
+  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
+
+  const deliveryId = "323e4567-e89b-42d3-a456-426614174099";
+  const now = Date.now();
+  const payload = Uint8Array.from([0x92, 0x11, 0x37, 0x44]);
+  db.deliveries.set(deliveryId, {
+    deliveryId,
+    conversationId,
+    senderUuid: account.accountUuid,
+    recipientUuid: recipientAccount.accountUuid,
+    keyPackageUuid: packageId,
+    clientMessageId: "group-welcome-atomic-ack-0001",
+    packetType: "welcome",
+    payload,
+    digest: Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("base64url"),
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+  const receiptKey = deliveryId + ":" + recipient.device.deviceId;
+  db.receipts.set(receiptKey, {
+    deliveryId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    deliveredAt: null,
+    readAt: null,
+  });
+  db.groupPendingInvites.set(recipientAccount.accountUuid, {
+    conversationId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    keyPackageId: packageId,
+    welcomeDeliveryId: deliveryId,
+  });
+
+  const deliveryPath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const ackPath = deliveryPath + "/" + deliveryId + "/ack";
+  try {
+
+    const orphanAccount = {
+      accountUuid: "orphan-recipient-uuid",
+      publicId: "112233445",
+      displayName: "Uninvited recipient",
+    };
+    const orphanDevice = await makeRegisteredTestDevice(
+      orphanAccount, "123e4567-e89b-42d3-a456-426614174097",
+    );
+    db.devices.set(orphanDevice.device.deviceId, orphanDevice.device);
+    db.members.add(conversationId + ":" + orphanAccount.accountUuid);
+    const orphanDeliveryId = "323e4567-e89b-42d3-a456-426614174098";
+    db.deliveries.set(orphanDeliveryId, {
+      deliveryId: orphanDeliveryId,
+      conversationId,
+      senderUuid: account.accountUuid,
+      recipientUuid: orphanAccount.accountUuid,
+      keyPackageUuid: packageId,
+      clientMessageId: "group-welcome-without-pending-invite",
+      packetType: "welcome",
+      payload: Uint8Array.from([0x71, 0x22, 0x33]),
+      digest: "A".repeat(43),
+      createdAt: now,
+      expiresAt: now + 60_000,
+    });
+    db.receipts.set(orphanDeliveryId + ":" + orphanDevice.device.deviceId, {
+      deliveryId: orphanDeliveryId,
+      accountUuid: orphanAccount.accountUuid,
+      deviceId: orphanDevice.device.deviceId,
+      deliveredAt: null,
+      readAt: null,
+    });
+    activateTestDevice(db, orphanAccount, orphanDevice);
+    const orphanAckPath = deliveryPath + "/" + orphanDeliveryId + "/ack";
+    const orphanAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(orphanAckPath, orphanDevice.session, { method: "POST" }),
+      new URL("https://sky.test" + orphanAckPath),
+      { DB: db },
+    );
+    assert.equal(orphanAck.status, 409);
+    assert.equal((await orphanAck.json()).error, "group_welcome_not_pending_or_joined");
+    assert.equal(db.receipts.get(orphanDeliveryId + ":" + orphanDevice.device.deviceId).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + orphanAccount.accountUuid + ":" + orphanDevice.device.deviceId,
+    ), false);
+    orphanDevice.session.dispose();
+
+    activateTestDevice(db, recipientAccount, recipient);
+    const firstPoll = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(deliveryPath + "?limit=10", recipient.session),
+      new URL("https://sky.test" + deliveryPath + "?limit=10"),
+      { DB: db },
+    );
+    assert.equal(firstPoll.status, 200);
+    assert.equal((await firstPoll.json()).deliveries.length, 1);
+
+    // Fail after the receipt UPDATE would have run. The whole D1 batch must
+    // roll it back so the recipient can poll and retry the same Welcome.
+    db.failGroupDeviceInsertOnce = true;
+    const failedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(failedAck.status, 503);
+    assert.equal(db.receipts.get(receiptKey).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
+    ), false);
+    assert.equal(db.groupPendingInvites.has(recipientAccount.accountUuid), true);
+
+    const retryPoll = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(deliveryPath + "?limit=10", recipient.session),
+      new URL("https://sky.test" + deliveryPath + "?limit=10"),
+      { DB: db },
+    );
+    assert.equal(retryPoll.status, 200);
+    assert.equal((await retryPoll.json()).deliveries.length, 1,
+      "A failed group join must leave the exact Welcome visible for retry");
+
+    const acceptedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(acceptedAck.status, 200);
+    assert.equal((await acceptedAck.json()).groupJoined, true);
+    assert.notEqual(db.receipts.get(receiptKey).deliveredAt, null);
+    assert.equal(db.groupDevices.has(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
+    ), true);
+    assert.equal(db.groupPendingInvites.has(recipientAccount.accountUuid), false);
+
+    const repeatedAck = await handleMlsTransportRequest(
+      await makeSignedDeviceRequest(ackPath, recipient.session, { method: "POST" }),
+      new URL("https://sky.test" + ackPath),
+      { DB: db },
+    );
+    assert.equal(repeatedAck.status, 200);
+    assert.equal((await repeatedAck.json()).groupJoined, true,
+      "A repeated ACK must confirm the already-joined device");
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
+});
+
+test("MLS Welcome deliveries require and fan out only to the intended conversation member", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174006");
+  activateTestDevice(db, account, sender);
+  activateTestDevice(db, recipientAccount, recipient);
+  const now = Date.now();
+  db.packages.set(packageId, {
+    packageId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    payload: Uint8Array.from([9, 8, 7]),
+    digest: "a".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: account.accountUuid,
+    claimedAt: now - 500,
+    activeDevice: true,
+    ownerPublicId: recipientAccount.publicId,
+  });
+  const payload = Uint8Array.from([1, 3, 5, 7]);
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  try {
+    const missingRecipient = makeRequest(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "welcome",
+        "Idempotency-Key": "welcome-message-id-0001",
+      },
+      body: payload,
+    });
+    const missing = await handleMlsTransportRequest(missingRecipient, new URL(missingRecipient.url), { DB: db });
+    assert.equal(missing.status, 400);
+
+    activateTestDevice(db, account, sender);
+    const request = await makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "welcome",
+        "X-SKY-Recipient-ID": recipientAccount.publicId,
+        "X-SKY-KeyPackage-ID": packageId,
+        "Idempotency-Key": "welcome-message-id-0002",
+      },
+      body: payload,
+    });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + recipient.device.deviceId), true);
+    assert.equal(db.receipts.size, 1);
+    assert.equal(db.deliveries.get(body.deliveryId).recipientUuid, recipientAccount.accountUuid);
+    assert.equal(db.deliveries.get(body.deliveryId).keyPackageUuid, packageId);
+
+    activateTestDevice(db, recipientAccount, recipient);
+    const pollRequest = await makeSignedDeviceRequest(path, recipient.session);
+    const polled = await handleMlsTransportRequest(pollRequest, new URL(pollRequest.url), { DB: db });
+    assert.equal(polled.status, 200);
+    const pollBody = await polled.json();
+    assert.equal(pollBody.deliveries.length, 1);
+    assert.equal(pollBody.deliveries[0].keyPackageId, packageId);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
+});
+
+
+test("MLS invitation Commit excludes only the target device while still reaching other devices and existing members", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Invitee" };
+  const existingMember = "existing-member-uuid";
+  const existingAccount = { accountUuid: existingMember, publicId: "777777777", displayName: "Existing member" };
+  db.members.add(conversationId + ":" + existingMember);
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const target = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174007");
+  const sibling = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174008");
+  const existing = await makeRegisteredTestDevice(existingAccount, "123e4567-e89b-42d3-a456-426614174009");
+  for (const [accountData, record] of [
+    [account, sender], [recipientAccount, target], [recipientAccount, sibling], [existingAccount, existing],
+  ]) activateTestDevice(db, accountData, record);
+  db.publicIds.set(existingAccount.publicId, existingAccount.accountUuid);
+
+  const excludedPackageId = "223e4567-e89b-42d3-a456-426614174103";
+  const now = Date.now();
+  db.packages.set(excludedPackageId, {
+    packageId: excludedPackageId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: target.device.deviceId,
+    payload: Uint8Array.from([4, 5, 6]),
+    digest: "k".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: account.accountUuid,
+    claimedAt: now - 500,
+    activeDevice: true,
+    ownerPublicId: recipientAccount.publicId,
+  });
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  const payload = Uint8Array.from([8, 6, 4, 2]);
+  const send = () => {
+    activateTestDevice(db, account, sender);
+    return makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "commit",
+        "X-SKY-Exclude-Recipient-ID": recipientAccount.publicId,
+        "X-SKY-KeyPackage-ID": excludedPackageId,
+        "Idempotency-Key": "commit-before-welcome-0001",
+      },
+      body: payload,
+    });
+  };
+
+  try {
+    const firstRequest = await send();
+    const first = await handleMlsTransportRequest(
+      firstRequest, new URL(firstRequest.url), { DB: db },
+    );
+    assert.equal(first.status, 201);
+    const body = await first.json();
+    const delivery = db.deliveries.get(body.deliveryId);
+    assert.equal(delivery.packetType, "commit");
+    assert.equal(delivery.recipientUuid, null);
+    assert.equal(delivery.keyPackageUuid, null);
+    assert.deepEqual(db.exclusions.get(body.deliveryId), {
+      excludedAccountUuid: recipientAccount.accountUuid,
+      excludedDeviceUuid: target.device.deviceId,
+      keyPackageUuid: excludedPackageId,
+      createdAt: delivery.createdAt,
+    });
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sender.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + target.device.deviceId), false);
+    assert.equal(db.receipts.has(body.deliveryId + ":" + sibling.device.deviceId), true,
+      "another active device of the same account receives the Commit");
+    assert.equal(db.receipts.has(body.deliveryId + ":" + existing.device.deviceId), true);
+
+    db.packages.delete(excludedPackageId);
+    const retryRequest = await send();
+    const retry = await handleMlsTransportRequest(
+      retryRequest, new URL(retryRequest.url), { DB: db },
+    );
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).duplicate, true);
+
+    activateTestDevice(db, recipientAccount, target);
+    const targetPoll = await makeSignedDeviceRequest(path, target.session);
+    const targetBody = await (await handleMlsTransportRequest(targetPoll, new URL(targetPoll.url), { DB: db })).json();
+    assert.equal(targetBody.deliveries.length, 0);
+
+    activateTestDevice(db, recipientAccount, sibling);
+    const siblingPoll = await makeSignedDeviceRequest(path, sibling.session);
+    const siblingBody = await (await handleMlsTransportRequest(siblingPoll, new URL(siblingPoll.url), { DB: db })).json();
+    assert.equal(siblingBody.deliveries.length, 1);
+    assert.equal(siblingBody.deliveries[0].type, "commit");
+
+    activateTestDevice(db, existingAccount, existing);
+    const existingPoll = await makeSignedDeviceRequest(path, existing.session);
+    const existingBody = await (await handleMlsTransportRequest(existingPoll, new URL(existingPoll.url), { DB: db })).json();
+    assert.equal(existingBody.deliveries.length, 1);
+    assert.equal(existingBody.deliveries[0].type, "commit");
+    assert.deepEqual(Buffer.from(existingBody.deliveries[0].payload, "base64url"), Buffer.from(payload));
+  } finally {
+    sender.session.dispose();
+    target.session.dispose();
+    sibling.session.dispose();
+    existing.session.dispose();
+  }
+});
+
+
+test("MLS Commit exclusion requires a KeyPackage already claimed from the excluded member", async () => {
+  const db = new MemoryTransportDb();
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  activateTestDevice(db, account, sender);
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
+  try {
+    const request = await makeSignedDeviceRequest(path, sender.session, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-SKY-MLS-Type": "commit",
+        "X-SKY-Exclude-Recipient-ID": "987654321",
+        "X-SKY-KeyPackage-ID": packageId,
+        "Idempotency-Key": "commit-invalid-exclusion-0001",
+      },
+      body: Uint8Array.from([1, 2, 3]),
+    });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 404);
+    assert.equal(await response.json().then((value) => value.error), "commit_exclusion_key_package_not_claimed");
+    assert.equal(db.deliveries.size, 0);
+  } finally {
+    sender.session.dispose();
+  }
+});
+
+
+test("MLS transport rejects cross-origin and unauthenticated requests before accessing payload data", async () => {
+  const db = new MemoryTransportDb();
+  const crossOrigin = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`, {
+    method: "POST",
+    origin: "https://attacker.example",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-MLS-Type": "application",
+      "Idempotency-Key": "client-message-id-0001",
+    },
+    body: Uint8Array.from([1]),
+  });
+  const rejectedOrigin = await handleMlsTransportRequest(
+    crossOrigin,
+    new URL(crossOrigin.url),
+    { DB: db },
+  );
+  assert.equal(rejectedOrigin.status, 403);
+
+  db.authenticated = false;
+  const unauthenticated = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`);
+  const rejectedSession = await handleMlsTransportRequest(
+    unauthenticated,
+    new URL(unauthenticated.url),
+    { DB: db },
+  );
+  assert.equal(rejectedSession.status, 401);
+});
+
+test("KeyPackage claim is one-time and a repeated claim is idempotent for the same recipient", async () => {
+  const db = new MemoryTransportDb();
+  const bytes = Uint8Array.from([5, 6, 7]);
+  const now = Date.now();
+  db.members.add(conversationId + ":owner-account");
+  db.packages.set(packageId, {
+    packageId,
+    accountUuid: "owner-account",
+    payload: bytes,
+    digest: "a".repeat(43),
+    createdAt: now - 1000,
+    expiresAt: now + 60_000,
+    claimedBy: null,
+    claimedAt: null,
+    activeDevice: true,
+    ownerPublicId: "987654321",
+  });
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/key-packages/${packageId}/claim`;
+  const claim = () => makeRequest(path, { method: "POST", body: "{}" });
+  const first = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(first.status, 200);
+  const payload = await first.json();
+  assert.equal(payload.keyPackage.ownerPublicId, "987654321");
+  assert.deepEqual(Buffer.from(payload.keyPackage.payload, "base64url"), Buffer.from(bytes));
+
+  const repeated = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  assert.equal(repeated.status, 200);
+});
+
+
+test("MLS read receipts are per-device and sender aggregates count recipient accounts", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = { accountUuid: "recipient-uuid", publicId: "987654321", displayName: "Recipient" };
+  const groupAccount = { accountUuid: "other-recipient-uuid", publicId: "777777777", displayName: "Group member" };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174110");
+  const sibling = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174111");
+  const groupMember = await makeRegisteredTestDevice(groupAccount, "123e4567-e89b-42d3-a456-426614174112");
+  for (const [accountData, record] of [
+    [account, sender], [recipientAccount, recipient], [recipientAccount, sibling], [groupAccount, groupMember],
+  ]) activateTestDevice(db, accountData, record);
+  db.members.add(conversationId + ":" + groupAccount.accountUuid);
+  db.publicIds.set(groupAccount.publicId, groupAccount.accountUuid);
+  const now = Date.now();
+  const appId = "223e4567-e89b-42d3-a456-426614174110";
+  const clientId = "323e4567-e89b-42d3-a456-426614174110";
+  const commitId = "423e4567-e89b-42d3-a456-426614174110";
+  db.deliveries.set(appId, {
+    deliveryId: appId, conversationId, senderUuid: account.accountUuid,
+    clientMessageId: clientId, packetType: "application",
+    createdAt: now - 2000, expiresAt: now + 60000, payload: Uint8Array.from([1, 2, 3]),
+  });
+  db.deliveries.set(commitId, {
+    deliveryId: commitId, conversationId, senderUuid: account.accountUuid,
+    clientMessageId: "523e4567-e89b-42d3-a456-426614174110", packetType: "commit",
+    createdAt: now - 1000, expiresAt: now + 60000, payload: Uint8Array.from([4, 5, 6]),
+  });
+  db.receipts.set(appId + ":" + recipient.device.deviceId, {
+    deliveryId: appId, accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId, deliveredAt: now - 1000, readAt: null,
+  });
+  db.receipts.set(appId + ":" + sibling.device.deviceId, {
+    deliveryId: appId, accountUuid: recipientAccount.accountUuid,
+    deviceId: sibling.device.deviceId, deliveredAt: null, readAt: null,
+  });
+  db.receipts.set(appId + ":" + groupMember.device.deviceId, {
+    deliveryId: appId, accountUuid: groupAccount.accountUuid,
+    deviceId: groupMember.device.deviceId, deliveredAt: now - 500, readAt: null,
+  });
+  db.receipts.set(commitId + ":" + recipient.device.deviceId, {
+    deliveryId: commitId, accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId, deliveredAt: now - 500, readAt: null,
+  });
+  try {
+    activateTestDevice(db, recipientAccount, recipient);
+    const unreadPath = "/api/v1/mls/unread-counts";
+    const unreadRequest = await makeSignedDeviceRequest(unreadPath, recipient.session);
+    const unreadResponse = await handleMlsTransportRequest(unreadRequest, new URL(unreadRequest.url), { DB: db });
+    assert.deepEqual((await unreadResponse.json()).conversations, [{ conversationId, unreadCount: 1 }]);
+
+    const readPath = CONVERSATION_PREFIX + conversationId + "/mls/read";
+    const markRequest = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
+    const marked = await handleMlsTransportRequest(markRequest, new URL(markRequest.url), { DB: db });
+    assert.equal(marked.status, 200);
+    const markBody = await marked.json();
+    assert.equal(markBody.marked, 1);
+    assert.equal(typeof markBody.readAt, "number");
+    assert.equal(db.receipts.get(appId + ":" + recipient.device.deviceId).readAt, markBody.readAt);
+    assert.equal(db.receipts.get(appId + ":" + sibling.device.deviceId).readAt, null);
+    assert.equal(db.receipts.get(appId + ":" + groupMember.device.deviceId).readAt, null);
+    assert.equal(db.receipts.get(commitId + ":" + recipient.device.deviceId).readAt, null);
+    const unreadAfterRead = await makeSignedDeviceRequest(unreadPath, recipient.session);
+    const unreadAfterReadResponse = await handleMlsTransportRequest(unreadAfterRead, new URL(unreadAfterRead.url), { DB: db });
+    assert.deepEqual((await unreadAfterReadResponse.json()).conversations, []);
+    const repeated = await makeSignedDeviceRequest(readPath, recipient.session, { method: "POST" });
+    const repeatedResponse = await handleMlsTransportRequest(repeated, new URL(repeated.url), { DB: db });
+    assert.equal((await repeatedResponse.json()).marked, 0);
+
+    activateTestDevice(db, account, sender);
+    const receiptsPath = CONVERSATION_PREFIX + conversationId +
+      "/mls/message-receipts?ids=" + encodeURIComponent(clientId);
+    const query = await makeSignedDeviceRequest(receiptsPath, sender.session);
+    const response = await handleMlsTransportRequest(query, new URL(query.url), { DB: db });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).receipts, [{
+      clientMessageId: clientId, recipientCount: 2, deliveredCount: 2, readCount: 1,
+    }]);
+
+    const commitPath = CONVERSATION_PREFIX + conversationId +
+      "/mls/message-receipts?ids=523e4567-e89b-42d3-a456-426614174110";
+    const commitQuery = await makeSignedDeviceRequest(commitPath, sender.session);
+    const commitResponse = await handleMlsTransportRequest(commitQuery, new URL(commitQuery.url), { DB: db });
+    assert.deepEqual((await commitResponse.json()).receipts, []);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+    sibling.session.dispose();
+    groupMember.session.dispose();
+  }
+});
+
+test("two authenticated device sessions publish, discover and claim a real MLS KeyPackage through the Worker HTTP handler", async () => {
+  const db = new MemoryTransportDb();
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const ownerAccount = {
+    accountUuid: account.accountUuid,
+    publicId: account.publicId,
+    displayName: "Sender",
+  };
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const outsiderAccount = {
+    accountUuid: "outsider-account",
+    publicId: "555555555",
+    displayName: "Outsider",
+  };
+  const createSession = async (accountPublicId, id) => {
+    const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+    const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+    return {
+      accountPublicId,
+      deviceId: id,
+      fingerprint: Buffer.from(digest).toString("base64url"),
+      cipherSuite,
+      signatureKeyPair,
+      dispose() {
+        signatureKeyPair.signKey.fill(0);
+      },
+    };
+  };
+  const sessionA = await createSession(ownerAccount.publicId, "323e4567-e89b-42d3-a456-426614174101");
+  const sessionB = await createSession(recipientAccount.publicId, "323e4567-e89b-42d3-a456-426614174102");
+  const deviceFor = (session, accountData) => ({
+    deviceId: session.deviceId,
+    accountUuid: accountData.accountUuid,
+    publicKey: Buffer.from(session.signatureKeyPair.publicKey).toString("base64url"),
+    fingerprint: session.fingerprint,
+    active: true,
+  });
+  const deviceA = deviceFor(sessionA, ownerAccount);
+  const deviceB = deviceFor(sessionB, recipientAccount);
+  const createHttpFetch = (accountData, device) => async (input, init = {}) => {
+    db.currentAccount = accountData;
+    db.device = device;
+    if (device) db.devices.set(device.deviceId, device);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route the MLS API request");
+    return response;
+  };
+  const apiA = createMlsTransportApi(createHttpFetch(ownerAccount, deviceA), sessionA);
+  const apiB = createMlsTransportApi(createHttpFetch(recipientAccount, deviceB), sessionB);
+  let privatePackageB;
+  try {
+    const generated = await createDeviceKeyPackage(sessionB);
+    privatePackageB = generated.privatePackage;
+    const packageId = "423e4567-e89b-42d3-a456-426614174103";
+    const published = await apiB.publishKeyPackage(packageId, sessionB, generated.publicPackage);
+    assert.equal(published.packageId, packageId);
+    assert.equal(db.packages.size, 1);
+
+    // Repeated visits can leave several still-valid, older one-time packages.
+    // The newest package must not be hidden behind the API's 20-row page limit.
+    for (let index = 0; index < 20; index += 1) {
+      const stalePackageId =
+        "623e4567-e89b-42d3-a456-426614174" + String(200 + index).padStart(3, "0");
+      db.packages.set(stalePackageId, {
+        packageId: stalePackageId,
+        accountUuid: recipientAccount.accountUuid,
+        deviceId: sessionB.deviceId,
+        digest: "b".repeat(43),
+        signingKeyFingerprint: sessionB.fingerprint,
+        signingPublicKey: Buffer.from(sessionB.signatureKeyPair.publicKey).toString("base64url"),
+        createdAt: published.createdAt - 20_000 + index,
+        expiresAt: published.expiresAt,
+        claimedBy: null,
+        claimedAt: null,
+        activeDevice: true,
+        ownerPublicId: recipientAccount.publicId,
+      });
+    }
+
+    const available = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(available.length, 20);
+    assert.equal(available[0].ownerPublicId, recipientAccount.publicId);
+    assert.equal(available[0].deviceId, sessionB.deviceId);
+    assert.equal(available[0].packageId, packageId,
+      "the latest unclaimed KeyPackage must be first, even when 20 older packages exist");
+    assert.equal(available[0].digest, published.digest);
+
+    // In a group, only the one serialized pending invitee may expose
+    // KeyPackages. A package from an already joined account must stay hidden.
+    const joinedGroupMemberUuid = "joined-group-member-uuid";
+    const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
+    db.groupSchemaAvailable = true;
+    const directWithGroupSchema = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(directWithGroupSchema.length, 20,
+      "direct-message KeyPackage discovery must remain available after group migrations");
+    db.members.add(conversationId + ":" + joinedGroupMemberUuid);
+    db.groupConversations.add(conversationId);
+    db.groupPendingInvites.set(conversationId, {
+      accountUuid: recipientAccount.accountUuid,
+      deviceId: null,
+    });
+    db.packages.set(joinedGroupPackageId, {
+      packageId: joinedGroupPackageId,
+      accountUuid: joinedGroupMemberUuid,
+      deviceId: "623e4567-e89b-42d3-a456-426614174104",
+      digest: "b".repeat(43),
+      createdAt: Date.now() - 500,
+      expiresAt: Date.now() + 60_000,
+      claimedBy: null,
+      claimedAt: null,
+      activeDevice: true,
+      ownerPublicId: "111222333",
+    });
+    try {
+      const groupAvailable = await apiA.listKeyPackages(conversationId, 20);
+      assert.equal(groupAvailable.length, 20);
+      assert.equal(groupAvailable[0].ownerPublicId, recipientAccount.publicId);
+      assert.equal(groupAvailable[0].packageId, packageId,
+        "the newest package remains first when the group invitation schema is installed");
+
+      db.groupPendingInvites.set(conversationId, {
+        accountUuid: recipientAccount.accountUuid,
+        deviceId: sessionB.deviceId,
+      });
+      const advancedInvitePackages = await apiA.listKeyPackages(conversationId, 20);
+      assert.equal(advancedInvitePackages.length, 0,
+        "once the pending invite is bound to an exact device, sibling device KeyPackages must be hidden");
+    } finally {
+      db.packages.delete(joinedGroupPackageId);
+      db.groupPendingInvites.delete(conversationId);
+      db.groupConversations.delete(conversationId);
+      db.groupSchemaAvailable = false;
+      db.members.delete(conversationId + ":" + joinedGroupMemberUuid);
+    }
+
+    const claimed = await apiA.claimKeyPackage(conversationId, packageId);
+    assert.equal(claimed.ownerPublicId, recipientAccount.publicId);
+    assert.equal(claimed.deviceId, sessionB.deviceId);
+    assert.deepEqual(claimed.publicPackage, generated.publicPackage);
+    assert.equal(db.packages.get(packageId).claimedBy, ownerAccount.accountUuid);
+
+    // Lost-response retry semantics: the same authenticated recipient sees
+    // the same claimed package; no new package is created or substituted.
+    const repeatedClaim = await apiA.claimKeyPackage(conversationId, packageId);
+    assert.equal(repeatedClaim.packageId, claimed.packageId);
+    assert.deepEqual(repeatedClaim.publicPackage, claimed.publicPackage);
+    assert.equal(db.packages.size, 21);
+
+    const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
+    await assert.rejects(
+      () => outsiderApi.listKeyPackages(conversationId, 20),
+      /conversation_not_found/u,
+    );
+  } finally {
+    privatePackageB?.initPrivateKey.fill(0);
+    privatePackageB?.hpkePrivateKey.fill(0);
+    sessionA.dispose();
+    sessionB.dispose();
+  }
+});
+
+
+
+
+ 
+test("two MLS group managers complete encrypted send/receive through the real Worker HTTP transport handler", async () => {
+  const db = new MemoryTransportDb();
+  const cipherSuite = await getCiphersuiteImpl("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519");
+  const recoveryPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const ownerAccount = account;
+  const recipientAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Recipient",
+  };
+  const registry = new Map();
+  const makeSession = async (accountPublicId, id) => {
+    const signatureKeyPair = await generateSignatureKeyPair(cipherSuite);
+    const digest = await crypto.subtle.digest("SHA-256", signatureKeyPair.publicKey);
+    const fingerprint = Buffer.from(digest).toString("base64url");
+    registry.set(accountPublicId + ":" + id, {
+      fingerprint,
+      publicKey: Buffer.from(signatureKeyPair.publicKey).toString("base64url"),
+    });
+    return {
+      accountPublicId,
+      deviceId: id,
+      fingerprint,
+      cipherSuite,
+      signatureKeyPair,
+      dispose() {
+        signatureKeyPair.signKey.fill(0);
+      },
+    };
+  };
+  const sessionA = await makeSession(ownerAccount.publicId, "523e4567-e89b-42d3-a456-426614174101");
+  const sessionB = await makeSession(recipientAccount.publicId, "623e4567-e89b-42d3-a456-426614174102");
+  const deviceFor = (session, accountData) => ({
+    deviceId: session.deviceId,
+    accountUuid: accountData.accountUuid,
+    publicKey: Buffer.from(session.signatureKeyPair.publicKey).toString("base64url"),
+    fingerprint: session.fingerprint,
+    active: true,
+  });
+  const deviceA = deviceFor(sessionA, ownerAccount);
+  const deviceB = deviceFor(sessionB, recipientAccount);
+
+  const authFetch = async (url, init) => {
+    assert.equal(url, "/api/v1/mls/credentials/validate-batch");
+    const body = JSON.parse(init.body);
+    const validCredential = async (item) => {
+      if (item?.credential?.credentialType !== defaultCredentialTypes.basic ||
+          typeof item.credential.identity !== "string" ||
+          typeof item.signaturePublicKey !== "string") return false;
+      let identity;
+      let publicKey;
+      try {
+        identity = JSON.parse(Buffer.from(item.credential.identity, "base64url").toString("utf8"));
+        publicKey = Buffer.from(item.signaturePublicKey, "base64url");
+      } catch {
+        return false;
+      }
+      if (!identity || typeof identity.accountPublicId !== "string" ||
+          typeof identity.deviceId !== "string" || publicKey.byteLength !== 32) return false;
+      const expected = registry.get(identity.accountPublicId + ":" + identity.deviceId);
+      const digest = await crypto.subtle.digest("SHA-256", publicKey);
+      return Boolean(expected &&
+        expected.fingerprint === identity.signingKeyFingerprint &&
+        expected.fingerprint === Buffer.from(digest).toString("base64url") &&
+        expected.publicKey === publicKey.toString("base64url"));
+    };
+    let valid = Array.isArray(body.credentials);
+    if (valid) {
+      for (const item of body.credentials) {
+        if (!await validCredential(item) ||
+            (item.oldCredential && !await validCredential(item.oldCredential))) {
+          valid = false;
+          break;
+        }
+      }
+    }
+    return new Response(JSON.stringify({ valid }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const storeRecords = new Map();
+  const storeKey = (accountId, recordId) => accountId + ":" + recordId;
+  const store = {
+    async get(accountId, recordId) {
+      const record = storeRecords.get(storeKey(accountId, recordId));
+      return record ? structuredClone(record) : null;
+    },
+    async listByAccount(accountId) {
+      return [...storeRecords.values()]
+        .filter((record) => record.accountPublicId === accountId)
+        .map((record) => structuredClone(record));
+    },
+    async put(record) {
+      storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+    },
+    async putBatch(records) {
+      if (!Array.isArray(records) || records.length < 1 || records.length > 8) {
+        throw new Error("Invalid MLS state-store test batch");
+      }
+      for (const record of records) {
+        storeRecords.set(storeKey(record.accountPublicId, record.recordId), structuredClone(record));
+      }
+    },
+    async remove(accountId, recordId) {
+      storeRecords.delete(storeKey(accountId, recordId));
+    },
+  };
+  const vault = createMlsStateVault(store);
+  const heldLocks = new Set();
+  const locks = {
+    async request(name, _options, callback) {
+      if (heldLocks.has(name)) return callback(null);
+      heldLocks.add(name);
+      try {
+        return await callback({ name, mode: "exclusive" });
+      } finally {
+        heldLocks.delete(name);
+      }
+    },
+  };
+  const masterA = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x41).toString("base64url"), recoveryPhrase, {},
+  );
+  const masterB = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x42).toString("base64url"), recoveryPhrase, {},
+  );
+
+  const httpAttempts = [];
+  let dropNextApplicationResponse = false;
+  const makeHttpFetch = (accountData, device) => async (input, init = {}) => {
+    db.currentAccount = accountData;
+    db.device = device;
+    if (device) db.devices.set(device.deviceId, device);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", "__Host-sky_session=" + "s".repeat(43));
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const isDeliverySend = request.method === "POST" && url.pathname.endsWith("/mls/deliveries");
+    const capturedBytes = isDeliverySend
+      ? new Uint8Array(await request.clone().arrayBuffer())
+      : null;
+    const type = request.headers.get("X-SKY-MLS-Type");
+    const clientMessageId = request.headers.get("Idempotency-Key");
+    if (isDeliverySend) {
+      if (!capturedBytes) throw new Error("Missing captured HTTP delivery bytes");
+      httpAttempts.push({
+        accountUuid: accountData.accountUuid,
+        type,
+        clientMessageId,
+        bytes: capturedBytes.slice(),
+      });
+    }
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route every MLS transport call");
+    if (isDeliverySend && accountData.accountUuid === ownerAccount.accountUuid &&
+        type === "application" && dropNextApplicationResponse) {
+      dropNextApplicationResponse = false;
+      throw new Error("simulated lost HTTP response after Worker accepted the ciphertext");
+    }
+    return response;
+  };
+
+  const transportA = createMlsTransportApi(makeHttpFetch(ownerAccount, deviceA), sessionA);
+  const transportB = createMlsTransportApi(makeHttpFetch(recipientAccount, deviceB), sessionB);
+  const makeManager = (session, masterKey, transport) => createMlsGroupManager({
+    session,
+    masterKey,
+    vault,
+    locks,
+    fetcher: authFetch,
+    transport,
+  });
+  const managerA = makeManager(sessionA, masterA.masterKey, transportA);
+  const managerB = makeManager(sessionB, masterB.masterKey, transportB);
+  const packageForB = "723e4567-e89b-42d3-a456-426614174103";
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let firstMessage;
+  let replyMessage;
+  let afterRestartMessage;
+
+  try {
+    const published = await managerB.publishKeyPackage(packageForB);
+    assert.equal(published.packageId, packageForB);
+    const available = await managerA.listKeyPackages(conversationId, 20);
+    assert.equal(available.length, 1);
+    assert.equal(available[0].ownerPublicId, recipientAccount.publicId);
+    assert.equal(available[0].packageId, packageForB);
+
+    const invitation = await prepareMlsConversationInvitation(
+      managerA, conversationId, recipientAccount.publicId, packageForB,
+    );
+    assert.equal(invitation.keyPackageId, packageForB);
+    assert.equal(await flushMlsConversationOutbox(managerA, conversationId), 2);
+
+    const commit = [...db.deliveries.values()].find((delivery) => delivery.packetType === "commit");
+    const welcome = [...db.deliveries.values()].find((delivery) => delivery.packetType === "welcome");
+    assert.ok(commit);
+    assert.ok(welcome);
+    assert.equal(db.exclusions.get(commit.deliveryId).excludedAccountUuid, recipientAccount.accountUuid);
+    assert.equal(db.receipts.has(commit.deliveryId + ":" + deviceB.deviceId), false,
+      "the targeted device must not receive the previous-epoch Commit");
+    assert.equal(db.receipts.has(welcome.deliveryId + ":" + deviceB.deviceId), true,
+      "the selected device must receive its targeted Welcome");
+
+    const joined = await syncMlsConversation(managerB, conversationId);
+    assert.equal(joined.joined, true);
+    assert.equal(joined.acceptedWelcomes.length, 1);
+    assert.equal(joined.acceptedWelcomes[0].keyPackageId, packageForB);
+    assert.equal(joined.messages.length, 0);
+
+    // Simulate the HTTP response being lost after the Worker has durably
+    // accepted an application packet. The client must retry exact stored bytes.
+    firstMessage = encoder.encode("Сообщение через Worker HTTP transport");
+    dropNextApplicationResponse = true;
+    await assert.rejects(
+      () => sendMlsConversationMessage(managerA, conversationId, firstMessage),
+      /simulated lost HTTP response/u,
+    );
+    const firstAttempt = httpAttempts.filter((item) => item.type === "application").at(-1);
+    assert.ok(firstAttempt);
+    const applicationDeliveries = [...db.deliveries.values()]
+      .filter((delivery) => delivery.packetType === "application");
+    assert.equal(applicationDeliveries.length, 1);
+    assert.equal(applicationDeliveries[0].clientMessageId, firstAttempt.clientMessageId);
+    assert.equal(await flushMlsConversationOutbox(managerA, conversationId), 1);
+    const appAttempts = httpAttempts.filter((item) => item.type === "application");
+    assert.equal(appAttempts.length, 2);
+    assert.equal(appAttempts[0].clientMessageId, appAttempts[1].clientMessageId);
+    assert.deepEqual(appAttempts[0].bytes, appAttempts[1].bytes,
+      "a lost response retry must reuse the exact same ciphertext and idempotency key");
+    assert.equal([...db.deliveries.values()].filter((delivery) => delivery.packetType === "application").length, 1,
+      "idempotent retry must not duplicate the server delivery");
+
+    firstMessage.fill(0);
+    firstMessage = null;
+    const receivedByB = await syncMlsConversation(managerB, conversationId);
+    const inboundA = receivedByB.messages.find((message) => message.direction === "inbound");
+    assert.ok(inboundA);
+    assert.equal(decoder.decode(inboundA.message), "Сообщение через Worker HTTP transport");
+    for (const message of receivedByB.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    replyMessage = encoder.encode("Ответ через Worker HTTP transport");
+    await sendMlsConversationMessage(managerB, conversationId, replyMessage);
+    replyMessage.fill(0);
+    replyMessage = null;
+    const receivedByA = await syncMlsConversation(managerA, conversationId);
+    const inboundB = receivedByA.messages.find((message) =>
+      message.direction === "inbound" &&
+      decoder.decode(message.message) === "Ответ через Worker HTTP transport");
+    assert.ok(inboundB);
+    for (const message of receivedByA.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    // Recreate both group managers against the same encrypted local vault,
+    // then verify history and continue messaging after the simulated restart.
+    const restartedA = makeManager(sessionA, masterA.masterKey, transportA);
+    const restartedB = makeManager(sessionB, masterB.masterKey, transportB);
+    const historyA = await syncMlsConversation(restartedA, conversationId);
+    const historyB = await syncMlsConversation(restartedB, conversationId);
+    assert.equal(historyA.messages.length, 2);
+    assert.equal(historyB.messages.length, 2);
+    for (const message of [...historyA.messages, ...historyB.messages]) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+
+    afterRestartMessage = encoder.encode("После перезапуска MLS продолжает работать");
+    await sendMlsConversationMessage(restartedA, conversationId, afterRestartMessage);
+    afterRestartMessage.fill(0);
+    afterRestartMessage = null;
+    const afterRestartSync = await syncMlsConversation(restartedB, conversationId);
+    const afterRestartInbound = afterRestartSync.messages.find((message) =>
+      message.direction === "inbound" &&
+      decoder.decode(message.message) === "После перезапуска MLS продолжает работать");
+    assert.ok(afterRestartInbound);
+    for (const message of afterRestartSync.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+  } finally {
+    firstMessage?.fill(0);
+    replyMessage?.fill(0);
+    afterRestartMessage?.fill(0);
+    for (const attempt of httpAttempts) attempt.bytes.fill(0);
+    sessionA.dispose();
+    sessionB.dispose();
+  }
+});
+
+test("queued MLS messages count as unread before a device polls their delivery", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = {
+    accountUuid: "queued-recipient-account",
+    publicId: "876543210",
+    displayName: "Queued recipient",
+  };
+  const recipient = await makeRegisteredTestDevice(
+    recipientAccount,
+    "123e4567-e89b-42d3-a456-426614174120",
+  );
+  activateTestDevice(db, recipientAccount, recipient);
+  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
+
+  const deliveryId = "223e4567-e89b-42d3-a456-426614174120";
+  db.deliveries.set(deliveryId, {
+    deliveryId,
+    conversationId,
+    senderUuid: account.accountUuid,
+    clientMessageId: "323e4567-e89b-42d3-a456-426614174120",
+    packetType: "application",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    payload: Uint8Array.from([9, 8, 7]),
+  });
+  db.receipts.set(deliveryId + ":" + recipient.device.deviceId, {
+    deliveryId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    deliveredAt: null,
+    readAt: null,
+  });
+
+  const unreadPath = "/api/v1/mls/unread-counts";
+  const request = await makeSignedDeviceRequest(unreadPath, recipient.session);
+  const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).conversations, [{
+    conversationId,
+    unreadCount: 1,
+  }]);
+});

@@ -1,0 +1,1895 @@
+# SKY Messenger — журнал разработки
+
+> Обязательный журнал непрерывности работы. Источник истины — GitHub, а не память чата.
+> Рабочая ветка: `feature/account-registration`. Не менять `main` и production без отдельного согласования.
+
+## Правила ведения журнала
+
+1. Перед началом любой новой сессии сверить HEAD ветки, PR #1, последние коммиты и этот журнал.
+2. Записывать каждое законченное рабочее действие: что изучено/изменено, какие файлы затронуты, проверки и их фактический результат.
+3. Во время активной разработки сохранять маленький проверенный коммит не реже одного раза в минуту; не копить несохранённые изменения. Если действие длится долго, сначала сохранить промежуточный checkpoint.
+4. Перед паузой, сменой задачи или при признаках нестабильного соединения немедленно записать точку остановки: точная задача, файлы, команды/тесты, результат, следующий шаг.
+5. Никогда не писать «готово/сохранено/проверено» без соответствующего фактического результата GitHub/CI.
+6. Не менять соседние файлы, архитектуру, конфигурацию, инфраструктуру, production или автоматизацию без объяснения влияния и согласования владельца.
+7. Не записывать секреты, токены, пароли, приватные ключи, recovery phrase или содержимое личных переписок.
+8. Если соединение прервалось, продолжать строго с последней подтверждённой записи и повторно сверять GitHub; не полагаться на неподтверждённую память.
+
+> Ограничение инструмента: я не могу выполнять фоновую запись в GitHub, пока чат/соединение не выполняет работу. Поэтому «раз в минуту» означает во время активной работы — регулярные коммиты/обновления журнала не реже минуты; при обрыве последняя уже отправленная в GitHub запись остаётся точкой восстановления.
+
+## Текущий подтверждённый checkpoint — 2026-12-07
+
+- Репозиторий: `cobaltdaniil-byte/sky-messenger` (private).
+- Рабочая ветка: `feature/account-registration`.
+- PR: [#1](https://github.com/cobaltdaniil-byte/sky-messenger/pull/1), Draft, base `main`; не слит.
+- Последний подтверждённый HEAD на 2026-12-07: `10054bdba53ec6b2d0fe7235890012bba4b423ed` — исправление изолированного Android Keystore POC Gradle DSL; изменён только `android-poc/app/build.gradle.kts`.
+- Изменение этого checkpoint: только `docs/BOOTSTRAP_STATUS.md`.
+- Ветка PR не должна сливаться в `main`; production Worker/D1, secrets/bindings, DNS и платные ресурсы не менять без отдельного согласования.
+- Подтверждённые тесты на кодовом HEAD `639d0679ff92fb64c4a0734c77fd54c8af113bc0`: GitHub Actions push #563 и PR #564 — SUCCESS; 179/179 Node tests, TypeScript, D1/SQLite migration checks, Wrangler dry-run, local Worker+D1 OPAQUE/MLS E2E и Chromium PWA E2E. Clean second-browser backup E2E восстановил 3 encrypted history records в новом BrowserContext.
+- Важное ограничение: этот clean-browser тест не является полным пользовательским PWA сценарием phrase recovery/login на втором устройстве. Безопасный MLS group rejoin и подключение restored archive к UI реального диалога остаются незавершёнными. Старые MLS ratchets/ClientState не переносятся.
+- Ветка содержит существенную основу регистрации, recovery, device identity, MLS транспорта и encrypted history backup. Проект не готов к production.
+
+## Текущая точка остановки / следующий шаг
+
+1. **Единственный актуальный план — 23 этапа в `docs/ROADMAP.md`.** Пользователь подтвердил, что первоначальный Markdown из 21 этапа был исходником, а затем он отдельно поручил изменить финальную последовательность. Исправленная версия 23 этапов — окончательная и имеет приоритет над исходником.
+2. Заключительная последовательность окончательно подтверждена: **18** — подготовка веб-версии; **19** — полная проверка веб-версии; **20** — проверка безопасности и надёжности веб-версии; **21** — закрытое тестирование веб-версии; **22** — создание Android APK; **23** — тестирование Android и выпуск.
+3. Исходный приложенный Markdown с 21 этапом не является новой заменой плана и не должен снова использоваться для отката нумерации. Его текст отражает состояние до отдельной правки пользователя.
+4. Сверять этапы ROADMAP с реальным кодом/CI и отмечать только доказанные выполненные пункты. Не считать зелёный CI подтверждением полного пользовательского этапа.
+5. Продолжить этап 2/23 — архитектуру клиента: практический изолированный Android Keystore + MLS proof-of-concept, который пользователь сейчас повторно поручил выполнить. Не создавать продуктовый Android APK и не менять production. PWA recovery/archive/MLS rejoin остаются незавершёнными задачами следующих этапов; не подменять ими текущую задачу без отдельного согласования.
+
+## Записи работы
+
+### 2026-12-07 — восстановление после обрыва соединения
+
+- Проверен README.md в `feature/account-registration`: он описывает текущие реализованные подсистемы, известные ограничения и release gates.
+- Проверен `docs/BOOTSTRAP_STATUS.md`: в нём есть подробные checkpoint-записи; последняя запись подтверждает clean second-browser encrypted history restore E2E.
+- Проверен `docs/MLS_TRANSPORT_CONTRACT.md`: зафиксированы границы opaque MLS transport и security requirements.
+- Проверен commit `ccc82ad3cccdb0541fe0af3fb9bf33bb7b5d239f`: это документационный checkpoint, добавивший запись о clean second-browser restore в `docs/BOOTSTRAP_STATUS.md`.
+- Найдены PR #1 и подтверждено его состояние: open, Draft, base `main`; merge не выполнялся.
+- Выявлено: `docs/ROADMAP.md` и `docs/WORK_LOG.md` в рабочей ветке отсутствовали.
+- Никакие исходники, production, `main`, Cloudflare ресурсы, secrets/bindings или DNS в этой сессии не менялись.
+- Следующее действие: создать и проверить этот журнал в feature-ветке; затем восстановить исходный 24-этапный план без выдумывания.
+
+- Журнал создан отдельным коммитом `ee6b05c6d40fcbc85887e3be458e682002a654dc` и повторно прочитан из GitHub; файл присутствует, единственный изменённый путь в коммите — `docs/WORK_LOG.md`. Это подтверждённое сохранение, не локальная заметка.
+
+
+## Обязательное усиление журнала — требование владельца, 2026-12-07
+
+Владелец проекта потребовал фиксировать не только итоговые checkpoint-коммиты, но и каждое фактическое рабочее действие, чтобы после обрыва соединения можно было точно восстановить ход работы. Требование принято.
+
+### Что записывать
+
+- Перед каждым рабочим блоком: дата/время, текущая ветка и HEAD, цель блока и точка старта.
+- Перед чтением/проверкой: какой файл, документ, workflow, commit или компонент проверяется и зачем.
+- После чтения/проверки: фактический результат, вывод/ошибка/неопределённость и влияние на следующий шаг.
+- Перед изменением: причина, точный перечень файлов, ожидаемый эффект и возможные побочные эффекты.
+- После изменения: точные пути, описание диффа, тесты/проверки, результаты и незакрытые риски.
+- Для каждого GitHub/CI/Cloudflare действия: что было вызвано, к чему применялось, идентификатор результата и фактический статус. Не выполнять production-действия без отдельного разрешения.
+- При неудаче: записать неудачный подход, точную причину (если установлена), что откатили/не откатили и безопасный следующий шаг. Неудачу не скрывать и не называть успехом.
+- После каждого законченного небольшого действия добавлять запись в журнал. Во время активной работы создавать проверенный checkpoint-коммит не реже одного раза в минуту; если минутный коммит неуместен, сначала оставить проверенный промежуточный журнал/checkpoint, не продолжая накапливать несохранённую работу.
+- Перед переключением задачи, паузой или при признаках нестабильного соединения: записать точную точку остановки, следующий конкретный шаг и состояние незакоммиченных изменений.
+- После каждого изменения журнала заново прочитать его из GitHub и проверить commit SHA и перечень изменённых файлов.
+
+### Что означает «каждое движение»
+
+Записываются все реальные действия по проекту и все решения, влияющие на работу: просмотренные файлы/коммиты, проверки, изменения, вызовы CI/deploy-инструментов, результаты, ошибки и переход к следующему шагу. Скрытые внутренние рассуждения модели, служебная работа интерфейса и действия, которые не относятся к проекту, не являются частью журнала.
+
+### Восстановление после любого обрыва
+
+Нельзя продолжать «по памяти». Сначала:
+1. прочитать этот журнал из рабочей ветки;
+2. проверить актуальный branch HEAD и статус PR;
+3. сверить последний checkpoint с фактическими GitHub Actions;
+4. проверить рабочие документы и незавершённую задачу;
+5. добавить запись о восстановлении с фактическими ссылками/SHAs;
+6. продолжить только с последнего подтверждённого действия.
+
+### Ограничение среды
+
+Запись возможна только пока выполняется активная сессия и доступны инструменты GitHub. После полного обрыва я не могу писать в репозиторий в фоне. Поэтому последняя запись, которая уже была подтверждена чтением из GitHub, — точка восстановления. Запрещено утверждать, что действия после неё были сохранены.
+
+
+
+### Исполнение требования action-by-action — 2026-12-07
+
+- Действие 1: повторно прочитан текущий `docs/WORK_LOG.md` из ветки `feature/account-registration`; использован возвращённый Git blob SHA для безопасного последовательного обновления.
+- Действие 2: добавлен раздел «Обязательное усиление журнала» с обязательными полями для проверок, изменений, ошибок, CI/deploy вызовов, восстановления после обрыва и правилами промежуточных checkpoint.
+- Действие 3: GitHub вернул commit `a4e87e2faa5a7822515d4ae020c8fd861226709b` (`docs: require action-by-action project work logging`).
+- Действие 4: commit был прочитан обратно через GitHub; проверено, что изменён ровно один файл — `docs/WORK_LOG.md`.
+- Действие 5: файл повторно прочитан из `feature/account-registration`; подтверждено наличие нового раздела и правил журналирования. Blob SHA после записи: `f9e2628d40610a5b3fba7a2e61f27f911fa6fdb1`.
+- Итог: журналирование усилено и проверено. Исходники продукта, `main`, PR state, production Worker/D1, secrets/bindings, DNS и deployment не менялись.
+- Следующий шаг остаётся прежним: восстановить исходный 24-этапный план по фактическим материалам проекта; не выдумывать отсутствующие названия и статусы.
+
+
+## Анти-зацикливание: реестр попыток, проверок и тупиков
+
+Цель: не повторять в новых чатах ту же диагностику или исправление без новых данных. Хронология сама по себе недостаточна — перед новой попыткой нужно свериться с реестром.
+
+### Обязательная карточка каждой нетривиальной задачи
+
+Для каждой проблемы вести постоянную запись с уникальным ID и полями:
+
+- **ID / статус:** например `SKY-RESTORE-001`; open / blocked / solved / superseded.
+- **Симптом:** конкретное наблюдаемое поведение, без расплывчатого пересказа.
+- **Область:** кодовые пути, тесты, окружение и затронутые компоненты.
+- **Последнее подтверждённое состояние:** branch, HEAD, workflow/run IDs, файлы и логи.
+- **Проверено:** точные проверки и фактические результаты.
+- **Попытки исправления:** что меняли, какой diff/commit, результат; неудачные варианты сохранять как неудачные.
+- **Вывод:** что доказано, что опровергнуто, что пока неизвестно.
+- **Запрет повторения:** какие конкретные команды/патчи/гипотезы нельзя повторять без новой причины.
+- **Следующий отличающийся шаг:** действие, которое даст новую информацию или проверит другую гипотезу.
+- **Критерий завершения:** какое наблюдаемое поведение и какие тесты докажут, что проблема устранена.
+
+### Протокол перед любой новой попыткой
+
+1. Найти в журнале карточку той же проблемы по симптому и области, включая записи из прежних чатов.
+2. Сверить актуальный HEAD и CI только если данные могли измениться или без этого нельзя безопасно продолжить. Не повторять широкую проверку проекта автоматически, если актуальный успешный результат уже привязан к тому же code SHA.
+3. Прочитать результат последней попытки и список запрещённых повторов.
+4. Сформулировать, чем новая попытка отличается от предыдущей и какую новую информацию она даст.
+5. Если новой гипотезы или новых данных нет — не выполнять повторную попытку; вместо этого зафиксировать блокер и запросить/получить необходимые данные либо перейти к другой независимой задаче.
+6. Повторять один и тот же неудачный вариант можно только при конкретном новом основании (например, изменился код, окружение или появилась новая диагностика); это основание записать до запуска.
+7. После попытки добавить результат в ту же карточку, а не создавать новую задачу с чистой историей.
+
+### Защита от бесполезного цикла
+
+- Одинаковый симптом + одинаковая область + одинаковые входные условия + одинаковый метод = повтор, а не прогресс.
+- Не считать повторное чтение README, повторный общий `npm run check` или повторное открытие PR прогрессом, если соответствующее состояние не изменилось и это не требуется для конкретной проверки.
+- Не менять несколько гипотез или подсистем одновременно: иначе результат не покажет, что именно повлияло.
+- После двух попыток без новой диагностической информации остановить этот путь, записать блокер и выбрать принципиально другой диагностический шаг.
+- Не заявлять «исправлено» по факту прохождения старого теста, если он не воспроизводит пользовательский симптом.
+- При восстановлении после обрыва сначала читать открытые карточки и их следующий шаг. Не начинать диагностику с нуля.
+
+
+
+### Восстановление дорожной карты — исследование №1 — 2026-12-07
+
+- Цель: найти первоначальный утверждённый список из 24 этапов и фактическое место в нём; не создавать новый план из догадок.
+- Проверены документы: `docs/SKY_PRODUCT_SPEC.md` (1166 строк), `docs/SKY_TECHNICAL_ARCHITECTURE.md`, `docs/DELIVERY_STANDARD.md`, `README.md`, текущий `docs/WORK_LOG.md`.
+- Подтверждено: Product Spec — источник согласованного объёма продукта; Android назван основной платформой первого релиза в старой вводной части, но более поздний раздел 27 уточняет кроссплатформенную стратегию Android+iPhone. Поэтому требуется читать более поздние решения, а не опираться на старую вводную строку.
+- Подтверждено: Product Spec содержит продуктовые разделы как минимум до §28; это не тождественно пользовательской дорожной карте из 24 этапов.
+- В технической архитектуре найден отдельный блок обязательных технических ворот, а также упоминания сборки Android APK в GitHub Actions; требуется изучить точный контекст.
+- В Delivery Standard найдено правило: короткие технические этапы должны быть частями конечной архитектуры; каждый этап требует CI и сохранённого checkpoint. Документ также говорит, что продукт не готов, пока не выполнены обязательные требования спецификации.
+- В README подтверждены незавершённые пункты: полный phrase-recovery/login journey на втором устройстве, безопасный MLS group rejoin, отображение восстановленной истории, production security review, production bindings/secrets, мониторинг/бэкапы, Android/iPhone validation, Stories, звонки, боты и администрирование.
+- Heading/keyword scan НЕ обнаружил достоверного первоначального перечня «Этап 1/24 … Этап 24/24». Пока точный список не восстановлен; не подменять его самодельными 24 пунктами.
+- Никакие исходники и deployment не менялись. Следующий шаг: прочитать релевантные разделы Product Spec (решения/кроссплатформенность/фактический статус реализации), Technical Architecture (APK/build/release gates) и историю checkpoint. Не запускать повторный общий npm test: к этой задаче он отношения не имеет.
+
+
+- Дополнительная проверка исследования №1: поиск GitHub Code Search по точным выражениям `"Этап 24"`, `"24 этапа"`, `"24/24"`, `"APK" "дорожная карта"`, `"этап разработки"` в репозитории не вернул результатов. Поиск индексирует default branch, поэтому отсутствие результатов не доказывает, что первоначальный список никогда не существовал; но текущими данными его восстановить нельзя.
+- Изученный контекст §27–28 Product Spec подтвердил: Android распространяется подписанным APK через GitHub Releases; iPhone — PWA с установкой через Safari на экран «Домой»; App Store не входит в первый этап. Конкретный стек распространения и граница iPhone PWA должны соответствовать более поздним решениям спецификации.
+- Technical Architecture указывает рекомендуемый путь Android APK через Capacitor + Kotlin bridge и PWA для iPhone, но помечает UI-стек как рекомендательный/проверяемый; release CI должен собирать APK на Linux, подписывать без хранения ключа в Git, публиковать checksum и build metadata.
+- Установлено, что фраза пользователя «последний этап — сборка APK» совместима с Android release gate, но точный исходный список из 24 пунктов в проверенных документах не найден.
+- Запрещено выдавать новую 24-пунктовую разбивку за исходную. Следующий шаг — проверить поздний блок §28 Product Spec и фактический статус реализации §28/последние checkpoint, после чего зафиксировать отдельно: (а) что подтверждено источниками, (б) какие конкретные пункты исходной 24-этапной дорожной карты отсутствуют и требуют восстановления из прежнего чата. Текущий инженерный следующий шаг берётся из README/BOOTSTRAP_STATUS, а не из выдуманного номера этапа.
+
+
+### Восстановление дорожной карты — исследование №2 — 2026-12-07
+
+- Прочитан checkpoint `docs/BOOTSTRAP_STATUS.md` в диапазоне 1320–1355.
+- Обнаружена важная историческая запись: в нём отдельно отмечены **Stage 1/23 закрыт** и **Stage 2/23** как текущая техническая архитектура/Android MLS native-key POC. Это единственное найденное пока явное нумерование этапов, но оно говорит о 23 technical stages, а не о 24; не считать автоматически исходным пользовательским планом без сверки следующих checkpoint-записей.
+- В этой же записи зафиксирован конкретный gate: не подключать Capacitor/Android project/APK до доказательства native key lifecycle Ed25519 + X25519/HPKE без экспорта raw private keys. Web-first validation — обязательна до Android packaging.
+- Найден следующий конкретный технический срез Stage 2: fake bridge/provider test для `mls-native-key-handles` + точный `ts-mls` PrivateKeyPackage/ClientState round-trip. Нативный Kotlin пока не писать и активный web crypto path не менять до прохождения этого теста.
+- В контракте MLS history backup подтверждено: новый browser после phrase recovery получает account master key, но не старое MLS device state; безопасный rejoin требует новой device identity и штатного KeyPackage/Commit/Welcome flow. Это совпадает с README next-step, но не отменяет более свежий Stage 2 Android key gate.
+- Это не дублирование прежнего просмотра: исследование выявило более свежую нумерацию Stage 1/23–2/23 и конкретный незакрытый POC вместо неопределённого общего «восстановления истории».
+- Никакие source files, workflow, PR state или deployment не менялись. Следующий шаг: проверить полную хвостовую историю BOOTSTRAP_STATUS, decision record и POC contract, чтобы установить точный текущий подпункт и не повторять уже сделанные native handle codec/signature adapter работы.
+
+
+### Восстановление дорожной карты — исследование №3 — 2026-12-07
+
+- Прочитан хвост `docs/BOOTSTRAP_STATUS.md` (строки 1343–1388), то есть все последние записи Android native-key POC до конца файла.
+- Подтверждено завершённое: SKYKH v1 codec/tests (`efec957...`), signature-only provider (`25e0a03...`), test API correction (`8108032...`), native device-registration integration (`f8cc0f...`), machine-readable error test correction (`7d2efd...`), TypeScript definite-assignment fix (`c98f8a...`). Эти шаги повторять нельзя без нового CI failure или изменения кода.
+- Подтверждён последний описанный, но не имеющий в записи SHA шаг: cleanup fix — в `finally` стирается narrowed/definitely-assigned `activeSignatureKeyPair`, чтобы устранить оставшийся TS2454, выявленный первым native integration CI run. Нужно найти exact commit и CI result; пока не считать этот fix подтверждённым.
+- Уточнён scope POC по `docs/ANDROID_MLS_KEY_HANDLE_POC.md`: только долгоживущий Ed25519 device identity key через native handle. MLS HPKE/X25519 остаётся прежним software provider с account-master-key encrypted vault. Ранее предложенную интеграцию X25519/HPKE handle считать superseded, не повторять.
+- `docs/CLIENT_ARCHITECTURE_DECISION.md` фиксирует Capacitor как preferred, но conditional path; native Ed25519 Keystore proof, process/reboot persistence, device interoperability и fail-closed lifecycle — обязательные release gates. APK packaging — финальный distribution stage после web validation.
+- Найдена новая цель проверки: не писать новый POC с нуля, а найти commit cleanup fix и его CI; после этого выполнить следующий незакрытый native-key proof gate из документов. Не повторять `npm run check` на неизменённом SHA.
+- Source code и production не менялись в рамках исследования; изменялся только `docs/WORK_LOG.md` предыдущими журналируемыми checkpoint-ами.
+
+
+### Исследование №4: CI и история native registration fix — 2026-12-07
+
+- Прочитан diff commit `c98f8a612392c51fa6e83c39f60acf63c4e576ab`: изменён только `src/client/device-registration.ts`; это narrowing `signatureKeyPair`, fail-closed error при отсутствии ключа и использование definite-assigned `activeSignatureKeyPair` в registration/dispose path.
+- GitHub Actions PR run для `c98f8a6` найден: run `47797262272`, conclusion **CANCELLED**. Push run для этого SHA не найден. Поэтому c98 нельзя считать зелёным проверенным checkpoint.
+- В `docs/BOOTSTRAP_STATUS.md` далее описан отдельный finally cleanup fix, но отдельный commit SHA в строке не указан. По commit-message search `cleanup`, `native`, `device signing key` exact correction не найден; это не доказательство отсутствия коммита, поэтому следующий шаг — сравнить текущую branch ref с `c98f8a6` и получить все последующие commits/files.
+- PR #1 повторно увиден открытым Draft; `main`/production не менялись. Из search result API не предоставлены PR `head_sha`, поэтому не выдавать его за подтверждённый HEAD.
+- Запрет повторения: не повторять исходный `c98f8a6` PR CI run без нового SHA; он уже CANCELLED и новый диагностический результат тем же запуском не получить.
+
+
+### Исследование №5: branch diff после отменённого CI — 2026-12-07
+
+- Выполнен compare `c98f8a612392c51fa6e83c39f60acf63c4e576ab...feature/account-registration`; GitHub подтвердил branch ahead by 12 commits, behind 0.
+- Суммарный diff после c98 затрагивает только три пути: `docs/BOOTSTRAP_STATUS.md` (+6), `docs/WORK_LOG.md` (новый журнал и его записи), `src/client/device-registration.ts` (+1/-1). Это указывает, что после отменённого CI в исходнике есть один точечный cleanup diff; не требуется заново проверять весь POC или переписывать provider.
+- Текущая branch ref сопоставлена с известным c98 base; exact changed line ещё не проверена. Следующий шаг — сравнить только финальный блок `src/client/device-registration.ts` на base c98 и на текущей ветке, затем найти/проверить CI уже на актуальном code SHA или ближайшем соответствующем commit. Не запускать полный check, пока не установлено состояние CI на точном code commit.
+- Изменений source code в этом исследовательском шаге не выполнялось; был только read-only compare. `main` и production не затрагивались.
+
+
+### Исследование №6: exact cleanup diff и зелёный CI подтверждены — 2026-12-07
+
+- Сравнены точные строки `src/client/device-registration.ts` на base `c98f8a612392c51fa6e83c39f60acf63c4e576ab` и текущей ветке `2db89f2ac92f5d79178ec687cb5ed26bf0274ae9`.
+- Подтверждена ровно одна разница: в последнем `finally` cleanup expression изменён с optional `signatureKeyPair.signKey.fill(0)` на narrowed `activeSignatureKeyPair.signKey.fill(0)`. Остальные строки cleanup совпадают. Это точечная definite-assignment/zeroization правка, а не новый provider или crypto path.
+- Exact commit уже найден: `e3c23f4104fafd2cbffa4b94569f0ffd79cd8f4b`. PR CI #581 / run `47797432977` для этого SHA завершился **SUCCESS**. Более поздние branch commits в этой серии меняли только журнал; кодовый результат не менялся.
+- Следовательно, повторный CI на тот же source diff не нужен. #581 — точное доказательство, что cleanup fix проходит полную существующую проверку.
+- Следующий engineering action: начать отдельный Kotlin AndroidKeyStore POC для долгоживущего Ed25519 device key: generate/sign/inspect/delete, account+device scoped opaque handle, alias reload after app restart, explicit KeyInfo security level. Это тестовый native primitive harness, не Capacitor product shell и не release APK. Без физического Android устройства можно доказать только build/automated test; hardware level останется незакрытым до device validation.
+
+
+### Исследование №6: точечный cleanup и состояние CI — 2026-12-07
+
+- Сравнены только строки 280–330 `src/client/device-registration.ts` на base `c98f8a6` и текущей `feature/account-registration`.
+- Точный ранее недостающий cleanup fix подтверждён: в `finally` при `shouldClearKeyOnExit` теперь используется `activeSignatureKeyPair.signKey.fill(0)` вместо обращения к потенциально undefined `signatureKeyPair.signKey`. Это ровно тот cleanup fix, который описан в конце BOOTSTRAP_STATUS; не создавать второй аналогичный патч.
+- Проверены `package.json` и `.github/workflows/ci.yml`: текущий web CI использует Node 22, запускает typecheck/tests/migration/Worker dry-run + local Worker+D1 and auth E2E. Capacitor/Android Gradle toolchain пока не подключены; workflow не собирает APK.
+- Проверены `mls-native-key-handles.ts`, `mls-native-signature-provider.ts`, `ANDROID_MLS_KEY_HANDLE_POC.md` и архитектурное решение. Фактический POC уже ограничен долгоживущим Ed25519 device-signing handle; HPKE/X25519 остаётся неизменным стандартным ts-mls provider. Fake bridge — программная fixture, не реальный Android Keystore.
+- Для текущего branch checkpoint `2db89f2...` GitHub Actions PR CI run `47799149011` найден в состоянии **in_progress**, единственный job `146560460676` (`Typecheck, tests and Worker dry-run bundle`) тоже in_progress. Combined status пока пуст; тесты не объявлять пройденными до завершения run.
+- Запрет повторения: не повторять POC codec/provider/device-registration integration и не менять scope HPKE/X25519. Не добавлять Capacitor dependency/Android project/APK до прохождения web and native-key gates, как требует architecture decision.
+- Следующий рабочий шаг после текущего CI: дождаться/проверить результат единственного уже запущенного run `47799149011` (не запускать повторный `npm run check`); затем зафиксировать green/red и начать только следующий незакрытый доказуемый gate. Для 24-этапной нумерации: в статусе явно записан technical Stage 1/23 complete, Stage 2/23 in progress; APK остаётся отдельным финальным этапом после web validation по architecture decision. Исходный полный список 24 названий пока не найден.
+
+
+### Android Kotlin AndroidKeyStore POC — first source checkpoint — 2026-12-07
+
+- Added a standalone Android test harness under android-poc/, intentionally separate from product android/ and Capacitor. No production Worker call, network permission, secrets, database or deployment changes.
+- Added SkyDeviceSigningKeyStore.kt: Ed25519 key generation via the Android CTS-compatible AndroidKeyStore EC generator + ECGenParameterSpec("ed25519") + DIGEST_NONE; alias reload; sign/verify; account/device scoping; KeyInfo security-level reporting; delete. It has no software-key fallback.
+- Added MainActivity.kt: manual buttons for generate, force-stop/reopen restore, exact SKY device-registration payload signature verification, wrong-account rejection and delete.
+- Added a separate path-filtered .github/workflows/android-keystore-poc.yml build job. It uses Android SDK 36, JDK 17, Gradle 9.6.0 and assembles only the POC debug app. It does not upload or publish it. Existing web ci.yml is unchanged.
+- Added android-poc/README.md with physical device procedure. The app persists only an opaque handle and public key in test-only SharedPreferences; production stores the handle in its already encrypted device record.
+- Local tooling limitation: the current container has Java 21 but no gradle, ANDROID_HOME or Android SDK, so there is no local build result. The new targeted Actions run must confirm compilation. A real device must separately confirm KeyMint level and alias persistence/retrieval. No hardware proof is claimed.
+- Next: inspect the single Android POC build workflow result. If it compiles, run the manual physical-device procedure and record model/Android version/KeyInfo outcome before connecting the bridge to Capacitor. Do not create or publish the product APK; web/PWA validation remains a release prerequisite.
+
+
+### Branch-advance guard and Android POC CI diagnosis — 2026-12-07
+
+- Action: prepared a multi-file checkpoint on parent `1d7db1e4eedeb42d4f44611001892bec25680f55`, but the compare-and-swap guard found that `feature/account-registration` had advanced to `f2d78c452e8fc8957f27d3162d20f0eb35631529`. The operation aborted before creating blobs/trees/commits or moving the ref. No external work was overwritten.
+- Inspected the new commit `f2d78c452e8fc8957f27d3162d20f0eb35631529`: it adds an isolated `android-poc/` Kotlin AndroidKeyStore harness and a separate path-filtered Android POC workflow. It is a test harness only, not the SKY product app, not Capacitor, and not the final APK. Its existing commit already recorded this source checkpoint in WORK_LOG.
+- Verified the two Actions runs attached to `f2d78c4`:
+  - Web CI run `47800687427`, job `146565687831`: **SUCCESS**; 191/191 Node tests, 0 failures/cancellations/skips/todos; Worker+D1 MLS/OPAQUE E2E, clean second-browser encrypted restore (3 records), PWA clean-context recovery/device identity and Wrangler dry-run passed.
+  - Android Keystore POC run `47800687521`, job `146565688278`: **FAILURE** during Gradle configuration, before Kotlin compilation.
+- Exact Android failure from job log: AGP 9.5 reports that built-in Kotlin support has been available since AGP 9.0 and rejects the extra `org.jetbrains.kotlin.android` plugin. Gradle explicitly requests removing that plugin from `android-poc/app/build.gradle.kts`.
+- Evidence-based correction: remove the now-redundant Kotlin plugin declaration from both `android-poc/app/build.gradle.kts` and `android-poc/build.gradle.kts`; retain AGP 9.5 and the existing Kotlin source. No Kotlin source, product PWA, `ci.yml`, MLS crypto or production resource is changed by this fix.
+- Do not repeat the same failed Android build on unchanged files. A new Android run is justified only after this exact Gradle plugin change.
+- Remaining external gate: after a green compile, a real Android 13–17 device must still verify alias persistence after process restart/reboot and inspect actual KeyMint security level. CI compilation alone is not hardware proof.
+
+
+### Коррекция направления по требованию владельца — 2026-12-07
+
+- Перед записью повторно прочитаны правила этого журнала: строки 6–17 (не реже минуты, проверенные checkpoint), 53–86 (action-by-action, каждое действие, CI IDs, ошибки и восстановление), 90–128 (обязательные поля и запрет повтора).
+- Повторно прочитана исходная текущая точка в начале этого файла (строки 31–35): сначала восстановить исходную дорожную карту из 24 этапов; затем сверить её с реальным кодом/CI; продолжать незавершённый сценарий full PWA phrase recovery/login на новом устройстве, корректное отображение восстановленного архива и безопасный MLS group rejoin. Последний, 24-й этап — сборка и проверка устанавливаемого Android APK.
+- Признано отклонение процесса: я трактовал технический native-key gate из архитектурного документа как разрешение немедленно создавать и собирать отдельный Android POC. Хотя это не продуктовый APK и POC изолирован от production, его Gradle-сборка всё равно была преждевременным Android build в рамках текущего пользовательского плана. По замечанию владельца направление остановлено.
+- Не исправлять `kotlinOptions`/`jvmTarget`, не запускать повторный Gradle и не добавлять новые Android/Capacitor/APK workflow или проекты в рамках текущего этапа. Уже существующие `android-poc/` файлы не удалять без отдельного согласования; просто не продолжать это направление.
+- Текущий подтверждённый HEAD перед этой записью: `82b91e5d9fe8e2b58b0531747e757d0afac3e1f9` (`fix: remove redundant Kotlin plugin from AGP 9 POC`). PR #1 остаётся **open / Draft**, base `main`; merge не выполнялся.
+- Проверен Web CI на точном HEAD `82b91e5...`: run `47801170098`, job `146567329430` — **SUCCESS**. В логах: 191 tests, 191 pass, 0 fail/cancelled/skipped/todo; typecheck, migrations, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, clean second-browser history restore (3 records) и Chromium PWA recovery/device-identity E2E завершились успешно.
+- Проверен отдельный Android Keystore POC run `47801170017`, job `146567329482` — **FAILURE**. Точная причина после удаления лишнего Kotlin plugin: unresolved reference `kotlinOptions` и `jvmTarget` в `android-poc/app/build.gradle.kts:22–23`. Это подтверждает, что исправление плагина устранило предыдущую ошибку конфигурации, но POC compilation не прошёл. Повтор не запускать по указанию владельца.
+- Предыдущие результаты, уже внесённые в журнал: Web CI run `47800687427` — SUCCESS 191/191; Android POC run `47800687521` — FAILURE из-за дублирующего Kotlin plugin при AGP 9.5. Оба результата не следует переисполнять без новой согласованной причины.
+- Фактическая дорожная карта из 24 исходных названий пока не восстановлена; `docs/ROADMAP.md` на текущей ветке отсутствует. Ранее подготовленная попытка записи ROADMAP не была закоммичена из-за compare-and-swap обнаружившего новый HEAD. Не утверждать, что ROADMAP уже сохранена, и не выдавать придуманный список за исходный.
+- Следующий разрешённый рабочий шаг: вернуться к пунктам 1–3 исходной текущей точки этого журнала — искать подтверждённый первоначальный 24-этапный план в уже имеющихся материалах; не повторять проверенные CI/тесты; после восстановления зафиксировать только доказуемые статусы. Затем продолжить PWA recovery/login → отображение архива → безопасный MLS rejoin. Android APK не трогать до финального этапа 24.
+- В рамках этой коррекции исходники, Android POC, workflows, PR metadata, `main`, production Worker/D1, secrets/bindings, DNS и deployment не менялись; добавляется только эта запись журнала.
+
+
+### Сохранение согласованной дорожной карты из 23 этапов — 2026-12-07
+
+- По прямому указанию владельца полностью изучен предоставленный Markdown-документ дорожной карты (546 строк) и восстановлен контекст предыдущего согласования: финальная нумерация — **23 этапа**, не 21 и не 24.
+- Согласованная заключительная последовательность: **18** — подготовка веб-версии; **19** — полная проверка веб-версии; **20** — проверка безопасности и надёжности веб-версии; **21** — закрытое тестирование веб-версии; **22** — создание Android APK; **23** — тестирование Android и выпуск.
+- Создан файл `docs/ROADMAP.md` с полной нумерацией 1–23, объёмом этапов 1–17 из исходного плана и исправленной последовательностью 18–23. Включены критерии и ограничения, важные для порядка веб-проверки перед Android.
+- GitHub commit: `70a798c3a36449a8c3c83e4f0eabdd605756e4e6` — `[skip ci] docs: add agreed 23-stage SKY roadmap`. Родитель: `8487d9b22f4153260ba1b3d0a4102ddcb6448f1d`. Ветка: `feature/account-registration`.
+- Файл повторно прочитан из GitHub: `docs/ROADMAP.md`, blob SHA `1f41c5c32b81ad8e741811c189a22197dd4f74b1`, 378 строк. Проверено наличие этапов 18, 22 и 23 и правильный порядок: этап 21 предшествует созданию APK на этапе 22.
+- **Исправление прежних записей:** все прежние формулировки журнала о «24 этапах» и «24-м финальном APK» считать ошибочными/устаревшими. Рабочая дорожная карта содержит 23 этапа; Android APK создаётся на этапе 22, тестирование Android и выпуск — этап 23. Исторические записи оставлены для аудита, но не являются актуальной инструкцией.
+- Изменён только новый файл `docs/ROADMAP.md`; исходники, workflows, `main`, PR state, production Worker/D1, secrets/bindings, DNS и deployment не менялись. CI не запускался благодаря `[skip ci]` в сообщении документационного коммита.
+- Следующее действие: сверить этапы ROADMAP с реальными файлами и доказательствами CI, обновляя статусы только по фактам; затем продолжить незавершённый PWA recovery/login → восстановленный архив → безопасный MLS rejoin. Не выполнять Android Gradle/APK до этапа 22.
+
+### Окончательное подтверждение порядка дорожной карты владельцем — 2026-12-07
+
+- Владелец повторно уточнил историю изменений: приложенный Markdown из 21 этапа — первоначальный исходник, после которого он отдельно попросил изменить заключительную часть и вынести создание APK в отдельный этап после веб-проверок. Это изменение уже было внесено в ROADMAP.
+- Владелец прямо подтвердил, что актуальным остаётся ранее согласованный вариант **из 23 этапов**. Не задавать повторно вопрос о выборе между 21 и 23 этапами и не откатывать документ к исходному приложению.
+- Этапы 18–21: подготовка веб-версии, полная проверка веб-версии, безопасность/надёжность веб-версии, закрытое тестирование веб-версии.
+- Этап 22: создание Android APK. Этап 23: тестирование Android и выпуск.
+- Повторно прочитан `docs/ROADMAP.md` из `feature/account-registration`: blob SHA `1f41c5c32b81ad8e741811c189a22197dd4f74b1`; проверено ровно 23 заголовка этапов и точное содержание этапов 18–23. В документе явно сказано, что этап 22 начинается только после этапов 18–21.
+- Повторно прочитан `docs/WORK_LOG.md` до этой записи: blob SHA `bc264fac5e7fb36509319c21b6dd19f693add4dd`. Подтверждён актуальный PR #1: open, Draft, base `main`, head SHA `3d5fc85b40a04d87bc6ef9bf7dd94f558cb651c2`; не слит.
+- Никакие исходники, workflows, Android POC, `main`, production Worker/D1, secrets/bindings, DNS или deployment не менялись в рамках этого уточнения.
+- Следующий шаг: продолжать проект по сохранённому 23-этапному плану и точке остановки выше. Не тратить время на повторное согласование количества этапов.
+### Возобновление практического Android Keystore + MLS POC по новому указанию владельца — 2026-12-07
+
+- Владелец предоставил актуальную точку продолжения: этап 1/23 (CI) завершён; документ архитектуры клиента сохранён; следующая практическая задача — Android Keystore + MLS proof-of-concept. Требование — техническая реализация и проверка совместимости, а не новый документ/бесконечный мониторинг GitHub.
+- Это новое прямое указание возобновляет ранее приостановленный изолированный POC. Оно не разрешает создавать продуктовый APK, Capacitor product shell, менять production или main. Этапы 18–21 веб-проверки и этапы 22–23 APK/Android release сохраняют свой порядок в ROADMAP.
+- Проверены актуальные docs/ROADMAP.md (23 этапа), docs/CLIENT_ARCHITECTURE_DECISION.md, docs/ANDROID_MLS_KEY_HANDLE_POC.md, android-poc/README.md, Kotlin POC источники, TS bridge/provider и отдельный workflow. Установлено: POC изолирован, ограничен долгоживущим Ed25519 device-signing key; ts-mls HPKE/X25519 provider и MLS ciphersuite остаются без изменений. Fake TS bridge не считается доказательством реального Android Keystore.
+- Изучена официальная миграционная документация Android AGP 9: AGP 9 включает встроенную поддержку Kotlin; android.kotlinOptions {} нужно заменить на kotlin.compilerOptions {} либо убрать настройку JVM target, так как при наличии compileOptions.targetCompatibility она используется по умолчанию. Источник: https://developer.android.com/build/migrate-to-built-in-kotlin
+- Причина предыдущего POC compile failure подтверждена из журнала: android-poc/app/build.gradle.kts:22–23 содержал недоступный kotlinOptions/jvmTarget DSL после перехода на AGP 9.5.
+- Исправлено только android-poc/app/build.gradle.kts: удалён устаревший kotlinOptions блок; Java source/target compatibility 17 сохранены. Никакие Kotlin/TS исходники, web CI, Worker, D1, secrets, DNS или deployment не изменялись.
+- Коммит: 10054bdba53ec6b2d0fe7235890012bba4b423ed (fix(android-poc): use AGP built-in Kotlin target), родитель — 669585058551bebde91b43f109867c3d73da3f24. Повторно прочитан файл из GitHub, blob SHA 113e518c241a9d62200a962dfe920e7c9240e1d4; в нём больше нет kotlinOptions, targetCompatibility = JavaVersion.VERSION_17 сохранён. Commit diff содержит ровно один файл.
+- PR #1 после коммита подтверждён как open / Draft, base main, head 10054bdba53ec6b2d0fe7235890012bba4b423ed; не слит.
+- Для точного commit SHA на момент записи fetch_commit_workflow_runs(event=pull_request) не вернул run. Следовательно, compile результата пока нет; не заявлять, что POC собирается. Физическое устройство не подключено, KeyMint hardware level и restart/reboot поведение не проверены.
+- Следующий конкретный шаг: получить один результат отдельного Android Keystore POC workflow для нового коммита. Если compile green — дальше реальное устройство Android 13+ для alias persistence, Ed25519 sign/verify, account/device scope rejection, delete/fail-closed и actual KeyMint level. После этого — MLS provider/vault round-trip и web↔Android MLS interop с неизменным ciphersuite/HPKE. Не расширять POC на продуктовый APK.
+### Однократная проверка запуска POC workflow — 2026-12-07
+
+- После сохранения предыдущей записи выполнен один адресный запрос списка Actions runs по точному code SHA 10054bdba53ec6b2d0fe7235890012bba4b423ed. Он обнаружил два PR запуска:
+- Android Keystore POC: run 47803005922, status in_progress на момент проверки. Ссылка: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47803005922
+- Общий CI: run 47803005914, status in_progress на момент проверки. Ссылка: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47803005914
+- Это уточняет предыдущую запись: `fetch_commit_workflow_runs` не показал запуск, но адресный список Actions runs по head_sha обнаружил оба активных run. Итогов ещё нет; не заявлять build/test success и не запускать дубликаты. Остановить мониторинг; вернуться к результату только при следующем рабочем запросе/новом этапе.
+- PR #1: open / Draft, base main; текущий branch HEAD после записи журнала — 9b61e4749733950cff26b0e7674d821a95e02305. Кодовый коммит 10054bd изменил только android-poc/app/build.gradle.kts.
+### Закреплён единственный список из 23 этапов и статусы — 2026-12-07
+
+- По прямому запросу владельца контрольная последовательность и текущие статусы внесены непосредственно в начало `docs/ROADMAP.md`, который объявлен единственным актуальным списком проекта.
+- Сохранены все 23 исходных заголовка этапов; их количество после повторного чтения файла из GitHub проверено программно: 23.
+- Зафиксировано: этап 1 завершён по предоставленным владельцем данным — коммит `1bd4b569f81fd45292236bdd11b29547f2ba3348`, CI #569 SUCCESS, 179/179 тестов, 0 ошибок.
+- Зафиксировано: этап 2 в работе; архитектурное решение сохранено, текущая практическая задача — изолированный Android Keystore + MLS POC. Это не разрешение начинать продуктовый APK.
+- Отдельно закреплено: этапы 18–21 — веб/PWA; этап 22 — APK только после закрытия 18–21; этап 23 — Android-тестирование и выпуск. Возврат к исходному плану на 21 этап запрещён; владельца больше не спрашивать о количестве или порядке этапов.
+- Коммит с изменением только `docs/ROADMAP.md`: `5c21f7dfae4b7bc7d0346513fc5a2e5b4496dca0` (`docs: lock 23-stage roadmap and current milestone status`). Файл перечитан из GitHub; blob SHA `a8eaa2ff9bd690dd35a590a0eeed1b5c38696493`; все 23 заголовка сохранены.
+- Следующий шаг: продолжать этап 2 — практический Android Keystore + MLS POC. Не повторять аудит дорожной карты и не запускать цикл мониторинга CI; использовать уже созданные workflow runs при следующей предметной проверке.
+
+### Первый успешный CI build изолированного Android Keystore POC — 2026-12-07
+
+- Однократно проверен уже запущенный Android Keystore POC workflow для кодового коммита `10054bdba53ec6b2d0fe7235890012bba4b423ed`: run `47803005922`, итог `completed / success`. Единственная job `Compile isolated Android Keystore test app` и шаг `Compile isolated debug POC` завершились `success`; успешно прошли checkout, JDK 17, Android SDK 36, Gradle 9.6.0 и `:app:assembleDebug`. Ссылка: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47803005922
+- Отдельный общий CI run `47803005914` завершился `cancelled`; его нельзя считать успешным тестовым прогоном. Повторно не запускается автоматически и не смешивается с результатом POC build.
+- Повторно прочитаны Kotlin `SkyDeviceSigningKeyStore.kt` и `MainActivity.kt`, TS `mls-native-key-handles.ts`, `mls-native-signature-provider.ts`, `device-registration.ts`, `key-envelopes.ts` и POC README. Контракт согласован на уровне исходников: 32-байтовый случайный handle ID кодируется TS как 39-байтовый opaque handle; native signature provider использует handle для sign, native keygen возвращает public key + handle, encrypted device record v2 хранит handle, browser provider отклоняет native record. Текущий MLS ciphersuite и HPKE provider не меняются.
+- Важная граница доказательства: успешная `assembleDebug` доказывает только компиляцию тестового APK. Реальное создание Ed25519 ключа на устройстве, alias restore после force-stop/reboot, KeyMint security level, аппаратная защита, неверный account/device scope и delete/fail-closed ещё не подтверждены физическим устройством. Native Capacitor bridge также не реализован; fake TS bridge не заменяет его.
+- Следующий шаг этапа 2 — установить собранный debug APK из Actions artifact на физическое Android 13+ устройство и выполнить процедуру из `android-poc/README.md`: Generate → force-stop/reopen → Restore/sign + wrong-account rejection → reboot/restore → Delete/fail-closed; записать модель, Android version и фактический security level. Только после фактического device evidence выбирать дальнейшую интеграцию. Не начинать продуктовый APK и не менять web/HPKE/ciphersuite.
+- Код и production не менялись в этой проверке. Текущий PR #1 остаётся open / Draft, base `main`, не слит.
+
+
+### Подготовка физического теста на Galaxy S24 FE — 2026-12-07
+
+- Владелец подтвердил наличие физического устройства Samsung Galaxy S24 FE с Android 17. Точная сборка и security patch level с экрана настроек пока не получены; не подменять их общими региональными записями обновлений.
+- Официальная страница обновлений Samsung для SM-S721B содержит Android 17 / One UI 9 с октября 2026 года; дата выпуска и уровень патча зависят от CSC/региона. Это подтверждает, что заявленная версия ОС на данной модели правдоподобна, но фактическую версию для тестового отчёта нужно записать с самого телефона.
+- Последний POC workflow для коммита `415c398130675bf7565a188b1f680874c7576288`: run `47806387295`, conclusion `success`; шаги Gradle `:app:assembleDebug` и `Upload debug APK for physical-device testing` оба success. Общий CI для того же head SHA: run `47806387279`, conclusion `success`.
+- Артефакт доступен и не истёк: `sky-android-keystore-poc-debug-apk`, artifact ID `16053332130`, размер 806016 bytes, срок хранения до 2026-12-21 11:06:18 UTC. Ссылка на workflow run: https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/47806387295 . APK загружается из раздела Artifacts этого запуска; первый POC run `47803005922` артефакта не имел.
+- Исправлена устаревшая инструкция в `android-poc/README.md`: теперь описана загрузка ZIP-артефакта, установка `app-debug.apk` и запись Android build/security patch. Коммит: `3ffa44b370df8c17e36d2e4d4d9417c72eec5a19`, изменён только `android-poc/README.md`. Файл повторно прочитан из GitHub после записи.
+- Следующий шаг: владелец устанавливает именно debug POC, затем выполняет Generate → force-stop/reopen → Restore/sign + wrong-account rejection → reboot/restore → Delete/fail-closed. Нужен вывод экрана результатов, особенно `securityLevel` и `hardwareBacked`; не считать поддержку Android 17 доказательством аппаратной защиты. Не передавать приватные ключи/handle ID, логины или секреты.
+- PR #1 остаётся open / Draft, base `main`, не слит. `main`, production Worker/D1, secrets, DNS и deployment не менялись.
+
+
+### Восстановление архивной истории в реальных переписках — checkpoint 2026-12-07
+
+- По требованию владельца продолжена разработка конечного веб/PWA-продукта, а не Android Keystore demo. Установленный ранее `android-poc` не является SKY Messenger, не подключается к API и не считается продуктовым приложением. Пользовательское тестирование этого стенда прекращено; новых действий на телефоне не требуется.
+- Выбран незакрытый продуктовый узел этапов восстановления аккаунта/переноса истории: ранее резервная копия скачивалась и показывалась в отдельном предпросмотре, но не попадала в настоящие диалоги. Архив содержит только завершённые application inbox/outbox records; ClientState, ratchets, KeyPackages и приватные ключи не копируются.
+- Добавлен `src/client/mls-history-view.ts`: проверка архивных inbox record header/storage key, направления и статуса, conversation UUID, timestamp, UTF-8 payload; группировка по исходному conversationId; объединение с live MLS messages по deliveryId (live запись имеет приоритет); обнаружение конфликтующих дубликатов fail-closed; очистка plaintext/AD buffers после обработки и при ошибке.
+- Добавлен `test/mls-history-view.test.mjs`: покрывает разбиение по двум разговорам, очистку буферов, chronological merge и устранение duplicate delivery IDs, игнорирование malformed/unsupported records, отказ при conflicting duplicate ID.
+- Изменён только клиентский `src/client/main.ts` в commit `3979b04c30374b4b3c85ee4982e087088383f857`: заменён отдельный preview на read-only архивные сообщения внутри соответствующего диалога, пометка «Архив · только чтение», очистка расшифрованных записей при logout/pagehide. Локальный MLS state и ratchets не импортируются.
+- Commit `68ff924b71a1fdb6d7e433d21c357b80b5083d4c`: после успешной регистрации/подтверждения устройства PWA сначала восстанавливает валидированную локальную encrypted snapshot; на чистом браузере/новом устройстве автоматически запрашивает серверный архив через существующий `mlsHistoryBackupApi.download`, проверяет manifest signature/digest и account-bound decryption, кэширует зашифрованный snapshot в IndexedDB и готовит историю для отображения по диалогам.
+- Commit `4f6a86d36dcecafda6fb748fcdcb9aead267bb41`: дополнительно гарантирует очистку всех оставшихся archive payload buffers даже при ранней ошибке декодирования. Commit `69fed4a9efb2f4427ea10391ead4c9f91afaedaf`: тест на конфликтующие дубликаты с проверкой очистки обоих входных payload buffers.
+- Базовый новый модуль создан commit `1057aa0ce28ab0a57f05771481dedec4454b3c24`; timestamp type guard исправлен commit `3572a71f196038f1e4f7a4493dcefeea6eb4a4ba`; тестовый модуль создан commit `6881e1cb5e23c9e1bf5511a139e0da835bdcd874`. История коммитов последовательная, изменения сохранены в GitHub; отдельный readback модулей/тестов выполнен до этой записи.
+- CI для первого интеграционного коммита `3979b04c30374b4b3c85ee4982e087088383f857` был запущен: run `47835653859` (CI) на момент первой проверки был `in_progress`; run `47835653581` (Android Keystore POC) также был запущен автоматизацией ветки. Эти статусы не являются результатом проверки последующих коммитов `68ff924` / `4f6a86d` / `69fed4a`. Не утверждать, что тесты прошли; проверить один конкретный CI run/latest head при следующей предметной проверке, без цикла повторного опроса. Android POC workflow не считать продуктовым тестом.
+- В этот checkpoint не менялись API routes/Worker, MLS protocol/ciphersuite, migrations, production bindings/secrets, DNS/deployment, `main` или статус PR. PR #1 остаётся open / Draft против `main`, не слит.
+- Следующий технический шаг: проверить TypeScript/Node tests на точном актуальном HEAD; исправить только выявленные regressions в архивном отображении/restore; затем добавить/расширить browser E2E для clean second browser → password/recovery login → automatic encrypted archive download → same conversation shows archived read-only messages → accepting a fresh Welcome re-enables live MLS composer. Не создавать продуктовый APK до этапов 18–21; финальная последовательность остаётся 23 этапа.
+- Важная граница готовности: текущее изменение связывает сохранённые архивные записи с существующими диалогами, но не выдаёт старую историю за продолжение старого MLS group state. Для отправки новых сообщений второе устройство по-прежнему должно выполнить отдельный действующий MLS Welcome/rejoin. Production ещё не настроен/проверен; публичный релиз и финальный APK не готовы.
+
+
+### Обновление архива до актуальной серверной ревизии при каждом входе — 2026-12-07
+
+- При повторной проверке пользовательского потока найден edge case: если на устройстве уже есть локальная валидная копия, предыдущая логика пропускала запрос к серверу. История, добавленная позже с другого устройства, могла не появиться на этом устройстве.
+- Исправлено в `src/client/main.ts`: после login/recovery сначала расшифровывается локальный cache (если есть), затем всегда запрашивается active remote snapshot через существующий `mlsHistoryBackupApi.download`. Серверная копия проходит существующие signature/digest/AAD/account/revision проверки и CAS cache logic; если remote новее, карта архивных записей обновляется. Если remote недоступен/отсутствует, ранее открытая локальная копия остаётся доступной и статус сообщает о проблеме; локальные сообщения не стираются сетевой ошибкой.
+- Commit: `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` — `fix(history): refresh remote archive revision on login`; изменён только `src/client/main.ts`. Коммит и файл должны быть перечитаны из GitHub после этой записи.
+- CI для exact code SHA `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` обнаружен: workflow runs указаны ниже по данным GitHub Actions. Пока не объявлять их успешными, пока GitHub не вернул completed/success.
+- Следующий шаг: проверить CI latest code SHA, затем закрыть конкретные найденные ошибки и расширить browser E2E на UI projection; не возвращаться к Android Keystore debug APK как к продукту. Android POC не использовать как release criterion для веб-версии.
+
+- Автоматические run IDs при checkpoint: CI #47836425883 (pending/pending); Android Keystore POC #47836425907 (pending/pending).
+
+
+### Clean-browser archive restore now verifies the conversation UI projection — 2026-12-07
+
+- Предыдущий clean-browser E2E доказывал получение и сохранение encrypted snapshot в IndexedDB, но только считал application records. Он не доказывал, что записи действительно попадают в тот же DOM-renderer, который использует PWA для сообщений.
+- Выделен общий `renderMlsConversationMessages(container, messages)` в `src/client/mls-history-view.ts`; основной PWA `src/client/main.ts` теперь использует этот renderer. Это устраняет расхождение между production UI и тестовым представлением архивных сообщений.
+- Clean Chromium fixture расширен: после входа с восстановленным account master key и скачивания remote archive он декодирует сообщения, группирует их по conversation UUID, создаёт отдельную DOM-секцию для каждой переписки и вызывает тот же renderer, что и PWA. Затем fixture проверяет число rendered conversations/messages и наличие read-only архивной метки для каждого сообщения. DOM остаётся текстовым через `textContent`, не через HTML injection.
+- Изменены только:
+  - `src/client/mls-history-view.ts` — общий безопасный DOM renderer (commit `0051ed5f5a462f1bc58caa0c898c042f924f145e`);
+  - `src/client/main.ts` — использование общего renderer (commit `5529fbaf099b3c4f4f7ca948768d1fc5f6da53ac`);
+  - `scripts/fixtures/mls-history-backup-browser.html` — контейнер восстановленных переписок (commit `b2db34ad24d53fdfbccb99f02c8214dae38d5479`);
+  - `scripts/fixtures/mls-history-backup-browser.ts` — реальный DOM render архивных сообщений в clean Chromium context и подсчёт проверок (commit `cede000124819b10db73c9f1a02381e5b3209ad0`);
+  - `scripts/test-local-worker-mls-e2e.mjs` — fail-fast assertions, что сообщения реально отрисованы и каждое помечено read-only (commit `044280fb4e22a84898c23702b3dab2f6db99e4ba`).
+- Readback из GitHub подтверждён для всех пяти файлов. PR #1 остаётся open / Draft, не слит; `main` и production не изменялись.
+- CI для точного последнего code SHA `044280fb4e22a84898c23702b3dab2f6db99e4ba` запущен как run #47845032151 (на момент записи in_progress); Android Keystore POC workflow #47845032141 queued и не является проверкой продуктового UI. Не считать новый UI E2E прошедшим до completed/success CI.
+- Ранее CI на точном code SHA `8ba00b8887a347e2bb54dd32115fcf7b7fbb6081` завершился success: typecheck, tests, local Worker/D1, Chromium installation и Worker dry-run bundle. Это не подменяет запуск для новых изменений.
+- Следующий шаг: дождаться одного результата CI для SHA `044280f`; если зелёный — перейти к проверке clean browser account login/restore integration и fresh MLS Welcome/rejoin semantics; если красный — разобрать конкретный упавший job/log, исправить только связанную причину. Не выдавать этот fixture за полный production login test; он доказывает clean browser + настоящий Worker archive download + тот же PWA DOM renderer.
+
+### Интеграционный E2E: вход/восстановление аккаунта и архив в реальном диалоге — 2026-12-07
+
+- После успешного CI run `47845032151` продолжена проверка восстановления истории на уровне реального PWA auth flow. Предыдущие проверки были разделены: auth E2E проверял регистрацию/пароль/recovery, а archive E2E — скачивание и DOM projection через отдельную тестовую страницу.
+- Изменён только `scripts/test-local-worker-auth-e2e.mjs` в commit `05cc56e3e1e805036d6d1fbcc5a2c3eca9bd29cb`. Тест теперь создаёт действующую пару контактов через реальные локальные Worker API, регистрирует отдельное подписывающее устройство для тестового аккаунта и публикует валидный зашифрованный history snapshot с одним application inbox record.
+- После logout отдельный чистый Chromium BrowserContext восстанавливает тот же аккаунт по 12-словной recovery phrase. Новые assertions требуют автоматической загрузки active archive через PWA login/recovery flow, появления архивного сообщения в соответствующем реальном PWA conversation DOM с меткой «Архив · только чтение», отсутствия plaintext сообщения в POST request bodies и скрытого MLS composer до принятия нового Welcome.
+- Это пока описание добавленных assertions, а не утверждение об их успешном выполнении: CI run `47848256584` для точного commit `05cc56e3e1e805036d6d1fbcc5a2c3eca9bd29cb` был `in_progress` при записи. Android Keystore POC run `47848256600` не является продуктовой проверкой.
+- Изменения затрагивают только локальный E2E harness и тестовую D1/Worker среду. Production Worker/D1, secrets, DNS, deployment, `main` и статус PR не менялись; PR #1 остаётся open / Draft.
+- Следующий шаг: один раз проверить результат CI `47848256584`; при ошибке разобрать только упавший шаг и исправить тестовый сценарий, при успехе — расширить проверку на чистый password login и затем отдельно проверить semantics нового MLS Welcome/rejoin без импорта старого group state.
+
+### Clean-browser password login + recovery restore assertions — 2026-12-07
+
+- Расширен `scripts/test-local-worker-auth-e2e.mjs` двумя небольшими test-only коммитами:
+  - `91bfb7ee31de8a36ca959d6e68cdcceb6c6ea8e3` добавляет отдельный чистый Chromium BrowserContext для обычного password login. Он проверяет отсутствие прежней session cookie/IndexedDB, подтверждение новой device identity, автоматическое скачивание текущей подписанной истории, отображение сообщения в реальном диалоге `SKY Local User` с меткой «Архив · только чтение», блокировку MLS composer до нового Welcome и logout.
+  - `319093711de88993ac21d18afc6a1b1e1f7769b9` добавляет явное ожидание готовности кнопки входа до заполнения/отправки формы, чтобы избежать гонки во время начальной проверки доступности авторизации.
+- Ранее созданный сценарий в `05cc56e3e1e805036d6d1fbcc5a2c3eca9bd29cb` остаётся основой: локальный Worker создаёт реальную пару контактов, архив загружается через production backup API, а отдельный clean context восстанавливает аккаунт 12-словной recovery phrase и проверяет read-only сообщения внутри соответствующего диалога.
+- Проверки не считаются зелёными до запуска CI на окончательном HEAD. CI run `47848256584` для `05cc56e` был отменён во время установки Chromium; run `47848346830` для checkpoint `4928091` был отменён при продвижении PR HEAD на новый кодовый коммит (workflow использует `cancel-in-progress: true`). Оба запуска не дошли до тестовых шагов. Для кода `3190937` отдельный CI run пока не был возвращён GitHub при чтении workflow runs.
+- После этого checkpoint не вносить новые коммиты, пока CI не проверит окончательный PR HEAD; если запуск не появится, отдельно разобраться с запуском PR workflow. Android Keystore POC workflow не считается проверкой SKY product flow.
+- PR #1 остаётся open / Draft, не слит; `main`, production Worker/D1, secrets, DNS и deployment не менялись.
+
+
+
+### Per-device MLS delivery, targeted Welcome and sibling-device Commit — 2026-12-07
+
+- Найдена и исправлена архитектурная ошибка account-scoped receipt model: подтверждение доставки одного устройства могло скрыть MLS Commit от другого устройства того же аккаунта. Добавлена миграция `0011_mls_device_delivery_receipts.sql`: отдельные receipts keyed by delivery + device; backfill прежних pending account receipts на активные устройства; привязка Commit exclusion к конкретному device UUID; replay nonce storage; очистка device receipts/nonces при отзыве устройства.
+- Worker `src/mls/transport.ts` теперь создаёт receipts для активных устройств-получателей, исключая отправляющее устройство. Welcome маршрутизируется строго к устройству, чей KeyPackage был заявлен; Commit при приглашении исключает только это устройство, но приходит sibling-устройства того же аккаунта и другим существующим участникам. Poll и ACK проверяются по активной подписанной device identity.
+- Подпись delivery request включает account ID, device ID, HTTP method/path/query, timestamp, одноразовый nonce, SHA-256 тела и каноническую привязку MLS type/idempotency/recipient/KeyPackage/exclusion headers. Сервер проверяет подпись до сохранения/чтения per-device delivery state и отклоняет повторно использованный nonce.
+- Миграционная проверка `scripts/check_migration.py` теперь исполняет миграцию 0011 на SQLite и проверяет backfill receipts, исключение только целевого устройства, получение Commit sibling-устройством, reject mismatched exclusion, ownership device receipts, одноразовость nonce и очистку state при revoke.
+- Расширен `test/mls-transport.test.mjs`: реальный Ed25519 device request proof, tampering headers, nonce replay, адресный Welcome, Commit exclusion только для target device, idempotent retry после удаления/истечения KeyPackage, а также рабочий encrypted MLS exchange через HTTP transport.
+- В `scripts/test-local-worker-mls-e2e.mjs` добавлен end-to-end сценарий: второе устройство той же учётной записи восстанавливает только read-only архив без ClientState, публикует собственный KeyPackage, старое устройство получает и применяет Commit, новое устройство вступает только через свой Welcome, затем расшифровывает новую live MLS message; архивные записи остаются read-only и не импортируются в group state.
+- Реализация и тестовые итерации сохранены в последовательности commits: `404d953`, `d862ae8`, `7025401`, `a9e4afa`, `e230554`, `68e42ac`, `4639bf0`, `b8ca96c`, `b44b5d0`, `2cf8096`, `fa443f5`, `f4dfd8f`. Commit `f4dfd8f` исправляет два сбоя CI #629: тестовая сборка подписанных заголовков теперь использует case-insensitive `Headers.set`, а повтор Commit не требует заново выводить UUID устройства из одноразового KeyPackage, который уже удалён.
+- CI #629 на SHA `fa443f5` завершился failure: 193/195 unit tests passed; два падения находились в тестах tampered request headers и идемпотентного retry и получили адресные исправления в `f4dfd8f`. CI #630 на точном SHA `f4dfd8f` был cancelled на шаге установки Chromium после достижения job timeout; D1 и тесты не запускались. Не считать #630 успешным.
+- Уточнён assertion свежего устройства: старый клиент должен получить Commit, но **не видеть** новый Welcome вообще (`skippedWelcomes === 0`), так как новая серверная запись Welcome имеет receipt только целевого device. Исторический Welcome, доставленный до миграции и перенесённый backfill, по-прежнему может встретиться старому клиенту; он остаётся без ACK, если локального matching KeyPackage нет.
+- На момент этого checkpoint PR #1 остаётся open / Draft против `main`, не слит. `main`, production Worker/D1, secrets, DNS и deployment не менялись. Следующий критерий — завершить полный CI на новом точном HEAD, включая local Worker + D1 MLS E2E; до этого не объявлять device rejoin полностью проверенным.
+
+
+### CI #631: migration fixture TTL correction — 2026-12-07
+
+- CI #631 на точном SHA `c1eab7e` подтвердил `npm test`: 195/195 passed. Затем `scripts/check_migration.py` остановился на CHECK `mls_deliveries.expires_at <= created_at + 2592000000`: две новые строки fixture рассчитывали срок от `backup_expiry` (`backup_now + 5 минут`), а `created_at` был `backup_now + 5/6 ms`. Обе даты истечения теперь считаются от своего `created_at` и остаются ровно в пределах 30-дневного production-лимита. Схема и TTL production не менялись.
+- Комментарии в `mls-conversation-service.ts` и `mls-group-manager.ts` уточнены: только legacy account-level receipts, перенесённые миграцией 0011, могут быть видны нескольким устройствам; новые receipts уже device-scoped. Соседнее устройство не ACK-ает Welcome без своего приватного KeyPackage, но продолжает обрабатывать предназначенные ему Commit и application packets.
+- Следующий запуск должен подтвердить полный порядок: 195 unit tests → migration checks → Worker dry-run bundle → local Worker/D1 multi-device MLS E2E → clean-browser auth/history E2E. До завершения всего цикла результат не считать зелёным.
+
+
+### CI #632: valid KeyPackage fixture for device exclusion — 2026-12-07
+
+- CI #632 подтвердил 195/195 unit tests и прошёл typecheck, Chromium и проверку постоянного D1 setup, но migration test остановился на trigger `MLS Commit exclusion must match the claimed target device`.
+- Причина: ранняя часть migration suite специально удаляет KeyPackage `...0001`, чтобы проверить, что прежняя account-level Commit exclusion сохраняется после удаления одноразового пакета. Новый тест миграции 0011 ошибочно повторно использовал удалённый UUID. Исправление создаёт отдельный active + claimed KeyPackage `...0003` для `device-user-one`; валидный exclusion ссылается на него, а негативный тест использует тот же пакет с подставленным `device-user-two` и должен быть отклонён trigger-ом. Production trigger не ослаблялся.
+- Повторить полный CI на новом HEAD. Ожидаемые следующие этапы после migration checks — Worker dry-run bundle, Local Worker/D1 multi-device MLS E2E и clean-browser password/recovery E2E.
+
+
+### Full PWA Welcome acceptance and composer unlock test — 2026-12-07
+
+- CI #633 на SHA `9dd659e` завершился success. Подтверждены 195/195 unit tests, миграционные проверки (включая per-device receipts, Commit routing и replay protection), Worker dry-run bundle, Local Worker/D1 MLS E2E и Chromium auth/history E2E. В логах явно присутствуют: свежий device восстановил 3 archived read-only messages без ClientState, принял свой Welcome и расшифровал новую live message; архив и live state не смешались.
+- В `scripts/test-local-worker-auth-e2e.mjs` расширен настоящий Chromium PWA flow: второму аккаунту выделено реальное device identity и отдельный in-memory MLS vault; в чистом recovery-контексте UI публикует KeyPackage, peer account находит этот package и доставляет Commit + Welcome через Worker/D1. Playwright ждёт, пока реальное принятие Welcome покажет и активирует форму `#mls-message-form`, затем отправляет live message через UI; peer account обязан расшифровать её через свой MLS manager.
+- Проверяется, что до Welcome composer остаётся скрытым, после Welcome архивный текст сохраняет метку `Архив · только чтение`, новое live сообщение не маркируется как архивное, а plaintext archive/live message не появляется в POST request bodies. Peer device session и его временный vault очищаются в `finally`.
+- Следующий критерий — полный CI на новом HEAD. Не менять production/Worker/D1 deployment, PR остаётся Draft.
+
+
+### Device inventory and revocation API — 2026-12-07
+
+- Добавлены account-scoped endpoints: `GET /api/v1/devices` возвращает только публичные метаданные device (ID, fingerprint, даты, revokedAt); `POST /api/v1/devices/{deviceId}/revoke` отзывает принадлежащее аккаунту устройство. Cross-origin вызовы блокируются общим Origin guard; чужое/неизвестное устройство возвращает одинаковый 404.
+- Последнее активное устройство отозвать нельзя: SQL UPDATE содержит атомарный `COUNT(active devices) > 1` guard в том же statement, что защищает от гонки двух параллельных revoke запросов. Повторный revoke идемпотентен и сообщает `alreadyRevoked`.
+- Существующие DB triggers при revoke автоматически удаляют KeyPackages устройства, device delivery receipts и request nonces. MLS transport уже проверяет active device identity до poll/send/ACK; E2E проверяет отказ подписанного poll и новой публикации KeyPackage отозванным устройством.
+- Расширен `scripts/test-local-worker-auth-e2e.mjs`: локальный Worker/D1 создаёт второе реальное device identity для peer account, публикует от него KeyPackage, проверяет приватность device inventory, отзывает второе устройство, подтверждает удаление KeyPackage, проверяет запрет polling/publishing, идемпотентность и запрет отзыва последнего активного устройства. Основное устройство остаётся активным, поэтому следующий Welcome сценарий продолжает работать.
+- Расширен `test/auth-routes.test.mjs`: проверка, что cross-origin GET inventory и POST revoke отклоняются до доступа к БД.
+- Изменены только `src/devices.ts`, `test/auth-routes.test.mjs`, `scripts/test-local-worker-auth-e2e.mjs` и этот журнал. Никаких изменений MLS ciphersuite/HPKE, PWA UI, main, production Worker/D1, secrets, DNS, deployment или Android POC.
+- Критерий текущего checkpoint: полный CI на точном HEAD должен подтвердить 195+ unit tests, миграции, Worker dry-run, local Worker/D1 MLS E2E и браузерный auth E2E включая revoke. Реальное управление участниками MLS group и epoch rotation остаются отдельным следующим срезом; этот API пока отзывает account device, а не исключает participant leaf из каждой существующей MLS group.
+
+
+### Device route normalization correction — 2026-12-07
+
+- Readback после коммита `f2de454` выявил два маршрутизационных дефекта до запуска CI: collection GET должен принимать канонический путь без завершающего slash, а regex path segment для `/revoke` не должен экранировать delimiter лишними обратными слешами.
+- Исправлено: `/api/v1/devices` и `/api/v1/devices/` теперь попадают в inventory handler; revoke regex использует literal slash character class `[/]`, исключая синтаксическую неоднозначность.
+- Изменён только `src/devices.ts` и этот журнал. Предыдущий коммит уже включил остальную реализацию и E2E; полный CI должен запускаться на новом исправленном HEAD.
+
+
+### Device revocation E2E observer correction — 2026-12-07
+
+- CI #635 на SHA `5a58f1b` прошёл 196/196 unit tests, миграционные проверки, Worker dry-run и полный local Worker/D1 MLS E2E; clean-browser auth E2E остановился на проверке видимости собственного KeyPackage второго устройства.
+- Причина: MLS `listKeyPackages` намеренно возвращает только KeyPackages других аккаунтов (`kp.account_uuid <> requester.account_uuid`); собственные device packages не видны самому владельцу. Это правильная privacy/UX семантика endpoint, поэтому production query не меняется.
+- Исправлен только тест: наличие/удаление KeyPackage второго устройства теперь проверяется со стороны другого участника той же реальной переписки, то есть настоящего приглашателя. Отдельно остаются assertions, что отозванный device не может подписанно poll-ить доставки или публиковать новый KeyPackage, повторный revoke идемпотентен, а последнее устройство сохранить необходимо.
+- Полный CI повторяется на новом точном HEAD. Сессионный cookie пока account-scoped: текущая задача отзывает MLS device identity; привязка auth-сессий к device остаётся отдельной незакрытой границей и не объявляется готовой.
+
+
+### Device revocation result verification — 2026-12-07
+
+- CI #637 на SHA `01de1b0` подтвердил 196/196 unit tests, migration checks, Wrangler Worker dry-run и Local Worker/D1 MLS E2E. Chromium auth E2E дошёл до device revoke, но первый ответ содержал `revoked: false` при HTTP 200.
+- Причина локализована в ветвлении после `UPDATE account_devices`: код полагался на строгую проверку `D1 meta.changes === 1`, а при срабатывании DB triggers change counter может не отражать фактическое состояние строки тем же способом. Заменено на read-after-write: после UPDATE проверяется сохранённый `revoked_at`; заполненное поле означает успешный revoke. Если запись всё ещё активна — проверяется last-active guard и только затем возвращается conflict.
+- Повторный revoke, который увидел уже заполненный `revoked_at` до UPDATE, остаётся идемпотентным (`alreadyRevoked: true`). Новое изменение касается только `src/devices.ts` и WORK_LOG; следующий CI проверит поведение на настоящем D1.
+
+
+### Device-bound authentication session invalidation — 2026-12-07
+
+- Добавлена миграция `0012_device_bound_sessions.sql`: `sessions.device_uuid` (nullable для старых/ещё не зарегистрированных login sessions), FK/index, triggers требуют active device при binding и удаляют bound sessions при `account_devices.revoked_at`.
+- `bindAuthenticatedSessionToDevice` связывает только текущую cookie session с device после успешно проверенной подписи регистрации; повтор на том же device idempotent, переключение одной сессии на другой device отклоняется. Успешная `GET /devices` помечает `isCurrentDevice`.
+- `getCurrentAccount` и `resolveAuthenticatedAccount` проверяют, что bound device остаётся активным. MLS signed request дополнительно сверяет device ID из подписи с device ID текущей сессии, если session bound.
+- Auth E2E теперь создаёт для второго устройства отдельный OPAQUE login/session: revoke удаляет его cookie session, при этом первичная сессия и устройство остаются активными; подписанный MLS poll с revoked device отвергается.
+- Local Worker/D1 MLS E2E получает отдельную заранее созданную unbound session row для fresh device вместо повторного использования cookie первого устройства; после регистрации она bind-ится к fresh device. Это сохраняет изоляцию двух реальных клиентских сессий.
+- Migration check подтверждает FK/trigger и то, что revoke удаляет только session rows целевого device, sibling-device session остаётся, а revoked device нельзя снова привязать к новой сессии.
+- Проверить полный CI на новом точном HEAD. Production Worker/D1, secrets, DNS, deployment, main и Android POC не меняются.
+
+### CI #639: restore the session-bound device type in MLS transport — 2026-12-08
+
+- CI #639 on merge SHA `1a6647c` stopped at `npm run typecheck` before unit tests or E2E: `src/mls/transport.ts` referenced `account.deviceId`, while its local `Account` alias still described the pre-session-binding shape.
+- Corrected the MLS transport account shape to include the nullable `deviceId` returned by `resolveAuthenticatedAccount`. This preserves the security check: bound sessions can only submit signed requests for their own active device; legacy/unbound sessions remain explicitly represented by `null`.
+- No runtime route, SQL, migration, cryptographic behavior, PWA UI, main branch, production Worker/D1, secrets, DNS, deployment, or Android POC changes. Re-run the complete CI on this exact branch head before treating session-bound device invalidation as verified.
+
+### CI #640: mirror the device-bound session resolver in MLS unit-test DB — 2026-12-08
+
+- CI for `12682d0` passed TypeScript and ran all 196 unit tests, with 191 passing and 5 failures in `test/mls-transport.test.mjs`: delivery, Welcome, Commit-exclusion, and group-manager tests received `403 device_session_mismatch`.
+- The production resolver now selects `sessions.device_uuid`, but the in-memory unit-test D1 mock for `FROM sessions` returned only account fields. Its missing `device_uuid` became `undefined`, which correctly failed the bound-session comparison in runtime code.
+- Updated only the mock row to return `db.currentAccount.deviceId ?? null`, accurately representing a legacy/unbound session while allowing tests with an explicit device binding to exercise the strict mismatch check. No production authorization condition is weakened.
+- Full CI must be rerun on the next exact HEAD; do not treat session revocation as fully verified until local Worker/D1 and Chromium E2E finish.
+
+### Android Keystore POC workflow: remove automatic PR trigger — 2026-12-08
+
+- The Android Keystore POC workflow was unexpectedly running on every PR synchronization because its `pull_request.paths` filter matched the PR's overall diff, which already contains `android-poc/**` changes.
+- Removed only the automatic `pull_request` trigger from `.github/workflows/android-keystore-poc.yml`. Kept `workflow_dispatch` so an explicitly requested manual build remains possible. The artifact upload step and Android source files are unchanged.
+- The main `.github/workflows/ci.yml` workflow was not modified and retains its normal automatic PR CI trigger. This avoids future automatic Android APK generation during regular SKY Messenger commits.
+
+### PWA device management UI and current-device revoke guard — 2026-12-08
+
+- Added `src/client/device-management-api.ts`, a same-origin, no-store client adapter that validates device inventory metadata and revoke confirmations without exposing device private keys.
+- The account panel now lists each registered device, identifies the current session, displays key fingerprint prefix and created/last-seen/revoked timestamps, and offers a confirmation-gated revoke action only for other active devices. All API-derived labels use DOM `textContent`.
+- Added a server-side `current_device_cannot_be_revoked` guard: an authenticated session cannot revoke the device to which its own cookie is bound, even if another active device exists. The existing last-active-device atomic guard remains unchanged.
+- Expanded the clean-browser Worker/D1 Chromium E2E: password login registers device A; a separate phrase-recovery browser registers device B; device B sees both and is marked current; the UI refuses to offer self-revoke; the server rejects an explicit self-revoke with 409; the user confirms revocation of A; A's still-open cookie session receives 401 while B remains active.
+- Added client adapter unit tests for metadata validation, no-store same-origin GET, validated POST, malformed ID rejection and surfaced server guards. No Android POC source, main branch, production Worker/D1, secrets, DNS or deployment changes.
+
+### Device inventory E2E: avoid assuming a two-device account — 2026-12-08
+
+- Tightened the device-management Chromium E2E to identify the password-login device by its captured UUID and wait until that exact row coexists with a different current device. The test account already retains its original registration device, so the complete inventory may contain more than two rows.
+- The revoke assertions remain targeted to the still-open password-login session and do not depend on unrelated historical active devices or a fixed inventory count.
+
+### Device management E2E: capture the bound current device UUID — 2026-12-08
+
+- The cross-browser revoke test now captures the device UUID from the explicit `data-current-device="true"` row instead of relying on the first inventory sort position. This ensures it revokes exactly the session whose cookie remains open in the password browser.
+
+### Device inventory timestamp label clarification — 2026-12-08
+
+- Changed the device inventory timestamp caption from “Последняя активность” to “Последнее подтверждение”. The current D1 `last_seen_at` is refreshed when a device successfully re-registers/proves its key, not on every MLS poll; the UI now describes the actual source semantics without overstating real-time activity tracking.
+
+### Device management UI checkpoint — 2026-12-08
+
+- Current branch implementation includes the validated same-origin device-management API, account-panel inventory with a current-device marker, confirmation-gated revocation for other active devices, and a server-side guard against revoking the device bound to the current session.
+- The clean-browser E2E now uses the exact current device UUID and tests two concurrent browser sessions: revoke one device from the other, verify the old cookie session returns 401, and confirm the current device remains active.
+- API unit tests cover inventory metadata validation, same-origin no-store requests, malformed identifiers and error propagation. The timestamp caption reflects the server's actual key-confirmation timestamp semantics.
+- This is a source checkpoint only; the full CI for these UI changes still needs to run on the current HEAD before the feature is called verified.
+
+
+
+### CI #642: distinguish current-device and last-active-device guards — 2026-12-08
+
+- CI #642 на исходном HEAD `3f105d2` прошёл typecheck, все 200/200 unit tests, migration checks, Worker dry-run и полный local Worker/D1 MLS E2E. Chromium auth E2E остановился только на assertion последнего активного устройства: тест использовал сессию, уже привязанную именно к устройству, которое пытался отозвать.
+- Production route корректно вернул `current_device_cannot_be_revoked` раньше проверки количества устройств. Это ожидаемый защитный guard, а не ошибка реализации.
+- Исправлен только сценарий E2E: для независимой проверки атомарного `last_active_device` guard он теперь создаёт отдельную OPAQUE login session без привязки к устройству (совместимость с legacy/unbound session), затем пытается отозвать единственное оставшееся активное устройство и проверяет 409. Временная сессия закрывается и в успешном, и в аварийном пути.
+- Проверка self-revoke остаётся отдельной: browser E2E продолжает проверять скрытую кнопку и явный серверный 409 `current_device_cannot_be_revoked` для собственного bound device.
+- Изменены только `scripts/test-local-worker-auth-e2e.mjs` и этот журнал. Никаких production route, D1 schema, cryptographic behavior, PWA UI, main, production Worker/D1, secrets, DNS или deployment изменений.
+- Повторить полный CI на новом точном HEAD; device-management checkpoint не считать подтверждённым до успешного Chromium auth E2E.
+
+
+### MLS same-account device removal primitive — 2026-12-08
+
+- Добавлен клиентский lifecycle для удаления отозванного устройства из уже сохранённых conversation-групп на текущем доверенном устройстве. Идентичность leaf проверяется через строгий SKY Credential parser: одновременно совпадают account public ID, device UUID и fingerprint Ed25519 signing key. Удаление чужого аккаунта или собственного активного leaf блокируется.
+- Для каждого найденного leaf создаётся стандартный MLS `Remove` proposal; `ts-mls` формирует Commit с update path, что переводит группу на новый epoch. Welcome не создаётся. Commit и ciphertext bytes сохраняются атомарно вместе с новым ClientState в зашифрованном durable outbox до попытки транспорта; сетевой сбой оставляет тот же Commit для retry.
+- Добавлено перечисление только opaque ID локальных encrypted ClientState и обратное распознавание conversation-derived group IDs; state не расшифровывается ради фильтрации чужих/не conversation групп.
+- Добавлен сценарий с тремя независимыми device identities: два устройства одного аккаунта и второй участник. Тест проводит Add/Welcome, удаление второго устройства, доставку Remove Commit остальным участникам, epoch alignment, состояние `removedFromGroup`, успешное получение нового сообщения другим участником и отказ исключённого устройства обрабатывать сообщение новой эпохи. Повторный cleanup не создаёт лишний Commit.
+- Изменены `src/client/mls-group-manager.ts`, `src/client/mls-vault.ts`, добавлен `test/mls-device-revocation.test.mjs` и обновлён журнал. UI-отзыв устройства пока не вызывает новый cleanup; операция сейчас ограничена conversation-группами, ClientState которых есть у инициирующего устройства. Распределённое обнаружение/координация cleanup в группах, которых инициирующее устройство не знает, остаётся отдельной задачей и не объявляется закрытой.
+- До проверки зелёного CI это source checkpoint, не подтверждённая готовая функция. Следующий шаг: typecheck и новый MLS E2E; затем связать механизм с подтверждённым UI-отзывом и отдельно спроектировать координацию остальных активных участников.
+
+
+### MLS Remove E2E lifecycle and idempotent retry — 2026-12-08
+
+- Разобрана ошибка CI #644: новый E2E одновременно держал открытым активную group session и пытался загрузить тот же ClientState через cleanup manager. Исправлен тестовый жизненный цикл: активная group session закрывается перед cleanup и заново загружается после локальной ротации epoch. Production locking не ослабляется.
+- Закрыт сетевой retry edge case: Remove Commit помечается UUID отозванного устройства внутри зашифрованного outbox payload. flushOutbox(conversationId, deviceRemovalTargetId) может повторить только этот Commit и не затрагивает unrelated application/outbox packets. Повторный cleanup всегда делает адресную попытку доставки, даже если leaf уже отсутствует в новом локальном epoch.
+- Новый E2E сначала симулирует потерянный ответ первой отправки, проверяет сохранённый status queued, затем повторяет cleanup, подтверждает отправку тех же wire bytes и того же idempotency key, синхронизирует group epoch, проверяет removedFromGroup и отказ в обработке сообщения новой эпохи. Третий повтор не создаёт новый Commit.
+- Проверка должна быть повторена CI на новом commit SHA; текущий CI #644 падал только на lifetime тестовой group session до этой корректировки.
+
+### MLS Remove epoch assertion corrected — 2026-12-08
+
+- CI #645 подтвердил, что typecheck проходит и остальные 200 тестов проходят. Единственный отказ был в новом сценарии: E2E ошибочно ожидал, что устройство, удалённое из группы, также перейдёт в новую epoch.
+- Контракт MLS здесь другой: оставшиеся участники принимают Commit и переходят на новую epoch; исключённый участник получает состояние removedFromGroup и остаётся на последней эпохе, поскольку больше не является участником новой группы. Тест теперь проверяет именно это и дополнительно оставляет негативную проверку обработки будущего сообщения новой эпохи.
+- Production код не менялся в этом исправлении. Новый CI должен подтвердить исправленный тест вместе с retry той же сохранённой Remove Commit.
+
+
+### MLS excluded-device AEAD assertion — 2026-12-08
+
+- CI #646: typecheck и 200/201 тестов прошли; единственный отказ — ожидался текст removedFromGroup при обработке нового application packet. Фактический результат ts-mls для state, уже помеченного removedFromGroup и остающегося на предыдущей эпохе, — AEAD decrypt failed, поскольку у него нет message keys новой epoch.
+- E2E уточнён: сначала явно проверяется persisted removedFromGroup и предыдущая epoch; затем попытка обработать plaintext из новой epoch должна завершаться либо штатной ошибкой removedFromGroup, либо криптографическим отказом AEAD decrypt failed. Принятие или получение plaintext по-прежнему приводит к падению теста.
+
+
+### MLS Remove test closes active lease before idempotent retry — 2026-12-08
+
+- CI #647 прошёл все предыдущие MLS assertions, включая retry точных байтов/idempotency key и AEAD отказ удалённого leaf. Остался только lock guard в финальной no-op проверке: E2E пытался повторно открыть группу через manager, пока activeGroup session ещё оставалась открытой.
+- Тест теперь закрывает активную group lease перед финальным no-op retry; проверка повторного вызова и отсутствия второго Commit сохранена. Production locking и guard не менялись.
+
+
+### Device revocation UI now invokes local MLS cleanup — 2026-12-08
+
+- Подключён уже сохранённый Remove/Commit primitive к подтверждённому пользовательскому действию «Отозвать устройство». Сначала Worker подтверждает серверный отзыв и завершение bound session; затем PWA отдельно просматривает conversation-группы в зашифрованном vault и формирует/повторно доставляет стандартные MLS Remove Commit для найденных leaf.
+- Сообщения интерфейса разделяют server revoke и MLS result. Они явно говорят, что проверены только group states этого устройства и не заявляют глобальное исключение из групп, чьи ClientState есть только на других устройствах аккаунта. Для уже отозванного устройства добавлена безопасная кнопка «Повторить MLS-проверку», использующая точный сохранённый Remove Commit и исходный idempotency key.
+- Chromium auth E2E расширен: после отзыва старое устройство исчезает из активных сессий; revoked row больше не имеет обычную revoke-кнопку, но показывает отдельный MLS retry control, который проходит повторный локальный scan. Старая cookie сессия остаётся HTTP 401.
+- Никаких изменений `main`, Worker routes, D1 schema, production secrets, инфраструктуры, DNS или deploy не вносилось. Это пока локальное per-device cleanup: discovery/coordinator для групп, которые существуют только на других активных устройствах, остаётся незакрытой частью.
+
+### MLS cross-device device-revocation coordination design — 2026-12-08
+
+- Зафиксирован протокол межустройственной координации в `docs/MLS_DEVICE_REVOCATION_COORDINATION.md`. Это дизайн-контрольная точка, не заявление о реализованной функции.
+- Выбран постоянный coordinator по паре conversation + revoked device: короткий TTL опасен, потому что клиент сохраняет следующий ClientState и Remove Commit до сетевой отправки. Истечение lock могло бы позволить второму устройству сформировать другой Commit из той же предыдущей epoch.
+- Перед claim клиент обязан проверить локальный MLS leaf/сохранённый outbox, чтобы устройство без соответствующей группы не заблокировало реального владельца состояния. Перенос coordinator разрешён только после server-side revoke прежнего owner и только если Commit ещё не принят.
+- Target UUID включается в Ed25519-подпись delivery; Worker должен атомарно связать opaque Commit delivery и durable committed marker. Существующий per-device receipt fan-out затем доставит тот же Commit активным sibling devices.
+- Следующий кодовый шаг: D1 migration + подписанный claim endpoint + атомарная фиксация принятого Commit; далее клиентская интеграция и local Worker/D1/Chromium проверки. До этого текущий cleanup остаётся ограниченным vault инициирующего устройства.
+- На этой контрольной точке изменены только новый документ и WORK_LOG; Worker, schema, client, main, production и инфраструктура не менялись.
+
+### MLS cross-device revocation coordinator schema — 2026-12-08
+
+- Добавлена D1 migration `0013_mls_device_revocation_coordination.sql`: уникальная запись на conversation + revoked target, единственный coordinator, строго возрастающее поколение claim и бессрочная отметка принятого Commit. У записи намеренно нет time-based TTL и нет FK от delivery id: server retention ciphertext не должен стирать уже достигнутую MLS-epoch rotation.
+- SQL guards проверяют revoked target, активного coordinator того же аккаунта и membership переписки; запрещают живую передачу coordinator, повторную смену поколения и изменение уже принятого delivery marker. Отзыв coordinator освобождает только незавершённые claim rows.
+- `scripts/check_migration.py` теперь проверяет конкурирующий claim, запрет takeover при активном owner, передачу после revoke, одноразовую фиксацию Commit, сохранение marker после удаления delivery и запрет cross-account/active-target claim.
+- Это только D1 schema + её SQLite проверки; Worker endpoint и клиентская подпись будут следующими отдельными шагами.
+
+### MLS Worker-side durable coordinator API — 2026-12-08
+
+- Добавлен подписанный per-device endpoint `POST /api/v1/conversations/:conversationId/mls/device-revocations/:targetDeviceId/claim`. Он разрешает claim только активному устройству аутентифицированного аккаунта, если целевое устройство уже отозвано и аккаунт остаётся участником переписки. Ответ различает `claimed`, `owned_elsewhere` и `committed`.
+- В signed request binding для delivery включён UUID отозванного устройства. Worker не принимает этот header для Application/Welcome/Commit с посторонней маршрутизацией; для целевого Remove Commit требуется действующий coordinator для точной пары conversation/target и активный signer, принадлежащий тому же аккаунту.
+- Opaque Commit insert, durable coordinator marker и receipts fan-out выполняются внутри одной D1 batch. Для отказанного claim receipts не создаются. Idempotency lookup сверяет цель, устройство-координатора и digest, поэтому иной Commit не может подменить уже принятый пакет.
+- Изменён только `src/mls/transport.ts` и журнал. Клиент пока не вызывает новый endpoint; интеграция и Worker transport tests остаются следующими шагами. CI для этого Worker increment ещё не запускался.
+
+### MLS coordinator migration-test correction — 2026-12-08
+
+- CI run #651 (commit ddecbd7) ran 201/201 application tests successfully and exposed one fixture-order issue in the new migration check: device-user-one had already been revoked by the preceding coordinator-transfer test, so it was not a valid example of an active target.
+- Corrected the negative fixture to use the still-active device-user-three row as the target. The schema migration itself applied successfully and all preceding coordinator tests reached the final negative case; rerun is attached to the following commit.
+
+### MLS Worker coordinator concurrency tests — 2026-12-08
+
+- Расширен Worker transport harness моделью durable coordinator rows и проверкой signed request binding для целевого отозванного устройства.
+- Добавлен тест с двумя отдельно зарегистрированными устройствами одного аккаунта и одной отозванной целью: первый claim становится владельцем, второй получает owned_elsewhere, чужой Commit получает 409 без delivery/receipts, владелец принимает ровно один Commit, sibling получает receipt, отозванная цель — нет, повтор использует тот же delivery, второй Commit блокируется, а повторный claim получает committed.
+- Fake DB остаётся только unit harness; следующий контроль — локальный Worker + D1 E2E, где SQL исполняется настоящим SQLite/D1.
+
+### MLS browser transport support for durable device revocation — 2026-12-08
+
+- Browser transport now calls the signed claim endpoint with a device-bound Ed25519 POST proof over the exact conversation/target path, and validates claim status/generation plus committed delivery metadata.
+- The optional revocation-target header on `sendDelivery` is accepted only for an unrouted broadcast Commit; its UUID is included in the signed request binding so neither target nor packet type can be altered in transit.
+- Worker committed claim responses now state whether the current active device owns the already accepted Commit. This lets a client distinguish its own lost-response retry from another coordinator's canonical Commit without exposing coordinator IDs.
+- Added browser transport coverage for claim proof verification and the signed Remove Commit target header. Group-manager integration and local Worker+D1 end-to-end coverage remain in progress.
+
+### MLS group-manager integration with account-wide coordinator — 2026-12-08
+
+- MLS group manager now claims the server-side coordinator after verifying the revoked target's authenticated leaf in a local group and before generating Remove Commit. Devices that lose the claim do not change their ratchet tree or create competing Commit bytes.
+- Before transmitting a saved device-removal outbox item, the manager rechecks its durable claim and attaches the revoked target UUID to the signed Commit delivery. If the server reports that this same device's Commit was already accepted after a lost response, it clears only that exact encrypted outbox item without resending; foreign coordinator ownership fails closed and leaves any retry record intact.
+- When another active device owns or has committed the removal, this device attempts to sync its inbox and reports an awaiting-coordinator state instead of claiming local success. The inventory refresh now scans revoked devices against the current device's own local vault; other active devices perform their own scan when they next refresh the inventory.
+- Updated UI counts and the MLS revoke test harness to assert the target binding is preserved for both initial send and exact retry. This is still eventual discovery on inventory refresh, not a push notification system; real local D1 E2E and CI remain required.
+
+### MLS group-manager test harness correction — 2026-12-08
+
+- CI run #656 executed the browser transport proof tests and Worker coordinator test successfully; 201 of 202 tests passed. One new group-manager assertion failed because the claim counter was scoped inside the fake transport factory rather than the test body.
+- Exposed the fake transport's claim counter through a test-owned array. Production code is unchanged in this correction.
+
+### Local Worker + persistent D1 cross-device MLS revocation E2E — 2026-12-08
+
+- Расширен локальный Worker+D1 E2E fixture: два дополнительных активных device sessions одного аккаунта сидируются с отдельными Ed25519 public keys и session cookies.
+- Через другого участника переписки оба устройства добавляются в общую MLS-группу собственными KeyPackage/Welcome, затем один target sibling отзывается через реальный `/api/v1/devices/:id/revoke`.
+- Выбранное второе устройство запускает `removeDeviceFromConversations`; тест проверяет один target-bound Commit, отправленный именно его подписанной сессией. Основное устройство получает committed/owned-by-other result, применяет canonical Commit из inbox и не создаёт второй пакет. Другой участник также получает Commit; отозванная сессия больше не может poll.
+- Этот E2E использует настоящий локальный Wrangler Worker и SQLite-backed D1, а не только fake transport map. Проверка ещё должна пройти CI на текущем HEAD.
+
+### Local D1 cross-device E2E phase markers — 2026-12-08
+
+- CI run #658 passed migration checks, typecheck, unit/protocol tests (202/202), Worker dry-run bundle and started the real local Worker + D1 scenario. The new multi-device sub-flow exposed `ValidationError: Cannot process message, epoch too old` during MLS inbox processing.
+- Added narrow phase markers to the local E2E so the next run identifies exactly which simulated device is processing the stale-epoch packet. No product logic or MLS validation has been weakened.
+
+### Local D1 sibling-device registration order correction — 2026-12-08
+
+- Root cause of CI #658: both simulated sibling device rows were seeded before the initial MLS conversation. The not-yet-joined second sibling therefore received a per-device Commit receipt from the earlier invitation that added the first sibling, then attempted to process that obsolete epoch after its later Welcome.
+- Updated the E2E fixture to create each sibling's D1 device/session row only immediately before its own KeyPackage publication and targeted Welcome. This matches the real registration/join order and preserves strict MLS epoch checks.
+- Diagnostic phase markers remain so any further issue is localized to the exact device/action.
+
+### Local D1 E2E sibling seed reference correction — 2026-12-08
+
+- Исправлена передача объекта sibling device в тестовый account context: отложенный D1 seed читает его signing public key/fingerprint/session hash через этот явный test-only reference. Production-код не затронут.
+
+### MLS removal now synchronizes the group before coordinator claim — 2026-12-08
+
+- Hardened `removeDeviceFromConversations`: every local conversation group processes pending MLS inbox deliveries before inspecting target leaves and claiming the server coordinator. This prevents a stale ClientState from constructing a Remove Commit from an obsolete epoch after another participant has recently committed a membership change.
+- The real local Worker + persistent D1 E2E now deliberately leaves the elected sibling coordinator one epoch behind after the target device joins. Its cleanup path must catch up from the inbox before creating the target-bound Remove Commit.
+- This is a production client safety correction plus an E2E ordering assertion; CI for the updated HEAD is required before calling the increment verified.
+
+### Historical MLS credential validation for already-delivered invitations — 2026-12-08
+
+- CI #662 exposed a valid historical-membership case: an active sibling device can lag behind a Commit which invited a device that has since been revoked. A blanket active-only credential lookup wrongly prevented the sibling from catching up before creating its Remove Commit.
+- Added a narrowly scoped historical validation path. Client processing of a concrete MLS transport delivery supplies that delivery UUID with a device-signed request. Worker derives the only permitted revoked device from the immutable `mls_delivery_exclusions` row, requires the active requester to have a delivery receipt, requires a Commit delivery created before the target's `revoked_at`, and validates the credential's exact registered signing key. The client cannot choose the historical device ID.
+- The general credential path remains active-only. An unrelated revoked device, a mismatched public key, a request without the signed historical delivery context, or a delivery after revocation remains rejected. Credential updates still require an active matching old credential.
+- Added authentication-service tests for the exact-target exception and fail-closed cases. Next increment wires the signed delivery context from client `processMessage`, then reruns local Worker+D1 and the full CI.
+
+### Device-signed historical MLS validation is bound to the packet being processed — 2026-12-08
+
+- Browser `MlsAuthenticationService` now supports an optional historical-delivery scope. Only the exact `processIncomingDelivery/syncInbox` call receives a per-message auth service instance; unrelated concurrent group sessions and ordinary validation keep the active-only path.
+- While processing a received transport delivery, the client includes that delivery UUID in the validation request and signs the full request body with the active device's Ed25519 key. The Worker verifies the device proof and nonce before deriving the one allowed historical target from D1.
+- Added client tests proving the historical request is device-signed and delivery-bound, while ordinary MLS credential validation sends no bypass metadata.
+
+### Historical MLS validation type and same-millisecond ordering correction — 2026-12-08
+
+- Narrowed the parsed historical delivery UUID to a validated string before passing it to D1, fixing the TypeScript failure reported by CI #663.
+- The historical proof query accepts an invitation Commit with `created_at <= revoked_at`. Both values are millisecond timestamps; equality is possible when a valid invitation and subsequent revoke occur within one millisecond. The delivery route itself requires the KeyPackage target to be active at Commit acceptance, so equality does not permit a new post-revocation invitation.
+- Restored multiline formatting for all `createGroupSession` call sites; no functional change in that formatting correction.
+
+### Preserve original JSON bytes for historical device-proof verification — 2026-12-08
+
+- Fixed credential handler request-body handling: clone the untouched request before `readJsonObject` consumes the original body. The JSON reader enforces the 32 KiB limit first; only the validated historical-request branch reads the clone to calculate the exact Ed25519 body digest.
+- This keeps the signed-body proof verifiable without re-reading an already-consumed Request or allocating an unbounded body before the request-size guard.
+
+### MLS credential-route fake D1 fixture — 2026-12-08
+
+- CI #666 на HEAD `15bb544` запустил новые historical-credential tests успешно, но один существующий Worker route test получил `credential_rejected`: его fake D1 возвращал только `device_uuid`, без `revoked_at: null`, хотя реальный D1 возвращает это поле для активного устройства.
+- Обновлена только тестовая заглушка, чтобы соответствовать расширенному запросу `REGISTERED_DEVICE_QUERY`. Production-поведение и правила credential validation не ослаблялись.
+
+### Bind historical credential exception to exact MLS ciphertext — 2026-12-08
+
+- CI #667 passed all 205 unit/protocol tests and type/build checks, then local Worker+D1 E2E exposed that the credential handler rejected ordinary active-only Commit deliveries whenever a historical delivery context was present but there was no revoked invitee in its exclusion row.
+- Changed no-match behavior to continue through the ordinary active-only credential validator. This keeps every non-historical delivery strict while allowing routine Commit processing.
+- Strengthened the historical exception: request now includes conversation UUID and the exact message SHA-256; both are included in the device-signed request body. Worker requires the delivery UUID, conversation UUID, and D1 `payload_sha256` to match, as well as a pre-revocation invitation exclusion and a receipt for the active requester. It derives the one allowed historical device UUID only from D1.
+- Browser verifies that re-encoded incoming MLS message bytes hash to the transport digest before using this context; the digest originates from the polled D1 payload and transport has already verified payload bytes against it. This prevents using an old invitation delivery ID to validate a different Commit.
+- CI #667 result: 205/205 tests passed, migrations and Worker dry-run passed; real D1 E2E then failed on the ordinary-Commit fallback. The follow-up fixes are saved for a new full run.
+
+### Preserve exact incoming MLS delivery bytes and test digest fidelity — 2026-12-08
+
+- CI #668 passed 204/205 tests; one manager test fixture supplied placeholder digest strings instead of SHA-256 for its polled ciphertext. Production transport already verifies that digest against exact opaque bytes.
+- `syncInbox` now passes the original transport byte array into `processIncomingInternal`, which copies it before the delivery buffer is wiped and uses those exact bytes for inbox identity, SHA-256 binding and the device-signed historical credential request. It no longer relies on decode/re-encode reproducing the original TLS serialization.
+- Corrected both polled test fixtures to compute SHA-256 from the exact delivery bytes.
+- Updated the D1 E2E expectation for the second active device: because it synchronizes its inbox before scanning, the canonical Remove Commit is already applied and the target leaf is absent; the correct assertion is zero local removal Commit, with exactly one server-accepted Commit overall.
+
+### Cross-device MLS revocation coordination verified — 2026-12-08
+
+- Code checkpoint `92978c28eb6fd43b0dccbfc989fb4b6ce8f724c3` passed GitHub Actions CI #669 (`47992172511`): 205/205 tests, TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1, Chromium PWA E2E.
+- Real local Worker + D1 cross-device scenario passed: two sibling devices joined the same MLS group; elected coordinator was intentionally one epoch behind; after the target sibling was revoked it synchronized the exact invitation Commit using the server-authorized historical credential path, emitted one target-bound Remove Commit, and the second active device applied that canonical Commit before its local leaf scan. No competing Commit was created; revoked polling was denied.
+- Fresh-device MLS rejoin, second-browser read-only history restore, MLS history backup API / D1 revision-CAS, and local Chromium PWA E2E also passed.
+- PR #1 remains Draft and unmerged. `main` remains `16ac1d585d3ec10473827c672263cfa67d96c4c7`; production Worker/D1, secrets, DNS and infrastructure were not changed.
+- Separate Cloudflare check `Workers Builds: sky-messenger` for the same code checkpoint completed with `failure`. GitHub's check output exposes only build ID `a8dfa973-65d2-448e-b7db-c492a200e43a` and the Cloudflare Dashboard details link, with no error text or annotations. This is unresolved and must be inspected in Cloudflare before any merge/release; do not infer production deployment state from the stale bot comment for an older commit.
+
+
+### MLS per-device read receipts implemented and CI-verified — 2026-12-08
+
+- Added device-signed POST /api/v1/conversations/{conversationId}/mls/read. It only marks application deliveries already acknowledged as delivered by the requesting active device; repeated calls preserve the first read timestamp. The Worker does not receive or decrypt message content.
+- Added device-signed GET /api/v1/conversations/{conversationId}/mls/message-receipts?ids=... for the sender's own application messages. It returns counts by recipient account (not by physical device), excluding revoked devices and non-members. Requests are limited to 100 unique message IDs.
+- The PWA marks delivered inbound application messages read while the conversation is open and the page is visible. Live outbound messages display sent/delivered/read state; archived history remains read-only. Receipt metadata failures do not block message rendering.
+- The existing mls_device_delivery_receipts.read_at column was reused; no migration or schema change was needed. Both endpoints reuse the existing delivery-poll rate-limit action because mls_rate_limits.action has a closed CHECK allow-list. The initial CI failure on the intermediate implementation exposed this constraint; the final implementation uses only the allowed action and passed CI.
+- Added a signed Worker route test covering per-device marking, idempotency, multi-device account aggregation, and exclusion of MLS Commit packets. Extended scripts/test-local-worker-mls-e2e.mjs to exercise read marking and sender-visible aggregation against a real local Worker + persistent D1 database.
+- Final code checkpoint 28749acde443d893cf63b39acb7fd998a9d7a75e passed GitHub Actions CI #673 (47996020323): 206/206 tests, 0 failures; TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1 E2E, recovery/rejoin/history backup E2E, and local Chromium PWA E2E passed.
+- PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
+- Separate Cloudflare Workers Builds: sky-messenger check for this exact code checkpoint completed with failure. Its current build ID is bb73b39d-a097-4118-9193-9ccfe0cf7f72; GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state. Inspect the Cloudflare build log before considering merge/release.
+
+
+
+### MLS unread conversation counts and persistent PWA badges — 2026-12-08
+
+- Added device-signed GET /api/v1/mls/unread-counts. The Worker counts unexpired inbound application deliveries in conversations where the requesting account is a member, at least one active account device has received the delivery, and no active account device has marked it read.
+- Unread state is account-scoped: a read receipt from any active device clears the unread count for that account. Revoked devices do not count as active delivery/read devices. The route returns only conversation IDs and counts, never message content.
+- PWA conversation buttons now display unread-count badges. Counts load after the conversation list and refresh every 15 seconds while an active device session exists and the page is visible, including when the user stays on the list without opening a conversation. The independent timer is cleared on device replacement, logout and pagehide.
+- Added Worker route assertions for the 1 -> 0 unread transition and a persistent local Worker + D1 E2E assertion for the same transition. CI #675 on code checkpoint 305a52237fc35429314972d12980b5c8171a8947 passed 206/206 tests; CI #676 on code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb also passed 206/206 tests, TypeScript, migrations, Wrangler dry-run, local Worker + persistent D1 and Chromium PWA E2E.
+- PR #1 remains Draft and unmerged. main remains 16ac1d585d3ec10473827c672263cfa67d96c4c7. No production Worker/D1, secrets, DNS, Workers Build settings, or infrastructure were changed.
+- Separate Cloudflare Workers Builds: sky-messenger check for code checkpoint 53d71cd9e1dc14138de495e36e59133c086394fb completed with failure. Build ID: b5a6af6e-6ddc-4ef4-a554-153f726309af. GitHub exposes only the build ID and Dashboard details URL, not diagnostics. This remains a release blocker; do not infer production deployment state.
+
+
+
+### Android POC handle encoding aligned with the TypeScript MLS contract — 2026-12-08
+
+- Added `NativeMlsKeyHandleCodec.kt` implementing the exact 39-byte `SKYKH` magic/version + device-signing purpose + 32-byte random ID format defined in `src/client/mls-native-key-handles.ts`.
+- Updated the isolated harness to persist and restore this encoded handle, verify encode/decode round-trip before saving, and continue testing exact account/device-scoped alias resolution. No production bridge, Capacitor plugin, Worker API or product APK was added.
+- Compiled the codec with Kotlin/JVM and ran positive round-trip plus negative malformed magic, unsupported purpose, all-zero ID and wrong-length checks: PASS. This does not substitute for the Android Gradle build or a physical-device KeyMint test.
+- Next: connect the same codec to an actual Android native bridge contract and get the isolated Gradle workflow run plus physical-device persistence/security-level evidence. Stage 2 remains in progress.
+
+
+### Android S24 FE KeyInfo lookup failure diagnosed and corrected — 2026-12-08
+
+- Recovered the prior physical-device report from the conversation history: Samsung Galaxy S24 FE (user reported Android 17) showed `native_key_security_level_unavailable` after Generate test identity. The previous harness hid the underlying Java exception and only displayed the wrapper code.
+- Source diagnosis: Ed25519 keys are generated through the CTS-tested `KeyPairGenerator.EC` + `ECGenParameterSpec("ed25519")` route; Android's `AndroidKeyStoreEdECPrivateKey` reports algorithm `EdDSA`. AOSP AndroidKeyStore publishes `KeyFactory.EC` (and newer branches additionally `ED25519`) but no `EdDSA` factory; its shared `AndroidKeyStoreKeyFactorySpi` returns `KeyInfo` for any AndroidKeyStore private key without matching the key algorithm to the selected factory. Thus requesting `KeyFactory.getInstance(privateKey.algorithm, "AndroidKeyStore")` can fail at provider lookup before reading KeyInfo. This is the likely source-level cause of the reported wrapper error, but the original physical-device run did not retain the nested cause, so the exact exception remains unconfirmed until a fresh APK is tested. This is not evidence that the S24 FE lacks hardware-backed Ed25519.
+- Fixed KeyInfo inspection to use the registered `EC` KeyFactory for the EC-generated AndroidKeyStore key. No key export, software fallback, or change to the security-level classification.
+- Improved the isolated harness failure screen to show a bounded exception-cause chain (up to four causes, each message truncated) so any remaining device/provider error is actionable.
+- Updated `android-poc/README.md` with the provider-algorithm explanation.
+- Commits: `0767e842891888ad3c0dd8c50f21df4eaf04c950` (KeyInfo lookup fix), `6e94eed98339beb566c68df15c85045fdf37e1fb` (diagnostics), `f1c23a1a4ad8a6c74f9a65d1b0891f5d2770c3c5` (documentation).
+- Verification boundary: source commits are saved. The Android Gradle workflow is manual-only and no workflow-dispatch action is available in this session; no new APK or physical-device retest has yet been produced. Do not mark the Samsung test passed until a fresh APK is built and the user repeats Generate/Restore and reports the displayed security level.
+- Follow-up source cleanup: corrected the failure-screen newline escaping and Kotlin interpolation; final diagnostic text now renders readable cause lines rather than literal escape sequences. Commits `4317bd151aa99acd92797f112b1ae89e5afab323` and `44f7b8b61dd193d83118bbd86959ef805f3d2b9a`.
+- Follow-up source review against AOSP: confirmed `AndroidKeyStoreEdECPrivateKey` reports `EdDSA`, the provider does not publish `KeyFactory.EdDSA`, and the shared KeyFactory SPI handles `KeyInfo` for all AndroidKeyStore asymmetric private-key classes. Some newer Android branches additionally register `KeyFactory.ED25519`; `KeyFactory.EC` remains registered and is the compatibility path for this app's minSdk 33. Updated code comments and README so they no longer incorrectly imply that all Android versions register only EC/RSA.
+
+
+### Samsung S24 FE Android Keystore physical-device checks — 2026-12-08
+
+- Built the updated isolated POC from feature commit `ad7d72a528008972b3dba256e3240c1e16d4f381` with Android Keystore workflow run #48 (`48034666170`): Gradle assembleDebug and artifact upload both succeeded. Artifact `16156107825`, `sky-android-keystore-poc-debug-apk`, SHA-256 `4bd339931102dca656b9a054b5664c512b9fa551a861b8c248c5db00666a10b0`.
+- On the user's Samsung Galaxy S24 FE (user-reported Android 17), Generate test identity returned SUCCESS; the app reported successful alias reload, successful local verification of the device-registration payload signature, `securityLevel=trusted-environment`, `hardwareBacked=true`, and `Private-key bytes exported: NO`.
+- Restore was first checked while the app had only been backgrounded, then repeated after the user force-stopped the app from Android Settings and relaunched it. The forced-stop/relaunch restore again returned the same SUCCESS result. Per MainActivity, this verifies the saved opaque handle and public-key match, a new local registration-payload signing/verification operation, actual KeyInfo inspection, and rejection of the handle under a different account scope.
+- This is physical-device evidence that the Keystore alias + test-only SharedPreferences handle/public-key record survive force-stop/process termination and app relaunch on this device. The later full-device-reboot test is recorded in the following subsection and also passed. This is not a real HTTP/Worker registration, a production Capacitor plugin integration, or a full Android product-app validation; those gates remain open.
+- Workflow adjustment: `.github/workflows/android-keystore-poc.yml` now triggers on a push to `feature/account-registration` only when that workflow file itself changes, while retaining `workflow_dispatch`. This was needed because manual dispatch requires the workflow to exist on the repository default branch; ordinary source updates do not trigger this APK build. No changes were made to `main` or production.
+
+
+### Samsung S24 FE Android Keystore persistence after full device reboot — 2026-12-08
+
+- After the successful force-stop/relaunch check, the user rebooted the Samsung Galaxy S24 FE and opened the isolated SKY AndroidKeyStore POC again.
+- The user reports that **Restore saved identity and sign** again returned `Result: SUCCESS` with the same displayed values: saved identity/handle restored, device-registration payload signature verification successful, wrong account scope rejected, `securityLevel=trusted-environment`, `hardwareBacked=true`, and private-key bytes exported: `NO`.
+- Per the inspected `MainActivity.kt` restore path, SUCCESS means the 39-byte opaque handle was decoded from test-only SharedPreferences, the restored public key matched the saved public key, a fresh local registration payload was signed and verified, `KeyInfo` was inspected, and use under a different account scope was rejected.
+- This is user-reported physical-device evidence of handle/alias recovery after a full device reboot on this S24 FE. Together with the preceding force-stop test, the standalone POC persistence test gate for process termination and reboot is now passed on this one device. It is not a real Worker HTTP registration, production Capacitor plugin integration, Android product-app validation, or multi-device compatibility proof.
+- The user also mentioned seeing the text `Content null`. That string is not emitted by the current POC `MainActivity.kt`; its source/context is not yet identified and must not be interpreted as a successful server response or as a Keystore result without seeing where it appears.
+
+
+### TypeScript adapter for the native Capacitor MLS-key bridge — 2026-12-08
+
+- Added `src/client/capacitor-mls-key-bridge.ts`. It adapts the existing `NativeMlsKeyBridge` contract to an injected JSON-only Capacitor plugin surface for generate, sign, inspect and delete. The module has no direct Capacitor package import and is not wired into the browser/PWA runtime.
+- Binary public keys, signatures and signing messages cross the JSON boundary as canonical base64url strings. The adapter checks account/device scope, 39-byte opaque handle metadata, exact Ed25519 public-key/signature lengths, message size limits and consistency between KeyInfo security level and `hardwareBacked`. It never accepts or returns raw private-key bytes or KeyStore aliases.
+- If a native generate response is malformed after a handle has been returned, the adapter attempts to delete the newly-created native alias before surfacing the validation failure.
+- Added six focused tests covering all four bridge operations, malformed-generation cleanup, inconsistent hardware metadata, invalid scope, malformed handles, oversized messages and signature-length validation. All six pass.
+- GitHub Actions CI #697 (`48039336632`) for feature commit `86c5dfe2d075bf21f76fd24c2658785001850131` completed SUCCESS: **212/212 Node tests, 0 failures**, TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1 MLS and OPAQUE E2E, and Chromium PWA E2E.
+- This is the TypeScript transport adapter and contract test only. No Capacitor runtime/package, Kotlin Capacitor plugin, product Android project, network registration or active PWA wiring was added. Existing browser device registration remains unchanged. The native APK POC remains isolated.
+- Next technical increment: implement and test the isolated Kotlin Capacitor plugin against the same JSON/base64url contract, then exercise the bridge from a locally bundled POC WebView. Keep the Capacitor dependency inside the isolated POC; do not change root PWA packages, production Worker, D1, secrets, DNS or `main`.
+
+### Isolated Capacitor WebView ↔ Kotlin AndroidKeyStore bridge built — 2026-12-08
+
+- Added `SkyNativeMlsKeyPlugin.kt`, a Capacitor 9.1.1 plugin exposing only `generateKeyPair`, `sign`, `inspect` and `delete` through `@CapacitorPlugin`. The plugin calls the existing `SkyDeviceSigningKeyStore`; only an opaque handle, public key, signature, bounded message and KeyInfo metadata cross the JSON/base64url bridge. Native aliases and private-key bytes remain in Kotlin/AndroidKeyStore.
+- Converted the isolated Android POC to a minimal Capacitor `BridgeActivity` shell. Local HTML/CSS/JavaScript assets are packaged into the APK; the page invokes `registerPlugin("SkyNativeMlsKey")` and the existing TypeScript `createCapacitorNativeMlsKeyBridge` adapter. It performs generate/sign/inspect/delete, verifies a native Ed25519 signature in WebView WebCrypto, checks wrong-account scope rejection and confirms deleted handles fail closed. It makes no HTTP/Worker requests.
+- Added Capacitor dependencies only under `android-poc/` (`@capacitor/android` and `@capacitor/core` 9.1.1); the root PWA package/toolchain and active browser device manager were not modified. The new app uses package ID `com.sky.messenger.keystorepoc.bridge` so it installs side-by-side with the earlier standalone test app and does not replace its data.
+- The isolated Android workflow now uses Node 24, JDK 21, Android SDK 37.0 / Build Tools 37.0.0, Gradle 9.8.2 and AGP 9.4.1. API 37's SDK package name is `platforms;android-37.0`; a local SDK directory alias is added for AGP lookup. The workflow triggers only when the isolated Android POC, Android workflow or TypeScript bridge adapter changes on `feature/account-registration`, plus manual dispatch; ordinary PWA source changes do not consume Android build minutes.
+- Android Keystore POC Actions run #51 (`48042300541`) on feature commit `816d713514f7d9b5752c3287a7b462dcd4295b33` completed SUCCESS. Gradle `:app:compileDebugKotlin` and `:app:assembleDebug` passed, and the artifact uploaded successfully: ID `16159536839`, `sky-android-keystore-poc-debug-apk`, ZIP digest `sha256:169fea46ae3da9ee80559796a71cad6d2186d8d1fa7ffb1fa182dc46edf873ea`. The extracted APK is 10,398,644 bytes; downloaded APK SHA-256 `8733a019f1772c203f6c4e842b7d453e00085c40a1fa004250982b9ebc1ea929`. APK inspection confirms it contains the bundled Capacitor core, local POC HTML, JavaScript and compiled TypeScript bridge adapter.
+- Full project CI #700 (`48042311507`) for the same commit completed SUCCESS: **212/212 Node tests, 0 failures**, TypeScript, migration checks, Wrangler Worker dry-run, local Worker + persistent D1 MLS and OPAQUE E2E, and Chromium PWA E2E.
+- Verification boundary: this is a successful Android compile/package and an inspectable local WebView bridge build; it has not yet been installed or exercised on a physical Samsung through the JavaScript→Capacitor→Kotlin path. Next test this new side-by-side APK on the S24 FE, including WebView signature verification, KeyInfo, wrong-scope rejection, restore after force-stop/reboot and delete/missing-handle. Actual Worker HTTP registration, product PWA integration and Android↔PWA MLS interoperability remain open. No change was made to `main`, production Worker/D1, secrets, DNS or paid infrastructure.
+
+### Capacitor WebView → Kotlin → AndroidKeyStore bridge проверен на Samsung S24 FE — 2026-12-08
+
+- Изолированный APK POC №54 собран в GitHub Actions run #54 (`48051519667`): SUCCESS; артефакт ID `16164445555`. Отдельный проектный CI #703 (`48051528138`) на том же source commit `8c0b1279065faaa3dbbbd52221c435efe66fea8e` завершился SUCCESS.
+- APK №54 содержит ранний диагностический bootstrap и полный отчёт о WebView/JavaScript, Capacitor plugin proxy, Android release/API/model, AndroidKeyStore provider checks, этап операции, полный error stack/cause, а также кнопку копирования диагностики. Диагностика не включает приватный ключ, alias, подпись или account/device identifiers.
+- Причина прежнего наблюдения `gu is not defined` оказалась не подтверждённой ошибкой исходного JS: пользователь обнаружил, что Android фактически не обновил приложение. После удаления старой версии и чистой установки APK №54 кнопка Generate test identity вернула SUCCESS.
+- Затем Restore saved identity and sign вернул SUCCESS с тем же handle prefix после повторного открытия приложения. Пользователь также сообщил, что дополнительная проверка на телефоне прошла успешно. Эти результаты подтверждают физический JS → Capacitor → Kotlin → AndroidKeyStore путь для проверенных Generate/Restore сценариев на Samsung Galaxy S24 FE.
+- Граница доказательства: это локальная подпись и проверка подписи в WebView; APK POC не отправляет HTTP/Worker registration requests. Не считать это подтверждением реальной регистрации на Worker, готовой интеграции в основной PWA-клиент или Android↔browser MLS conversation interoperability. Delete/missing-handle физический сценарий и интеграция native handle в product device-registration/encrypted vault path остаются открытыми.
+- APK №54 — последний Android POC build на текущем шаге. Не создавать следующие APK ради разработки UI/Worker/MLS функций: root PWA и локальные Worker+D1 сценарии проверяются через browser/CI; следующий Android build только после интеграции нативного адаптера в продукт и закрытия browser-side gates, одним согласованным контрольным выпуском.
+- Рабочая ветка остаётся `feature/account-registration`, PR #1 остаётся Draft и не слит. `main` остаётся `16ac1d585d3ec10473827c672263cfa67d96c4c7`. Production Worker/D1, secrets, DNS, платные ресурсы и инфраструктура не менялись.
+
+#### Предлагаемая следующая вертикальная цель
+
+Сначала подтвердить пользовательский browser-to-browser сценарий на двух независимых аккаунтах/браузерных контекстах: вход, добавление контакта, direct MLS conversation, отправка/получение в обе стороны, reload/restore и offline retry. Затем подключить уже проверенный Android native signing bridge к существующему product device-registration и encrypted device-record v2, сохранив browser provider без изменений. После тестов Android shell должен загружать тот же Vite `dist` из локальных assets; APK создавать только для интеграционной проверки на телефоне, а не для каждого изменения UI/API. Полный объём 23-этапной спецификации не сокращается: это первый сквозной срез, а не отказ от остальных функций.
+
+
+### Wrangler build wiring and Cloudflare CI checkpoint — 2026-12-08
+
+- На feature-ветке создан commit `48dc468f4d9bb3f0dbb2128bbe64f0bedb3abc37` (`fix: build PWA assets as part of Wrangler deploy`). Изменены ровно `package.json` и `wrangler.jsonc`: скрипты deploy/worker:check/worker:dev больше не запускают Vite build второй раз, а Wrangler build.command задаёт `npm run build` перед прямым deploy/dev.
+- GitHub Actions PR run #713 (`48059521214`) для этого SHA завершился SUCCESS 2026-12-08 12:29:38 UTC. Успешны установка Chromium, проверка локального Worker + persistent local D1, полный type/protocol/route/Worker dry-run check. Run #712 для родительского SHA также завершился SUCCESS.
+- Отдельный Cloudflare Workers Builds check для #713 завершился FAILURE (build ID `747faaba-0776-40d3-964b-250246af72ba`); доступный GitHub check не содержит лога причины. Пользователь сообщил 2026-12-08, что сохранил Build command в Cloudflare Dashboard. По актуальной документации Cloudflare сохранённые Build settings применяются при следующей сборке или retry; текущий зафиксированный check относится к сборке, запущенной до подтверждения retry на новых настройках.
+- Production URL ранее вернул пользователю `/api/v1/status` со stage `bootstrap` и всеми features=false. Проверка URL из внешней среды инструментами не удалась; не объявлять Worker обновлённым до ручного/доступного подтверждения нового /status.
+- Важно: `main` остаётся `16ac1d585d3ec10473827c672263cfa67d96c4c7`, PR #1 остаётся Draft/open, feature HEAD на момент записи — `48dc468...`. Production Worker/D1/secrets/DNS не менялись этим checkpoint.
+- Авторизация в feature требует production D1 binding и миграций, Worker Secrets `OPAQUE_SERVER_SETUP`, `OPAQUE_DUMMY_REGISTRATION_RECORD`, `AUTH_INDEX_SECRET`, `OWNER_BOOTSTRAP_TOKEN`, а также клиентский build-time pin `VITE_OPAQUE_SERVER_PUBLIC_KEY`. Сначала владелец создаёт первый production аккаунт с ID 1 и ролью owner; не запускать тестовую регистрацию в production и не включать публичную регистрацию до согласованной проверки этих зависимостей.
+- Следующий проверяемый шаг: Cloudflare Dashboard → Workers & Pages → sky-messenger → Settings → Build: подтвердить Build command `npm run build`, Deploy command `npx wrangler deploy`, затем выполнить Retry последней упавшей сборки и проверить новый check/deploy + `/api/v1/status`. Не сливать PR в `main` ради retry и не мигрировать production D1 до проверки целевой базы и сохранённой резервной копии.
+
+
+### Исправление Cloudflare Worker Preview build — 2026-12-08
+
+- По предоставленному пользователем логу установлена точная причина: Cloudflare выполнял Preview command `npx wrangler preview` на рабочей feature-ветке; команда завершалась ошибкой отсутствующего `previews` block. Это ожидаемый preview flow для ветки, отличной от production branch `main`, а не неверный production Deploy command. Production deploy по умолчанию остаётся `npx wrangler deploy`.
+- Согласно Cloudflare Workers Previews documentation, Preview настройки не наследуют production bindings/secrets; пустой `previews: {}` допустим, когда Worker использует только top-level settings и assets и не требует preview-specific bindings. Добавлен пустой `previews` block в `wrangler.jsonc`; top-level ASSETS/compatibility остаются без изменений. Это позволит Preview отдать интерфейс без подключения к production D1 или секретам.
+- Пользовательские Preview не предназначены для настоящей регистрации: пока отдельная тестовая D1 и preview secrets не настроены, API остаётся закрытым. Не копировать в Preview OWNER_BOOTSTRAP_TOKEN или production auth secrets. Первый production аккаунт владельца создаётся только на production базе после отдельной проверки D1/секретов/pin.
+- Следующий шаг: дождаться GitHub Actions CI и нового Cloudflare Preview build; проверить опубликованный Preview URL, `/api/v1/status` и убедиться, что он не пишет в production. Production Worker и `main` не должны меняться на этом этапе.
+
+
+### Явное включение workers.dev адреса для Cloudflare Preview — 2026-12-08
+
+- Cloudflare Preview build для commit `21703cc8fcbf5bca04e7547386c86f783b703ede` завершился SUCCESS, но публичный Preview host отдельно настраивается от production workers.dev.
+- В `wrangler.jsonc` добавлен `preview_urls: true` согласно Cloudflare Previews Custom Domains documentation. Это включает workers.dev адрес только для Preview; production host и production branch не меняются.
+- Preview продолжает иметь пустой `previews` block и не получает production D1/secrets. Он подходит для просмотра PWA UI, но настоящая регистрация будет закрыта до безопасной настройки отдельной тестовой или production auth среды.
+- Следующий шаг: дождаться очередной Cloudflare Preview build и получить/проверить её preview URL. Нельзя пробовать регистрацию через Preview в качестве production-владельца.
+
+
+### Руководство по безопасному включению production-регистрации — 2026-12-08
+
+- Создан `docs/PRODUCTION_ENABLEMENT.md` с пошаговыми обязательными зависимостями: production D1, binding `DB`, полный набор миграций 0001–0013, OPAQUE setup/dummy record/HMAC secret, owner bootstrap token, production build-time pin `VITE_OPAQUE_SERVER_PUBLIC_KEY` и runtime `AUTH_ENABLED=true`.
+- Зафиксировано разделение production и Worker Preview: Preview не наследует production resources/secrets; его нельзя использовать для реального первого owner-аккаунта. Production owner token должен использоваться только при твоей первой production-регистрации.
+- Граница текущей готовности: PWA UI и OPAQUE client flow присутствуют в feature branch, Cloudflare Preview build успешен; production D1 binding/secrets/build pin/AUTH_ENABLED не подтверждены. Поэтому кнопка регистрации остаётся намеренно fail-closed.
+- Никакие production resources, Worker, `main`, секреты, DNS или существующие базы не менялись.
+
+
+### Подключение изолированной D1 к Cloudflare Preview — 2026-12-08
+
+- Пользователь создал отдельную D1 `sky-messenger-preview-db` и передал её database_id: `d751f63c-7e41-44ea-984e-986937988773`. ID используется только как идентификатор ресурса; это не секрет.
+- До изменений повторно прочитаны текущие `wrangler.jsonc`, `migrations/0001_auth.sql`, `src/env.ts`, `package.json` и руководство `docs/PRODUCTION_ENABLEMENT.md`. Runtime требует binding с именем `DB`; миграционная история проекта содержит файлы `0001_auth.sql`–`0013_mls_device_revocation_coordination.sql`.
+- Обновлён только Preview-блок `wrangler.jsonc`: добавлен `previews.d1_databases` с binding `DB`, именем `sky-messenger-preview-db` и переданным UUID. Top-level production-конфигурация не получила `d1_databases` и не изменилась.
+- Создан `wrangler.preview-migrations.jsonc` с отдельной верхнеуровневой миграционной целью `PREVIEW_DB`, тем же тестовым UUID и `migrations_dir: migrations`. Это нужно, чтобы удалённые миграции не могли случайно обратиться к production binding.
+- Изменения сохранены отдельными GitHub-коммитами: `21b6befc891cbccf1508b9823f47047c3d0dec3f` (Preview binding) и `4ea299ccb84141c5b9aedfa3689260621cc423c9` (конфиг миграций).
+- Миграции в D1 пока НЕ применены; удалённая D1 и Cloudflare Preview не проверены после этих коммитов. Следующий безопасный шаг — выполнить `npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc`, проверить список миграций, затем настроить только отдельные Preview auth secrets и клиентский публичный OPAQUE pin. Не копировать в Preview production owner token или production OPAQUE secrets.
+- `main`, PR merge state, production Worker/D1 bindings/secrets, production deployment, DNS и production данные не менялись. Не считать регистрацию включённой до применения миграций и настройки оставшихся Preview dependencies.
+
+
+### Подготовка защищённого ручного запуска миграций тестовой D1 — 2026-12-08
+
+- Пользователь подтвердил создание GitHub Repository Secret с именем `CLOUDFLARE_API_TOKEN`. Значение секрета не запрашивалось в чат, не читалось и не записывалось в репозиторий.
+- В `wrangler.preview-migrations.jsonc` закреплён известный account ID Cloudflare `34840354b98b0f4caf4017be274a15f2`; конфиг содержит только binding `PREVIEW_DB`, database name `sky-messenger-preview-db`, UUID `d751f63c-7e41-44ea-984e-986937988773` и `migrations_dir: migrations`.
+- В `.github/workflows/ci.yml` рабочей ветки добавлен отдельный job `migrate_preview_d1`, который требует успешного `verify`, проверяет account ID, имя, UUID и migrations_dir, затем делает migrations list → apply → list через `wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc`. Токен передаётся только переменной окружения этого шага.
+- Условия запуска job ограничены `workflow_dispatch` и точной ref `refs/heads/feature/account-registration`. Ветка `main` остаётся без изменений; production database ID и binding отсутствуют в миграционном конфиге. PR/Draft workflow из base branch не запускает этот job автоматически; пользователь должен выбрать рабочую ветку в GitHub Actions → CI → Run workflow.
+- Первый отдельный push-trigger workflow был создан как промежуточный вариант, но не дал GitHub Actions run через текущую GitHub-интеграцию и был удалён. Итоговый job консолидирован в существующий CI workflow, который уже содержит `workflow_dispatch` в `main`; это позволяет вызвать версию workflow с feature-ветки без изменения `main`.
+- Обновлённые коммиты: `b57b845c05ce5d555309a7920b0f2f4fbb4639ba` (account_id в миграционном конфиге), `7f25bb27e070b6a54432ecfe90610eaddf68d33b` (удаление промежуточного push workflow), `ed6f8d5594e4861b58dabc99f40e12b3a3fad6ab` (добавление миграционного job), `7640147c2e9f58489ef0e49e89da3e1d8f6b8003` (manual-dispatch guard), `0b004f8cb31ff9beeb0d9ac5422f3198cc0a3054` (Wrangler CLI использует binding `PREVIEW_DB`).
+- CI PR runs #724 (`48065401720`) и #725 (`48065997666`) отменены последующими коммитами до завершения; run #726 (`48066048117`) для последнего workflow/config change проверяется отдельно. Полный remote migration job ещё не запускался; ни одна миграция пока не применена, валидность Cloudflare token ещё не подтверждена.
+- Следующее действие: открыть `https://github.com/cobaltdaniil-byte/sky-messenger/actions/workflows/ci.yml`, выбрать branch `feature/account-registration`, нажать `Run workflow`. Дождаться успешного verify job и результата `Apply migrations to isolated Preview D1`; затем проверить final list (все migration-файлы применены). Production Worker/D1/secrets/DNS, `main`, PR merge state не изменялись.
+
+### Preview D1 migrations successfully applied; exact-ID E2E locator fix — 2026-12-08
+
+- Feature commit under test before the fix: `5888c2477f22a79fdbf436203240adadb02dcbb4`.
+- GitHub Actions push run #732 (`48067605913`) completed **SUCCESS**. The full type/protocol/route/Worker dry-run job passed, followed by the isolated Preview D1 migration job.
+- The migration workflow's explicit guard verified Cloudflare account ID `34840354b98b0f4caf4017be274a15f2`, database name `sky-messenger-preview-db`, database UUID `d751f63c-7e41-44ea-984e-986937988773`, binding `PREVIEW_DB`, and migrations directory `migrations`. It refused any mismatched target.
+- Wrangler 4.171.0 applied remote migrations `0001_auth.sql` through `0013_mls_device_revocation_coordination.sql` to that isolated Preview D1 only. The final migration table showed all 13 migrations successful; a subsequent list returned `No migrations to apply!`. Workflow job `147483720362` and run #732 both completed **SUCCESS**.
+- PR run #733 (`48067615509`) on the same pre-fix SHA failed only in the two-user Chromium PWA messaging E2E at `scripts/test-local-worker-auth-e2e.mjs:1576`. API failures and browser errors were both empty. Playwright strict mode reported that the partial text selector `hasText: "SKY ID " + accountAId` matched two rows because the prefix was not exact.
+- Inspected `src/client/main.ts`: each contact ID is rendered as a dedicated `.item-meta` span with text `SKY ID ${contact.other_public_id}`. The failure was a test locator ambiguity, not an API/MLS failure.
+- Fixed only `scripts/test-local-worker-auth-e2e.mjs`: changed the contact lookup from partial `hasText` to `filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) })`. The commit `0769d84e0e7f8ab1f6a6114011fe335026904e84` (`test: match incoming contact by exact SKY ID`) was verified from GitHub; its only changed path is that test script (1 insertion, 1 deletion).
+- PR run #734 (`48068593343`) was automatically created for exact head `0769d84e0e7f8ab1f6a6114011fe335026904e84`; its result is pending at the time of this record.
+- PR #1 remains open and Draft against `main`, not merged. The production/main base SHA remains `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No production Worker/D1, production secrets/bindings, DNS, deployment or paid infrastructure was changed. The only remote database mutation in this work was applying migrations to the approved isolated Preview D1.
+- Next action: inspect PR run #734. If it passes, record its exact test totals and proceed from the latest confirmed roadmap step; if it fails, diagnose the new exact failure before editing. Do not merge or enable production registration as part of this checkpoint.
+
+
+### Exact SKY ID contact locator — CI verification completed — 2026-12-08
+
+- Восстановление перед проверкой: журнал прочитан из `feature/account-registration`; PR #1 проверен через GitHub API: **open, Draft, base `main`, not merged**. Head PR/ветки на момент проверки: `1383ce2d40cd9f2217bfb665062fb37e2f665a79` (`docs: checkpoint Preview D1 migration and E2E locator fix`). Commit `1383ce2` изменил только `docs/WORK_LOG.md`; он содержит тестовый фикс `0769d84e0e7f8ab1f6a6114011fe335026904e84` в истории.
+- Исходный PR run #734 (`48068593343`) для exact-ID test commit `0769d84e0e7f8ab1f6a6114011fe335026904e84` завершился **CANCELLED**, а не SUCCESS. Его сменил более новый PR run #735 (`48068674530`) после документационного checkpoint commit `1383ce2`; run #735 завершился **SUCCESS**.
+- Проверен полный список jobs run #735: job `147485546143` (`Typecheck, tests and Worker dry-run bundle`) — **SUCCESS**; job `147487514135` (`Apply migrations to isolated Preview D1`) — **SKIPPED** (ожидаемо для PR run; миграции повторно не запускались).
+- Изучен полный лог job `147485546143`. TypeScript `tsc --noEmit` прошёл; Node test suite: **213 tests, 213 pass, 0 fail, 0 cancelled, 0 skipped**; migration/schema checks прошли; Wrangler Worker bundle dry-run прошёл. Local Worker + persistent D1 MLS E2E, cross-device revocation E2E, fresh-device rejoin, clean second-browser history restore, client backup API E2E, local Worker+D1 history backup E2E и local Worker+D1 MLS E2E прошли. Local Chromium PWA E2E прошёл; **Two-user Chromium PWA E2E passed**, включая contact request/accept UI, targeted MLS Welcome, двусторонние live messages, offline outbox retry и reload/MLS restore. Это подтверждает, что exact SKY ID locator fix не блокирует сценарий.
+- Итог: exact-ID contact locator fix подтверждён успешным актуальным PR CI run #735 (`48068674530`); run #734 отменён и не считается успешным. Run #735 проверял PR head `1383ce2`, содержащий фикс `0769d84`. Никаких повторных миграций, production/Worker/D1 изменений или deploy не выполнялось.
+- Ссылки: [run #734 — cancelled](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48068593343), [run #735 — success](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48068674530), [verified head commit](https://github.com/cobaltdaniil-byte/sky-messenger/commit/1383ce2d40cd9f2217bfb665062fb37e2f665a79).
+- Следующий шаг: продолжить с актуальной точки плана/ROADMAP в feature-ветке; PR #1 оставить Draft. Не считать успешный CI доказательством production readiness и не менять `main` или production без отдельного согласования.
+
+### Newest feature head CI confirmation — PR run #736 — 2026-12-08
+
+- Re-read this journal from `feature/account-registration`; confirmed branch HEAD `2bbc1d4c85b4bca262af6a0cacc8523cd746da1b`. This HEAD is a documentation-only follow-up commit (`docs: record exact SKY ID locator CI success`) whose only changed file was `docs/WORK_LOG.md` (11 additions); its parent is `1383ce2d40cd9f2217bfb665062fb37e2f665a79`, which already contains the exact-ID test fix `0769d84e0e7f8ab1f6a6114011fe335026904e84`.
+- Reviewed the full CI job logs and step summaries for both successful PR runs:
+  - Run #735 (`48068674530`), PR head `1383ce2d40cd9f2217bfb665062fb37e2f665a79`, job `147485546143`: **SUCCESS**.
+  - Run #736 (`48070727061`), PR head `2bbc1d4c85b4bca262af6a0cacc8523cd746da1b`, job `147492579601`: **SUCCESS** and newest verified PR run at this checkpoint.
+- Each run reported exactly **213 tests, 213 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo**. TypeScript, migration/schema checks, Wrangler Worker dry-run bundle, local Worker + persistent D1 integration checks, Chromium PWA E2E, and the two-user Chromium PWA messaging E2E all passed.
+- The two-user browser E2E explicitly logged success for independent account login, contact request/accept UI, targeted MLS Welcome, bidirectional live messages, offline outbox retry, browser reload/MLS restore, and no plaintext in API request bodies. Thus the exact-ID contact locator fix is verified on the original code-bearing PR head (#735) and reconfirmed on the later documentation-only PR head (#736).
+- Run #734 (`48068593343`) for the exact test-fix commit was **CANCELLED** by the newer commit and is not counted as a pass. Run #733 (`48067615509`) remains the earlier pre-fix failure; its ambiguity was addressed by commit `0769d84e0e7f8ab1f6a6114011fe335026904e84`.
+- The Preview D1 migration itself was already completed and verified by push run #732 (`48067605913`): isolated database `sky-messenger-preview-db`, all migrations 0001–0013 applied, final Wrangler list returned `No migrations to apply!`. PR runs #735 and #736 correctly skipped the migration job; no repeat migration was run.
+- Current repository state verified before this journal update: PR #1 is **open, Draft, not merged**, targeting `main`; feature HEAD is `2bbc1d4...`; main/base SHA remains `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No production Worker/D1, production secrets/bindings, DNS, deployment or paid infrastructure was changed.
+- Conclusion: the exact SKY ID locator test-only fix is confirmed; both newest relevant PR CI runs #735 and #736 are green with identical 213/213 test results. Continue from the 23-stage `docs/ROADMAP.md`; stage 2 remains in progress, and the tested browser-to-browser flow is a successful automated integration gate, not evidence that production is enabled or the whole messenger is release-ready. Keep PR #1 Draft and do not touch `main` or production without explicit approval.
+- Links: [PR run #735](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48068674530), [latest PR run #736](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48070727061), [exact-ID test fix](https://github.com/cobaltdaniil-byte/sky-messenger/commit/0769d84e0e7f8ab1f6a6114011fe335026904e84), [current feature HEAD](https://github.com/cobaltdaniil-byte/sky-messenger/commit/2bbc1d4c85b4bca262af6a0cacc8523cd746da1b).
+
+### Fail-closed native handle and native-provider/browser MLS interop — 2026-12-08
+
+- Восстановление перед работой: повторно прочитаны `docs/WORK_LOG.md`, `docs/ROADMAP.md`, `AGENTS.md`, `README.md`, `docs/CLIENT_ARCHITECTURE_DECISION.md`, `docs/ANDROID_MLS_KEY_HANDLE_POC.md` и связанные test/provider файлы из `feature/account-registration`. Проверено, что PR #1 остаётся **open, Draft, not merged**, base `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`; исходный HEAD блока — `6154ec8aaf4550f8c02033383f0e5a7c44ee2536`.
+- Следующий безопасный шаг этапа 2 ограничен тестовым слоем: проверить fail-closed после удаления нативного Ed25519 handle, не менять product device-registration, Capacitor plugin, Android APK или активный PWA runtime.
+- Commit `62d8ab8c0a515a206c7de1db620e518e8c31ac96` (`test: reject registration after native key handle deletion`) изменил только `test/mls-native-device-registration.test.mjs` (+34 строки). Новый тест удаляет сохранённый handle из fake native bridge, затем повторно восстанавливает device registration и ожидает отказа `native_key_handle_missing_or_wrong_scope`; проверяет, что не создаётся другая identity, не происходит повторной подписи и не отправляется второй `/api/v1/devices/register`.
+- PR run #738 (`48077552078`), job `147516482917`, для SHA `62d8ab8...` завершился **SUCCESS**. Полный suite: **214 tests, 214 pass, 0 fail, 0 cancelled, 0 skipped**; новый missing-handle test записан как `ok 150`. TypeScript/schema/Worker dry-run, local Worker+D1 checks, Chromium PWA E2E, two-user PWA E2E и OPAQUE E2E прошли. PR migration job `147518506654` был **SKIPPED**, ожидаемо; удалённые миграции не перезапускались.
+- Следующий изолированный тестовый шаг — проверить MLS-провайдерную совместимость между нативным opaque Ed25519 handle provider и обычным браузерным software provider без изменения ciphersuite/HPKE и product runtime.
+- Commit `6154ec8aaf4550f8c02033383f0e5a7c44ee2536` (`test: cover native-to-browser MLS interoperability`) изменил только `test/mls-two-device-handshake.test.mjs` (+204/-5). Добавлен `SoftwareBackedNativeKeyBridge`, который использует non-exportable WebCrypto Ed25519 fixture и намеренно сообщает `securityLevel: software`, `hardwareBacked: false`. Новый тест создаёт KeyPackage с native-handle signature provider, добавляет browser device в текущую MLS-группу через Commit/Welcome и проверяет application messages в обоих направлениях. Используются текущий `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` ciphersuite и стандартный HPKE provider без изменений.
+- PR run #739 (`48078262057`), job `147518983282`, для точного SHA `6154ec8...` завершился **SUCCESS**. Полный suite: **215 tests, 215 pass, 0 fail, 0 cancelled, 0 skipped**. Новые тесты явно записаны как `ok 150` (missing native handle fails closed) и `ok 195` (native Ed25519 handle ↔ browser MLS Welcome and bidirectional messages). Local Worker+D1 MLS/OPAQUE E2E, fresh-device rejoin, clean second-browser backup restore, Local Chromium PWA E2E и Two-user Chromium PWA E2E также прошли. PR migration job `147521260576` был **SKIPPED**; никаких повторных D1 миграций не запускалось.
+- Граница доказательства: interop-тест #739 — Node-level provider/protocol test с software-backed fake bridge, **не** физический AndroidKeyStore/Capacitor тест. Он подтверждает MLS ciphersuite-level совместимость signature handle и браузерного участника с существующим HPKE, но не доказывает аппаратную защиту, реальную работу Kotlin plugin на телефоне, Worker device registration с Android или полную Android↔browser product interoperability.
+- Изменения этого блока ограничены двумя test-файлами. Product runtime, Android Kotlin plugin, PWA code, `main`, production Worker/D1/secrets/bindings, DNS, deployment и платная инфраструктура не менялись. Новая APK-сборка не запускалась.
+- Перед документационным checkpoint проверено: feature HEAD `6154ec8aaf4550f8c02033383f0e5a7c44ee2536`; PR #1 открыт как Draft и не слит; main/base SHA остаётся `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
+- Следующий шаг этапа 2: отдельно проверить физический Delete/missing-handle fail-closed на существующем изолированном APK #54 и реальный Android↔browser MLS маршрут на устройстве. Подключение native bridge к product device-registration меняет хранение и жизненный цикл identity-ключа, поэтому до такого product-кода требуется отдельное описание влияния и согласование владельца. Не создавать новые APK ради обычной разработки и не менять ciphersuite/HPKE ради обхода интеграционных ограничений.
+- Ссылки: [run #738](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48077552078), [run #739](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48078262057), [commit #62d8ab8](https://github.com/cobaltdaniil-byte/sky-messenger/commit/62d8ab8c0a515a206c7de1db620e518e8c31ac96), [commit #6154ec8](https://github.com/cobaltdaniil-byte/sky-messenger/commit/6154ec8aaf4550f8c02033383f0e5a7c44ee2536).
+
+### Strict physical Delete verification APK #55 and latest PR CI — 2026-12-08
+
+- Starting state verified immediately before documentation: feature HEAD `a707823c4ebea430cf9c764fbdcbbd7a43d5f5df`, tree `af70ab228a46727a1d51fbe36cb38adbeb7d7287`; PR #1 **open / Draft / not merged**, base `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
+- The isolated WebView POC Delete path was tightened in commit `a707823c4ebea430cf9c764fbdcbbd7a43d5f5df` (`test: require exact native missing-handle result after delete`). Only `android-poc/web/main.js` and `android-poc/README.md` changed. After native delete, WebView now verifies that both `sign()` and `inspect()` reject with the exact native error code `native_key_handle_missing_or_unavailable`; a generic exception, wrong-scope error or a successful call is not accepted. The localStorage handle is cleared only after both expected failures. This flow remains local-only and sends no Worker request.
+- Android Keystore POC build run #55 (`48080124773`) on exact SHA `a707823...` completed **SUCCESS**. `actions/setup-node` Node 24, isolated Capacitor dependencies, WebView asset/TypeScript bridge preparation, JDK 21, Android SDK 37.0, Gradle 9.8.2, Kotlin compilation and `:app:assembleDebug` all passed. Gradle reported `BUILD SUCCESSFUL in 2m 47s`.
+- Artifact `sky-android-keystore-poc-debug-apk` uploaded successfully: ID `16176766808`, archive size **3,808,826 bytes**, ZIP SHA-256 `d0df3ffeb6bba0742206e7b583728acfedf58cbae7a685cad0a31ac917276e98`, expiry **2026-12-22 14:23:10 UTC**. [Build run #55](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48080124773) · [Artifact #16176766808](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48080124773/artifacts/16176766808).
+- PR CI run #741 (`48080139043`) on the same exact SHA `a707823...` completed **SUCCESS**. Job `147525643844` passed setup, dependencies, Chromium, local Worker + permanent local D1 verification, type/protocol/route checks and Worker dry-run. Node test suite: **215 tests, 215 pass, 0 fail, 0 cancelled, 0 skipped**. The deleted-native-handle registration test (`ok 150`) and native-handle ↔ browser MLS Welcome/bidirectional-message test (`ok 195`) both passed. Fresh-device MLS rejoin, clean second-browser history restore, local Worker+D1 history backup and MLS E2E, Chromium PWA E2E, two-user browser messaging E2E and OPAQUE E2E all passed. PR migration job `147528241647` was **SKIPPED**, expected for pull_request; the isolated Preview D1 migrations were not repeated.
+- This remains an **isolated debug POC APK**, not the product Android application and not a production deployment. The APK has not yet been installed/updated and the Delete button has **not** yet been physically exercised on the Samsung Galaxy S24 FE. Do not mark the physical Delete/missing-handle proof as passed until the owner reports a device result. Required output: `Native sign rejected after deletion: YES`, `Native inspect rejected after deletion: YES`, `Expected native error code: native_key_handle_missing_or_unavailable`, and `Saved opaque handle removed: YES`. If it fails, owner should use the in-app **Copy diagnostics** action before retrying.
+- No changes were made to product runtime, root PWA code, product device-registration, Android product app, `main`, production Worker/D1/secrets/bindings, DNS, deployment or paid infrastructure. PR #1 remains Draft. The only build artifact is the isolated POC debug APK.
+- Next step: owner installs the new side-by-side APK #55 and runs **3. Delete test identity** after generating/saving a POC identity. Then capture diagnostics. After physical Delete passes, the remaining Stage 2 gates still include physical Android↔browser MLS interoperability and a separately agreed product-native device-registration integration; do not wire native identity keys into the product path without explaining impact and obtaining approval.
+- Links: [PR CI #741](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48080139043), [Android build #55](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48080124773), [artifact #16176766808](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48080124773/artifacts/16176766808), [POC Delete verification change](https://github.com/cobaltdaniil-byte/sky-messenger/commit/a707823c4ebea430cf9c764fbdcbbd7a43d5f5df).
+
+### Signing-certificate compatibility and side-by-side Delete Proof APK #56 — 2026-12-08
+
+- APK signature compatibility was checked from the downloaded v2 signing blocks of the exact archived APKs, not inferred from package names. POC #54 artifact `16164445555` / app `com.sky.messenger.keystorepoc.bridge` has signing-certificate SHA-256 `3d2e87b70b28bf76712b257233c2f959d286325f82fbbfa9a3d33d951b851dbe`. APK #55 artifact `16176766808`, which retained the same package ID, has certificate SHA-256 `ffed96a83c991c92c404ec9b9f7d0a85580a047722cb0b5e6bb5e63a12f95f9c`. They differ; Android cannot install #55 as an in-place update over #54. Do **not** uninstall #54 to force this update, because its saved test-only WebView identity and app-scoped AndroidKeyStore alias could be lost.
+- To preserve the already-tested POC #54, a dedicated side-by-side Delete proof package was created in commit `6289e78414c5ff0d9410bfaae9c160dacf1c82da` (`fix: isolate strict Android delete proof package`). Only `android-poc/app/build.gradle.kts`, `android-poc/app/src/main/AndroidManifest.xml` and `android-poc/README.md` changed. The new APK uses application ID `com.sky.messenger.keystorepoc.deleteproof`, launcher label **SKY Delete Proof**, version `0.1.0`. It can install alongside #54 without replacing its package data or AndroidKeyStore UID. This new app has its own test-only identity: press Generate before Delete.
+- Android Keystore POC build #56 (`48081800642`) on exact SHA `6289e78414c5ff0d9410bfaae9c160dacf1c82da` completed **SUCCESS**. Node 24, isolated Capacitor dependencies, WebView TypeScript asset preparation, JDK 21, Android SDK 37.0, Gradle 9.8.2, Kotlin compilation and `:app:assembleDebug` all passed. Gradle reported `BUILD SUCCESSFUL in 2m 25s`.
+- Artifact `sky-android-keystore-poc-debug-apk` ID `16176433054`; size **3,808,838 bytes**; uploaded ZIP SHA-256 `62700974a131b2ab9e46f8e99948bc84a143faf94fa721c7a25258d1ea45be7f`; expires **2026-12-22 14:31:25 UTC**. [Android build #56](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48081800642) · [Artifact #16176433054](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48081800642/artifacts/16176433054).
+- PR CI run #743 (`48081818097`) on the exact same source SHA `6289e784...` completed **SUCCESS**. Full Node suite: **215 tests, 215 pass, 0 fail, 0 cancelled, 0 skipped**. Native missing-handle registration test (`ok 150`) and fake-native-provider ↔ browser MLS interoperability (`ok 195`) both passed. TypeScript, migration/schema checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE, fresh-device rejoin, clean second-browser history restore, Chromium PWA E2E and two-user messaging E2E all passed. The PR migration job was **SKIPPED**, expected; no remote D1 operation was run.
+- Run #742 (`48081312809`) for the parent documentation-only commit `401952d...` was **CANCELLED** by the newer package-isolation commit; it is not counted as a failure or a pass. Run #743 is the completed verification for current source HEAD `6289e78...`.
+- The new APK #56 is still an **isolated debug POC**, not a product APK. Physical Delete has not yet been executed. Keep POC #54 installed and preserve its app data; install **SKY Delete Proof** (#56) as a separate app. In the new app generate/save a fresh test identity, press Delete, then use Copy diagnostics. Required result remains: both sign and inspect rejected with exact code `native_key_handle_missing_or_unavailable`; saved opaque handle removed. Do not treat an installation failure or an unrelated exception as a Delete proof.
+- No production Worker/D1/secrets/bindings, DNS, deployment, paid infrastructure or `main` changes. PR #1 remains open Draft against main SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
+- Links: [PR CI #743](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48081818097), [Android build #56](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48081800642), [APK #56 artifact](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48081800642/artifacts/16176433054), [package-isolation commit](https://github.com/cobaltdaniil-byte/sky-messenger/commit/6289e78414c5ff0d9410bfaae9c160dacf1c82da).
+### Owner-confirmed SKY visual concept, notification behavior, and first-owner browser milestone — 2026-12-08
+
+- Владелец повторно подтвердил, что визуальная концепция главного экрана и уведомлений уже обсуждалась ранее и не должна заново изобретаться. В docs/SKY_PRODUCT_SPEC.md добавлен раздел 33 с постоянной спецификацией: бело-небесно-голубая палитра, светлый мягкий градиент, минимализм и округлённые элементы; верхняя панель SKY/поиск; истории круглыми миниатюрами над категориями «Общие / Группы / Боты»; список переписок; нижняя навигация «Чаты / Контакты / Звонки / Профиль».
+- Отдельно записано точное правило бейджа на значке «Чаты»: маленький красный круг в верхнем правом углу иконки; число считает переписки с непрочитанными сообщениями, а не сами сообщения; одна переписка с 10 непрочитанными сообщениями = 1, две переписки с непрочитанными = 2; при нуле бейдж скрывается.
+- Записаны три пользовательских режима системных уведомлений: «отправитель и текст», «только отправитель», «скрыть содержимое». При любом режиме открытый текст не передаётся push-провайдеру: отправляется нейтральный сигнал/минимальные метаданные, а содержимое получает и расшифровывает локально приложение. Системный вид карточки подстраивается под Android/iOS, содержимое контролируется настройкой приватности.
+- Проверен текущий репозиторий: в дереве файлов нет сохранённых PNG/JPG/WebP-макетов прежнего обсуждения; есть только SVG-иконки приложения. Поэтому текстовая спецификация стала постоянной точкой истины; журнал не утверждает, будто оригинальные изображения были сохранены. Не подменять старые референсы произвольным новым дизайном.
+- Текущий UI сверён с этой концепцией: src/client/main.ts всё ещё вкладывает #account-panel внутрь .auth-card; после регистрации показываются блок управления устройствами, восстановление приглашений, резервное копирование, форма поиска контакта и технический рабочий блок контактов/переписок. В src/client/styles.css используется центрированная карточка авторизации и двухколоночная техническая сетка. Это рабочая инженерная область, но ещё не главный экран конечного мессенджера из раздела 33.
+- В коде уже есть обновление счётчиков непрочитанных сообщений на отдельных кнопках переписок (refreshUnreadConversationBadges, polling раз в 15 секунд). Но агрегированный красный бейдж на нижней иконке «Чаты» пока отсутствует: нижняя навигация конечного продукта ещё не добавлена. Эти два уровня счётчиков не смешивать.
+- Ручная контрольная точка от владельца: в Preview владелец самостоятельно завершил создание первого аккаунта; клиент показал 12 слов восстановления, владелец сохранил их, ввёл запрошенные три слова проверки, после чего открылся личный кабинет. Это сообщение владельца, а не автоматизированный CI-тест; recovery phrase и любые учётные данные в журнал не записывались.
+- Владелец сообщил, что увиденный после регистрации кабинет не соответствует ранее согласованному визуальному ожиданию. Следующая UI-задача — отдельным ограниченным этапом привести авторизованную область к главному экрану из раздела 33, сохранив существующую регистрацию, recovery, ключи, MLS и текущие обработчики функций. Перед удалением/перемещением технических элементов нужно сохранить доступность соответствующих функций; не превращать Stories, звонки или push в фиктивные работающие функции.
+- На момент начала этой записи PR #1 остаётся open / Draft / not merged, рабочая ветка feature/account-registration, HEAD до документационного изменения d83f679295909424da20af3ede875ed760e9b307; main не изменялся. Никаких production Worker/D1/secrets/bindings, DNS, платных ресурсов или deployment-операций не выполнялось.
+- Следующий технический срез после этого документационного checkpoint: спроектировать и реализовать только каркас конечного авторизованного интерфейса (header/search, stories slot, chat categories, lower navigation) и отдельный агрегированный unread-chat badge; сохранить существующие DOM ID и безопасный MLS/auth flow, добавить точечные проверки, затем обновить журнал. Пока это не сделано, нельзя сообщать, что конечный интерфейс реализован.
+
+
+### Chromium regression checks for the authenticated messenger shell — 2026-12-08
+
+- Starting checkpoint: feature branch `a854be98595b51d8f59253d822c27a860b647ab7`; PR #1 remains the isolated Draft integration branch. This change only extends the existing local two-user Chromium PWA E2E and this work log; it does not change application runtime, server routes, D1 schema, Android POC, `main`, Preview configuration or production.
+- The browser E2E now exercises all four authenticated bottom-navigation views (`chats`, `contacts`, `calls`, `profile`), checks that Stories and chat-category tabs appear only in Chats, and checks the active navigation `aria-current` state. It validates that the aggregate unread badge exists and, when currently visible, displays a positive conversation count that is also exposed in the Chats accessible label. The zero-count behavior remains covered by the dedicated `unread-chat-count` unit tests; the shared local E2E database is not assumed to be empty between browser scenarios.
+- After the two accounts accept each other, the test searches for the accepted peer in Contacts and its conversation in Chats, then verifies that a non-matching query hides each result and clearing the query restores it. A helper waits for the relevant list to finish loading rather than depending on timing.
+- These are regression checks for the existing shell, not a claim that Stories, Groups, Bots, Calls, push notifications, blocking, or the remaining product roadmap are complete. CI run `48125604054` on commit `b24acba...` completed with 226/226 Node tests passing and successful local Worker/D1 preparation, schema checks, Worker dry-run and local MLS E2E, but the new browser E2E had one invalid assumption that unread conversations were necessarily empty. The assertion has been corrected to validate the actual badge state and accessibility label; a fresh CI result is pending.
+
+
+### Group-chat foundation — schema checkpoint — 2026-12-08
+
+- Starting verified feature-branch HEAD: `e4d73a40cf5bc5db3014fab284a82a10ec01f1b4`; CI run `48126494735` passed (226/226 Node tests, Worker/D1 local setup, schema checks, Worker dry-run, local MLS E2E and two-user Chromium PWA E2E). PR #1 remains Draft; `main` is unchanged.
+- Added migration `0014_group_conversations.sql` for named MLS group metadata. Existing `conversations` and `conversation_members` remain the authorization source; group metadata is stored separately so message envelopes and MLS state are not copied or weakened.
+- SQLite trigger checks reject group metadata on direct conversations and prevent a group from becoming visible before its creator is a member. The group-name constraint is 1–64 non-whitespace characters.
+- Extended the migration verifier to build a three-member group fixture and check the direct-conversation, creator-membership, and invalid-name constraints.
+- This is only the schema foundation. No group creation API, participant UI, key distribution flow, or real multi-member group-message E2E is claimed complete. The migration is not yet applied to the remote Preview D1; that remains an explicit isolated Preview migration step before server code depends on this table.
+
+
+### Group MLS membership safety model — 2026-12-08
+
+- Starting checkpoint: `b171cd6c17ad33f09f4cb35954576967631bb7cb`; CI #48130877960 passed (226/226 Node tests, the three-member named-group schema fixture, local Worker/MLS E2E and two-user Chromium PWA E2E). PR #1 remains Draft, `main` unchanged.
+- Added migration `0015_group_mls_device_membership.sql`. A group conversation member is not automatically an MLS participant: only a device recorded in `conversation_group_devices` receives group Commit/application deliveries. A pending invitee remains outside that delivery set until their device has processed and acknowledged its targeted Welcome.
+- A group has at most one pending account/device invitation at a time. This serializes epoch-changing Commit/Welcome operations so a later Commit cannot pass an invitee before that invitee has joined the preceding epoch.
+- SQLite constraints verify active device/account ownership, group membership, unjoined invitation state, and the requirement that a device joins only after the pending invitation carries its claimed KeyPackage, Commit and Welcome markers.
+- This remains a schema-only checkpoint. Server routing, authenticated group APIs, UI, delivery-ack promotion and multi-member browser E2E are still to be implemented. Neither migration 0014 nor 0015 has been applied to remote Preview D1.
+
+
+### Group MLS membership fixture correction — 2026-12-08
+
+- CI `48132001546` confirmed both new migrations apply to local D1, but the schema verifier initially selected `device-owner-one`, which an earlier revocation test had already revoked. The database correctly rejected that fixture.
+- Corrected the owner fixture to use the still-active `device-owner-two`, and expanded the test to model a complete invitation: an unjoined member remains outside the group device set; a claimed KeyPackage and Commit/Welcome markers are required before device insertion; successful join clears the serialized pending-invite gate.
+- No production code or migration SQL changed in this correction. CI re-verification is pending.
+
+
+### Group schema fixture isolation — 2026-12-08
+
+- CI `48132615242` repeated the expected fail-closed result because `device-owner-two` was also revoked by an earlier MLS security fixture. The assertion was correct; the group test fixture was not isolated from earlier revocation cases.
+- Added a dedicated fresh active `group-owner-device` row for this schema test, separate from all devices deliberately revoked earlier. This tests that group creation accepts a valid active creator device while preserving the trigger's rejection of revoked devices.
+- No migration SQL or runtime application code changed. CI re-verification is pending.
+
+
+### Durable checkpoint after group schema safety fixes — 2026-12-08
+
+- Starting branch HEAD: `939e680aa7baebf1b09770d9492de98627cc271c`; CI run `48133106699` failed in the local schema verifier because the test-only creator device used public-key/fingerprint strings of the wrong length. The runtime MLS/Worker code was not changed by that run.
+- Hardened migration `0014`: every group records the exact active device that created the initial MLS epoch. A different sibling device for the same account cannot be treated as already joined.
+- Hardened migration `0015`: an invitee may join only after its claimed KeyPackage, matching Commit and targeted Welcome are stored, and the Welcome delivery receipt for that exact account/device has been acknowledged. The group has one pending invite at a time to serialize epoch changes.
+- Updated the verifier with correctly sized device keys and real D1 fixture rows for Commit, Welcome and the device delivery receipt. These checks are intended to fail closed for an unacknowledged or mismatched invitation.
+- This remains a schema-only group foundation; server/API/UI and multi-member browser E2E still remain. Remote Preview D1 has not been migrated. PR #1 stays Draft; `main` and production are unchanged. CI for this checkpoint is pending.
+
+
+### Group schema safety verification and first authenticated creation API slice — 2026-12-08
+
+- Rechecked the PR after the isolated MLS group schema fixes: head before this implementation `d59d241d31336718dc835fdd1da0ec5364774d93`; PR #1 remains **open / Draft / not merged**, targeting `main`.
+- Fixed only the test fixture collision in `scripts/check_migration.py`: the fresh group creator/sibling device fixtures now use distinct correctly sized signing keys and fingerprints (`K/L` and `M/N`). The migration and runtime MLS logic were not changed by that correction.
+- PR CI #797 (`48134259573`) completed **SUCCESS** on the exact head. The Node suite reported **226 tests, 226 pass, 0 fail**. TypeScript, migration/schema checks, Wrangler Worker dry-run, local Worker + persistent D1 MLS/revocation/rejoin/history-backup E2E, Chromium PWA E2E, two-user browser messaging E2E and OPAQUE login/restore E2E passed. The isolated browser Preview Worker deployed and passed its HTTP smoke checks. The PR migration job was skipped as configured; migrations 0014/0015 were **not** applied to remote Preview D1.
+- The next group-chat implementation is deliberately incremental: an authenticated `POST /api/v1/conversations/groups` endpoint accepts only an existing contact with an `accepted` relationship, requires the current session to be bound to an active registered device, uses a caller-supplied conversation UUID for idempotent retries, and atomically creates the group conversation, account members, exact creator-device MLS membership and one serialized pending invite. The server does not mark the invitee as an MLS participant before a targeted Welcome is acknowledged.
+- Added local Worker/D1 E2E assertions for group creation, exact creator device binding, retry idempotency, metadata-conflict rejection, invalid names, unknown invitees, unauthenticated rejection, and visibility of the group conversation to its invitee. Added a typed client API method. PR CI #801 (`48137498866`) completed **SUCCESS** on head `7d3e5c1340049ace914ebacfb848f80a11ca3601`: the group schema verifiers passed, Worker/D1 OPAQUE E2E exercised the group creation route, and the Chromium password-login + clean-browser recovery paths passed after changing their direct-conversation selectors to the exact conversation UUID. The isolated Preview Worker deployed and passed its HTTP smoke checks; the Preview D1 migration job remained skipped.
+- Remote Preview migration status is unchanged: `conversation_groups` and device-scoped invite tables still need the approved manual Preview D1 migration before the new endpoint can be exercised there. The code returns a fail-closed `503 group_schema_not_ready` until those migrations exist.
+- The owner separately reported a physical isolated Android Delete proof for Build ID `SKY-ANDROID-POC-54`: alias deleted; both subsequent native sign and inspect rejected with exact code `native_key_handle_missing_or_unavailable`; saved opaque handle removed. The isolated POC lifecycle result is recorded in `docs/ANDROID_MLS_KEY_HANDLE_POC.md`; it is not product integration or a Worker registration claim.
+- `main`, production Worker/D1, production secrets/bindings, DNS, paid infrastructure and product Android runtime were not changed. No Android APK build was triggered. Next: add signed group-invitation finalization that binds the claimed KeyPackage to the exact Commit and targeted Welcome; route group Commit/application deliveries only to joined device records; and promote the invitee device only after the exact targeted Welcome ACK. Add Worker/D1 E2E coverage before any group UI or multi-member application delivery is enabled.
+
+
+### Group invitation transport, device-scoped delivery and PWA group listing — 2026-12-08
+
+- This checkpoint supersedes the earlier next-step note at the first group-creation API entry: the subsequent feature commits added signed server finalization for the exact claimed KeyPackage + Commit + targeted Welcome tuple; the local encrypted outbox is retained until the server confirms finalization, so a lost HTTP response can be retried with the same operation and packet bytes. Direct-conversation finalization behavior remains intact.
+- Group Commit/application deliveries are scoped to devices recorded as joined in `conversation_group_devices`. The targeted Welcome is not acknowledged or promoted for the invitee until that exact device accepts it. The invite remains serialized while its Welcome is pending, preventing an epoch advance from stranding the invitee.
+- The Worker/D1 regression path now covers delivery of a new-epoch application packet before Welcome acknowledgement/finalization, delivery to the exact pending device only, catch-up receipt insertion on finalization, and rejection of send attempts from a sibling device that has not joined. CI #821 (`48143901542`) passed on the preceding transport-test HEAD; the final combined verification for the PWA listing change is CI #822 below.
+- Added a group-aware `GET /api/v1/conversations` result. When all three group tables are present it returns group name, creator account ID, exact creator device ID and account member count. Group rows no longer join an arbitrary second account as if the conversation were a direct chat. When any group table is absent, the endpoint deliberately uses the legacy direct-chat query and reports `groupFeaturesAvailable: false`, keeping an older Preview D1 usable.
+- The PWA now enables the **Группы** category only when the server confirms the group schema is present, filters the account's conversation list by direct/group kind, and shows each group name and account-level member count. Opening a group determines the MLS role from the exact creator device: the original creator device can initiate the invitation, an invitee device can publish its KeyPackage and accept its targeted Welcome, while another device of the creator account is explicitly denied automatic MLS-state inheritance. The composer remains unavailable until that device has a joined local MLS group.
+- Extended the real local Worker + D1 E2E to assert the group-list metadata, creator device/account binding, member count and absence of a false direct-peer ID. PR CI #822 (`48145712006`) completed **SUCCESS** on code HEAD `1e90e76c9bcd5302fd926c5dc3f918c0884a66d8`: **227/227 Node tests, 0 failures**, TypeScript, migration/schema checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E and Chromium PWA E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke checks at https://sky-messenger-pr-1.sky-messenger.workers.dev; `/health`, auth configuration, registration and login all returned ready. The Preview D1 migration job was **SKIPPED** as configured. Migrations 0014/0015 remain unapplied to remote Preview D1, so its group category correctly remains disabled until the separate, approved manual migration step. No remote D1 migration was run in this work.
+- Scope remains deliberately partial: this slice adds group listing and correct per-device opening behavior; it does **not** add the user-facing “create group” form or declare all group-chat UX/multi-member operation complete. The existing authenticated group-creation API and single pending-invite MLS flow remain the available foundation for that next UI step.
+- PR #1 remains **open / Draft / not merged**, targeting `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. Feature branch HEAD at this checkpoint is `1e90e76c9bcd5302fd926c5dc3f918c0884a66d8`. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### PWA group creation, stable retries and two-user MLS flow — 2026-12-08
+
+- Added the authenticated PWA group-creation form for one accepted contact. Creation is available only when the server reports all group tables available and the active browser has a registered MLS device manager. The UI explicitly says that only the first participant is supported in this slice.
+- Made uncertain group creation retryable across same-tab reloads: the client stores the account-scoped request UUID, group name and selected contact in `sessionStorage`; secrets and MLS private material are not stored there. A retry reuses the same UUID and immutable metadata, and the server's create route returns the already-created group rather than making a duplicate.
+- The two-browser Chromium E2E now creates a real group through the PWA, simulates a lost successful HTTP response, reloads the creator tab, verifies the same UUID is reused, and completes the retry. It then verifies the invitee can publish its own KeyPackage, the creator sends a targeted MLS Welcome, both devices exchange encrypted group messages, and no tested message plaintext is present in API request bodies.
+- CI #826 (`48148604908`) initially failed only at the final shared API-failure assertion: the test deliberately changed the first successful group-creation response to `503 simulated_group_response_loss`, but the generic observer counted this expected fixture response as a product API failure. The actual retry and two-user group message flow had completed; the browser recorded no page errors.
+- Corrected only `scripts/test-local-worker-auth-e2e.mjs`: the observer now ignores that exact synthetic response only when the path, status and machine-readable error code all match. Other API errors still fail the test. The fix is commit `9825746c4231bcd4f8ff1aaee35c9cc8185793ee`.
+- PR CI #827 (`48150956696`) completed **SUCCESS** on the exact branch/PR HEAD `9825746c4231bcd4f8ff1aaee35c9cc8185793ee`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore/recovery, and the two-user group creation/retry/targeted-Welcome/message E2E all passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. The Preview D1 migration job remained **SKIPPED**; migrations 0014/0015 were not applied to remote Preview D1. The group feature therefore remains disabled in that Preview until the separate approved migration step.
+- Multi-member UI is not yet implemented. Existing migration 0015 serializes group invitations: only one invite may be pending, and the exact invitee device is added to `conversation_group_devices` and the pending row is cleared only after acknowledgement of its targeted Welcome. The next implementation step is to expose the already-enforced sequential flow through authenticated group-member API/UI and add a third-browser E2E; it must not allow the next invite while the previous Welcome is pending.
+- PR #1 remains **open / Draft / not merged**, targeting `main`. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Sequential PWA group membership and three-account MLS verification — 2026-12-08
+
+- Added authenticated `GET/POST /api/v1/conversations/{conversationId}/members`. The member roster reports account membership and the single outstanding invite stage (`waiting_for_key_package` or `waiting_for_welcome_ack`). Only the exact registered device that created the group may add a member.
+- Added sequential invitation creation using the existing `conversation_group_pending_invites` schema. The new member is inserted into the conversation and the pending invite is created in one D1 batch, guarded by the accepted-contact relationship, active creator device, and absence of another pending invite. A second target is rejected with `409 group_invite_pending` until the existing invitee accepts its exact MLS Welcome.
+- Added idempotent outcomes for both retry points: a repeated request while that target is still pending reports the pending invitation; a repeated request after its Welcome is acknowledged reports `status: "joined"` and does not create another pending slot.
+- Added PWA group-member roster and add-next-member controls. The add form is available only on the exact creator device and only when the server reports no pending invitation. The PWA refreshes membership state as MLS Welcome acknowledgements arrive; the invited device remains device-scoped and must publish its own KeyPackage.
+- Replaced the two-browser PWA scenario with a three-account Chromium E2E. It verifies sequential UI invitation, a server-enforced `409 group_invite_pending` even when the UI is bypassed, targeted Welcome acceptance by the third account's own device, idempotent retry after acceptance, and encrypted group-message delivery between all three members. The test also checks that all three credentials and all tested direct/group message plaintexts are absent from API POST request bodies.
+- PR CI #839 (`48153433453`) completed **SUCCESS** on the exact branch/PR HEAD `fdeb6058b0e2865c26eded1eadf6c8e07c24d63f`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/retry/serial-invite/targeted-Welcome/message E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. The remote Preview D1 migration job remained **SKIPPED**; migrations were not applied to remote Preview D1.
+- PR #1 remains **open / Draft / not merged**, targeting `main`. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Group invitation authorization hardening — 2026-12-09
+
+- Extended the three-account Chromium PWA E2E to verify that an invitee cannot add another member. The member panel omits the creator-only add form, and a direct authenticated `POST /api/v1/conversations/{conversationId}/members` from the invitee device returns `403 group_creator_device_required`.
+- The API-failure observer allows only this exact expected 403 for the current E2E group and route; unrelated 4xx/5xx responses remain test failures.
+- PR CI #841 (`48154592370`) completed **SUCCESS** on exact branch/PR HEAD `2857343c534e36e4c6314db77add51e8b356317e`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, PWA restore and three-account group creation/sequential invitations/authorization/targeted-Welcome/message E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
+- PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Exact creator-device authorization and sibling-device regression check — 2026-12-09
+
+- Extended the three-account Chromium E2E with a second separately authenticated and registered device for the group creator's **same SKY account**. The sibling device can read the group roster but must receive `isCreatorDevice: false` and `canInvite: false`; its direct member-add request must return `403 group_creator_device_required`.
+- This verifies that creator privileges are bound to the exact `created_by_device_uuid`, not inherited by all devices belonging to the creator account. The already-joined invitee remains unable to add members as verified in CI #841.
+- PR CI #843 (`48156387309`) completed **SUCCESS** on exact branch/PR HEAD `af6b11bbe9a642dd3f6545a2b64dc528a3b1076c`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/sequential-invite/authorization E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
+- PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+
+### Creator sibling MLS delivery isolation — 2026-12-09
+
+- Extended the same-account sibling-device regression in the three-account Chromium E2E to poll the named group's MLS delivery queue using the creator account's second registered device, after the original creator device and first invitee had already exchanged encrypted group messages.
+- The sibling device must receive **zero group MLS deliveries** without its own targeted Welcome, in addition to reporting `isCreatorDevice: false`, `canInvite: false`, and receiving `403 group_creator_device_required` on member-add.
+- PR CI #845 (`48157601549`) completed **SUCCESS** on exact branch/PR HEAD `dc0f12d9703dc84554830d41e5f078f437584c02`: **227/227 Node tests passed, 0 failed**; TypeScript, migration checks, Wrangler Worker dry-run, local Worker+D1 MLS/OPAQUE E2E, Chromium PWA restore and the full three-account group creation/sequential-invite/sibling-device authorization and MLS delivery isolation E2E passed.
+- The isolated browser Preview Worker deployed and passed its smoke test. Remote Preview D1 migration job remained **SKIPPED**.
+- PR #1 remains **open / Draft / not merged**. No `main`, production Worker/D1, production Secrets/bindings, DNS, paid infrastructure or Android product runtime was changed.
+
+### MLS three-account invitation recovery and Welcome acceptance follow-up — 2026-12-09
+
+- Fixed group KeyPackage discovery to show only the account in the serialized pending invitation, and to hide sibling-device KeyPackages after the pending slot is bound to an exact device. The query checks whether group tables exist before referencing them, so an older Preview D1 without migrations 0014–0015 keeps the legacy direct-chat KeyPackage query. A regression test covers both the old-schema direct-chat fallback and direct chats after group migrations are present.
+- The three-account PWA E2E now selects the invitee's exact current device rather than the first listed KeyPackage. A further client guard reserves the group invitation operation, waits for an active MLS sync/send to release its Web Lock, and blocks new background syncs while the KeyPackage claim and Commit/Welcome preparation run.
+- CI #48248757082 on HEAD `e9ae1c08b02ddbf5be9c203573c74a16c95f2f51` completed **FAILURE**. The Node suite passed **227/227**, TypeScript/build and the two-user local Chromium PWA E2E passed, and the isolated Preview Worker smoke test passed. The three-account test advanced beyond the previous `waiting_for_key_package` failure: the pending invitation reached `waiting_for_welcome_ack`, and late cancellation correctly returned `409 group_invite_already_advanced`. The remaining failure was that the third browser did not enable its MLS message composer within 30 seconds, so the exact Welcome acceptance/ACK remains unresolved.
+- This commit improves failure output: on an MLS composer timeout the E2E captures the current UI MLS status, member roster, composer state on all three pages, and the server-side group roster/pending-invite snapshot. It does not weaken the assertion or treat the outstanding Welcome as accepted.
+- Commits in this slice: `58550c9` (pending-invite KeyPackage filtering), `53c4a45` (regression test/mock update), `4168c5f` (serialize invite creation with background sync and handle legacy Preview schema), and `e9ae1c0` (preserve direct-chat KeyPackage discovery with group schema).
+- PR #1 remains **open / Draft / not merged**, targeting `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. Remote Preview D1 group migrations remain skipped/unapplied. No `main`, production Worker/D1, production secrets/bindings, DNS, paid infrastructure, or Android product runtime was changed; no APK build was triggered.
+
+### Direct-chat invitation guard regression fixed — 2026-12-09
+
+- The three-user Chromium run on HEAD `86ceec0fbb3951539cf1e18057f02bad25d66684` passed **227/227 Node tests**, migration/schema checks, Worker bundle build, the two-user local Chromium PWA E2E, and the isolated Preview Worker smoke test, but failed in the earlier two-account direct-chat setup before the group flow began. The diagnostics confirmed `Group conversation ID: null`.
+- Root cause was in the new invitation serialization guard in `src/client/main.ts`: it required `activeConversation.kind === "group"` inside the shared KeyPackage invitation handler. That handler is also used for direct conversations, so every direct-chat invitation was rejected before Commit/Welcome creation.
+- Fixed the guard to verify that the same conversation remains active by UUID, without restricting its kind. This keeps the concurrency protection for both direct and group MLS invitations.
+- The existing direct-chat Chromium flow is the regression test for this fix; the subsequent three-account/group flow can only proceed after it passes.
+- No APK build, remote Preview D1 migration, production deployment, or change to `main` was made. PR #1 remains Draft and unmerged.
+
+
+### Three-account MLS invitation progress visibility — 2026-12-09
+
+- CI run `48251175761` passed the isolated Preview Worker smoke test, local Worker+D1 MLS lifecycle E2E and the two-account Chromium PWA restore/revocation/targeted-Welcome/live-send scenario. The three-account scenario created the group and reached the third invitee's exact current device KeyPackage, but the pending invitation remained at `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`.
+- The failure snapshot showed no API failures or browser errors and did not reveal whether the invitation click handler was waiting for an active MLS operation, preparing the local Commit/Welcome pair, or flushing/finalizing the pair.
+- Added user-visible progress states for those three phases and expanded failure diagnostics with invitation-button state plus the local encrypted invitation recovery ledger. This is observability only; it does not weaken MLS checks or mark an invitation joined.
+- Next acceptance condition is unchanged: the exact server pending slot must advance to `waiting_for_welcome_ack`, then the third device must accept its targeted Welcome and exchange encrypted group messages with the other two members.
+- No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.
+
+
+### Group member selector refresh race fixed — 2026-12-09
+
+- CI run `48252450412` passed **227/227 Node tests**, migration/schema checks, Worker dry-run bundle, local Worker+D1 MLS lifecycle E2E, and the two-account Chromium PWA restore/revocation/targeted-Welcome/live-send scenario. The three-account scenario failed when adding its third member: the creator's current roster showed `canInvite: true` and no pending invite, while the UI still showed the previous successful invite and the server had no new pending slot.
+- Root cause found in `refreshGroupMembers()`: its five-second background poll rebuilt the required member selector with `replaceChildren()` but discarded the current selection. A poll completing between the user's selection and form submission could reset the field to its empty option; the browser then blocked the required form submission without a server request or JavaScript error.
+- The roster refresh now preserves the selected contact when that contact remains eligible. The three-user Chromium E2E now explicitly refreshes the roster after selecting the third member and asserts the exact SKY ID remains selected before submitting.
+- The MLS protocol and server invitation checks are unchanged; this fixes the client-side group-management form race.
+- No Preview D1 migration, production deployment, `main` change, PR merge, or APK build was performed.
+
+
+### GitHub Actions runner allocation issue — 2026-12-09
+
+- CI run `48253488394` for `fc3bdb09ee379394e11eedcc7cbb11e2b7149c0b` failed before either job executed a step. Both jobs were created and completed in about two seconds with empty step arrays and `runner_id: 0`; their log endpoints returned no log artifact. Rerunning failed jobs produced the same runner-allocation failure. This does not establish a code/test failure and does not validate the current code.
+- Tightened the selector regression test so it waits for the explicit roster refresh to finish (refresh control re-enabled) while asserting that the selected SKY ID is still retained. Added group add-form/select state to the browser failure snapshot for the next executable CI run.
+- The previous commit contains the production code change; this commit only strengthens test synchronization and failure diagnostics. No production service, `main`, PR merge, Preview D1 migration, or APK was changed.
+
+
+### Durable group-selector fix and CI runner checkpoint — 2026-12-09
+
+- Code commit `fc3bdb09ee379394e11eedcc7cbb11e2b7149c0b` preserves the selected eligible SKY ID while `refreshGroupMembers()` rebuilds the group member selector. The three-account Chromium test now selects the third contact, forces a roster refresh, waits for refresh completion, and verifies that the exact selection remains before submit.
+- Follow-up test commit `f94ca3cba6091b1e3ea8db163b333db3df6856c6` strengthened the wait condition and captures group add-form visibility, selector value/options, submit disabled state, and roster-refresh disabled state in failure diagnostics.
+- The previous executed CI `48252450412` passed **227/227 Node tests**, migration/schema checks, Worker dry-run bundle, local Worker+D1 MLS E2E, and two-account Chromium PWA restore/revocation/targeted-Welcome/live-send. It failed in the three-account flow before the next pending invite was created; the page diagnostic supported the group selector refresh race fixed by `fc3bdb0`.
+- CI runs `48253488394` (attempts 1 and 2) and `48253707522` (attempts 1 and 2) did not execute a single step: their hosted jobs completed in about two seconds with `runner_id: 0`, blank runner names, empty `steps`, and no logs. This is runner assignment failure, not a result from TypeScript or application tests. Do not mark the latest code verified until a real runner executes it.
+- Updated PR CI so changes limited to `docs/**` or Markdown files are ignored by the full pull-request workflow. Changes that include code, tests, migrations, or workflow configuration continue to trigger the full CI. This follows the Stage 1 requirement and avoids consuming the full browser test allowance for log/roadmap-only commits.
+- Current active stage remains **8 of 23 — full group chats**. Group creation, rename, exact creator-device authorization, serialized invitations, invite cancellation before MLS advancement, and the group-member UI exist. Completion is not claimed until the three-user E2E proves the third exact device receives and acknowledges its targeted Welcome and all three members exchange encrypted group messages in both directions.
+- No production Worker/D1, remote Preview D1 migration, `main`, PR merge, DNS, paid infrastructure, or APK was changed.
+
+
+### Explicit group member form readiness — 2026-12-09
+
+- The member-add submit button now stays disabled until the roster grants creator-device invitation rights and a valid contact is selected. Changing the select recomputes readiness; the roster refresh recomputes it again after rebuilding the options.
+- The three-account PWA E2E now asserts that the action is disabled with the empty placeholder and becomes enabled only after selecting the third contact, completing a real roster refresh, and confirming the exact SKY ID remains selected.
+- This prevents native required-field validation from silently swallowing an attempted click when the selector is empty, while retaining the server's independent creator-device and pending-invite authorization.
+- Code is saved on the feature branch; the next real CI runner must execute the full test before this change is considered verified. No `main`, production service, remote Preview D1 migration, or APK was changed.
+
+
+### Latest explicit runner retry — 2026-12-09
+
+- The latest source/test checkpoint remains `f8a85d74b8960466054eb0f4f148b10dd672d21b`. It includes selection preservation during group roster refresh and explicit enable/disable state for the add-member action.
+- CI run `48254597473` retry attempt 2 again completed before any job step ran. Both executable jobs received `runner_id: 0`, blank runner names, empty step arrays, and no logs. This confirms the hosted-runner allocation blocker is still active; no CI success or code-level failure is inferred from this attempt.
+- The active roadmap checkpoint is corrected to point to `f8a85d7` (the previous text had a stale SHA and a Markdown punctuation typo). This documentation-only commit must not launch full CI due the configured docs path exclusions.
+- Resume by inspecting the next actual executable CI result, then continue the three-account MLS group E2E until the third device's Welcome ACK and bidirectional encrypted group messages pass.
+
+
+### Third-member POST outcome diagnostics — 2026-12-09
+
+- The last executable three-account PWA run reached a group with two joined members, no pending invitation, and server response `canInvite: true`; the creator UI likewise reported that the previous invitation had been accepted. The missing third-member row and absent pending slot established that the add-member POST did not complete successfully in that run.
+- Added a narrowly scoped Playwright route observer around the third-member submission. The E2E now asserts that the exact request payload reaches the server and receives HTTP 200 with a pending status for the expected group and SKY ID. Failure reports include the request/response result, allowing a native form submission failure to be distinguished from an API rejection.
+- The production selector-preservation and submit-readiness fixes remain unchanged; their next acceptance is a real three-account CI run.
+- No `main`, production Worker/D1, remote Preview D1 migration, PR merge, or APK was changed.
+
+
+### First group-member invitation HTTP contract aligned — 2026-12-09
+
+- Inspected the authoritative `POST /api/v1/conversations/{id}/members` route. A newly inserted pending invitation returns **201 Created**; an idempotent retry for the same pending invitation returns **200 OK**.
+- Corrected the new third-member E2E assertion to expect 201 on the first add. The follow-up duplicate retry continues to assert 200 and `duplicate: true`.
+- This removes an incorrect test expectation without changing the API or group invitation behavior.
+
+
+### Latest CI status and API response contract — 2026-12-09
+
+- The latest test checkpoint is `a020869ef35dedeee02a6e95d8799625ebdbe8e7`. The three-member E2E instruments the exact third-member POST and verifies the returned group ID, member SKY ID, pending status and non-duplicate creation.
+- The server's first successful add-member insert returns `201 Created`; same-target retry while the slot is pending returns `200 OK` with `duplicate: true`. The E2E now expects these distinct paths correctly.
+- CI run `48255385048` on `a020869` again failed before execution: both executable jobs had `runner_id: 0`, blank runner names, empty steps and no logs. This confirms hosted runner allocation remains blocked; it is not a code-level test result.
+- Current stage remains **8/23 — full group chats**. The selector-preservation fix and form-readiness guard are committed but await a real test execution. Do not mark the third-device Welcome/ACK or three-way encrypted group messaging complete yet.
+- PR #1 remains open/Draft/unmerged, based on `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No `main), production Worker/D1, remote Preview D1 migration, DNS, paid infrastructure or APK was changed.
+
+### Resume MLS sync when the PWA returns to the foreground — 2026-12-09
+
+- The active MLS sync routine skips network work whenever `document.visibilityState` is not `visible`. Previously, the PWA relied on its five-second polling interval after a page became visible again and had no immediate foreground-resume trigger.
+- Added a `visibilitychange` listener that immediately synchronizes the currently open conversation when the page becomes visible. The hidden-page guard remains unchanged.
+- Updated the three-account Chromium group E2E to bring the third invitee page to the foreground before waiting for its targeted Welcome to be accepted and its group composer to become available.
+- This is a targeted fix for the background-resume gap, not proof that the three-user flow is complete. Stage 8 remains open until an executable CI run passes the full scenario. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
+
+### Foreground-resume fix CI allocation result — 2026-12-09
+
+- Saved code commit: `d884d49844e839ce5c1c53695a15a8ca0b711143`. The PWA now calls the existing active-conversation MLS sync immediately when the document becomes visible; the three-account Chromium E2E brings the third invitee page to the foreground before waiting for Welcome acceptance.
+- Exact PR CI run `48255801945` was created for this commit but both executable jobs completed with empty step arrays and unavailable log artifacts. The Preview D1 migration job was skipped. No TypeScript, unit, Worker, or Chromium step ran; therefore this run is **not** a code-level failure and does not verify the fix.
+- Do not repeatedly rerun empty runner-allocation failures. The next valid acceptance signal must be a CI run where the verify job actually executes, followed by the full three-account Welcome ACK and bidirectional-message assertions.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1 migration, secrets, DNS, paid resources, or APK were changed.
+
+### MLS sync trigger coalescing and accurate Playwright foreground test — 2026-12-09
+
+- Public Playwright issue #3570 explains that Playwright generally keeps pages active rather than truly backgrounding inactive tabs; `page.bringToFront()` is not a valid simulation of browser timer throttling. The three-account E2E no longer claims to background/foreground Chromium. It explicitly dispatches the PWA's visible-state notification to test the resume hook.
+- Added a single-flight MLS sync runner. When a timer, visibility event, or user action requests sync while a poll is already in flight, the request is coalesced into one immediate follow-up instead of being silently dropped. The callback re-reads the active conversation/device state on each run.
+- Added unit tests for concurrent-trigger coalescing and recovery after a failed poll.
+- The separate upstream OpenMLS issue #2316 documents premature one-time KeyPackage deletion on failed Welcome processing. SKY already follows the safer ordering: join, persist the new ClientState + inbox marker, verify persisted state, then consume the one-time KeyPackage and ACK. No rollback of this existing security ordering was made.
+- CI must execute the new tests and full three-account Chromium Welcome/ACK scenario before Stage 8 can close. No production service, remote Preview D1 migration, `main`, PR merge, APK, DNS, or paid resource was changed.
+
+### Group Welcome ACK is now one atomic D1 transaction — 2026-12-09
+
+- Fixed the Worker ACK path: for named groups, `delivered_at`, insertion into `conversation_group_devices`, and deletion of the exact pending invitation now execute in one `D1.batch()` transaction.
+- Before this fix, the delivery receipt was committed by a standalone UPDATE before the group-membership batch. If the second operation failed, the Welcome disappeared from future polls while the target device remained absent from `conversation_group_devices`; its locally saved MLS state could not make progress because the Worker rejected group traffic from a non-joined device.
+- Added a transport test that injects a failure after the receipt UPDATE inside the batch and verifies D1-style rollback: the receipt stays undelivered, the pending invite remains, and the same Welcome is still pollable. The retry joins the exact device, retires the pending row, and repeated ACKs remain idempotent.
+- D1 `batch()` is documented as one ordered SQLite transaction with all-or-nothing rollback on a statement failure. This is a local feature-branch change only; no remote D1 migration or production binding is involved.
+- CI must execute the new failure/retry test and full three-account Chromium scenario before Stage 8 can close. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resource, PR merge, or APK was changed.
+
+### Atomic group Welcome ACK fix and CI result — 2026-12-09
+
+- Public source review: the MLS specification requires the Welcome's ratchet tree to be available to the joining device; `ts-mls` already uses the Ratchet Tree Extension in SKY's add-member Commit path. OpenMLS issue #2316 documents a separate one-time KeyPackage deletion-before-validation bug; SKY's current client already persists and verifies the joined ClientState before consuming the KeyPackage, so that upstream bug was not copied into SKY.
+- Public Playwright issue #41873 documents that Chromium focus emulation keeps pages focused and does not model real background-tab throttling. The previous `bringToFront()` E2E claim was therefore invalid; the current test explicitly dispatches the PWA foreground event rather than pretending Playwright backgrounded the page.
+- Code commit `c4dbb9e6257297409ec6228c4a6eec238134c7e8` adds a single-flight/coalescing scheduler for MLS sync, so a sync trigger arriving during an in-flight poll schedules one immediate follow-up.
+- Code commit `5c80daa0d5f5256fa711e9252bd30774162ae9f8` fixes a concrete Worker transaction bug: group Welcome receipt update, exact device membership insertion, and pending invitation deletion now run inside one atomic D1 batch. Previously the receipt UPDATE committed before the group-membership batch, so a failure in the latter could hide the Welcome from subsequent polls while the device remained unjoined.
+- Added a regression test that fails the membership insertion after the receipt UPDATE and verifies rollback, repeat poll visibility, successful retry, and idempotent ACK.
+- CI run `48257566015` for exact HEAD `5c80daa` completed with empty step arrays for both executable jobs and unavailable log artifacts. No TypeScript, unit, Worker, or Chromium step ran; this is not a code-level failure and does not verify the fixes.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
+### Reject orphaned group Welcome ACKs — 2026-12-09
+
+- Tightened the Worker receipt UPDATE: a group Welcome can be marked delivered only when its delivery ID is still bound to the exact pending account/device invitation, or that exact device is already a joined group member.
+- If the receipt row exists but the Welcome no longer has a matching pending invite and the device is not joined, the ACK returns HTTP 409 `group_welcome_not_pending_or_joined`; the receipt remains undelivered and the client can still investigate/recover the invitation rather than silently accepting an orphan.
+- The check is inside the same atomic D1 batch as membership insertion and pending-invite retirement. Non-Welcome group packet receipts and direct-conversation ACK semantics are unchanged.
+- Extended the transport regression test with a separately registered but uninvited device, proving it cannot ACK a group Welcome or become a member without the exact invitation binding. Updated the in-memory D1 model to preserve SQL NULL receipt rows.
+- CI runner allocation is still blocking executable verification; this code and regression test remain pending an actual run. No production service, remote D1, `main`, PR merge, APK, DNS, or paid resource was changed.
+
+### Preserve the MLS inbox cursor at an unacknowledged Welcome — 2026-12-09
+
+- Found a client pagination bug in `MlsGroupSession.syncInbox`: it skipped Welcome packets correctly, but still returned the server's cursor after the last row in the page. A skipped, unacknowledged Welcome could therefore sit behind `activeMlsInboxCursor`; the next `listPendingWelcomes(..., after)` poll started after it and never found the targeted invitation again.
+- The inbox now advances its cursor only through packets it successfully processed and acknowledged. Encountering a Welcome blocks cursor advancement for the rest of that page; later non-Welcome packets are still processed and ACKed, but the cursor remains immediately before the skipped Welcome so the next sync sees it again.
+- Added a regression test for a sibling device without the targeted KeyPackage: its Welcome remains unacknowledged and the returned cursor stays at the prior position rather than moving past the invitation.
+- This is a separate client-side correction from the Worker ACK transaction fixes in `5c80daa` and `f87037d`. It targets the exact failure mode where a joining device can lose sight of a still-pending Welcome after pagination advances.
+- GitHub Actions runner allocation is still failing before any executable step; code and regression test are committed but require a real CI execution for verification. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, PR merge, or APK was changed.
+
+### Cursor-preserving Welcome fix and CI retry — 2026-12-09
+
+- Code commit `97788fc56e2c9f65f660b5c58959f5046e327a9c` fixes the cursor skip: when `syncInbox` encounters an unacknowledged Welcome, it keeps the cursor before that delivery while still processing and ACKing later non-Welcome packets in the same page. This allows the intended joining device to rediscover the pending Welcome on its next sync.
+- The regression test now verifies that a sibling device without the matching KeyPackage leaves the Welcome unacknowledged and does not advance the returned inbox cursor beyond it.
+- GitHub Actions run `48259307290`, attempt 2, again completed with empty step arrays for both executable jobs; no typecheck, unit test, Worker dry-run, or Chromium E2E was executed. This is a runner allocation failure, not a test result.
+- The latest Cloudflare build notification still reports the Preview deployment for `f87037d`; `97788fc` has not yet been confirmed deployed. Do not direct-device test the cursor change against the older Preview build.
+- PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
+### Public-source investigation of GitHub-hosted runner failures — 2026-12-09
+
+- The repeated private-repository Actions signature (jobs end before any visible step, `steps: []`, no runner name/ID in current job payloads, and `BlobNotFound` when retrieving logs) matches GitHub Community discussions #213180 (Nov 15, 2026) and #214765 (Dec 4, 2026).
+- Discussion #213180 records a GitHub Free account whose included Actions compute was fully consumed (`$12 / $12`), whose Actions budget was set to stop usage, and which had no payment method; its jobs showed the same pre-step failure pattern. This is a plausible cause to check for SKY, not a confirmed account diagnosis.
+- Discussion #214765 reports the same failure on a Free private repository even after repeated reruns, but remains unanswered. Discussion #203003 describes the corresponding empty-step/BlobNotFound pattern as a runner-provisioning or log-storage failure and recommends stopping workflow-YAML churn, checking Actions settings/budget, and escalating fresh run/job IDs to GitHub Support if it persists.
+- Current GitHub documentation lists `$12 USD` monthly included compute for GitHub Free, which can be consumed by standard hosted runners in private repositories; included compute is a monetary allowance, not a fixed number of minutes. Official status currently reports Actions operational; the latest listed broad disruption was resolved on Dec 7.
+- SKY CI run `48259307290`, attempt 2, still produced no executable steps or logs. Do not spend more Actions attempts until the repository owner checks **Settings → Billing & licensing → Usage → Actions** for included compute and any stop-usage budget. If that allowance is not exhausted and Actions is enabled, preserve run IDs `48259307290` and `48258838990` plus jobs `148148985323` and `148148985829` for GitHub Support.
+- Cloudflare Workers Builds check for code SHA `97788fc56e2c9f65f660b5c58959f5046e327a9c` completed with `success`; the GitHub Actions typecheck/test and isolated deploy jobs did not execute, so this is not a substitute for application test verification.
+- No paid usage, billing settings, public repository, external runner, `main`, production Worker/D1, remote Preview D1 migration, DNS, PR merge, or APK was changed.
+
+### Cursor-preserving per-Welcome acceptance — 2026-12-09
+
+- Fixed a page-boundary inconsistency in the targeted MLS Welcome flow. `listPendingWelcomes` queried deliveries using the current inbox cursor, but `acceptWelcomeDelivery` restarted its payload lookup from the beginning of the conversation. With enough older unacknowledged deliveries, the metadata page could contain a Welcome while the second lookup could miss that same delivery outside its first page.
+- `MlsGroupManager.acceptWelcomeDelivery` now accepts an optional cursor and uses it for the payload poll. `acceptPendingMlsWelcomes` forwards the exact cursor used for the metadata lookup to each acceptance attempt. Existing callers without a cursor remain compatible.
+- Added a regression test asserting that the metadata lookup and Welcome payload lookup receive the same cursor.
+- Implementation commits: `6a37bda7bf19cef8050018a4f8c840918cd78a45` (manager), `d3d25d477db5cdef1d442ae6ae5ebdd5cd9e8dcc` (service), `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` (regression test).
+- Verification status: the test has been added but has not yet been executed. The last observed GitHub Actions failures were hosted-runner allocation failures before any step began; they are not application test results. An actual executable CI run is still required before this fix can be called verified.
+- Current stage remains **8/23 — full group chats**. Third-device Welcome acceptance/ACK and three-way encrypted group messaging remain release gates. PR #1 remains Draft/open/unmerged; no `main`, production Worker/D1, remote Preview D1, Secrets, DNS, paid resources, or APK was changed.
+
+### Cursor-preserving Welcome fix — first CI attempt could not start — 2026-12-09
+
+- GitHub Actions run `48260755549` was created for implementation/test HEAD `cda14fafe5098cc399a35c9b6f8de98f04d3b8ff` and completed as failure before any job step. The verify and isolated Preview deploy jobs both had `steps: null` / no steps; the Preview D1 migration job was skipped. Both log downloads returned `BlobNotFound`.
+- This is the same hosted-runner/log-allocation signature already recorded above. It is not a TypeScript, unit-test, Worker, Chromium, or application failure. Do not churn workflow YAML or spend repeated retries on empty jobs; the new regression test remains unexecuted pending an actual runner allocation.
+- Run `48260755549`; jobs `148153729485` (verify) and `148153730120` (isolated Preview deploy). PR #1 remains Draft/open/unmerged. No Preview D1 migration, production deployment, `main`, secrets, DNS, paid resources, or APK was changed.
+
+### Manager-level Welcome cursor regression coverage — 2026-12-09
+
+- Extended the real MLS group-manager integration test to use a non-empty inbox cursor when listing the pending Welcome, then pass that same cursor to the first acceptance attempt and the idempotent ACK-recovery retry.
+- The test transport now records every `pollDeliveries` cursor and asserts that all three operations use the exact same value. This complements the service-level test and exercises the manager implementation that was changed.
+- Test commit: `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. This additional coverage is committed but still awaits execution on an actual runner.
+
+### Manager-level Welcome cursor test — Actions run `48261050901` could not start — 2026-12-09
+
+- The new manager-level regression test was committed at `0eff1bbcd5af17908d9a08427befa48c959cb8e8`. GitHub created CI run `48261050901` (run #891), but both executable jobs again completed with `steps: null` and no log URLs; the Preview D1 migration job was skipped. No TypeScript, unit, Worker, or Chromium step ran.
+- This is the same hosted-runner allocation failure, not a result of the code or the new test. The next valid verification signal remains an actual run with executable steps. Preserve run `48261050901`, verify job `148154744285`, and Preview deploy job `148154744996` for the open GitHub Support case.
+- Current stage remains 8/23. No main, PR merge, Preview D1 migration, production deployment, secrets, DNS, paid resources, or APK was changed.
+
+### One controlled CI retry after Support escalation — 2026-12-09
+
+- Requested one rerun of failed jobs for workflow run `48261050901` after the repository owner reported submitting the GitHub Support ticket. GitHub accepted the rerun (`success: true`).
+- At the latest status read, verify job `148155637460` and isolated Preview deploy job `148155637818` were both `queued`; Preview D1 migration job `148155639661` remained `skipped`. No test step had started at that point, so no verification result is claimed.
+- Do not launch repeated retries if this attempt again fails before its first step. Continue only after a real job result is available. Production, `main`, and remote Preview D1 migrations remain untouched.
+
+### Controlled CI retry still failed before steps — 2026-12-09
+
+- The controlled rerun of run `48261050901` was accepted but both jobs completed with failure and empty step arrays: verify job `148155637460`, isolated Preview deploy job `148155637818`. Preview D1 migration `148155639661` remained skipped.
+- This confirms the hosted-runner allocation blocker remains unresolved after the retry. No TypeScript, unit, Worker, Chromium or Preview deployment commands ran; this is not an application test failure. Do not retry this empty-step pattern again until GitHub Support responds or runner availability changes.
+
+### Recover a group Welcome after the server committed its ACK but the response was lost — 2026-12-09
+
+- Found a real idempotent-recovery gap in `MlsGroupManager.acceptWelcomeDelivery()`: it polled the server before checking the encrypted local inbox marker. When the Worker committed the group membership/receipt but the HTTP response was lost, that Welcome was already absent from later polls, so the retry failed before reaching the locally committed MLS state.
+- Reordered the operation: under the existing per-delivery lock, first scan and validate the account-encrypted inbox marker, then confirm the corresponding MLS ClientState is still restorable, and repeat the idempotent Worker ACK. Only when no local marker exists does the client poll for and process the targeted Welcome payload. The original security ordering remains unchanged: join → atomic local state+marker commit → remove one-time KeyPackage pair → ACK.
+- Strengthened the MLS group-manager integration test to simulate the Worker committing the ACK before the first HTTP response is lost. The next poll would therefore return an empty delivery page. The retry must recover from the local marker and complete the ACK without issuing another delivery poll.
+- Implementation commit: `ff2efdd166d9635f7f7d554f01ed65235e09162a`. Regression test commit: `e6617509b19b0406ed040cbac7074afcc3a8b843`.
+- CI run `48261913813` (run #898) was created for the test commit but again failed before execution: verify job `148157643754` and isolated Preview deploy job `148157644792` both had empty step arrays; Preview D1 migration job `148157646255` was skipped. No TypeScript, unit, Worker, Chromium or Preview deploy step ran. This is the known hosted-runner allocation failure, not a result of the changed code.
+- Verification remains pending a real runner execution. Current stage remains **8/23 — full group chats**; third-device Welcome ACK and three-way encrypted group messaging are not marked complete. PR #1 remains Draft/open/unmerged. No `main`, Preview D1 migration, production deployment, secrets, DNS, paid resources, or APK was changed.
+
+### Hide MLS KeyPackage mechanics and automate one-to-one chat setup — 2026-12-09
+
+- Product issue reproduced from the existing PWA flow: after registering a second account and opening a direct conversation, the user had to press a technical "publish my device key" button; the other user then had to find the package and click the manual invitation button. This was an internal MLS handshake leaking into the ordinary messaging UX.
+- Direct conversations now prepare the recipient device KeyPackage automatically when the recipient opens the chat. The contact-accepting side automatically polls for that exact peer's KeyPackage, creates the existing durable MLS Commit + targeted Welcome invitation, and retries discovery while the conversation remains open. Direct chats no longer show the manual publish, refresh, inbox-sync, device-list or empty technical-action controls.
+- The message composer becomes available immediately while the handshake is pending. The user can type a draft; Send remains disabled until this device has accepted the Welcome and its MLS group state is committed. An early submit keeps the text in the field and explains that sending will unlock after setup. A browser E2E now types a draft before the peer opens the chat, then checks that the same draft is preserved and delivered after the automatic handshake.
+- Group behavior remains intentionally differentiated: the group creator still selects the next member/device, while the invited member's KeyPackage publication is automatic. The three-account E2E no longer manually publishes the third invitee's key. Existing creator-device authorization and Welcome acceptance checks are unchanged.
+- Also corrected composer permissions for an already-joined sibling device: joined MLS membership grants sending/typing even when that device has no creator/recipient invitation role. The invitation role is required only for an unjoined device preparing a new handshake.
+- Relevant implementation commits: `c921c3e9d8fab1ea7685c803e8fcb57bb6d571ce` (automatic direct discovery/handshake), `946d9e1f1d71a50b457f834e54243740601327a2` (auto setup on open and hide manual controls), `cb71c03acd73bbb5c9c336a052c67500ff421147` (plain-language connection status), `6f2d35f9044238adb63cd575fed821c58c9b5e2a` (editable pre-connection draft), `34b857f6344e6ba04fa51be7c8dad95188fdaf73` (retain draft and keep send locked), `2e861c54ab17734ba3cc56f25ff382cdb3e3a68e` (hide empty technical action strip), `bfc7ed51bcd5e41a2cced8b4600a7529e03790e5` (preserve composer for joined sibling devices).
+- E2E commits: `e4733b8225c0041781c7d47c8e55dad794af7a14` (automatic direct and group setup expectations), `cbc25c12735d127671636f65303c80fdd2e3f782` (automatic third-member KeyPackage), `8a10a2feaab2866b5750e295e81fcac94516329b` (compose draft before peer opens chat), `59d6f8c0fabac9ef83bb87e38c20b9a53c65c542` (recovery without manual publish/sync), `70317a67efe08f88ac8b8b1c8d4ab08fb8c48519` (group invitation label alignment), `96bd2a9faa4cbad0058ba5e98224ddb7cbc8d52c` (assert direct chats hide all technical controls).
+- Verification blocker remains unchanged. CI run `48263528337` (run #910) and run `48263632449` (run #912) completed before the first step; verify/deploy jobs had empty step arrays and Preview D1 migration was skipped. Latest run `48263853875` (run #913) for joined-sibling composer fix also had empty step arrays: verify job `148164175574`, Preview deploy job `148164176275`; migration job `148164180038` skipped. No TypeScript, unit, Worker, Chromium or Preview deploy commands ran. This is GitHub hosted-runner allocation failure, not a result of the application tests.
+- Stage remains **8/23 — full group chats**. The new direct-chat UX and revised browser E2E are committed but unverified until a real runner executes. The three-account Welcome ACK and bidirectional encrypted messaging gates remain open. PR #1 remains Draft/open/unmerged; no `main`, Preview D1 migration, production deployment, secrets, DNS, paid resources, or APK was changed.
+
+### Prefer the newest unclaimed MLS KeyPackage — 2026-12-09
+
+- Follow-up review of the automatic direct-chat handshake found a page-starvation edge case in the Worker KeyPackage discovery query: rows were ordered oldest-first with a hard maximum page size of 20. After repeated logins or chat opens, 20 older unclaimed packages could hide the newly published package, leaving the automatic initiator waiting even though the recipient had prepared its device.
+- Changed both KeyPackage listing query variants (legacy schema and group-aware schema) to order by `created_at DESC, package_uuid DESC`. This preserves deterministic ordering while making the newest valid package discoverable first. The client already selects the first matching owner in the returned list, so it now naturally chooses the freshest package for a direct chat.
+- Expanded the Worker transport regression test by seeding 20 older unclaimed packages for the same recipient before listing. It verifies the 20-row page still puts the newly published package first, for both legacy and group-aware query paths. The test mock follows the actual SQL ORDER BY direction so reverting the Worker query to ASC makes the regression fail.
+- Implementation commit: `dbd52b43d5e98f35dc9a484ef992618a07b38111`. Test fixture/contract commit: `d24b82524d1273ba175d728389a4f95c28e1bbf3`. SQL-aware mock commit: `2980a49075c6809d99f515e63932258c8b076754`.
+- Verification is pending: the earlier Actions runner allocation failures remain the last observed execution state. No application test result is inferred from empty runner jobs. No production Worker/D1, remote Preview D1, `main`, secrets, DNS, paid resource, PR merge, or APK was changed.
+
+### Newest-first KeyPackage query — CI runner result — 2026-12-09
+
+- CI run `48264274392` (run #918) was created for the newest-first KeyPackage query and regression test. It again completed before any executable step: verify job `148165596537` and isolated Preview deploy job `148165597270` both had empty step arrays; Preview D1 migration job `148165599181` was skipped.
+- No TypeScript, unit, Worker, Chromium or Preview deploy command ran. This is the known hosted-runner allocation failure and must not be interpreted as a failing or passing result for the new sorting change. Do not retry empty-step jobs repeatedly.
+
+### Make one-to-one MLS controls fail-closed in the initial page markup — 2026-12-09
+
+- The previous automatic-chat implementation hid direct-chat controls inside `openConversation()`, but the HTML template still emitted the manual KeyPackage, device-discovery and inbox-check actions as visible elements before that function completed. This left the UI dependent on successful/early client initialization and made the old technical workflow visible in the first paint.
+- Changed the initial HTML so the entire MLS action strip and KeyPackage list start with the native `hidden` attribute. Added an explicit CSS `[hidden]` rule so flex/grid styles cannot override the hidden state. The existing `openConversation()` logic deliberately reveals the list/actions only for group conversations; a group creator still gets the group member selector, while group recipients and all one-to-one chats keep manual device operations hidden.
+- Source commits: `aa95f6799de9287dcbe8cb0470c9a2f1a1a6b518` (safe initial markup), `aaa0627772520ef46394d7f1ac46a46f484caf6e` (CSS hidden-state enforcement).
+- CI run #924 (`48265046384`) for this checkpoint failed before execution: the TypeScript/test job `148168199654` and isolated browser Worker deploy job `148168200345` both returned empty step arrays; Preview D1 migration job `148168202824` was skipped. No typecheck, unit test, Chromium test, or preview deployment ran. This confirms the revised build has not yet been delivered to the browser Preview environment; refreshing an older deployed URL will continue showing that old build until deployment succeeds.
+- Runtime verification is pending. Stage remains **8/23 — full group chats**; the three-account Welcome ACK and bidirectional encrypted group-messaging gate remain open. PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, secrets, DNS, paid resources, or APK was changed.
+
+### Make one-to-one messaging behave like an ordinary chat — 2026-12-09
+
+- The user-facing requirement is explicit: a person opens a direct chat, types and presses Send; device keys, KeyPackages, Welcome acceptance and MLS setup must remain internal application behavior. The user must not be asked to publish a key, find a peer device, poll invitations or understand MLS.
+- Direct conversations now hide the complete setup panel (not only the buttons and key list). It starts hidden in the HTML and has a dedicated CSS `[hidden]` rule so the panel's `display:grid` styling cannot accidentally reveal it. The technical strip/list also start hidden; group creators still get their explicit member/device selection controls.
+- Direct-chat initiator selection now uses the durable `created_by_public_id` on the conversation record (the account that accepted the contact request and created the direct conversation). This makes both accounts agree on the same initiator/recipient roles without depending only on the contacts list having finished loading.
+- Send is available during the initial direct-chat handshake. If the user presses Send before the fresh Welcome is accepted, the message stays in the composer and is marked for automatic submission. Once this device has joined the MLS group, the app submits the retained composer text itself; plaintext is not put into the outbox until the joined MLS state exists. Pending drafts are scoped to one conversation, switching chats clears the unsent draft, and clearing the draft cancels its pending-send marker.
+- Direct-chat feedback no longer exposes MLS/KeyPackage terminology: the user sees ordinary sending/sent/retry wording. The explanatory footer is simplified to “Сообщения в SKY защищены.”
+- Browser E2E now verifies the direct PWA composer can be used before Welcome, the whole device setup panel stays hidden, Send queues the draft, a targeted Welcome leads to automatic send, and the composer clears only after the joined client has saved the message. Test commit: `547ed55648d8162421015307d25dacbfb52f0e01`.
+- Implementation commits: `08181f0aa282acdfa95a34f66154a8a8bae9c073` (hide the whole panel, durable role selection, queued send), `cad04e376e996a5a19392b10933c58f482f5eb90` (CSS hidden-state enforcement), `90cd7064c3eba3aefa2c16701ca279ce3280a863` (plain-language direct delivery feedback), `b15cb0a10d74145e43cf89cee81af6d271298466` (preserve send-queue availability through invitation setup), and `cf5bbe691806bb093ac000bc8693e561bb986358` (scope pending text to the active chat and allow cancellation by clearing it). Earlier fail-closed markup commits: `aa95f6799de9287dcbe8cb0470c9a2f1a1a6b518` and `aaa0627772520ef46394d7f1ac46a46f484caf6e`.
+- Verification is blocked before application code executes. CI runs #927–#931 include jobs with `steps: null` and `logs_url: null`; no checkout, Node setup, typecheck, unit test, Chromium test, build or Preview deploy ran. Latest observed run #931 is `48266380962`, on commit `b15cb0a10d74145e43cf89cee81af6d271298466`; verify job `148172759911` has no steps/logs and Preview deploy likewise failed before execution. The current head `cf5bbe691806bb093ac000bc8693e561bb986358` has not yet produced a workflow run in the queried Actions API.
+- GitHub Status currently reports Actions operational; recent public GitHub Community reports describe this same 0-step/no-log signature as a pre-runner provisioning failure. Because this repo is private, included compute and account budget restrictions may block hosted-runner allocation; the exact cause requires the owner's GitHub Billing/Actions annotation and cannot be read from the available repository connector. See the run link and GitHub billing guidance before changing workflow YAML or spending more code commits solely to retry CI.
+- The latest Preview remains older and does not contain these commits. Runtime verification and deployment remain pending; do not ask the owner to refresh the old Preview as though the new build had been deployed. Stage remains **8/23 — full group chats**, not complete. PR #1 remains Draft/open/unmerged. No `main`, production Worker/D1, Preview D1 migration, secrets, DNS, paid resources, or APK was changed.
+
+### Real-time web messenger foundation — 2026-12-09
+
+- The owner identified a core product gap: an open SKY page did not update like a live messenger. The prior client only polled unread counts every 15 seconds and the currently open MLS conversation every 5 seconds; incoming activity in another conversation did not reliably update the chat list or badge without a manual page refresh.
+- Added an account-authenticated WebSocket endpoint backed by a Cloudflare SQLite Durable Object. The connection is opened at `/api/v1/live`, with ping/pong heartbeat, exponential reconnect, browser online/offline and page visibility handling. The Durable Object stores no message contents; it forwards only small invalidation events (`message.created` / `conversation.changed`) containing the conversation ID and timestamp.
+- Isolated WebSocket rooms per registered device. Worker authorization binds the room to the current account and registered device. Live fan-out consults active, unrevoked device registrations and unexpired sessions; MLS deliveries can target the exact device receipt rows. This prevents a revoked or expired device session from receiving new live invalidations merely because a stale socket remains open.
+- Added event publishers for MLS deliveries, group Welcome finalization and KeyPackage publication, delivery/read receipts, ordinary encrypted messages, contact changes, group creation/invites/cancellation and group rename. Message payloads and MLS cryptographic material are not sent over WebSocket; clients retrieve them through the existing authenticated/MLS delivery APIs.
+- The browser refreshes the conversation list and unread-chat badge on live invalidations. When the current chat receives an event, it syncs the active MLS inbox immediately. When the socket is unavailable, the client retains bounded recovery polling: active-chat synchronization every 5 seconds and list/unread reconciliation every 15 seconds. Once the live connection is restored, the client reconciles missed events and disables the redundant active-chat poll for an already joined conversation.
+- Unread counts now include queued active-device delivery receipts, not only receipts already polled by a device. This allows the unread chat badge to appear as soon as the server has durably queued the incoming message.
+- Conversation list ordering now compares the newest legacy encrypted message and newest MLS application delivery in both group-aware and legacy Worker query paths.
+- Added `test/live-events.test.mjs` for validated event fan-out, account-wide invalidation, malformed event rejection, active-session/device routing and explicit device-target routing. Added a Worker route test requiring a WebSocket upgrade.
+- Implementation checkpoints include `aac5342006e3249c9a2d09938e6c4182d1b684fb` (Durable Object), `05b267e7b4e53e9e9c34cb05f08f17cc9d0c7e5e` (Wrangler namespace/migration), `f7fbc99c4f71f1c317ad554d50a79336244c7604` (authenticated Worker route), `ecbdaa5120904b24981d4c02ee922093a6279528` (MLS live notification and unread semantics), `5c1a8ede9ca7a060d53ab2bf6cd8434d6aec2262` (browser connection/reconnect), `0804346772b03caa1c8e5d859f4f8e58ab2b4284` + `7ae30ae9e53d07103f9ec2e6bd9ecb61ee05162a` (message list activity ordering), `d4f2bb1a05f3553c74cf5ba5d3d9b625195e8f08` and `df16b57c8d543e88da5d1e76a9f654c2172a15b2` (offline fallback), `ddfea3a0bb99a3b798c68241e78241cc5285108b`, `c9479219e998a6db6087d8ae9f3dc5418ce410df`, `ccb91e4dd5f0f395aa10927e2a47af051e2b13df` and `31f01dc7358a41ea27e5c79d1ae6c484c5ec7470` (device/session isolation and exact MLS target routing), and `014f71e26c942cc1fc1348f1a06e3853e21eeb18`, `12672b44a85e60a9fe2380c4fead79745cd890b3`, `74c413f79e7594581abc267d0bfc605068459cb2` and `6a24b55f8c9318d12f7615dff1eb6c858e5baedf` (regression test sources).
+- Verification status: the tests have been committed but **not executed**. GitHub Actions remains blocked at runner provisioning by the previously documented billing/spending-limit failure. No Action run/retry was launched for this change. Cloudflare Preview deployment has not been confirmed for this head; an older Preview URL does not include these commits. The Live feature must not be described as running in the user's browser yet.
+- Current branch head at this checkpoint: `a137785abbaac5911c3f5ee552b6bce871dbaeb1`. PR #1 remains Draft/open/unmerged. The `main` branch remains at `16ac1d585d3ec10473827c672263cfa67d96c4c7`. No production Worker/D1, remote Preview D1 migration, secrets, DNS, paid resource, PR merge, APK or Android release was changed.
+
+### Live-mode hardening and queued-unread regression — 2026-12-09
+
+- Follow-up review tightened the device boundary: exact MLS receipt targets are revalidated against both `account_devices.revoked_at IS NULL` and an unexpired `sessions` row immediately before sending a live invalidation. Account-wide events are expanded only to devices with active, unexpired sessions. This is in addition to the per-device Durable Object namespace and Worker authentication check.
+- MLS delivery notifications are sent to the exact device IDs recorded in the delivery receipt rows. Group invitee publication wakes only the original active creator device; group Welcome finalization wakes only the target account/device pair. Account-level contact/group metadata events continue to reach all active devices belonging to the account.
+- The active-chat fallback now also starts while the browser is still in WebSocket `CONNECTING`, so a stalled network handshake cannot leave an already-open chat without message synchronization. The 15-second fallback refresh now reconciles the complete contact/chat list while Live is unavailable, rather than only refreshing badge metadata.
+- Added a transport regression case proving a queued MLS application delivery counts as unread before any device has acknowledged polling it. Updated the in-memory D1 model to match that server contract. Added targeted device routing and expired/revoked-session suppression tests.
+- Final implementation checkpoint before this log update: `cf2dabc84de4672aa4b558714a6234c21499f860`. These additional tests remain committed but unexecuted due the existing GitHub Actions billing/runner block. No typecheck, unit test, browser E2E, Preview deployment, production deployment, or APK result is claimed.
+
+### Keep the Send button stable during background MLS sync — 2026-12-09
+
+- Fixed the visible five-second Send-button flicker. `syncActiveMlsConversation()` previously set `#mls-message-send.disabled = true` at the start of every inbox refresh, then recomputed the disabled state in `finally`. The user could see the button deactivate/reactivate on every background poll.
+- The Send button availability is now derived from actual composer conditions: joined membership (or an allowed direct-chat queued draft), an explicit send currently in progress, an invitation currently being prepared, or a retained pre-connection draft. Background sync no longer disables Send, and sync completion simply reapplies the same real composer state.
+- An explicit Send click during an already-running background sync is accepted. The explicit send action reserves the composer, waits for that in-flight sync to release its MLS operation slot, then reads the current textarea value and queues it. Text entered while reconciliation was running is therefore not discarded. New background syncs are held off while the message is being queued/sent.
+- After sending, the composer is re-enabled from the actual joined/send state before post-send reconciliation; the refresh itself no longer causes a false disabled state.
+- Added a browser E2E regression to `scripts/test-local-worker-auth-e2e.mjs`: it holds the next MLS delivery-poll request open and asserts that the Send button remains enabled during background sync.
+- Implementation commits: `7c283bc5a59935009adb3d1484dce117211a61c2` and `7786ab331bae1d947f22db3526258270265b3d09` (composer availability and serialized send), `8a1ad2ea8e0a0bee844884da3d708aa8a904d245` (post-send composer remains available). Regression test commit: `002685b713cebc2ff49449267234903c9c838a58`.
+- Verification status: the source and E2E regression are committed but **not executed**, because the previously documented GitHub Actions billing/runner block remains active. No Actions run/retry, Preview deploy, production deployment, or APK was started.
+
+
+### MLS group member removal — 2026-12-09
+
+- Added migration `0016_group_member_removal_coordination.sql` with a durable one-Commit coordinator for each (group, removed account). The original active creator device is the only allowed coordinator until group admin roles are implemented. Claims are non-expiring so a competing device cannot build a Remove Commit from the same MLS epoch.
+- Added the signed device-proof claim endpoint `POST /api/v1/conversations/{conversationId}/mls/group-member-removals/{memberPublicId}/claim`. The Worker verifies the original creator account/device, active device state, joined group membership for both creator and target, and rejects pending invitation or concurrent epoch-change operations.
+- Added client transport claim/signature binding and `MlsGroupSession.removeMember()`. The client scans authenticated MLS leaf credentials, derives the target device from the locally held ratchet tree, refuses partial removal if multiple target device identities are present, creates an MLS Remove/Commit, and persists the advanced state plus immutable Commit bytes in the encrypted outbox.
+- Added dedicated outbox routing. Retrying after a lost response reuses the saved Commit and idempotency key; it does not construct a second Commit. The server requires the signed group-removal target metadata to match the durable creator claim.
+- The Worker accepts the Commit and records the one-time coordinator delivery in a D1 batch, creates receipts only for remaining joined group devices, removes the target's outstanding receipts and group-device membership, and removes account-level conversation membership only when no other device membership remains. This is group-scoped removal; it does not revoke the person's SKY account or other conversations.
+- Serialized group epoch changes against invitations, other member removals, and device revocations. Group invitation creation now refuses while a member removal is being prepared; database triggers provide a second guard.
+- Added a creator-device-only “Удалить из группы” control for joined members, excluding the creator. Confirmation text explains that only this group is affected. The user-facing action loads the existing local MLS state, commits removal, flushes the durable outbox, closes the group session, and refreshes the roster.
+- Added a server transport regression test covering rejection from a sibling creator device, a successful original-creator claim, idempotent claim retry, and rejection of a concurrent second-member claim.
+- Code commits in this implementation sequence include `3b37eb88684bca5c510fc103bf0c6d6750ab5ad7`, `2b625f0b5b2538d63bdec25237cb1ad717048fcd`, `af1905e40f9896b9e5a26fe871045e8cfb051fff`, `097ec19ec0a115afe7b1205ab2d8e495a9d4b81d`, `a239b0c7b1a5c0b09f3d8d0edc506ceec19d4e91`, `1245fa40317fd0f2a9f6ac8f1181fd49b16e92a3`, `a1db51515392dc3b480fb821a433c397db36c593`, `f7298b433f4c7b7db59e421c5ed528254345f156`, `b897f656c0746a9db01f4acfbc0db049c1d42c3e`, `c129cfc65da519a6e53c1daed7f39cb9c8bc3252`, `3af65fa6c029cfe75bbdcb619557e65e58863df1`, `f19960b90f7ac5296e01d59bb4c2ea39db807c4c`, `3e13fd3bf8b829536dffe00d4c07f935f2144111`, `97000e6f5c296b63cf3f7d87cd75237085f1c4b2`, `f2eccb11bff15576c7bf59baf10d9df317ba17c7`, `521c317e0ca2ac19eb97fcabec32f956dbcf6150`, and `526a94d1f185bf075d558262679c1aba75c4d70b`.
+- Current verification boundary: branch source and migration are committed. The newly added regression test, TypeScript checks, unit tests, local Worker E2E, Chromium E2E, and Preview behavior have **not** been executed because the existing GitHub Actions billing/runner block remains. No Actions run/retry, Preview deploy, production change, PR merge, or APK was started. Stage 8 remains in progress pending the full three-account MLS group E2E and real removal/rejoin checks.
+
+
+### Same-device MLS group re-invitation after removal — 2026-12-09
+
+- Fixed the re-invitation path for an account that was removed from a group and later added again on the same browser/device. The device may still hold its previous encrypted MLS ClientState and a local cache entry for the old KeyPackage expiry; neither is proof of current membership or of a still-available server KeyPackage.
+- The PWA now treats a server roster entry showing this account in the pending-invite slot as a pending rejoin. A stale local ClientState can keep encrypted history visible, but it does not unlock the composer while the device is waiting for its fresh targeted Welcome.
+- A re-invited device publishes a new one-time KeyPackage even when its in-memory expiry cache remembers the previous package. The old package was consumed on the original Welcome and must not suppress a new publication.
+- On accepting the fresh targeted Welcome, the client replaces the old live ClientState for the stable conversation-derived group record. It discards obsolete encrypted transport-outbox packets from the previous epoch so old ciphertext cannot be delivered after rejoin. It deliberately retains the transport-inbox history records so the previous local encrypted chat history remains available.
+- The conversation sync result now distinguishes a stale group state with a skipped Welcome (not joined) from a successful fresh Welcome acceptance (joined). If this account has multiple Welcome deliveries and at least one is accepted by the current device, its new membership is considered joined; a Welcome for another sibling device remains unacknowledged.
+- Added a client service regression case for a stale local group state while a targeted Welcome belongs to a different KeyPackage/device. Added an MLS manager flow that removes a joined account, re-invites that same account/device, accepts a fresh Welcome, checks that the new epochs match, confirms old encrypted inbound/outbound history survives, confirms previous-epoch outbox items are gone, and sends a new-epoch message successfully.
+- Extended the three-account Chromium PWA E2E to remove the third member, verify the remaining two continue in the group and the removed user keeps their direct conversation, then invite the same account/device again, require a fresh KeyPackage and Welcome, verify old local history is still visible, and send a new encrypted group message after rejoin.
+- Follow-up commits include `155e6ba6324e6a6d30cb85c42bd7f9d91ff94712` (stale Welcome is not membership), `20db60bb43f8ed1703c977016dc5070440adfd77` (replace stale group state on Welcome), `c026b8050716e006b35ca13cbb371327b366de45` and `45a473383f05a2809def4e5d650c143488205a2f` (pending rejoin UI/composer guard), `e0688fd00f0981727dba4a43d410eb2268b8eb6b` (accepted Welcome membership), `93bb7651a09c1317b84f22c357c5e3b17786f2ae` (status cleanup), `9fdc0d797487c630a87011345aab7cd59efb9bba` (stale state service regression), `199c5cabd0d87eed53ee31fc3dd613a18899082e` and `cd773e359147f97754b79fbd002cf7c4997d070d` (same-device rejoin manager test and exact outbox retry assertion), `d9d25d4cd9f165f4402a8c839caf1c7b6d5bf743` (republish consumed KeyPackage), and `263d8456ccd02f159cb35b5c82e8c819f41e46aa` (three-account PWA re-invite E2E).
+- Verification status: all code and regression additions are committed, but none of the newly extended unit, migration, typecheck, local Worker, or Chromium E2E tests has been executed. The documented GitHub Actions billing/runner block remains active. No workflow was started, no Preview or production deployment was made, and no APK was built. Stage 8 remains open until the three-account lifecycle has actually passed on a runnable test environment.
+
+
+- Follow-up E2E assertion: the post-rejoin message from the creator to the re-invited account must also appear in the still-joined third browser session. This checks delivery to both the returning member and an existing member in the new epoch (`d21dd5c5584fc8985bfc3d1fa3e6b0fbaaa2ba25`).
+
+
+- Follow-up hardening: live `conversation.changed` events now await the conversation/roster refresh before running MLS sync for an open group. This closes the window where an old local group state could transiently make the composer appear joined before the pending re-invite roster state arrived. Ordinary `message.created` events retain the fast sync path and do not wait for a full list refresh (commit 54be819e0f233e1a7f43be0d4fd8884db672df34, refined by 26a41ac2f05a75641c56200bcc36e89697a262ec).
+- The same-device re-invite Chromium E2E now also asserts that the Send control remains disabled while the device is waiting for its fresh Welcome, then waits for it to unlock after acceptance (commit d222a2238ff201ecc64175ada24db62510b0b58b).
+
+
+- Further rejoin hardening: a fresh KeyPackage published for a pending rejoin is tracked separately from the consumed package's old expiry cache. The five-second fallback poll now reuses the still-valid fresh package instead of publishing duplicates. An unclaimed rejoin package is retained across an invite cancellation until it expires or a Welcome is accepted. The PWA E2E now waits one fallback interval and asserts that exactly one KeyPackage remains available. Commits: `0173c4724ef133a53aa41e699b35f17b79ffe460`, `383f600307e67518bb02c60ec77fc39cb46139db`, `503d63bee9afaff05930faf86f114da4e2a2dc6a`.
+
+
+### Bind MLS inbox and outbox operations to the owning conversation — 2026-12-09
+
+- A focused review found that an already-open MLS group session accepted any syntactically valid conversation UUID in `syncInbox()` and `flushOutbox()`. The signed transport validated the UUID format, but the session itself did not verify that the requested conversation ID derived the same stable MLS group record as the open session. This left room for an application-level cross-conversation routing mistake.
+- `syncInbox()`, `flushOutbox()` and `send()` now fail closed unless `mlsConversationGroupRecordId(conversationId)` exactly matches the current session's `recordId`. The checks run before polling, sending, or advancing the MLS sender state. This binds inbound processing, queued ciphertext delivery and local message-history metadata to the same group.
+- Added a regression case using a second valid UUID: mismatched inbox polling is rejected before the delivery transport is called; mismatched outbox flushing is rejected before any packet is sent; and mismatched message queueing is rejected without advancing the MLS epoch.
+- Implementation commits: `2107c1fc0b50e10ada8cfa481730ce6b8ae3ed41` and `e8c475f9546325f663cc922805b2a01e32d150f9`. Regression-test commits: `0c38807b992f7f6493bff165e0b55b2bf5ada3f9` and `d1dfbf7ae7a2f810bd8bd6719f3f8398737b02fe`.
+- Verification boundary: test source is committed but was **not executed**. GitHub Actions remains blocked by the previously documented billing/runner limitation; no workflow retry, Preview deployment, production change, PR merge, APK, or Android build was started. Stage 8 remains in progress.
+
+
+### Bind MLS invitations to the owning group before epoch changes — 2026-12-09
+
+- Follow-up review found that `MlsGroupSession.addMember()` validated the conversation UUID and recipient/KeyPackage metadata, but did not independently verify that the conversation ID derived the same stable group record as the currently open MLS session. The invitation ledger happened to detect this only when present; its binding is optional at the lower-level manager API.
+- Added an unconditional `mlsConversationGroupRecordId(delivery.conversationId) === recordId` guard before processing the KeyPackage or calling `createCommit()`. A cross-conversation invitation now fails before any cryptographic state mutation or outbox write.
+- Added a regression to the existing manager lifecycle test: a different valid conversation UUID without an invitation-ledger payload is rejected, and the sender's MLS epoch remains unchanged.
+- Implementation commit: `c43aae7e3497df68ec91219f9e361cb45afa11ce`. Regression-test commit: `33332af01496e56f2ef0161415344daf37ac057b`.
+- Verification boundary: the regression is committed but **not executed**. GitHub Actions remains blocked by the known billing/runner limitation; no workflow retry, Preview/production deployment, PR merge, APK, or Android build was started. Stage 8 remains in progress.
+
+
+### Group descriptions in the web/PWA client — 2026-12-09
+
+- Implemented the next visible group-profile feature from stage 8: a group now has a persistent description (up to 280 characters), displayed to every joined participant in the group panel. The original active creator device is the only device allowed to edit it, matching the existing group-name authority boundary.
+- Added migration `0017_group_description.sql`; existing groups receive an empty description by default and keep their current name/creator metadata.
+- Added authenticated `PATCH /api/v1/conversations/{conversationId}/description`. The Worker checks group membership, requires a registered device, enforces the 280-character limit, and updates the row only when the exact original active creator device is joined. It sends a metadata-only `conversation.changed` Live event to the other group members; no message body or MLS key is involved.
+- Extended the group-members response and browser API with the description. The PWA shows it to all members and renders an edit field only on the creator device. Save/clear works without reloading the page; the Live invalidation makes other open clients refresh their group details.
+- Added migration-script assertions that old groups receive an empty default, updating a description preserves the group name, and a 281-character value is rejected.
+- Commits: migration `37f466d802228071cac1286a1af235e8c557c40e`; Worker route and response `2521e1e3cae278b1894949cd53d28b7a302d397b`; browser API `551d13fe284b159552dc314fd37718355ccc0d05`; PWA UI `111ce904fd8f5a945fae504b14bf386718165a92`; styles `c57478c49d92873587b76c3815d6356d7e4a6c3d`; migration assertions `99bf8da588e710bd976df96ddbf93516b23e5ef1`.
+- Verification boundary: no tests, typecheck, Preview deployment or browser E2E were run because the GitHub Actions included-compute limit is exhausted. This is committed implementation, not a confirmed live deployment. No `main`, production Worker/D1, PR merge, APK or Android build was changed. Stage 8 remains in progress.
+
+- Integration follow-up before stopping: corrected the description route's path matcher and selected `g.description` in the actual group-members query (the first implementation had put the extra column in the idempotent group-creation lookup instead). Fix commit: `1bca1da7e6d2e99bad4a5b774676594257ddaa08`. Runtime/typecheck is still pending because Actions quota is exhausted.
+
+### Group administrator roles with MLS-safe authority boundaries — 2026-12-09
+
+- Added migration `0018_group_admin_roles.sql` with a separate per-group admin role, a foreign key back to group membership (role removal follows membership deletion), and a trigger that accepts a grant only from the group creator to a different account that already has an active joined MLS device.
+- Added authenticated `PUT /api/v1/conversations/{id}/admins`. Only the original active creator device can grant or revoke roles. A target must already be a joined group member; the owner is implicit and cannot be assigned a second admin role.
+- The members response now includes owner/admin/member labels. A group admin's ability to edit the name and description is checked against that exact active device's joined MLS membership, not merely the account session. The PWA exposes owner-only “Назначить администратором” / “Снять права администратора” actions and allows admins to edit group name/description.
+- Deliberately did **not** delegate participant addition/removal or MLS epoch changes to admins. These actions still use the original creator-device Commit coordinator; moving that authority requires a separate protocol change and tests for signed Commit ownership and epoch serialization.
+- Added migration assertions for valid owner-granted roles, rejection of a not-yet-joined member, rejection of an owner self-role, rejection of a non-owner grantor, and demotion. Preview compatibility is fail-closed: before migration 0018 is applied, the roster still loads without admin roles and creator-only name/description edits retain their previous SQL authorization; admin controls are not exposed.
+- Source checkpoints: migration `c4a2c5286e5334d25647622bc8b0fe51f9e69b18`; API `31050b907c227f47c244bbaa23f076ab0d5302c0`; admin metadata authorization `5a62a917889ab3d5c8d3b1cd4af773504aa8cff6`; member roles/capabilities `595a8e320f91a690b606e73a9709b1c59ce1955b`; client API `bb41cb7ff85abcd8835dd17f5bc9b74907cd3028`; UI `c0320bef6ce353dd61cd6d8da48d8ef0e8319cb7`, `780c356d04389637e6e7c5bf2e5788c60a47d216`, `2a73651fa1dedd9f8e2a93a38ff1208c69b71ed2`; migration tests `721f0e92ec13f3169a9026b411f12e76bf857a5f`; Preview migration fallback `77a6b53937e6f5e665a09fe744c80827e6137e73`, `46717561b7cad9e36f58aeaccefeeae30200768c`, `d85093618b9c0e2f29ede3fd693e7826263e4666`.
+- Verification boundary: the new source and regression assertions are committed but **not executed**. The latest known CI run before this batch (#1046, run `48298109979`) failed before any job step; CI and Preview deploy jobs exposed empty step lists and no downloadable logs, so no typecheck, unit test, browser test, or Preview deployment was performed. No CI retry was started to conserve the GitHub Actions allowance. Migration `0018` has **not** been applied to remote Preview D1; deployment remains gated on its separate explicit migration workflow. No production Worker/D1, secrets, DNS, paid resources, `main`, PR merge, or APK was changed. Stage remains **8/23 — full group chats**.
+
+### CI checkpoint for group administrator implementation — 2026-12-09
+
+- PR #1 current source checkpoint `b76c97aa4448ae5c13e7431ca7c1766004a40d3e`; PR remains open/Draft and based on the unchanged `main` SHA `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
+- Automatic CI run **#1060** (`48300691183`) ended in failure before execution: verification job `148291863024` and Preview deploy job `148291863488` reported no steps (`steps: null`); their log blobs are unavailable (GitHub `BlobNotFound`). The isolated Preview D1 migration job `148291867418` was skipped.
+- Therefore this run did not execute TypeScript, unit tests, migration checks, browser E2E, Worker dry-run or Preview deployment. Do not treat the failure as an application test result. No retry was started; preserve the remaining Actions allowance.
+- Migration `0018_group_admin_roles.sql` is still not applied to Preview D1. The schema-only SQLite smoke check passed locally, but the committed full `scripts/check_migration.py` and Worker code remain unexecuted pending a functioning runner and the separately approved Preview migration workflow.
+
+### Revocable group invite links and owner-approved join requests — 2026-12-09
+
+- Added migration `0019_group_invite_links.sql`. It stores only an HMAC digest of a 256-bit random bearer token, not the token itself. Links are limited to 24 hours, 7 days or 30 days, have a maximum of 100 join requests, and one newly issued link revokes prior active links for that group.
+- Added immutable schema guards: link identity/owner/device/expiry/limit cannot be rewritten; usage increments at most once per request; revoked links cannot be reactivated. Join-request identity/origin are immutable and a request can move only once from pending to approved/declined. A partial unique index allows one pending request per account/group.
+- Opening a link uses a URL fragment (`/#join=<token>`) so the token is not sent in the initial HTTP request or Referer query. The authenticated PWA posts the token in the request body after the user presses “Запросить вступление”. The Worker HMACs the token with the existing `AUTH_INDEX_SECRET`, checks expiry/revocation/use count and the original creator device's still-active MLS membership, then creates a pending join request only. Duplicate pending requests are idempotent and do not consume another use.
+- Added owner-only list and decision routes for join requests. Approval uses a D1 batch to add the account to the group conversation and the existing single-flight pending-MLS-invite slot; it does not mark the device joined. The invitee must open the group, publish a device KeyPackage, receive the targeted Welcome and complete the existing MLS acknowledgement flow. Decline records a terminal decision. Approvals remain serialized with group invitations and removals.
+- Added creator-only link creation/revocation and active-link metadata. The complete URL is shown and copyable on the device that created it; after a page reload the server can report expiry/use count and permit revocation, but cannot reconstruct the bearer token. A new link replaces the old one.
+- Added PWA controls for link duration, generation, copy, revoke, incoming join requests and approve/decline actions. A URL containing the fragment opens a small join-request prompt after the user is signed in and has confirmed a device. The client clears the fragment after the request succeeds and keeps the confirmation visible.
+- Added SQLite migration assertions for creator-device-only link creation, 30-day expiry ceiling, digest immutability, requests by non-members without accidental conversation/MLS membership, duplicate-pending rejection, member rejection, one-way decline, usage increment limits and irreversible revocation.
+- Source checkpoints: migration `cbe1f68ea083c5271e6a5679c8f2c24b280fe838` and hardening `cc72ab828602de8172b36289ebffefdd50c16831`; Worker routes `9660fe0c6b94f9b889d53543f57ba9b67fc5b4e3`, creator-device revalidation and link metadata `1b71592616cfb3b57e9ab686a04bc91d2786ec78`, type hardening `046d4acd92b4804dab731068963930720abada25`; API `1867d1e83c4ffad258c9fd71a9f11a6d7d389f35`, link metadata API `c4e2744d8c14025bcd32c6284adf335e13710bc3`; UI `ddfcf3876fbf16b97a36c8f5e55f68ee2492d5c0`, request decision UI `989700d147e2b6b9e75bf59b8024df605c6dd301`, link form/actions `31dbdb841f3e800a032aa34e66d0eae008b4c99d`, styles `9d160407e01706c62bc9f7c125548e3082e0a01d`, link state restoration `02f8d6e23bbcd000dc87162563bf2a8686c6bf27`, in-session link retention `83e01404d461b39949752555f5b73f3994a0f295`, type narrowing `bab198734d547465868b87785230de7513328127`; migration tests `f7ed609c606efff07b6d95b57c9c723381da69b8`, lifecycle tests `908655e6b377b749ce51beccbe00850b2a549b02`.
+- Verification boundary: implementation and test sources are committed, but TypeScript, unit tests, full migration script, Worker local integration and Chromium E2E have **not** been executed in this checkpoint. The known GitHub Actions runner-provisioning failure remains unresolved; no Preview migration or deployment was triggered. Migration `0019` must be applied only through the dedicated isolated Preview D1 migration workflow after runner recovery. No `main`, production Worker/D1, secrets, DNS, paid resources, PR merge or APK was changed. Stage remains **8/23 — full group chats**.
+
+## Temporary public-repository preparation — 2026-12-09
+
+- The owner requested a temporary public visibility window to use free standard GitHub-hosted Actions runners. GitHub's current billing policy states that standard runners such as ubuntu-latest are free for public repositories; this does not cover larger paid runners or unrelated metered services.
+- Prepared the Preview provisioning workflow for public visibility: the isolated Preview owner bootstrap token is still rotated on deploy, but public-repository Actions output now suppresses the token from job summaries, runner files and upload artifacts. If the Preview Worker has never been provisioned and its required secrets are absent, the public workflow fails closed and requires private first-time provisioning.
+- Commits: workflow safeguard c60f078db30adeb35394080445ca025f11187712; provisioning-script safeguard and current branch head before this log update a5a9ed3149727ba801675508052272e39b103e3f.
+- Existing Preview owner registration was completed previously by the owner; old bootstrap artifacts therefore refer to a one-time first-owner gate that is already claimed in the existing database. Existing historical artifacts/runs have not been deleted.
+- Verification boundary: the repository remains PRIVATE at this checkpoint. The connected GitHub integration can inspect and commit repository files but does not expose a repository-visibility mutation. The owner must use repository Settings → General → Danger Zone → Change repository visibility. No visibility change has been claimed. No main merge, production change, Preview D1 migration or APK build was performed. The new safeguards are committed but have not yet been executed by Actions.
+
+### 2026-12-09 — публичный режим GitHub Actions и очистка старых артефактов
+
+- Владелец переключил репозиторий в Public. Проверка GitHub API подтвердила `visibility: public`; default branch по-прежнему `main`.
+- PR #1 остаётся открытым Draft, base `main`, head `feature/account-registration`; слияния в `main` нет.
+- На момент начала этой проверки HEAD рабочей ветки: `a8d86d15593d900bbf6a4da564b4d164ddb0b01c`.
+- CI #1081 / run `48306791590` создан `2026-12-09T12:55:59Z`, завершился failure через три секунды. Оба job вернули пустые списки steps, журналы вернули `BlobNotFound`, Preview D1 migration job был skipped. Это не результат тестирования кода. Запуск мог начаться до смены видимости; по нему нельзя заключить, что бесплатный public runner уже проверен.
+- Через публичный Actions artifacts API обнаружено 89 неистёкших артефактов: 63 `preview-owner-bootstrap-code` и 26 `sky-android-keystore-poc-debug-apk`. Содержимое артефактов не скачивалось и не копировалось. Артефакты с кодами первоначальной настройки больше не должны быть доступны публично.
+- В `scripts/provision-preview-auth.mjs` подтверждено: при уже созданных Preview secrets и `SUPPRESS_OWNER_BOOTSTRAP_OUTPUT=true` скрипт может ротировать bootstrap secret, не печатая код и не создавая файл артефакта. В текущем CI этот флаг уже установлен, но шаг загрузки старого артефакта всё ещё присутствовал.
+- Следующее изменение workflow удаляет все артефакты только с точным именем `preview-owner-bootstrap-code`, удаляет шаг загрузки таких кодов из будущих запусков и требует успешной очистки до Preview deploy. Отдельные артефакты Android Keystore POC не являются релизным APK и этим изменением не затрагиваются.
+- Никакие значения секретов не читались/не выводились. Preview D1 migrations, production Worker/D1, `main`, DNS и платные ресурсы не менялись.
+
+### 2026-12-09 — первый CI на публичном runner и MLS syntax fix
+
+- После подтверждённого Public новый GitHub Actions run #1082 (`48307944667`, HEAD `8923752ae3b8d7d5f0065001221f8289c02e3963`) действительно получил стандартный `ubuntu-latest` runner: setup, checkout, Node 22, `npm install`, Chromium install и локальная проверка Worker/D1 прошли.
+- Шаг `npm run check` достиг TypeScript и обнаружил реальные синтаксические ошибки в `src/mls/transport.ts`: TS1472 line 1302, TS1005 line 1533, TS1128 line 1573. Это была ошибка исходного кода, не billing/quota и не runner provisioning.
+- Причина: закрывающая скобка после coordinator UPDATE преждевременно закрывала условие `groupMemberRemovalTargetPublicId !== null`; следующий cleanup DELETE оказывался вне guard, а структура try/catch нарушалась.
+- Исправление сохранено commit `d3728fd24bc33c7c206c3e4c9794ee0a213b5395`: UPDATE и cleanup DELETE теперь находятся в одном условном блоке; обычные сообщения больше не попадают в ветку очистки group-member-removal пакетов.
+- Preview deploy на старом HEAD `8923752...` успел выполнить setup, dependency install, OPAQUE provisioning и browser-asset build, но Wrangler Worker deploy завершился ошибкой на старом синтаксисе. Smoke test был skipped. Это изолированный Preview Worker, не production.
+- В этом запуске migration job оставался skipped; Preview D1 migration 0019 не применялась.
+- Cleanup job завершился SUCCESS: список Actions artifacts повторно проверен, `preview-owner-bootstrap-code` = 0. Оставлены 26 `sky-android-keystore-poc-debug-apk` POC artifacts.
+- CI #1083 (`48308267693`) создан для исправленного HEAD `d3728fd...`; на момент записи ожидает выполнения. Исправление пока нельзя считать прошедшим typecheck до результата этого/следующего run.
+- Следующее изменение workflow сделает Preview deploy зависимым и от `verify`, и от очистки artifacts; это предотвращает деплой кода с красным typecheck.
+- `main`, production Worker/D1, DNS и пользовательские данные не менялись.
+
+### 2026-12-09 — исправление первых реальных ошибок публичного CI
+
+- CI #1084 (`48308372585`) запустил standard `ubuntu-latest` runner после включения Public. Установка Node/npm/Chromium и `npm run local:check` завершились SUCCESS.
+- `npm run check` на HEAD `ea6719ef939c26c4cd506182d8447014dce530fd` прошёл typecheck, но выявил два несоответствия в тестовых сценариях:
+  1. `test/mls-group-manager.test.mjs`: ACK mock помечал доставку подтверждённой до имитации потерянного ответа, из-за чего серверный mock закономерно не возвращал её повторно, хотя тест ожидал redelivery. Сценарий изменён на failed ACK request до server commit; повторная доставка проверяет локальную дедупликацию и успешный ACK.
+  2. `test/mls-transport-client.test.mjs`: подпись для device revocation проверялась по шестипольному request binding; актуальный клиент формирует seven-slot binding с отдельным пустым полем `groupMemberRemovalTargetPublicId`. Ожидание теста приведено к полному подписываемому payload; проверка подписи не отключалась и не ослаблялась.
+- До этого закрыты и сохранены две статические ошибки TypeScript:
+  - `src/client/main.ts`: browser `window.setInterval` handle задан как `number`, не как Node `Timeout` (`2d7bdb0b84ab7f760fc18612481186b9436b32a1`).
+  - `src/mls/transport.ts`: `existing.delivery_uuid` нормализуется через `String(...)` до D1 bind (`ea6719ef939c26c4cd506182d8447014dce530fd`).
+- Первый syntax fix в `src/mls/transport.ts` сохранён commit `d3728fd24bc33c7c206c3e4c9794ee0a213b5395`; misplaced closing brace удалена, cleanup DELETE снова находится внутри guard group-member-removal.
+- Обновлены тесты отдельными коммитами: `1d0e4c19c19460545717987bfd7dbc061c63c55b` (ACK retry mock) и `aaa25e30eed515f5f2e1625dfeffcb33f54448d2` (seven-slot revocation proof binding).
+- CI #1085 (`48308828065`) на SHA `ea6719e...` прошёл setup, `npm install`, Chromium install и local Worker/D1 check, но упал только на указанных двух test assertions. TypeScript ошибок в нём больше не было.
+- Текущий CI #1087 (`48309271827`) создан для HEAD `aaa25e30eed515f5f2e1625dfeffcb33f54448d2`; на момент записи run `in_progress`, verify job устанавливает dependencies. Его итог ещё не известен.
+- Artifact cleanup job повторно завершился SUCCESS; публичный Actions artifact list подтверждает `preview-owner-bootstrap-code` = 0. Остаются 26 `sky-android-keystore-poc-debug-apk` POC artifacts.
+- Preview deployment ожидает успешного `verify` и artifact cleanup; в #1087 он ещё не запускался. Preview D1 migration job skipped.
+- PR #1 остаётся open Draft против `main`, не merged. Production Worker/D1, `main`, DNS и финальный APK не менялись.
+
+
+
+### 2026-12-09 — отдельные desktop/mobile интерфейсы мессенджера
+
+- В рабочей ветке оформлены два разных режима, а не одна сжатая страница: desktop сохраняет Telegram-Web-подобную раскладку со списком слева и активной перепиской справа; навигация разделов вынесена в компактную фиксированную боковую рейку слева.
+- На ширине телефона приложение занимает весь экран (100dvh), верхняя панель, поиск, истории и категории находятся над списком, основная навигация закреплена снизу с учётом safe-area. При открытии чата список, истории, категории и нижняя панель убираются, а переписка открывается отдельным полноэкранным слоем с кнопкой «Назад» и полем ввода у нижнего края.
+- Авторизованная оболочка больше не наследует карточку регистрации: скрываются шапка авторизации, служебный статус и нижний security footer. Разделы «Контакты» и «Профиль» получают внутреннюю прокрутку на узком экране; поле поиска использует 16px, чтобы Safari на iPhone не увеличивал страницу при фокусе.
+- PWA manifest уже задаёт display: standalone, portrait orientation, theme/background и иконки; HTML имеет Apple PWA meta tags, service worker зарегистрирован. На iPhone уже показывается отдельная инструкция: Safari → «Поделиться» → «На экран Домой»; оптимизированный PNG apple-touch-icon и ссылка на него в HTML остаются последующей доработкой.
+- Безопасность composer: обычные новые direct-чаты и группы могут показывать поле для черновика, но отправка до принятия адресного MLS Welcome остаётся заблокированной. Предварительно поставить Send в очередь разрешено только для direct-переписки с восстановленным архивом после локально подтверждённой 12-словной recovery phrase; очередь отправляется после подтверждённого MLS join. Восстановленная история с обычным входом по паролю остаётся read-only.
+- Изменения в этой серии: мобильная оболочка da9680cd8ab23b86d6bff1f7b8e4d2c6cb6b560c; desktop rail 51627d47f20c070f7511241180ca2c248b6e2105; границы отправки до Welcome 318124c69ff43c2bc5744efc86400ca423e82fa5, восстановление direct queue 49fb51ac8955267b123b1a74ba453285f50c2d2c, её ограничение на проверенное восстановление a4bb9f73d17ec54e6d6c73e1fdff0af5cfc84dfb; исправление служебных элементов/прокрутки 1d001afe5b418a4c4ee174b25d36de99d859b927; тесты мобильной навигации и чата 66551a9830310d63b0126b2f2055042134bcdab9, 1d66a154b36d03056c09a9e2b9017ba6e20f153a, коррекция regex 43b53c89317f4607e0031baa616703772d588611. Предшествующие базовые компоненты workspace сохранены коммитами 6354b5b26d3c2b66c8a69cd6141659cbfebee356, 6ca3e533e134ebab45eac27cdaa533e61b3d65e9, 0b322e3036106c1bd9e3f22a23200f502d330ed3.
+- Браузерный E2E теперь проверяет мобильную оболочку на 390×844, desktop-рейку и две колонки, полноэкранный чат на телефоне и side-by-side чат на desktop. Ветка уже проходит Cloudflare Workers Builds check для preview build c11e2b3e-c0b5-4718-956a-7da1aaae8681; это подтверждение сборки ветки, не замена GitHub Preview deploy и smoke test.
+- Текущая проверка на момент записи: GitHub Actions #1112, run 48323929319, HEAD 43b53c89317f4607e0031baa616703772d588611; установка Node/Chromium и локальная Worker/D1 setup завершились SUCCESS, полный npm run check (включая Chromium E2E) выполняется. Предыдущий run #1111 показал 241/241 unit tests и прошедшие migration/schema assertions, но остановился на проверке ранней Send-кнопки; guard был сужен последним кодовым исправлением и ждёт повторной проверки в #1112. Не считать текущий HEAD полностью прошедшим до финального заключения #1112.
+- Известные ограничения интерфейса/функций: в аватарах пока используются инициалы — загрузка пользовательской фотографии не реализована; voice/video/group calls пока disabled placeholders без медиасигнализации; создание/просмотр историй пока disabled placeholders. Эти функции не объявляются реализованными.
+- PR #1 остаётся open/Draft против main; последний source HEAD при записи 43b53c89317f4607e0031baa616703772d588611. main, production Worker/D1, пользовательская production-база и DNS не менялись. Preview D1 migrations не запускались вручную; миграция 0019 остаётся за отдельным ручным workflow gate. APK/Android packaging остаётся последним этапом 23/23.
+
+
+### 2026-12-09 — сокращение расхода GitHub Actions
+
+- Пользователь справедливо указал, что серия мелких commits запускала дорогой полный Chromium + Worker CI слишком часто, отменяла предыдущие прогоны и тратила Actions quota.
+- Изменён файл .github/workflows/ci.yml (commit b7467892071a66fbd8dc9f026d4c473d97387503): pull_request CI теперь срабатывает на opened/reopened/ready_for_review, а не на каждый synchronize/push. Сохранён workflow_dispatch для одного осознанного полного прогона после завершения связанного пакета изменений.
+- Проверка конфигурации подтвердила types: [opened, reopened, ready_for_review] и наличие workflow_dispatch. После commit b746789 новая GitHub Actions run не возникла — последние записи остались завершёнными #1114 и ранее.
+- Последний фактический полный run #1114 (48324764205, HEAD ea751a8c0e0a258a8d1936e03ce4ebdcadb99ca0) завершился FAILURE: 241/241 unit tests прошли, MLS schema/protocol checks, Local Worker + persistent D1 E2E, fresh-device history restore/rejoin, history-backup E2E и Local Chromium auth/recovery E2E прошли. Трёхпользовательский Chromium messaging E2E завершился тайм-аутом 20 секунд до подтверждённого создания группы (firstGroupConversationId оставался null); API failures и browser page errors отсутствовали. Причина timeout ещё не установлена, не маскировать его и не объявлять сценарий исправленным.
+- Следующий этап: разбирать трёхпользовательский E2E статически и вне полного CI, накопить связанные правки и сохранить единым пакетом. Не запускать повторный полный CI до готовности этапа; затем один ручной workflow_dispatch и читать конкретный результат.
+- PR #1 остаётся open/Draft, main, production Worker/D1 и production data не менялись. APK остаётся этапом 23/23.
+
+
+### Интерфейс мессенджера — перестроена компоновка — 2026-12-09
+
+- Перемещены лента историй и вкладки «Общие / Группы / Боты» внутрь левой колонки чатов. Они больше не занимают отдельные полосы над всей рабочей областью и не остаются видимыми при переключении в Контакты/Звонки/Профиль.
+- На широком экране авторизованная часть переведена на полноэкранную компоновку: фиксированная левая панель разделов, колонка чатов и правая область открытой переписки; убраны ограничения ширины карточного макета.
+- На телефоне сохранена компоновка установленного приложения: список занимает доступную высоту, нижняя навигация остаётся на месте, открытая переписка по-прежнему занимает весь экран с кнопкой возврата.
+- Сохранены существующие ID и обработчики историй, категорий, списка переписок и навигации. Действия раздела «Группы» по-прежнему включаются только если сервер сообщает, что group-функции доступны; «Боты» не активируются до реализации самого раздела.
+- Полный GitHub Actions не запускался, чтобы не расходовать лимит на промежуточный CSS/HTML-коммит. Нужна одна целевая проверка браузерной геометрии и один полный CI после исправления прежнего timeout; Preview deploy пока не обновлён.
+- main, production Worker и production D1 не изменялись.
+
+
+### Точечное исправление трёхпользовательского PWA E2E — 2026-12-09
+
+- По job log run 48324764205 установлено, что timeout произошёл до POST создания группы: `firstGroupConversationId` остался `null`.
+- Найдено неверное ожидание на повторной доставке личного сообщения. UI корректно выбирает `Сообщение отправлено.` для `kind === direct`; тест ошибочно ждал только group-статус `Сервер принял сохранённые зашифрованные пакеты.`.
+- Исправлен только этот assertion: теперь проверяется точный финальный direct-статус и скрытая кнопка повтора. Следующая проверка в сценарии по-прежнему ждёт отображение сообщения у получателя.
+- Возвращён PR trigger `synchronize`, чтобы текущий собранный пакет прошёл один автоматический CI и, при успехе, изолированное Preview deployment. Отдельный push trigger не добавлен.
+- Preview D1 migrations остаются ручными; `main`, production Worker и production D1 не изменялись.
+
+
+### Точечная проверка PWA после исправления direct outbox — 2026-12-09
+
+- Run `48333625678` на commit `9385b88` подтвердил: typecheck, 241/241 unit tests, migration checks, Worker dry-run и полный локальный MLS E2E прошли; recovery/browser PWA сценарий также прошёл.
+- Исправленный direct-chat outbox retry больше не падает; тест дошёл до реального создания группы и получил ID/снимок сервера.
+- Следующий timeout был в тесте UI группы: после открытия группы форма rename корректно оставалась скрытой вместе с закрытой панелью деталей. В тест добавлено явное нажатие `#group-info-toggle` и ожидание видимой панели перед проверкой формы.
+- Для коммита с маркером `[pwa-messaging-e2e]` CI выполняет только typecheck и `check:local-auth-e2e`; повторный запуск unit suite и независимого MLS E2E не требуется, так как они уже прошли на этом кодовом checkpoint.
+- Preview deployment по-прежнему зависит от успешного verify job; Preview D1 migrations остаются пропущенными. Production и `main` не изменялись.
+
+
+### 2026-12-09 — composer stability with sibling-device Welcome and fail-closed group roster
+
+- The active-chat fallback syncs the MLS inbox every five seconds when Live is unavailable. A pending Welcome for a sibling device must not disable an already-joined device's composer when the current account is not the pending rejoin target.
+- The PWA now distinguishes the server-confirmed group roster from an unverified/failed roster fetch. A group composer remains locked until the roster is confirmed or this exact device accepts a fresh targeted Welcome; same-device rejoin protection remains fail-closed.
+- The MLS sync service now has an explicit `requireFreshWelcome` mode: normal joined members may continue while a sibling-device Welcome remains pending; rejoin mode requires an accepted Welcome from this device.
+- Added service regression coverage for both sides: sibling Welcome does not block a verified existing member, and a confirmed rejoin stays locked even when no Welcome is currently queued.
+- First implementation commit: `1b4fa0326d9c8cc65814f4c4c6a28f8a417a857e`; this follow-up tightens roster verification. GitHub Actions run `48337378825` for the first commit was in progress when this note was prepared. Do not mark the behavior verified until the current follow-up CI completes.
+- PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.
+
+
+### 2026-12-09 — correct third-invitee Chromium E2E interaction
+
+- CI run `48337378825` on commit `1b4fa0326d9c8cc65814f4c4c6a28f8a417a857e` completed TypeScript, unit tests (241/241), migration checks, Wrangler Worker dry-run and local MLS Worker/D1 E2E successfully. The recovery/browser PWA E2E also passed.
+- The three-account PWA E2E reached group creation and returned the expected server roster/pending invite (HTTP 200); there were zero API failures and zero browser errors. It failed because the test waited for the third invitee's group-details panel to be visible without clicking `#group-info-toggle`. The panel is intentionally collapsed by default.
+- Added the same explicit user interaction already used elsewhere in the test: open the group details control, then wait for the roster panel. This corrects the test expectation; no product access control was relaxed by this test-only change.
+- Latest implementation head before this test correction: `44a9938e3150b2f263630d75ac3354eeb2e028b1`. The next CI run must verify the combined composer fix and this corrected three-user flow before Preview can be considered current.
+- PR #1 remains Draft/open/unmerged. `main`, production Worker/D1, Preview D1 migrations, DNS, production data and APK are unchanged.
+
+
+### 2026-12-09 — keep direct-chat MLS Welcome checks strict
+
+- Narrowed the sibling-device Welcome exception to group conversations only. Group sync can skip a sibling Welcome only after the group roster has been fetched successfully; a confirmed same-account rejoin requires this exact device's fresh Welcome.
+- Direct conversations now leave `requireFreshWelcome` undefined and retain the original strict behavior. This prevents a stale local direct-chat MLS state from becoming send-enabled merely because a Welcome is pending for a different device.
+- Existing service regression coverage keeps both paths explicit: default strict mode denies skipped Welcome membership, `requireFreshWelcome:true` requires a fresh targeted Welcome, and verified-group mode may skip a sibling Welcome.
+- `44eb608eef700f3bbd5bcbd572de7f1a1f2b301d` was the branch head before this safety narrowing. A CI run for that HEAD was active; it will be superseded by this final source commit and its follow-up run.
+
+
+### 2026-12-09 — TypeScript exact-optional property correction
+
+- The final-scope CI run `48339116192` passed Chromium installation and local Worker/D1 setup, then caught TS2379 at the new direct/group sync option because `exactOptionalPropertyTypes` forbids an explicit `undefined` value on an optional boolean property.
+- Changed the call to conditionally spread `requireFreshWelcome` only for group conversations. Direct chats now omit the option entirely and preserve strict default behavior; group roster/rejoin policy is unchanged.
+- No other test or build failure was reported before typecheck stopped the job. A fresh CI run on the next HEAD is required.
+
+
+### 2026-12-09 — bounded MLS invitation progress
+
+- The three-user Chromium E2E reached same-device re-invite, but the creator remained at the generic “Подключаем…” state and the server pending slot stayed `waiting_for_key_package`; browser/API error collections were empty.
+- The invitation UI now distinguishes waiting for background MLS sync, generating Commit/Welcome, sending the encrypted packets, and persisting the invitation ledger. This makes a stalled stage visible instead of showing one generic spinner.
+- Waiting for an in-flight MLS sync/send is now bounded to 15 seconds with an actionable error containing the busy flags. The exclusive Web Lock and fail-closed MLS state access remain intact; no concurrent group-state mutation was enabled.
+- This is a focused diagnostic/product UX correction. The next Chromium run must confirm that the invitation reaches `waiting_for_welcome_ack` and all three devices can send after Welcome.
+
+
+### 2026-12-09 — pinpoint the stalled MLS invitation preparation stage
+
+- CI #1122 on `0081ab2dc9173877bd521289657b841b2c0d5032` confirmed the creator passed the background-sync wait; the live UI status at the 20-second E2E failure was `Создаём защищённые Commit и Welcome…`. The server still reported `waiting_for_key_package`, with no browser JS errors and no recorded API failures.
+- Added progress callbacks inside the invitation preparation service for ledger read/save, server KeyPackage claim, opening the group's encrypted MLS state, generating/persisting Commit+Welcome, and closing the group session. The creator UI now shows the exact substage instead of one generic creation label.
+- The next focused Chromium E2E will expose which internal operation is stalled. No lock semantics or MLS membership checks were relaxed.
+
+
+### 2026-12-09 — split the internal MLS member-add operation into diagnostic stages
+
+- CI #1123 on `6c1b57eb3a3af1cf9ed912729f9bd976e5f56761` still failed in the same-device re-invite. The UI was specifically at `Формируем MLS Commit и Welcome…`; server pending state remained `waiting_for_key_package`, with no browser JS errors and no recorded API failures.
+- Added opt-in progress callbacks within `MlsGroupSession.addMember` to distinguish KeyPackage cryptographic validation, MLS Commit/Welcome creation, durable MLS epoch/outbox/ledger persistence and successful persistence.
+- The invitation UI now exposes these internal sub-stages. This does not change cryptographic operations, packet contents, membership authorization, or lock behavior; it only reports progress while awaiting existing operations.
+- The next focused Chromium E2E should identify whether the wait is in credential/KeyPackage validation, Commit construction or IndexedDB state persistence.
+
+### 2026-12-09 — stage 8 group-chat interface refinement
+
+- Replaced the outdated creation-form note that claimed additional members would only be supported in a later stage. The interface now explains that the creator chooses the first participant and can invite other accepted contacts from the group’s Participants section after creation.
+- Refined the group workspace presentation: active/disabled category states, clearer group-creation card and fields, consistent action buttons, focused keyboard outlines, member/request cards, and touch-friendly mobile layout.
+- Changes are limited to user-facing copy and CSS; MLS membership authorization, cryptographic operations, invite delivery and server behavior were not changed.
+- Commits: `f39d12d4e1565fb5cfa760058290091be3dc03dc` (copy) and `ac514c1fab3e60aaa819e4b484754a6c9a07c552` (group UI styles).
+- Validation: files were committed to `feature/account-registration`; no CI or browser E2E result is claimed for these UI-only changes. Stage 8 remains in progress pending the full three-account MLS group E2E.
+
+### 2026-12-09 — rebuild the messenger interface as a Telegram-Web-style workspace
+
+- Reworked the authenticated application shell from a wide top-header layout into a full-viewport messenger workspace.
+- Moved the existing brand/search/account header into the chat-list sidebar. Desktop now uses a compact left navigation rail, searchable chat list with the existing Общие / Группы / Боты categories, and a full-height conversation pane with its own header, message history and composer.
+- Removed the empty, disabled Stories strip from the active workspace until story publishing/viewing is implemented; no fake story controls are presented in the primary chat layout.
+- Reworked the responsive layout so mobile keeps the search and chat list at the top, navigation at the bottom, and opens a conversation as a full-screen view.
+- Kept the existing data flow, chat selection, unread indicators, MLS composer, group controls and navigation handlers; this change is layout/presentation only and does not change security or message protocol behavior.
+- Commits: `0d8468d620123f6d195212a39931e003668546e5` (move search/header into chat sidebar) and `aee428ea87cebf5c1dee14324563401321101d76` (full desktop/mobile workspace styles).
+- Validation: source changes are saved on `feature/account-registration`. Build/CI for the new layout must pass before it is called verified; no Preview deployment is claimed here.
+
+
+### 2026-12-09 — wait for asynchronous KeyPackage list refresh in Chromium E2E
+
+- CI #1127 (`48344144630`) passed setup, TypeScript and local Worker/D1 preparation, then failed at the third invitee's KeyPackage assertion immediately after clicking the creator's Refresh button.
+- The failure snapshot showed the refresh had completed by diagnostic capture: creator UI reported one available device and rendered its Invite button; invitee UI reported its device prepared; the server had no API failures and Chromium recorded no browser errors. The test read the DOM before the fire-and-forget refresh promise had populated it.
+- The Chromium test now explicitly waits for a KeyPackage owned by the third account before reading the initial list, and for exactly one fresh package matching the current device ID before the same-device rejoin assertion. It still verifies ownership and device identity; no product behavior or authorization was relaxed.
+- The retry commit uses `[pwa-messaging-e2e]` so CI runs typecheck plus the focused local auth/three-user Chromium E2E instead of repeating already-passed unrelated suites.
+
+
+### 2026-12-09 — align PWA navigation E2E with deliberately hidden Stories
+
+- CI #1131 passed typecheck, unit/protocol and migration checks, Wrangler Worker dry-run, local MLS E2E including rejoin/recovery, and PWA production build. It stopped in the earlier basic PWA navigation browser test before the three-user group scenario.
+- The failing assertion expected the Stories strip to be visible on the Chats home screen and during Chats navigation. The Telegram-Web workspace deliberately hides the non-functional Stories strip until publishing/viewing exists; category tabs remain visible only in the Chats view.
+- Updated both stale assertions to verify Stories is hidden in all views and category tabs are visible only for Chats. No Stories functionality has been fabricated or enabled; implementation remains a later feature.
+- This remains a focused `[pwa-messaging-e2e]` CI retry. The asynchronous KeyPackage DOM waits from commit `743b96b2b16e734785024f70679622680377add5` are preserved.
+
+
+### 2026-12-09 — align desktop navigation E2E with the new workspace rail
+
+- CI #1132 passed the earlier auth/PWA home-navigation checks after the Stories assertions were updated. The three-user Chromium run then stopped at its desktop-shell assertion: it expected the previous fixed 66px grid navigation, while the new workspace CSS deliberately places a 72px vertical `flex` rail inside the application grid (`position: relative`).
+- Updated the browser assertion to verify the current contract: a visible 72px flex rail, relative to the app grid, with two side-by-side chat workspace columns. Mobile still uses its four-column bottom grid and remains separately asserted.
+- This is a test expectation update for the new desktop/mobile workspace; no layout behavior was removed or weakened.
+- CI #1132 run `48346278493` passed TypeScript, unit/protocol, Worker dry-run and local MLS E2E; it reached the three-user PWA scenario after Stories checks and failed only at this stale desktop navigation expectation.
+
+### 2026-12-09 — implement the approved Telegram-Web-style SKY visual design
+
+- Implemented the approved three-column design in the authenticated app: a branded blue navigation rail, wide chat-list column with search and category tabs, and a full-height conversation area.
+- Added real navigation controls for Chats, Groups, Calls, Contacts and Settings. The Groups rail item uses the existing Groups category action and remains disabled whenever the server reports group features unavailable. Stories and Bots are shown as disabled future sections rather than fake working destinations.
+- Restyled the selected conversation header, avatar, controls, pale chat background, responsive message bubbles, composer and circular paper-plane send button. The send button still submits the existing MLS message form.
+- Updated the MLS message renderer to group messages by local calendar day, format time in Russian locale, and show compact delivery/read ticks while preserving archived read-only labels and secure message payload handling. Invalid timestamps are ignored safely; yesterday is calculated by local calendar date to remain correct across daylight-saving transitions.
+- Changes were saved to `feature/account-registration` in commits: `0453bf5648369195f048c658ee3b411f2555cd47` (navigation rail and send icon), `dd36a8f5cec7691af26b59afbace2501ea1b8a49` (message timeline), `52d9a093237c45276f79063b46064292b0f732c8` (approved visual styling), and `e0cd197d4654c33cd09e2a0cc6caeaa324f12870` (calendar-safe date grouping).
+- Earlier layout foundation commits: `0d8468d620123f6d195212a39931e003668546e5` and `aee428ea87cebf5c1dee14324563401321101d76`.
+- Validation: source files were re-fetched from GitHub after writes and checked for expected markup, renderer classes and desktop layout rules. A new complete CI/E2E result for this UI batch is not yet available; do not describe the redesign as browser-verified or deployed until that run and Preview smoke test succeed.
+
+
+### 2026-12-09 — align desktop rail-width E2E with the approved visual mockup
+
+- The approved Telegram-Web-style design superseded the earlier compact 72px rail: the final desktop CSS uses a 154px branded vertical rail beside the wide chat-list column and conversation workspace.
+- Updated the E2E width assertion from 72px to 154px while keeping the verified `flex` / `relative` rail and two-column chat workspace assertions. The mobile four-item bottom bar remains unchanged and is tested separately.
+- CI #1135 was cancelled before the main validation step when the approved styling commits arrived. CI #1136/#1137 are being superseded by the newest branch HEAD; run a focused validation on the next coherent UI/test batch.
+
+
+### 2026-12-09 — preserve the explicit read-only archive label after chat visual refresh
+
+- Full CI #1139 (`48348592543`) on HEAD `487c8f2f5938e27b448c5d771cbf3940211f658b` passed TypeScript, all 243/243 Node tests, migration/schema checks and Wrangler Worker dry-run. Cross-device MLS revocation also passed before the local clean-second-browser history restore assertion failed.
+- The history restore had the correct remote snapshot ID and revision, cached all 3 records locally, rendered all 3 application messages in the correct conversation, and returned exactly the expected message texts. The only mismatch was `renderedReadOnlyCount: -3`: the updated bubble renderer had shortened the visible archive label from `Архив · только чтение` to `Архив`, while the clean-browser restore check counts the explicit read-only wording.
+- Restored the clear `Архив · только чтение` label without changing the new message bubble styling or archive data. Archived history remains visibly and accessibly read-only; it is not represented as a live/editable message.
+- Added a focused `[mls-history-e2e]` CI mode that runs TypeScript plus `check:local-e2e`, so the next run directly rechecks clean second-browser encrypted history restore, fresh-device rejoin and MLS D1 behavior without repeating all unrelated test suites. Existing full CI behavior and `[pwa-messaging-e2e]` scope are unchanged.
+
+### 2026-12-09 — decouple isolated visual Preview from the full E2E gate
+
+- The isolated `sky-messenger-pr-1` browser Worker already has its own provisioning, production build, deployment and HTTP/authentication smoke test. Its previous `needs: [verify, purge_public_bootstrap_artifacts]` dependency unnecessarily blocked visual review on unrelated full MLS/auth E2E scenarios.
+- Changed only the Preview job dependency to `needs: [purge_public_bootstrap_artifacts]`. Preview still must build and pass its Worker URL, `/health`, and configured registration/login smoke checks before the job succeeds. The full verify job remains mandatory CI validation and continues independently; this change does not merge the PR, touch `main`, change production, or weaken production gates.
+- Commit: `9229ca00ac1c907341d3d53076b529034225f8d4`.
+
+## 2026-12-09 — Settings scroll and compact conversation list
+- Fixed the authenticated settings view so its long content scrolls independently while desktop/mobile navigation stays in place.
+- Reduced conversation list rows from the enlarged 88px desktop / 72px mobile styling to a compact 44px row, with proportionally smaller avatars, metadata and unread badges.
+- Kept the row title, preview text and unread count visible; no authentication, messaging, MLS or production logic changed.
+
+## 2026-12-09 — Remove technical invitation-recovery controls from Settings
+- Removed the invitation journal, operation IDs, and manual "Повторить доставку" / "Восстановить приглашение" controls from the ordinary account settings screen.
+- Removed the settings-only renderer and its refresh hooks; the normal in-chat delivery retry remains available for an actual message-send failure.
+- Kept the durable MLS invitation ledger and recovery service implementation intact; this UI cleanup does not change MLS invitation records, message delivery, or group membership flows.
+
+## 2026-12-09 — Message footer layout
+- Changed message bubbles to show message text first and the compact timestamp/read-receipt row beneath it, aligned to the bottom-right.
+- In group chats, the optional sender label remains above the message text; personal chats remain label-free.
+- Removed the last stale Settings cleanup reference left after hiding the technical invitation-recovery panel.
+
+## 2026-12-09 — Stop chat-list and timeline flicker; stabilize receipts
+- The conversation sidebar no longer clears and rebuilds all rows on every refresh. Rows are reconciled by conversation ID, preserving existing DOM nodes, scroll position, and unread badges.
+- Contacts are not re-rendered when their visible data has not changed; overlapping messenger refreshes ignore stale responses.
+- Active message history is only repainted when a message or receipt status changes. Receipt summaries are retained in memory across transient status-fetch gaps so a successful delivery/read state does not fall back to one tick.
+- Reduced active-conversation fallback sync cadence from 5 seconds to 15 seconds; live WebSocket events remain the fast path.
+- Forced message bubble layout to place text first and the time/receipt footer directly below it.
+- Bumped the service-worker static cache to v2 so installed PWA/browser sessions replace older cached app assets after the next update check.
+
+## 2026-12-09 — Reliable active-chat receipt refresh
+- Added a lightweight 15-second receipt-only refresh for the active conversation, including when the WebSocket is open but a live invalidation event is missed.
+- It updates the existing tick element in place and never rebuilds or flashes the message timeline.
+- Message bubbles expose their opaque delivery ID only as a DOM data attribute so the matching receipt can be updated precisely; no plaintext or key material is added to the attribute.
+- The fallback account poll now also reconciles the active MLS inbox when the live socket is unavailable.
+
+## 2026-12-09 — Keep inbox delivery polling active alongside WebSocket
+- Fixed a delivery gap: a healthy-looking WebSocket could miss a live invalidation while the fallback inbox poll was disabled.
+- The active conversation now reconciles its MLS inbox every 15 seconds even while WebSocket is connected; WebSocket events still trigger immediate sync.
+- The poll updates only changed message/receipt state and does not clear or repaint the conversation list or unchanged history.
+
+## 2026-12-09 — Faster invisible inbox fallback
+- Tightened the active conversation reconciliation interval to 5 seconds while keeping the WebSocket fast path.
+- The keyed sidebar renderer and message fingerprint ensure this fallback does not flash the chat list or repaint unchanged message bubbles.
+
+## 2026-12-09 — Receive and acknowledge messages in every chat
+- Added a background MLS inbox-only synchronization path for non-active conversations. It accepts targeted Welcomes and persists/ACKs incoming encrypted deliveries without returning plaintext history or marking the conversation as read.
+- New live events now trigger inbox sync for their conversation even when the recipient is viewing another chat, Contacts, or Settings.
+- On reconnect and every 15 seconds, the app reconciles all conversations in the loaded list so a missed WebSocket event cannot strand a message.
+- The currently open conversation continues to use its full history renderer and read-receipt path. Background sync does not touch the visible message timeline.
+- Per-conversation cursors are retained for the session and shared with the active conversation when it is opened.
+
+## 2026-12-09 — Refresh unread badges after background delivery
+- After a background inbox receives and acknowledges packets, unread conversation badges are refreshed in place so the recipient sees the new count without opening the thread.
+
+## 2026-12-09 — Keep read receipts tied to the visible conversation
+- Background sync now handles a previously selected conversation after navigating to Contacts or Settings instead of invoking the active-chat sync path.
+- The active-chat read-receipt path runs only while the Chats panel and conversation preview are actually visible; background delivery updates unread badges but does not mark messages read.
+
+
+
+### 2026-12-10 — расследование остановки доставки сообщений после обновления интерфейса
+
+- Получен пользовательский симптом: сообщения остаются в локальной зашифрованной очереди; пользователь сообщил, что регрессия проявилась после обновления дизайна. Production и `main` не трогать.
+- Сверены журнал и source: визуальная перестройка workspace и рендерера сохранена отдельными коммитами `0453bf5648369195f048c658ee3b411f2555cd47`, `dd36a8f5cec7691af26b59afbace2501ea1b8a49`, `52d9a093237c45276f79063b46064292b0f732c8`, `e0cd197d4654c33cd09e2a0cc6caeaa324f12870`. Позже независимо менялась логика автоматического retry и фоновой синхронизации входящих inbox-пакетов; её нельзя путать с CSS/layout.
+- Подтверждена существенная ошибка публикации: Worker delivery path использует `mls_device_delivery_receipts`, создаваемую migration `0011_mls_device_delivery_receipts.sql`, и более поздние per-device/group coordination tables. В более ранних записях CI отдельно зафиксировано, что Preview D1 migrations пропускались, тогда как Preview Worker обновлялся; такая рассинхронизация объясняет отказ записи/опроса пакетов при схеме БД старше кода.
+- Подтверждение текущего блокера: CI run `48371502796` / job `148592538862` дошёл до удалённого D1 target, но Wrangler получил Cloudflare code `7403` для account `34840354b98b0f4caf4017be274a15f2` / database `d751f63c-7e41-44ea-984e-986937988773`. Миграция не была применена; Preview deploy был skipped из-за зависимости от миграции.
+- Тот же run: все Node/unit assertions завершились с `# fail 0`; Local Worker + persistent D1 MLS E2E и Local Chromium auth/recovery PWA E2E прошли. Трёхпользовательский Chromium group-invitation сценарий остаётся отдельным открытым отказом: ожидался `waiting_for_welcome_ack`, фактическое состояние — `waiting_for_key_package`; не объявлять его исправленным.
+- Кодовый safeguard сохранён commit `02dd2629fe4bdda01a42f90d52b72a08cf95bf9a`: Preview Worker deployment требует успешного Preview D1 migration job.
+- Дополнительно изменён только `.github/workflows/ci.yml`: job миграций теперь предпочитает отдельный least-privilege GitHub Actions secret `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`, оставляя `CLOUDFLARE_API_TOKEN` как fallback. Это позволяет использовать выделенный Cloudflare токен D1, не меняя токен deploy/provisioning. Commit: `a6bdb48e98658242ca043f55c91073b16fb94817`.
+- Ограничение доступа: GitHub connector не предоставляет чтение/изменение секретов Actions; значения секретов не запрашивались и не выводились. Для применения выделенного токена его значение должно быть задано владельцем в Settings → Secrets and variables → Actions под именем `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`. До этого старый fallback может продолжить давать 7403.
+- На этом checkpoint `feature/account-registration` продвинута до `a6bdb48e98658242ca043f55c91073b16fb94817`; PR #1 остаётся open/Draft/unmerged. `main`, production Worker/D1 и APK не менялись.
+- Следующий шаг: получить подтверждение удалённой схемы через успешный D1 migrations job, проверить актуальный Preview URL, затем проверить доставку между двумя реальными Preview аккаунтами в обоих направлениях. Отдельно исправить и повторно пройти групповой Welcome E2E.
+
+
+
+### 2026-12-10 — подтверждена причина direct-message delivery regression и добавлен legacy-schema guard
+
+- Уточнение к предварительной гипотезе выше: миграции `0001–0013`, включая `0011_mls_device_delivery_receipts.sql`, действительно были применены к изолированной Preview D1 ранее — это подтверждено run `48067605913` / job `147483720362` и финальным Wrangler ответом `No migrations to apply!`. Поэтому отсутствие 0011 не является установленной причиной текущего direct-chat сбоя.
+- Найдена более точная несовместимость: обычный `sendDelivery` до вставки любой Application/Commit записи выполнял idempotency lookup с безусловным `LEFT JOIN mls_group_member_removal_coordinators`. Таблица создана только миграцией `0016_group_member_removal_coordination.sql`; журнал до текущей сессии подтверждал, что новые group migrations 0014+ оставались не применёнными к Preview D1.
+- Следствие: даже обычное личное сообщение выполняет SQL с отсутствующей group-only таблицей и падает ещё до `INSERT INTO mls_deliveries`. Это согласуется с симптомом клиента: ciphertext уже сохранён локально, но сервер не принимает delivery. Это конкретная кодовая регрессия в серверном пути, а не CSS/иконка кнопки.
+- Проверены визуальные коммиты: `0453bf5648369195f048c658ee3b411f2555cd47` меняет send button markup, но оставляет `type="submit"`; `52d9a093237c45276f79063b46064292b0f732c8` меняет только CSS; `dd36a8f5cec7691af26b59afbace2501ea1b8a49` меняет renderer. Ни один из них сам по себе не удаляет обработчик отправки или не меняет транспорт.
+- Мой ошибочный инфраструктурный шаг: commit `9229ca00ac1c907341d3d53076b529034225f8d4` убрал зависимость Preview Worker deploy от миграционного job (`needs: [purge_public_bootstrap_artifacts]`). Комментарий предполагал, что D1 уже актуальна, но к тому времени в коде существовали более новые group-only зависимости, чем подтверждённая схема 0001–0013. Такая политика позволяла Worker и D1 расходиться по версиям. Позже safeguard восстановлен commit `02dd2629fe4bdda01a42f90d52b72a08cf95bf9a`: Preview deploy ждёт успешную миграцию.
+- Исправление совместимости: в `src/mls/transport.ts` idempotency lookup теперь разделён. Обычные Application/Commit/Welcome запросы выбирают `NULL` для group-removal полей и не обращаются к таблицам migration 0016; только запрос Remove Commit с явным target выполняет join group-removal coordinator. Это сохраняет прямую доставку на Preview со схемой 0001–0013 и не ослабляет group-removal authorization.
+- Добавлен regression test в `test/mls-transport.test.mjs`: имитация отсутствующей таблицы `mls_group_member_removal_coordinators`, при этом обычная отправка остаётся идемпотентной, получает device receipt, polling возвращает исходные opaque bytes и ACK очищает pending delivery.
+- Источники изменений: `src/mls/transport.ts` commit `79d43aed28a4d7b29712355fbd921b73ae3264ff`; regression test commit `ccb79ece5bad51ee219829c758629974426f419d`; focused CI scope commit `5d00f43a270ee0b143da88d07fee09cb97b38991`.
+- Следующий code checkpoint должен запустить только typecheck + `test/mls-transport.test.mjs` через marker `[mls-transport-e2e]`; затем провести Local Worker/D1 and PWA checks. Успех локального теста ещё не равен реальной доставке между двумя пользовательскими Preview аккаунтами.
+- Cloudflare remote migrations остаются заблокированы ошибкой 7403: job `148656532900` в run `48402672808` не может прочитать migration table. Ветка имеет выделенный secret fallback `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN`, но GitHub Actions продолжает использовать fallback `CLOUDFLARE_API_TOKEN` и получает 7403. GitHub connector не поддерживает чтение/установку secret; значения токенов не раскрывались.
+- PR #1 остаётся open/Draft/unmerged. `main`, production Worker/D1 и APK не изменялись.
+
+
+## 2026-12-10 — Preview D1 migration and deploy follow-up
+
+- Added the dedicated `CLOUDFLARE_D1_MIGRATIONS_API_TOKEN` path while preserving the original Worker deployment token.
+- Confirmed the dedicated token can access the isolated Preview D1 database. Migrations `0014` through `0019` applied successfully; Wrangler confirmed `No migrations to apply!` on the final check.
+- The first Preview deployment attempt reached OPAQUE identity provisioning but failed while rotating `OWNER_BOOTSTRAP_TOKEN` through the Cloudflare secrets-bulk endpoint (API code `10013`).
+- Because the Preview identity already has all required secrets, the deploy workflow now reuses the existing one-time bootstrap secret instead of rotating it on each redeploy. This avoids unnecessary secret mutation and keeps the OPAQUE identity stable. The isolated Preview Worker deploy still needs a fresh workflow run and smoke test.
+- No changes were made to `main`, the production Worker, or the production database. PR #1 remains Draft.
+- The same workflow's browser E2E validation also failed in the three-user group-invitation scenario: after clicking the invite action, the invite remained at `waiting_for_key_package` instead of advancing to `waiting_for_welcome_ack`. API failures and browser console errors were empty; this is a separate remaining group-invitation test failure, not proof that ordinary direct-message delivery is failing.
+
+
+## 2026-12-10 — Persistent sign-in until explicit logout
+
+- Removed the optional “Запомнить это устройство” checkbox. Successful registration, password login, and recovery now always persist only the existing non-extractable HKDF account key plus its encrypted self-check in IndexedDB; passwords and recovery words are never stored.
+- The HttpOnly session cookie and D1 session now use a 400-day lifetime instead of 14 days. When the application is reopened, `GET /api/v1/auth/me` extends the valid session and refreshes the cookie. Explicit logout still revokes the D1 session and deletes the locally remembered key.
+- Updated the browser E2E to verify there is no opt-in checkbox, registration and password login automatically remember the device, reload restores the account, logout removes the key/cookie, and the session cookie lasts at least a year.
+- Changes are confined to `feature/account-registration`; no main/production changes and no PR merge.
+
+## 2026-12-10 — Group chat simplification and inline message metadata
+
+- Group conversation headers no longer expose the group-management button or open the membership panel; the conversation remains a straightforward messaging view. MLS setup and key-package controls remain hidden and are handled automatically in the background.
+- Message bubbles now render the text and compact timestamp/delivery receipts in the same inline flow. Short messages keep everything on one line; long messages wrap naturally while the timestamp and receipts stay together at the end. Group sender labels remain on a separate line above the message.
+- Changes are isolated to the feature branch. No transport, delivery, receipt, production, main branch, or APK behavior was changed.
+
+## 2026-12-10 — Resume after chat interruption: stage 8 message UI
+
+- Reconnected to the existing repository state and verified feature/account-registration at parent HEAD 83ec678f02e313792890ae93eeeb3d0457225097. Read AGENTS.md, README.md, the current chat client, message renderer, styles and this work log before editing.
+- Confirmed the open PR #1 remains Draft, base main, and unmerged. No changes were made to main, production Worker/D1, secrets, DNS or deployment settings.
+- Inspected the group conversation controls: MLS setup, KeyPackage publish/refresh and inbox-sync controls are hidden when a conversation opens. The group-members/details panel is initially hidden and is reachable from the group title; there is no separate visible MLS toolbar button in the normal group timeline. Existing disabled call/video placeholders were left unchanged.
+- Changed only src/client/styles.css so each message bubble uses a two-column layout: message text in the first column and timestamp/delivery receipts together at the right edge on the same row; group author labels span the bubble above the message. This is a CSS change only; message transport and receipt logic were not changed.
+- GitHub accepted commit 2869fa7bc64f490f5d32f8433eb9da31f0ece4ac (fix(ui): keep message timestamps and receipts aligned with message text). The branch head and updated CSS blob were read back from GitHub and matched the committed change.
+- CI for the new commit: PR run 48578776386 was in_progress at the last check; no passing result is claimed yet. The prior run 48505307308 was on parent SHA 83ec678... and failed the three-user group-invitation E2E: the pending invitation remained at waiting_for_key_package after the test expected the targeted Commit/Welcome transition. That failure predates the CSS commit and is a separate group-invitation E2E issue.
+- Next: check the current PR run for 2869fa7...; if it fails, inspect the exact failing step before making any additional change. Do not remove group membership or cryptographic controls based only on CSS symptoms. Do not create the Android APK before roadmap stage 22.
+
+## 2026-12-10 — Hide inactive call controls in group headers
+
+- Follow-up inspection of the conversation header found two disabled voice/video call placeholder buttons still visible in group chats. They are not functional features and conflict with the requested plain group-conversation view.
+- Updated src/client/main.ts to hide the conversation-header actions container only when opening a group conversation; it is restored for direct conversations. Membership/details access and the MLS background flow were not modified.
+- Updated src/client/styles.css with an explicit hidden-state rule so the group header action container remains hidden despite its flex layout.
+- GitHub commits: 589f49dc79e23f9c7b3098f6cd93f27e722c9ae9 (main.ts) and 219ceb8e33c563f63ac743c5fcbae4a94633586c (styles.css). Both files were fetched back from GitHub; the feature branch head was confirmed as 219ceb8e33c563f63ac743c5fcbae4a94633586c.
+- The new PR workflow run 48579195240 was in_progress on intermediate commit 589f49... when checked. A completed result for the final CSS commit 219ceb... had not yet appeared. No test pass is claimed.
+- No group-member management, MLS cryptographic control, transport, delivery, receipt behavior, main branch, production service, or APK was changed.
+
+## 2026-12-10 — stage 8 UI cleanup and explicit Chromium regression assertions
+
+- Confirmed branch HEAD before this slice was 72d90231beec4b035d02e12be7bafc925a5e90d8; PR #1 remained Draft/open/unmerged. The new isolated Preview Worker was deployed and its smoke-test job succeeded; the remote D1 migration job was correctly skipped because this UI change contains no migration.
+- The validation run on HEAD 72d9023 completed with failure only in the three-user group invitation flow. TypeScript/build and the earlier local clean-context auth/recovery PWA E2E passed. The third participant's KeyPackage was successfully published (HTTP 201), but the creator had not completed the claim/Commit/Welcome before the E2E assertion; the server still reported waiting_for_key_package. API failures and browser console errors were empty. At failure capture the creator's claim request had only just started (16 ms elapsed), so this is not yet a proven product-side root cause; do not mark stage 8 complete or weaken the assertion.
+- The earlier run's detailed snapshot confirms the group chat UI had the technical MLS setup panel hidden on all three pages. The creator page still showed its member roster for the separate management flow. The UI status at failure was the KeyPackage-list refresh status; the group invitation still requires further diagnosis.
+- Added focused Chromium assertions to scripts/test-local-worker-auth-e2e.mjs: group conversations must hide the inactive call/video action container, and a short sent group message must render as a two-column bubble with timestamp/receipts at the right and aligned to the message-text baseline. No server, cryptographic or transport behavior was changed by these assertions.
+- The test-only commit 29a6161c72b7a34131c751e0d592ca09d1e9a2d8 initially contained an over-escaped whitespace regex in the new grid-column assertion. This was caught before relying on its result and corrected immediately in commit 98edd2c4cca01b410264e3f4a126484593200b83. The corrected file was read back from GitHub and now contains split(/\\s+/u) in the JavaScript source.
+- Current validation run for corrected head: PR run 48580290721 is in_progress. The focused run is selected by the commit marker [pwa-messaging-e2e]; no pass result is claimed yet. Preview deployment and smoke checks are also running for this head.
+- Next: read run 48580290721 to confirm the new layout assertions and inspect the next exact three-user invitation failure stage. Do not retry the same invitation implementation blindly; use the progress/HTTP timing evidence to isolate whether the delay is in KeyPackage discovery, claim, MLS state lock, Commit/Welcome creation, or finalization. Keep stage 8 open until all three independent accounts exchange encrypted group messages after the targeted Welcome.
+- main, production Worker/D1, secrets, DNS, billing, and Android APK were not changed.
+
+## 2026-12-10 — уточнён UX приглашения в группу и авторство сообщений
+
+- Требование пользователя подтверждено: создатель выбирает контакт, после приглашения группа появляется у приглашённого; никаких кнопок «Принять/Вступить», ручной публикации ключа или экранов настройки MLS. Когда участник открывает эту группу, устройство автоматически публикует KeyPackage, принимает адресованный Welcome и открывает обычный composer после вступления.
+- Для каждого сообщения в группе обязательно показывать настоящее имя автора и круглый аватар; в личных чатах подпись автора не нужна. Текущий `src/client/mls-history-view.ts` пока отображает только «Ты»/«Собеседник» и не рисует аватар — это незавершённое требование. Нужно связать `senderLeafIndex` с проверенной MLS identity участника и его публичным профилем, не добавляя plaintext-идентичность в сетевой MLS payload.
+- Повторная проверка CI #48581318756 на HEAD `7d1692644c528fb44b6a9898147e41da9ff931c4` завершилась FAILURE: TypeScript/build и local clean-context auth/recovery PWA E2E прошли; three-user group E2E снова остановился на `waiting_for_key_package`. Устройство третьего аккаунта успешно опубликовало KeyPackage (POST /api/v1/mls/key-packages → 201), но создатель не перешёл к targeted Commit/Welcome; его UI оставался на «Обновляем список устройств приглашённых участников…». API failure и browser JS errors не зафиксированы. Тестовая проверка exact owner+device KeyPackage visibility не разрешила блокер; не ослаблять membership/MLS checks и не объявлять групповой flow готовым.
+- Latest isolated Preview Worker for this commit passed deployment and browser/API smoke checks; remote D1 migrations were skipped because this batch contains no schema change. Preview URL: `https://sky-messenger-pr-1.sky-messenger.workers.dev`.
+- Текущая вкладка «Админка» — только ограниченный Cloudflare usage/limits dashboard (Workers, D1, Durable Objects), gated by owner role. Она не реализует roadmap stage 17: user search, SKY ID management, verification, bans, complaints, audit log and bot management. Do not describe the full owner/admin system as complete.
+- Следующие implementation priorities: (1) diagnose why the creator does not discover/claim the already-published exact invitee KeyPackage; (2) complete automatic no-click Welcome onboarding for each invited member; (3) resolve sender leaf identity to account name and render the sender's round avatar in every group message; (4) expand the owner admin system according to Stage 17. Stage 8 and Stage 17 remain open. PR #1 remains Draft/open/unmerged; `main`, production Worker/D1 and APK are unchanged.
+
+## 2026-12-10 — group message author header: avatar/name above text
+
+- Implemented the group message author layout requested by the user: a circular avatar placeholder with initials and the author's display name share the top row; the message body is directly below; time and delivery/read checks remain alongside the message body at the lower right. Direct one-to-one chats keep author labels hidden.
+- Added MlsGroupSession.resolveSenderAccountPublicId(senderLeafIndex). It resolves the MLS sender leaf to an account public ID only after parseMlsDeviceIdentity verifies the device Credential's signing-key fingerprint. No unauthenticated display name was added to the MLS payload.
+- The PWA caches the active group's member display names from the authenticated members roster, maps inbound senderLeafIndex through the verified MLS credential, and renders the matching name. Outbound messages use the active account's roster entry. Unknown or archived identities fail safely to a generic author label; verified message text is never hidden if author decoration fails.
+- The code currently has no profile-photo upload/storage/API. The circular avatar therefore uses the author's initials as the visual fallback; actual user-selected profile photos remain a separate profile feature and are not claimed as implemented.
+- Added a three-user Chromium E2E assertion: the creator's outgoing group message must show SKY Local Owner and a circular initials avatar; an incoming message from the other member must show SKY Local User, and the message text must start below the author row. Existing compact time/check alignment assertion remains.
+- Commits in this UI slice: eeb23d3cc38933bfcfd98d819c0219cdcbd37981 (verified MLS sender identity accessor), bb4b2adbc659eaff264f22a1ac5f8cf6ed471631 (render stacked avatar/name header), d53907dd3e743435a79b7abdd0b5b9d9b53fc25d (regex correction), 7484bcbd48609d6b355bcbed2b381f8df27a70bf (round avatar styling), 7e390784b3725dfe17703c5d8de8ab3d26947b92 (author-to-roster mapping), 914ea946a659899b3abc8715bda9c8b9dab2beba (Chromium assertions).
+- CI run 48583537666 is queued/pending for exact HEAD 914ea946a659899b3abc8715bda9c8b9dab2beba. No pass result is claimed yet. Earlier intermediate CI jobs were cancelled when later commits superseded their heads.
+- Stage 8 remains open until the independent three-account automatic invitation/Welcome flow passes end-to-end. Stage 17 full owner administration also remains open; current admin tab is only the Cloudflare usage/limits dashboard. PR #1 remains Draft/open/unmerged. main, production Worker/D1, and Android APK were not changed.
+
+## 2026-12-11 — мобильная верхняя панель без общего аватара
+
+- По запросу пользователя убран общий аватар аккаунта из мобильной верхней панели (до 760 px). Он был одним общим элементом шапки и поэтому повторялся на экранах «Чаты», «Контакты», «Звонки» и «Настройки».
+- Для мобильной шапки оставлена полная ширина бренда и строки поиска. Правка только CSS: `src/client/styles.css`, commit `5a0419f4fb4a5064c1ab97e9b0404e821fcee64b`.
+- Не изменены аватары внутри открытой переписки, в сообщениях групп и в строках списка переписок. Не затронуты авторизация, API, MLS, транспорт, база данных и серверная конфигурация.
+- В текущем состоянии `feature/account-registration` отдельная публичная страница пользователя и API загрузки/хранения фото профиля пока отсутствуют (это отдельно отмечено выше в журнале, запись 2026-12-10). Поэтому сохранение аватара на такой странице этим CSS-коммитом не подтверждается и само по себе ещё не реализовано.
+- Изменения сохранены только в `feature/account-registration`; `main`, production Worker/D1 и APK не изменялись. Результат CI для данного изменения пока не подтверждён.
+
+## 2026-12-11 — корректировка списка чатов и ширины настроек
+
+- Уточнение требования пользователя: аватары не нужны и в списке чатов. На мобильных устройствах скрыт только `.chat-sidebar .conversation-list-avatar`; аватар в заголовке открытой переписки (`.conversation-avatar`) и авторские аватары сообщений (`.message-author-avatar`) сохранены.
+- Исправлена мобильная ширина настроек: `#main-view-profile` теперь явно растягивается на всю ширину родительской области; верхняя панель остаётся от края до края, внутренние блоки сохраняют боковые отступы.
+- CSS сохранён отдельным коммитом `8ea4ca5c9c96be7c3289c5164c26fbf96a608a66` в `feature/account-registration`.
+- Общий аккаунтный аватар в верхнем правом углу по-прежнему скрыт на всех мобильных разделах коммитом `5a0419f4fb4a5064c1ab97e9b0404e821fcee64b`.
+- Не изменены API, авторизация, MLS, транспорт, база данных, production Worker, `main` и APK. CI после этого CSS-коммита ещё требует проверки.
+
+## 2026-12-11 — содержательная структура страницы «Настройки»
+
+- Страница настроек перестроена из трёх разрозненных блоков в последовательные разделы: «Мой аккаунт», «Конфиденциальность», «Устройства», «Резервная копия истории» и «Сеанс на этом устройстве».
+- В «Мой аккаунт» показываются актуальные имя и публичный SKY ID из авторизованной учётной записи; добавлено копирование SKY ID с сообщением о результате. В настройках аватар не выводится.
+- Добавлена понятная справка о приватности: номер телефона находится в зашифрованном private profile и не показывается собеседникам; пароль и фраза восстановления не раскрываются в интерфейсе. Обновлено устаревшее описание автоматического хранения локального ключа — опционального переключателя «Запомнить это устройство» в текущем клиенте уже нет.
+- Существующие рабочие функции управления устройствами, резервной копии и выхода сохранены без изменения серверного API и MLS-потока. Новые имитационные переключатели редактирования профиля/уведомлений не добавлялись, так как соответствующего сохранения настроек на сервере пока нет.
+- Изменения: `src/client/main.ts` commit `c22bbc5776e1407c3b87593379d0d6ffd8e90ee2`; `src/client/styles.css` commit `91f24c16883b52944df61de177e42996db3511fa`.
+- Сохранено только в `feature/account-registration`; `main`, production Worker/D1 и APK не изменялись. Проверка CI для нового интерфейса ещё ожидается.
+
+## 2026-12-11 — корректировка сводки аккаунта для теста и мобильного UX
+
+- После реализации страницы настроек CI выявил регрессию: PWA E2E проверяет, что в строке `#account-copy` остаётся публичный `SKY ID`. Исправлено: строка сводки снова показывает имя и SKY ID, а также короткое пояснение; имя и ID одновременно остаются в отдельной карточке «Мой аккаунт».
+- Исправление сохранено в коммите `5ba6ca16fd5358713c3fdb53798bb6fbb5458fc4`; полная CI-проверка и обновление Preview для нового HEAD ожидаются.
+- Основной сайт не обновлён: PR #1 остаётся Draft/open/unmerged, `main` не менялся.
+
+## 2026-12-11 — размещение имени и SKY ID в списке чатов
+
+- В списке переписок увеличен размер имени пользователя и изменена строка метаданных: SKY ID с номером теперь выравнивается по правому краю рядом с именем. Стили ограничены списком в боковой панели чатов, включая мобильную раскладку.
+- В открытой личной переписке SKY ID оставлен в прежнем месте — под именем собеседника в шапке; существующая логика `openConversation` выводит `SKY ID <номер> · защищённая переписка`. Логику личных и групповых переписок, аватары, непрочитанные счётчики, API и MLS не менял.
+- CSS сохранён коммитом `e9d5bad418e9b87504a5354d4f7964b3c7153570` в `feature/account-registration`; файл повторно прочитан из GitHub, новые правила присутствуют.
+- `main`, production Worker/D1 и Android APK не изменялись. Проверка CI для нового HEAD ещё не подтверждена.

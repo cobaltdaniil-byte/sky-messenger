@@ -1,0 +1,459 @@
+import {
+  createMlsConversationGroup,
+  loadMlsConversationGroup,
+  mlsConversationGroupRecordId,
+  MlsWelcomeKeyPackageNotFoundError,
+} from "./mls-group-manager.js";
+import type {
+  MlsGroupManager,
+  MlsStoredApplicationMessage,
+  PendingMlsWelcome,
+} from "./mls-group-manager.js";
+import {
+  decodeMlsInvitationOperation,
+  encodeMlsInvitationOperation,
+  mlsInvitationOperationRecordId,
+} from "./mls-invitation-ledger.js";
+import type { MlsInvitationOperation } from "./mls-invitation-ledger.js";
+
+const CONVERSATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const SKY_ID_PATTERN = /^(?:1|[0-9]{9})$/u;
+const KEY_PACKAGE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+export interface PreparedMlsConversationInvitation {
+  operationId: string;
+  conversationId: string;
+  recipientPublicId: string;
+  deviceId: string;
+  keyPackageId: string;
+  groupRecordId: string;
+  epoch: bigint;
+  queuedPacketCount: 2;
+}
+
+export interface SyncedMlsConversation {
+  joined: boolean;
+  acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
+  processed: number;
+  acknowledged: number;
+  nextCursor: string | null;
+  messages: MlsStoredApplicationMessage[];
+}
+
+/**
+ * Claims the explicitly selected device KeyPackage and durably queues its
+ * Commit + targeted Welcome. The caller first lists available packages and
+ * keeps the selected packageId so an uncertain claim response can be retried
+ * for the same recipient. Network delivery is intentionally separate; call
+ * flushMlsConversationOutbox instead of repeating this epoch-changing step.
+ */
+export async function prepareMlsConversationInvitation(
+  manager: Pick<MlsGroupManager,
+    "claimKeyPackage" | "loadGroup" | "createGroup" |
+    "saveInvitationOperation" | "loadInvitationOperation">,
+  conversationId: string,
+  recipientPublicId: string,
+  packageId: string,
+  operationId: string = crypto.randomUUID(),
+  onProgress?: (stage:
+    | "loading-operation"
+    | "saving-operation"
+    | "claiming-key-package"
+    | "opening-group"
+    | "creating-commit-welcome"
+    | "validating-key-package"
+    | "creating-commit"
+    | "persisting-state"
+    | "state-persisted"
+    | "closing-group"
+  ) => void,
+): Promise<PreparedMlsConversationInvitation> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  if (!SKY_ID_PATTERN.test(recipientPublicId)) throw new Error("Invalid recipient SKY ID");
+  if (!KEY_PACKAGE_ID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
+  const recordId = mlsInvitationOperationRecordId(operationId);
+  const groupRecordId = mlsConversationGroupRecordId(conversationId);
+  let operation: MlsInvitationOperation;
+  onProgress?.("loading-operation");
+  const existing = await manager.loadInvitationOperation(recordId);
+  if (existing) {
+    try {
+      operation = decodeMlsInvitationOperation(existing);
+    } finally {
+      existing.fill(0);
+    }
+    if (operation.operationId !== operationId || operation.conversationId !== conversationId ||
+        operation.recipientPublicId !== recipientPublicId || operation.keyPackageId !== packageId ||
+        operation.groupRecordId !== groupRecordId) {
+      throw new Error("MLS invitation operation ID is already bound to different metadata");
+    }
+    if (operation.status === "committed") {
+      return {
+        operationId,
+        conversationId,
+        recipientPublicId,
+        deviceId: operation.deviceId!,
+        keyPackageId: packageId,
+        groupRecordId,
+        epoch: BigInt(operation.epoch!),
+        queuedPacketCount: 2,
+      };
+    }
+  } else {
+    const now = Date.now();
+    operation = {
+      version: 1,
+      operationId,
+      status: "prepared",
+      conversationId,
+      recipientPublicId,
+      keyPackageId: packageId,
+      deviceId: null,
+      groupRecordId,
+      createdAt: now,
+      updatedAt: now,
+      committedAt: null,
+      epoch: null,
+      commitQueueRecordId: null,
+      welcomeQueueRecordId: null,
+    };
+    onProgress?.("saving-operation");
+    const initialPayload = encodeMlsInvitationOperation(operation);
+    try {
+      await manager.saveInvitationOperation(recordId, initialPayload);
+    } finally {
+      initialPayload.fill(0);
+    }
+  }
+
+  // Retrying the exact same KeyPackage ID is safe after an uncertain claim response.
+  onProgress?.("claiming-key-package");
+  const claimed = await manager.claimKeyPackage(conversationId, packageId);
+  if (claimed.packageId !== packageId || claimed.ownerPublicId !== recipientPublicId ||
+      !claimed.deviceId) {
+    throw new Error("Claimed MLS KeyPackage metadata does not match the selected recipient");
+  }
+  // Keep the durable prepared record immutable until the atomic commit batch.
+  // The claimed device ID is carried only in the in-memory payload passed to addMember.
+  operation = { ...operation, deviceId: claimed.deviceId, updatedAt: Date.now() };
+
+  onProgress?.("opening-group");
+  const group = await loadMlsConversationGroup(manager, conversationId) ??
+    await createMlsConversationGroup(manager, conversationId);
+  const operationPayload = encodeMlsInvitationOperation(operation);
+  try {
+    onProgress?.("creating-commit-welcome");
+    const addition = await group.addMember(claimed.publicPackage, {
+      conversationId,
+      recipientPublicId,
+      keyPackageId: claimed.packageId,
+      invitationOperation: { recordId, payload: operationPayload },
+      onProgress: (stage) => onProgress?.(stage),
+    });
+    if (!addition.welcome) throw new Error("MLS member addition did not produce a targeted Welcome");
+    return {
+      operationId,
+      conversationId,
+      recipientPublicId,
+      deviceId: claimed.deviceId,
+      keyPackageId: claimed.packageId,
+      groupRecordId: group.recordId,
+      epoch: addition.epoch,
+      queuedPacketCount: 2,
+    };
+  } catch (error) {
+    // The IndexedDB transaction may have committed even if the UI lost the
+    // response. Re-read the ledger before deciding whether the operation failed.
+    const recovered = await manager.loadInvitationOperation(recordId);
+    if (recovered) {
+      try {
+        const committed = decodeMlsInvitationOperation(recovered);
+        if (committed.status === "committed" && committed.operationId === operationId) {
+          return {
+            operationId,
+            conversationId,
+            recipientPublicId,
+            deviceId: committed.deviceId!,
+            keyPackageId: packageId,
+            groupRecordId,
+            epoch: BigInt(committed.epoch!),
+            queuedPacketCount: 2,
+          };
+        }
+      } finally {
+        recovered.fill(0);
+      }
+    }
+    throw error;
+  } finally {
+    operationPayload.fill(0);
+    onProgress?.("closing-group");
+    await group.close();
+  }
+}
+
+/** Lists every validated durable invitation operation without requiring a network conversation index. */
+export async function listMlsInvitationOperations(
+  manager: Pick<MlsGroupManager, "listInvitationOperations">,
+): Promise<MlsInvitationOperation[]> {
+  const records = await manager.listInvitationOperations();
+  const operations: MlsInvitationOperation[] = [];
+  try {
+    for (const record of records) {
+      try {
+        const operation = decodeMlsInvitationOperation(record.payload);
+        if (record.recordId !== mlsInvitationOperationRecordId(operation.operationId)) {
+          throw new Error("MLS invitation ledger record ID does not match its payload");
+        }
+        operations.push(operation);
+      } finally {
+        record.payload.fill(0);
+      }
+    }
+    return operations;
+  } catch (error) {
+    throw error;
+  }
+}
+
+/** Lists validated durable invitation operations for one conversation. */
+export async function listMlsConversationInvitationOperations(
+  manager: Pick<MlsGroupManager, "listInvitationOperations">,
+  conversationId: string,
+): Promise<MlsInvitationOperation[]> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) throw new Error("Invalid MLS conversation ID");
+  return (await listMlsInvitationOperations(manager))
+    .filter((operation) => operation.conversationId === conversationId);
+}
+
+/** Accepts every currently pending targeted Welcome, retrying safely by delivery ID. */
+export interface MlsWelcomeSyncResult {
+  acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
+}
+
+export async function acceptPendingMlsWelcomes(
+  manager: Pick<MlsGroupManager, "listPendingWelcomes" | "acceptWelcomeDelivery">,
+  conversationId: string,
+  limit = 50,
+  after?: string,
+): Promise<MlsWelcomeSyncResult> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    throw new Error("Invalid MLS Welcome page size");
+  }
+
+  const pending = await manager.listPendingWelcomes(conversationId, limit, after);
+  const acceptedWelcomes: PendingMlsWelcome[] = [];
+  const skippedWelcomes: PendingMlsWelcome[] = [];
+  for (const welcome of pending) {
+    try {
+      await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId, after);
+      acceptedWelcomes.push(welcome);
+    } catch (error) {
+      // Legacy account-level receipts may be backfilled to multiple active devices.
+      // Only the device with the matching private KeyPackage can accept a Welcome.
+      if (error instanceof MlsWelcomeKeyPackageNotFoundError) {
+        skippedWelcomes.push(welcome);
+        continue;
+      }
+      throw error;
+    }
+  }
+  return { acceptedWelcomes, skippedWelcomes };
+}
+
+/**
+ * Background delivery sync for a conversation that is not currently open.
+ * It accepts targeted Welcomes and persists/ACKs inbound MLS deliveries without
+ * returning plaintext history or marking the conversation as read.
+ */
+export interface SyncedMlsConversationInbox {
+  joined: boolean;
+  acceptedWelcomes: PendingMlsWelcome[];
+  skippedWelcomes: PendingMlsWelcome[];
+  processed: number;
+  acknowledged: number;
+  nextCursor: string | null;
+}
+
+export async function syncMlsConversationInbox(
+  manager: Pick<MlsGroupManager, "listPendingWelcomes" | "acceptWelcomeDelivery" | "loadGroup">,
+  conversationId: string,
+  options: { after?: string; deliveryLimit?: number } = {},
+): Promise<SyncedMlsConversationInbox> {
+  const deliveryLimit = options.deliveryLimit ?? 25;
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  if (!Number.isInteger(deliveryLimit) || deliveryLimit < 1 || deliveryLimit > 50) {
+    throw new Error("Invalid MLS delivery page size");
+  }
+
+  const welcomes = await acceptPendingMlsWelcomes(manager, conversationId, 50, options.after);
+  const group = await loadMlsConversationGroup(manager, conversationId);
+  if (!group) {
+    return {
+      joined: false,
+      acceptedWelcomes: welcomes.acceptedWelcomes,
+      skippedWelcomes: welcomes.skippedWelcomes,
+      processed: 0,
+      acknowledged: 0,
+      nextCursor: null,
+    };
+  }
+  try {
+    const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
+    const joined = welcomes.acceptedWelcomes.length > 0 || welcomes.skippedWelcomes.length === 0;
+    return {
+      joined,
+      acceptedWelcomes: welcomes.acceptedWelcomes,
+      skippedWelcomes: welcomes.skippedWelcomes,
+      ...sync,
+    };
+  } finally {
+    await group.close();
+  }
+}
+
+/**
+ * Recovers one durable invitation operation. A committed record only flushes
+ * its exact persisted outbox; a prepared record resumes with the same
+ * operation ID and KeyPackage ID before flushing.
+ */
+export async function recoverMlsConversationInvitation(
+  manager: Pick<MlsGroupManager,
+    "claimKeyPackage" | "loadGroup" | "createGroup" |
+    "saveInvitationOperation" | "loadInvitationOperation">,
+  operation: MlsInvitationOperation,
+): Promise<number> {
+  const validated = encodeMlsInvitationOperation(operation);
+  validated.fill(0);
+  if (operation.status === "prepared") {
+    await prepareMlsConversationInvitation(
+      manager,
+      operation.conversationId,
+      operation.recipientPublicId,
+      operation.keyPackageId,
+      operation.operationId,
+    );
+  }
+  return flushMlsConversationOutbox(manager, operation.conversationId);
+}
+
+/** Flushes durable application/Commit/Welcome packets for an existing conversation group. */
+export async function flushMlsConversationOutbox(
+  manager: Pick<MlsGroupManager, "loadGroup">,
+  conversationId: string,
+): Promise<number> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  const group = await loadMlsConversationGroup(manager, conversationId);
+  if (!group) return 0;
+  try {
+    return await group.flushOutbox(conversationId);
+  } finally {
+    await group.close();
+  }
+}
+
+/**
+ * Encrypts and atomically stores one outgoing message with the advanced MLS
+ * state, exact ciphertext outbox bytes and encrypted local history. Delivery
+ * is deliberately separate so callers can safely retry flush without
+ * generating a second MLS application message.
+ */
+export async function queueMlsConversationMessage(
+  manager: Pick<MlsGroupManager, "loadGroup">,
+  conversationId: string,
+  message: Uint8Array,
+  authenticatedData?: Uint8Array,
+): Promise<void> {
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  const group = await loadMlsConversationGroup(manager, conversationId);
+  if (!group) throw new Error("This device has not joined the MLS conversation");
+  try {
+    await group.send(message, authenticatedData, conversationId);
+  } finally {
+    await group.close();
+  }
+}
+
+/**
+ * Convenience API for callers that don't need distinct local-save and
+ * delivery feedback. UI clients should prefer queue + flush separately.
+ */
+export async function sendMlsConversationMessage(
+  manager: Pick<MlsGroupManager, "loadGroup">,
+  conversationId: string,
+  message: Uint8Array,
+  authenticatedData?: Uint8Array,
+): Promise<number> {
+  await queueMlsConversationMessage(manager, conversationId, message, authenticatedData);
+  return flushMlsConversationOutbox(manager, conversationId);
+}
+
+/**
+ * Accepts pending Welcomes before syncing application deliveries. Returned
+ * plaintext message buffers belong to the caller and must be cleared after use.
+ */
+export async function syncMlsConversation(
+  manager: Pick<MlsGroupManager,
+    "listPendingWelcomes" | "acceptWelcomeDelivery" | "loadGroup">,
+  conversationId: string,
+  options: { after?: string; deliveryLimit?: number; messageLimit?: number; requireFreshWelcome?: boolean } = {},
+): Promise<SyncedMlsConversation> {
+  const deliveryLimit = options.deliveryLimit ?? 25;
+  const messageLimit = options.messageLimit ?? 100;
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS conversation ID");
+  }
+  if (!Number.isInteger(deliveryLimit) || deliveryLimit < 1 || deliveryLimit > 50) {
+    throw new Error("Invalid MLS delivery page size");
+  }
+  if (!Number.isInteger(messageLimit) || messageLimit < 1 || messageLimit > 200) {
+    throw new Error("Invalid stored MLS message page size");
+  }
+
+  const welcomes = await acceptPendingMlsWelcomes(
+    manager, conversationId, 50, options.after,
+  );
+  const acceptedWelcomes = welcomes.acceptedWelcomes;
+  const skippedWelcomes = welcomes.skippedWelcomes;
+  const group = await loadMlsConversationGroup(manager, conversationId);
+  if (!group) {
+    return {
+      joined: false,
+      acceptedWelcomes,
+      skippedWelcomes,
+      processed: 0,
+      acknowledged: 0,
+      nextCursor: null,
+      messages: [],
+    };
+  }
+
+  try {
+    const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
+    const messages = await group.listStoredMessages(conversationId, messageLimit);
+    // A skipped Welcome may belong to a sibling device of an account that is
+    // already a member. Only gate the existing local state when the Worker has
+    // confirmed that this account is specifically waiting to rejoin this group.
+    const joined = options.requireFreshWelcome === true
+      ? acceptedWelcomes.length > 0
+      : options.requireFreshWelcome === false
+        ? true
+        : acceptedWelcomes.length > 0 || skippedWelcomes.length === 0;
+    return { joined, acceptedWelcomes, skippedWelcomes, ...sync, messages };
+  } finally {
+    await group.close();
+  }
+}
