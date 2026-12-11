@@ -4,6 +4,22 @@ export interface AdminIdentity {
   role: "owner" | "admin" | "moderator" | "support";
 }
 
+export interface AdminRegistrationStartInput {
+  login: string;
+  displayName: string;
+  registrationRequest: string;
+  ownerBootstrapToken: string;
+}
+export interface AdminRegistrationStartResult {
+  registrationTicket: string;
+  registrationResponse: string;
+  serverStaticPublicKey: string;
+  expiresInSeconds: number;
+}
+export interface AdminRegistrationFinishInput {
+  registrationTicket: string;
+  registrationRecord: string;
+}
 interface LoginStartInput {
   login: string;
   startLoginRequest: string;
@@ -59,6 +75,41 @@ async function request<T>(path: string, init: RequestInit, parse: (value: unknow
 
 const root = "/api/v1/admin/auth";
 export const adminAuthApi = {
+  async getOwnerSetupStatus(): Promise<{ available: boolean }> {
+    return request(root + "/setup/status", { method: "GET" }, (value) => {
+      const body = record(value);
+      if (typeof body.available !== "boolean") {
+        throw new Error("Сервер вернул некорректный статус первичной настройки.");
+      }
+      return { available: body.available };
+    });
+  },
+  startOwnerRegistration(input: AdminRegistrationStartInput): Promise<AdminRegistrationStartResult> {
+    return request(root + "/setup/start", {
+      method: "POST", body: JSON.stringify(input),
+    }, (value) => {
+      const body = record(value);
+      const expiresInSeconds = body.expiresInSeconds;
+      if (typeof expiresInSeconds !== "number" || !Number.isFinite(expiresInSeconds)) {
+        throw new Error("Сервер вернул некорректный срок регистрации.");
+      }
+      return {
+        registrationTicket: stringField(body, "registrationTicket"),
+        registrationResponse: stringField(body, "registrationResponse"),
+        serverStaticPublicKey: stringField(body, "serverStaticPublicKey"),
+        expiresInSeconds,
+      };
+    });
+  },
+  finishOwnerRegistration(input: AdminRegistrationFinishInput): Promise<AdminIdentity> {
+    return request(root + "/setup/finish", {
+      method: "POST", body: JSON.stringify(input),
+    }, (value) => {
+      const body = record(value);
+      if (body.ok !== true) throw new Error("Не удалось создать административную личность.");
+      return parseAdmin(body.admin);
+    });
+  },
   startLogin(input: LoginStartInput): Promise<LoginStartResult> {
     return request(root + "/login/start", {
       method: "POST", body: JSON.stringify(input),
