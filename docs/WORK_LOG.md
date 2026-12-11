@@ -1995,3 +1995,12 @@
 - Новый тест `user reports cannot target a legacy admin shadow by its former SKY ID` прошёл. Весь пакет проверок повторно подтвердил typecheck, unit tests, 27 миграций, 46 security triggers, 21 критическую таблицу, MLS polling, rate-limit, guarded D1 import, binary preservation, idempotency и PWA build.
 - VDS deployment run `48742901901` на runtime commit `9811bf799b1875e9b56b679185bcab88060668e6` успешно применил/повторно проверил схему; заключительный шаг сборки и запуска приложения ещё выполняется на момент этой записи.
 - Последний подтверждённый PR head на момент записи: `3b89896c4ed6330c44f708a076fbe07e90de3ba2` (включает журналирование). PR #2 открыт, Draft, не слит; `main` не менялся.
+
+
+### Завершение последнего VDS-развёртывания
+
+- VDS deployment run `48742901901` завершился `success` на runtime commit `9811bf799b1875e9b56b679185bcab88060668e6`. Логи подтвердили `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`, два успешных прохода migration runner и `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Последняя версия приложения содержит фильтр жалоб на legacy admin-shadow из commit `9811bf7`; соответствующий тест прошёл в CI run `48742907061` на test commit `115b75a`.
+- Документационный commit этого статуса: `ac8d6a1683d4b943c6af055eaab0974bb2229e48`. Он обновляет только журнал проекта и не меняет runtime.
+- Актуальное состояние PR #2: head `ac8d6a1683d4b943c6af055eaab0974bb2229e48`, base `feature/account-registration`, Draft/open/unmerged. `main` остался неизменным.
+- Невозможность отдельной проверки через браузер из CI-среды остаётся отмеченной: VDS workflow подтвердил deploy/health marker, но самостоятельный внешний GET к домену из текущей среды не удался из-за недоступного DNS. Следующий пользовательский шаг — проверить визуально /admin и отдельный обычный вход в браузере; не считать это уже подтверждённым.
