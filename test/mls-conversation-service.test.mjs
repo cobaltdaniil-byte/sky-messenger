@@ -62,6 +62,7 @@ test("group creator initializes a sendable MLS group before the invitee publishe
   assert.deepEqual(calls.find((item) => item.operation === "send"), {
     operation: "send",
     message: [9, 8],
+    authenticatedData: undefined,
     conversationId,
   });
 });
