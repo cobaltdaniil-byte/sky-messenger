@@ -123,3 +123,12 @@ test("user-facing report endpoint still requires an ordinary user session", asyn
   const response = await call(req, envFor());
   assert.equal(response?.status, 401);
 });
+
+test("owner cannot promote a messenger profile into an administrator identity", async () => {
+  const response = await call(
+    request("/api/v1/admin/console/users/" + targetUuid, "PATCH", { adminRole: "admin" }),
+    envFor("owner"),
+  );
+  assert.equal(response?.status, 409);
+  assert.equal((await response.json()).error, "independent_admin_identity_required");
+});
