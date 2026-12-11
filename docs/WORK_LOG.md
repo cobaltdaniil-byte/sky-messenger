@@ -2055,3 +2055,11 @@
 - Исходный PR от рабочей ветки напрямую конфликтовал с более новой VDS-версией, поэтому UI портирован вручную поверх VDS-кода, без замены всей клиентской реализации.
 - Коммиты release-ветки: 4173e5dfb7d8beed66f167ee80f4a83e5324bed5 (экран настроек), 7b45b2ea66cb0af0b363c36db0361a7185187af2 (мобильные стили). Требуется проверка сборки и браузерного сценария перед выпуском.
 - Это подготовительная ветка; main, feature/vds-node-migration и живой VDS не изменялись.
+
+## 2026-12-11 — изолированная проверка кандидата UI-релиза
+
+- Кандидат на базе VDS проверен в отдельном GitHub runner и временной PostgreSQL 18 (не production).
+- Успешный запуск: 48754091652, проверяемый исходный HEAD: 160ecd0fd3ff391a19b4853fb5724cf796be19c0; workflow: Isolated mobile settings release validation.
+- Успешно завершились: bash syntax check, npm run typecheck, npm test, применение и повторный запуск PostgreSQL миграций, тесты ручной верификации аккаунта, MLS history polling, проверка migration/trigger invariants, PostgreSQL auth rate-limit, безопасные проверки D1 fixture import и идемпотентности, npm run build (PWA assets).
+- Проверка запускалась только на release/mobile-settings-2026-12-11 и не обращалась к живому VDS. Временный workflow удаляется после успешного запуска; в PR останутся только docs/WORK_LOG.md, src/client/main.ts и src/client/styles.css.
+- Результат подтверждает сборку и тесты кандидата, но не является проверкой установленной на телефоне PWA и не означает production-развёртывание.
