@@ -67,7 +67,7 @@ jobs:
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
         run: npm test
-      - name: Apply the 25 D1 migrations and PostgreSQL-only schema corrections
+      - name: Apply the 26 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
         run: |
@@ -131,7 +131,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 25, "all 25 migrations must be applied");
+            assert.equal(migrations.rowCount, 26, "all 26 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -150,10 +150,11 @@ jobs:
                   'mls_history_backup_active', 'mls_history_backup_chunks',
                   'account_admin_roles', 'managed_bots', 'runtime_usage_hourly',
                   'admin_principals', 'admin_login_challenges', 'admin_sessions',
-                  'admin_auth_rate_limits', 'admin_identity_audit_log'
+                  'admin_auth_rate_limits', 'admin_identity_audit_log',
+                  'admin_registration_invites'
                 )
             `);
-            assert.equal(required.rowCount, 20, "critical account, MLS, backup, independent admin and runtime tables must exist");
+            assert.equal(required.rowCount, 21, "critical account, MLS, backup, independent admin and runtime tables must exist");
             console.log("PostgreSQL schema verified: 25 migrations, 46 security triggers, 15 critical tables.");
           } finally {
             await pool.end();
