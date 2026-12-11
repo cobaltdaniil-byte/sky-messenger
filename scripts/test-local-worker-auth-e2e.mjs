@@ -3690,29 +3690,14 @@ async function main() {
     const ownerRecoveryPhrase = generateRecoveryPhrase();
     const secondRecoveryPhrase = generateRecoveryPhrase();
 
-    const disabledOwner = await createAuthClient(baseUrl, serverPublicKey);
-    await assert.rejects(
-      disabledOwner.flow.beginRegistration({
-        login: ownerLogin,
-        displayName: "SKY Local Owner",
-        password: ownerPassword,
-        ownerBootstrapToken: "wrong-bootstrap-token",
-        phoneSource: "manual",
-        privateProfile: ownerProfile,
-      }),
-      (error) => error instanceof AuthApiError &&
-        error.status === 403 && error.code === "owner_bootstrap_required",
-    );
-
     const ownerPending = await ownerClient.flow.beginRegistration({
       login: ownerLogin,
       displayName: "SKY Local Owner",
       password: ownerPassword,
-      ownerBootstrapToken,
       phoneSource: "manual",
       privateProfile: ownerProfile,
     });
-    assert.equal(ownerPending.firstAccountSetup, true);
+    assert.equal(ownerPending.firstAccountSetup, false);
     let ownerRegistration;
     try {
       ownerRegistration = await ownerPending.complete(ownerRecoveryPhrase);
@@ -3742,9 +3727,9 @@ async function main() {
         "\nSanitized local D1 state:\n" + databaseState,
       );
     }
-    assert.equal(ownerRegistration.account.id, "1");
-    assert.equal(ownerRegistration.account.role, "owner");
-    assert.equal(ownerRegistration.account.verified, true);
+    assert.match(ownerRegistration.account.id, /^[0-9]{9}$/u);
+    assert.equal(ownerRegistration.account.role, "user");
+    assert.equal(ownerRegistration.account.verified, false);
     assert.ok(ownerClient.network.getCookie().startsWith("__Host-sky_session="));
     const ownerCookie = ownerClient.network.setCookies.at(-1) ?? "";
     assert.match(ownerCookie, /;\s*Secure(?:;|$)/iu);
@@ -3767,7 +3752,7 @@ async function main() {
       ownerStoredMaterial.privateProfileEnvelope,
     );
     assert.deepEqual(ownerProfileFromRecovery, ownerProfile);
-    assert.equal((await ownerClient.api.getCurrentAccount()).id, "1");
+    assert.equal((await ownerClient.api.getCurrentAccount()).id, ownerRegistration.account.id);
 
     const duplicatePending = await ownerClient.flow.beginRegistration({
       login: ownerLogin,
@@ -3817,17 +3802,16 @@ async function main() {
       login: ownerLogin,
       password: ownerPassword,
     });
-    assert.equal(loggedIn.account.id, "1");
-    assert.equal(loggedIn.account.role, "owner");
+    assert.equal(loggedIn.account.id, ownerRegistration.account.id);
+    assert.equal(loggedIn.account.role, "user");
     const profileAfterPasswordLogin = await decryptPrivateProfile(
       loggedIn.masterKey,
       ownerStoredMaterial.privateProfileEnvelope,
     );
     assert.deepEqual(profileAfterPasswordLogin, ownerProfile);
-    assert.equal((await loginClient.api.getCurrentAccount()).id, "1");
+    assert.equal((await loginClient.api.getCurrentAccount()).id, ownerRegistration.account.id);
 
     const allRequests = [
-      ...disabledOwner.network.requests,
       ...ownerClient.network.requests,
       ...secondClient.network.requests,
       ...badLoginClient.network.requests,
@@ -3898,7 +3882,7 @@ async function main() {
     ownerRegistration.masterKey = null;
     loggedIn.masterKey = null;
     console.log(
-      "Local Worker + D1 OPAQUE E2E passed: owner bootstrap, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login; Chromium PWA restore, targeted Welcome, composer unlock and live-send flow passed.",
+      "Local Worker + D1 OPAQUE E2E passed: first regular account registration, encrypted profile/recovery envelopes, duplicate-login rejection, second account, cookie session, wrong-password rejection and successful password login; Chromium PWA restore, targeted Welcome, composer unlock and live-send flow passed.",
     );
   } finally {
     await stopWorker(worker);
