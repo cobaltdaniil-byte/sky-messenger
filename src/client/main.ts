@@ -1,4 +1,16 @@
 import "./styles.css";
+
+type SkyTheme = "light" | "dark";
+const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
+function readSavedSkyTheme(): SkyTheme {
+  try {
+    return localStorage.getItem(SKY_THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+document.documentElement.dataset.theme = readSavedSkyTheme();
+
 import {
   adminConsoleApi,
   submitUserReport,
@@ -381,7 +393,7 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" disabled aria-label="Отправить сообщение">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7.5 18-3.8-7.7L2 9.5 21 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.7 13.3 21 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                      <img class="mls-send-dove" src="/sky-send-dove.svg" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
@@ -448,6 +460,25 @@ app.innerHTML = `
                   <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
                 </div>
               </div>
+              <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-theme-title">Оформление</h3>
+                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                  </div>
+                </div>
+                <div class="settings-theme-options" role="group" aria-label="Тема приложения">
+                  <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
+                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong>Светлая</strong><small>Небесная</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
+                  </button>
+                </div>
+                <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+              </section>
               <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
                 <div class="settings-section-heading">
                   <div>
@@ -848,6 +879,32 @@ contactProfileDialog.innerHTML = `
     <p class="form-message profile-dialog-status" id="contact-profile-status" role="status" aria-live="polite"></p>
   </section>`;
 app.append(contactSearchDialog, contactProfileDialog);
+
+const themeChoiceButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")];
+const themeStatus = document.querySelector<HTMLElement>("#settings-theme-status");
+function applySkyTheme(theme: SkyTheme, persist = true): void {
+  document.documentElement.dataset.theme = theme;
+  themeChoiceButtons.forEach((button) => {
+    const selected = button.dataset.themeChoice === theme;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = theme === "dark" ? "#081a31" : "#f4f8ff";
+  const appleStatus = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (appleStatus) appleStatus.content = theme === "dark" ? "black-translucent" : "default";
+  if (persist) {
+    try { localStorage.setItem(SKY_THEME_STORAGE_KEY, theme); } catch { /* Theme still applies for this session. */ }
+  }
+  if (themeStatus) themeStatus.textContent = theme === "dark" ? "Включена тёмная тема." : "Включена светлая тема.";
+}
+themeChoiceButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const theme = button.dataset.themeChoice;
+    if (theme === "light" || theme === "dark") applySkyTheme(theme);
+  });
+});
+applySkyTheme(readSavedSkyTheme(), false);
 
 const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
 
