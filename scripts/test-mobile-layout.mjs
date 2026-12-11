@@ -14,7 +14,7 @@ const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8"
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
-assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
+assert.ok(appSource.includes('src="/sky-send-dove-v15.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
 assert.ok(serviceWorkerSource.includes("sky-static-v15"), "PWA cache generation must be bumped");
