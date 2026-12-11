@@ -158,6 +158,7 @@ class MemoryTransportDb {
     this.groupCreatorDevices = new Map();
     this.receipts = new Map();
     this.rates = new Map();
+    this.deviceRates = new Map();
     this.groupSchemaAvailable = false;
     this.groupMemberRemovalSchemaAvailable = true;
     this.groupConversations = new Set();
@@ -559,6 +560,14 @@ class MemoryTransportDb {
         return { results: [] };
       },
       async run() {
+        if (sql.startsWith("INSERT INTO mls_device_rate_limits")) {
+          const [accountUuid, deviceUuid, windowStart, limit] = values;
+          const key = accountUuid + ":" + deviceUuid + ":key-package-publish:" + windowStart;
+          const hits = db.deviceRates.get(key) ?? 0;
+          if (hits >= limit) return { success: true, meta: { changes: 0 } };
+          db.deviceRates.set(key, hits + 1);
+          return { success: true, meta: { changes: 1 } };
+        }
         if (sql.startsWith("INSERT INTO mls_rate_limits")) {
           const [accountUuid, action, windowStart, limit] = values;
           const key = accountUuid + ":" + action + ":" + windowStart;
@@ -1960,6 +1969,66 @@ test("MLS read receipts are per-device and sender aggregates count recipient acc
     recipient.session.dispose();
     sibling.session.dispose();
     groupMember.session.dispose();
+  }
+});
+
+test("MLS KeyPackage publication limits are scoped to each registered device", async () => {
+  const db = new MemoryTransportDb();
+  const sharedAccount = {
+    accountUuid: "multi-device-account",
+    publicId: "444555666",
+    displayName: "Multi-device user",
+  };
+  const firstDevice = await makeRegisteredTestDevice(sharedAccount, "723e4567-e89b-42d3-a456-426614174101");
+  const secondDevice = await makeRegisteredTestDevice(sharedAccount, "723e4567-e89b-42d3-a456-426614174102");
+
+  const createApi = (record) => createMlsTransportApi(async (input, init = {}) => {
+    activateTestDevice(db, sharedAccount, record);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route the MLS KeyPackage request");
+    return response;
+  }, record.session);
+  const firstApi = createApi(firstDevice);
+  const secondApi = createApi(secondDevice);
+  const windowStart = Math.floor(Date.now() / (60 * 60 * 1000)) * (60 * 60 * 1000);
+  const firstDeviceRateKey = sharedAccount.accountUuid + ":" + firstDevice.session.deviceId +
+    ":key-package-publish:" + windowStart;
+  const secondDeviceRateKey = sharedAccount.accountUuid + ":" + secondDevice.session.deviceId +
+    ":key-package-publish:" + windowStart;
+  // The retired account-wide bucket may already be full; device B must not inherit it.
+  db.rates.set(sharedAccount.accountUuid + ":key-package-publish:" + windowStart, 20);
+  db.deviceRates.set(firstDeviceRateKey, 20);
+  let firstGenerated;
+  let secondGenerated;
+  try {
+    firstGenerated = await createDeviceKeyPackage(firstDevice.session);
+    await assert.rejects(
+      () => firstApi.publishKeyPackage(crypto.randomUUID(), firstDevice.session, firstGenerated.publicPackage),
+      /mls_http_429_rate_limited/u,
+      "A device that exhausts its own hourly budget must be throttled",
+    );
+
+    secondGenerated = await createDeviceKeyPackage(secondDevice.session);
+    const secondPackageId = crypto.randomUUID();
+    const published = await secondApi.publishKeyPackage(
+      secondPackageId, secondDevice.session, secondGenerated.publicPackage,
+    );
+    assert.equal(published.packageId, secondPackageId,
+      "A second active device on the same account must retain an independent publishing budget");
+    assert.equal(db.deviceRates.get(secondDeviceRateKey), 1);
+    assert.equal(db.packages.size, 1);
+  } finally {
+    firstDevice.session.dispose();
+    secondDevice.session.dispose();
   }
 });
 
