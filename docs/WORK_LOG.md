@@ -2311,3 +2311,10 @@
 - Commit `422df48ff8ed570023fef12408f4265ecb632cc1` adds a separate promise resolved by the route callback and awaits it after `page.waitForRequest()`. It also advances the diagnostic E2E stage label before this barrier. No application/server runtime files are changed.
 - Validation run `48835199809` is running for commit `422df48`. Typecheck, PostgreSQL, migration, PWA build and mobile layout results must be checked on this exact run; the full E2E must reach group send/remove/re-invite before calling the milestone green.
 - VDS remains deployed at application commit `1551287f128111a28127140e3e2e82876aa9d187`; this follow-up modifies test code only and does not trigger a VDS deployment.
+
+## 2026-12-11 — checkpoint: release held Welcome ACK without removing route
+
+- Validation run `48835199809` on commit `422df48` fixed the earlier request-event/route-callback race, but then failed with an unhandled Playwright error: `route.continue: Route is already handled!` at the held Welcome ACK route. The creator-side roster had reached `waiting_for_welcome_ack`, so the invitation itself remained correct.
+- The next small test-only change is commit `c4b643aa6caa61fe5416e394d54fa494c61d8e0e`: after the creator verifies the pending state and receives the expected 409 for late cancellation, the ACK gate is released but the route is no longer immediately removed. This avoids an `unroute()` race with ACK requests already in flight.
+- New VDS Node validation run `48835947879` is running for exact commit `c4b643a`. Its three-user E2E and subsequent mobile-layout step must both be checked before declaring this validation milestone complete.
+- The application runtime remains on deployed commit `1551287f128111a28127140e3e2e82876aa9d187`. The current series of follow-ups changes only the browser E2E harness and this log; it has not changed application runtime code or triggered another VDS deployment.
