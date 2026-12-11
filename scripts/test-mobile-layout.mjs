@@ -7,18 +7,25 @@ const assetsDir = join(process.cwd(), "dist", "assets");
 const cssFiles = readdirSync(assetsDir).filter((file) => file.endsWith(".css"));
 assert.equal(cssFiles.length, 1, "expected exactly one built application stylesheet");
 const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
+const stylesSource = readFileSync(join(process.cwd(), "src/client/styles.css"), "utf8");
 const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
-assert.match(stylesSource, /#mls-message-send\\.install-button\\.mls-send-button[\\s\\S]*?width:\\s*42px[\\s\\S]*?height:\\s*42px/, "send control must keep the compact reference-matched circular size");
-assert.match(stylesSource, /:root\\[data-theme="dark"\\] #mls-message-send\\.install-button\\.mls-send-button/, "dark theme must give the send control its glass-blue treatment");
+assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
+  stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
+  "send control must keep the compact reference-matched circular size");
+assert.ok(stylesSource.includes(':root[data-theme="dark"] #mls-message-send.install-button.mls-send-button'),
+  "dark theme must give the send control its glass-blue treatment");
 assert.match(appSource, /meta\[name="theme-color"\]/, "browser status bar color must follow the selected theme");
 assert.match(appSource, /meta\[name="color-scheme"\]/, "browser chrome color scheme must follow the selected theme");
 assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status bar must follow the selected theme");
+assert.ok(stylesSource.includes("#mls-message-form #mls-message-input {") &&
+  stylesSource.includes("resize: none !important;"),
+  "message composer must not expose the native textarea resize grip");
 const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove.svg"), "utf8");
-assert.ok((doveSvg.match(/<path/g) || []).length >= 7, "official dove needs the detailed feathered silhouette");
+assert.match(doveSvg, /data:image\/png;base64,/, "the send icon must use the exact screenshot-derived SKY dove");
 for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove.svg"]) {
   assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
     `missing theme asset: ${asset}`);
