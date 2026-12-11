@@ -3168,15 +3168,19 @@ async function runThreeUserPwaMessagingE2E(
       "**/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/*/ack";
     let groupWelcomeAckIntercepted = false;
     let releaseGroupWelcomeAck = null;
+    const groupWelcomeAckGate = new Promise((resolve) => {
+      releaseGroupWelcomeAck = resolve;
+    });
     await pageC.route(groupWelcomeAckPattern, async (route) => {
-      if (route.request().method() !== "POST" || groupWelcomeAckIntercepted) {
+      if (route.request().method() !== "POST") {
         await route.continue();
         return;
       }
+      // Hold every retry of the Welcome ACK until the creator has inspected
+      // the waiting_for_welcome_ack state. Releasing only the first request
+      // would let a concurrent retry advance the invite prematurely.
       groupWelcomeAckIntercepted = true;
-      await new Promise((resolve) => {
-        releaseGroupWelcomeAck = resolve;
-      });
+      await groupWelcomeAckGate;
       await route.continue();
     });
     const groupWelcomeAckRequest = pageC.waitForRequest((request) => {
