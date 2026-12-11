@@ -15,6 +15,7 @@ for name in (
     "0021_public_id_aliases.sql",
     "0022_admin_owner_role_and_bootstrap_grantor.sql",
     "0023_runtime_usage_hourly.sql",
+    "0024_independent_admin_identities.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -50,6 +51,33 @@ connection.execute(
 assert connection.execute(
     "SELECT role, granted_by_account_uuid FROM account_admin_roles WHERE account_uuid = 'owner-account'"
 ).fetchone() == ("owner", None)
+
+# The role grant is mirrored into an independent principal with no SKY account fields.
+admin = connection.execute(
+    """
+    SELECT admin_id, opaque_user_identifier, login_digest,
+           opaque_registration_record, display_name, role
+    FROM admin_principals WHERE admin_id = 'owner-account'
+    """
+).fetchone()
+assert admin == (
+    "owner-account", "owner-account", "owner-account-login",
+    "opaque-registration", "Test 483920175", "owner",
+)
+admin_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(admin_principals)")
+}
+assert "public_id" not in admin_columns and "account_uuid" not in admin_columns
+
+# Admin and messenger sessions are stored separately and can coexist.
+connection.execute(
+    "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES ('user-session', 'owner-account', 1, 999999)"
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('admin-session', 'owner-account', 1, 999999)"
+)
+assert connection.execute("SELECT COUNT(*) FROM sessions WHERE token_hash = 'user-session'").fetchone() == (1,)
+assert connection.execute("SELECT COUNT(*) FROM admin_sessions WHERE token_hash = 'admin-session'").fetchone() == (1,)
 
 # Owner can assign a scoped role; role is not stored in the account's owner/user invariant.
 connection.execute(
@@ -102,6 +130,15 @@ connection.execute(
     """
 )
 assert connection.execute("SELECT COUNT(*) FROM admin_audit_log").fetchone() == (1,)
+
+connection.execute(
+    """
+    INSERT INTO admin_identity_audit_log (
+      actor_admin_id, action, target_type, target_id, details_json, created_at
+    ) VALUES ('owner-account', 'user.verified', 'account', 'user-account', '{}', 41)
+    """
+)
+assert connection.execute("SELECT actor_admin_id FROM admin_identity_audit_log").fetchone() == ("owner-account",)
 
 # Bot tokens are represented only by a digest. New bots are disabled by default.
 connection.execute(
