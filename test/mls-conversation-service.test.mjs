@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
+  canInitializeCreatorOnlyMlsGroup,
   ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
@@ -21,6 +22,63 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+test("only the original creator can initialize a group before its first KeyPackage", () => {
+  const members = [
+    { public_id: "123456789", status: "joined" },
+    { public_id: "987654321", status: "pending" },
+  ];
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), true);
+});
+
+test("do not create a fresh MLS epoch when another group member has already joined", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "joined" },
+      { public_id: "555555555", status: "pending" },
+    ],
+  }), false);
+});
+
+test("do not initialize a fresh MLS epoch after an invite has advanced to Welcome", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_welcome_ack",
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "pending" },
+    ],
+  }), false);
+});
+
+test("do not initialize an MLS group on a sibling device or non-creator", () => {
+  const members = [
+    { public_id: "123456789", status: "joined" },
+    { public_id: "987654321", status: "pending" },
+  ];
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: false,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), false);
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "987654321",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), false);
+});
 
 test("joined group creators continue discovering KeyPackages for pending invites", () => {
   assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", true), true);
