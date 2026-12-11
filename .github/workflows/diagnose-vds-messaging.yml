@@ -1,5 +1,7 @@
 name: Diagnose SKY VDS message delivery
 
+# Read-only live MLS queue and session diagnostics; no message bodies or private account data are queried.
+
 on:
   push:
     branches:
