@@ -9,6 +9,7 @@ import {
   listMlsInvitationOperations,
   queueMlsConversationMessage,
   sendMlsConversationMessage,
+  shouldDiscoverMlsKeyPackages,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { mlsConversationGroupRecordId, MlsWelcomeKeyPackageNotFoundError } from "../.test-build/src/client/mls-group-manager.js";
@@ -19,6 +20,20 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+test("joined group creators still discover KeyPackages for explicitly invited members", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", true), true);
+});
+
+test("direct-chat initiators stop discovering packages after joining", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", true), false);
+  assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", false), true);
+});
+
+test("recipients and devices without an invitation role do not discover invitations", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "recipient", false), false);
+  assert.equal(shouldDiscoverMlsKeyPackages("group", null, true), false);
+});
 
 function makeGroup(calls, overrides = {}) {
   return {
