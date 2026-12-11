@@ -7,6 +7,7 @@ on:
     paths:
       - "src/**"
       - "scripts/test-mobile-layout.mjs"
+      - "scripts/test-local-worker-auth-e2e.mjs"
       - ".github/workflows/vds-node-ci.yml"
       - "index.html"
       - "package.json"
@@ -23,6 +24,7 @@ on:
       - "scripts/check_admin_migration.py"
       - "scripts/check-mls-postgres-transport.mjs"
       - "scripts/test-mobile-layout.mjs"
+      - "scripts/test-local-worker-auth-e2e.mjs"
       - "test/**"
       - "index.html"
       - "vite.config.ts"
@@ -238,5 +240,7 @@ jobs:
         run: npm run db:migrate:postgres
       - name: Build PWA assets
         run: npm run build
+      - name: Run three-user browser E2E for group invites and encrypted messages
+        run: npm run check:local-auth-e2e
       - name: Verify mobile app layouts at phone widths
         run: node scripts/test-mobile-layout.mjs
