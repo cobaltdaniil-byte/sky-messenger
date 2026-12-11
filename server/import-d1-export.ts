@@ -393,7 +393,9 @@ async function main(): Promise<void> {
     }
 
     const targetTableNames = [...targetColumns.keys()].filter((name) =>
-      name !== "sky_schema_migrations" && name !== "sky_data_imports",
+      name !== "sky_schema_migrations" &&
+      name !== "sky_postgres_schema_migrations" &&
+      name !== "sky_data_imports",
     );
     const existingCounts = await tableCounts(client, targetTableNames);
     for (const [name, count] of Object.entries(existingCounts)) {
