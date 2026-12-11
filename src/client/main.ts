@@ -6128,34 +6128,49 @@ adminSetupForm?.addEventListener("submit", async (event) => {
   const login = (adminSetupLoginInput?.value ?? "").trim();
   const password = adminSetupPasswordInput?.value ?? "";
   const ownerBootstrapToken = adminBootstrapTokenInput?.value ?? "";
+  const invitationRegistration = adminPortalMode === "register";
+  const registrationToken = invitationRegistration ? adminInvitationToken : ownerBootstrapToken;
 
-  if (!displayName || !login || !password || !ownerBootstrapToken) {
-    showFormError(adminSetupMessage, "Заполни имя, логин и пароль. Ссылка первичной настройки должна быть действительной.");
+  if (!displayName || !login || !password || !registrationToken) {
+    showFormError(adminSetupMessage, "Заполни имя, логин и пароль. Проверь одноразовую ссылку.");
     return;
   }
 
   busy = true;
   if (adminSetupSubmit) adminSetupSubmit.disabled = true;
-  showFormError(adminSetupMessage, "Создаём отдельную административную личность…");
+  showFormError(
+    adminSetupMessage,
+    invitationRegistration ? "Создаём отдельную административную учётную запись…" :
+      "Создаём отдельную административную личность владельца…",
+  );
 
   try {
-    const admin = await adminAuthFlow.registerOwner({
-      login,
-      displayName,
-      password,
-      ownerBootstrapToken,
-    });
+    const admin = invitationRegistration
+      ? await adminAuthFlow.registerInvitedAdmin({
+          token: registrationToken,
+          login,
+          password,
+        })
+      : await adminAuthFlow.registerOwner({
+          login,
+          displayName,
+          password,
+          ownerBootstrapToken,
+        });
 
     if (adminSetupPasswordInput) adminSetupPasswordInput.value = "";
     if (adminSetupNameInput) adminSetupNameInput.value = "";
     if (adminSetupLoginInput) adminSetupLoginInput.value = "";
     if (adminBootstrapTokenInput) adminBootstrapTokenInput.value = "";
+    adminInvitationToken = "";
     adminSetupAvailable = false;
     adminPortalMode = "login";
     window.history.replaceState(null, "", "/admin");
     showAdminAccount(admin.displayName, admin.role);
     setStatus(
-      "Первичная настройка завершена. Отдельная административная система готова; пользовательский аккаунт, ключи и переписки не создавались.",
+      invitationRegistration
+        ? "Приглашение принято. Отдельная административная учётная запись создана; пользовательский аккаунт, SKY ID, устройства и переписки не создавались."
+        : "Первичная настройка завершена. Отдельная административная система готова; пользовательский аккаунт, ключи и переписки не создавались.",
       "online",
     );
     void refreshAdminPanel();
