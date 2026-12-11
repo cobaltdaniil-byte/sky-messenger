@@ -1,4 +1,4 @@
-const STATIC_CACHE = "sky-static-v11";
+const STATIC_CACHE = "sky-static-v12";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
