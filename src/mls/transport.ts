@@ -1483,7 +1483,7 @@ async function sendDelivery(
                 "WHERE member.conversation_uuid = ?",
                 " AND device.revoked_at IS NULL",
                 " AND device.device_uuid <> ?",
-                " AND (? IS NULL OR device.device_uuid <> ?)",
+                " AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)",
               ].join("\n")).bind(
                 deliveryId, conversationId, senderDeviceUuid,
                 excludedDeviceUuid, excludedDeviceUuid,
@@ -1498,7 +1498,7 @@ async function sendDelivery(
                 "WHERE member.conversation_uuid = ?",
                 " AND device.revoked_at IS NULL",
                 " AND device.device_uuid <> ?",
-                " AND (? IS NULL OR device.device_uuid <> ?)",
+                " AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)",
                 " AND EXISTS (",
                 "  SELECT 1 FROM mls_device_revocation_coordinators coordination",
                 "  WHERE coordination.conversation_uuid = ?",
@@ -1547,8 +1547,8 @@ async function sendDelivery(
             WHERE member.conversation_uuid = ?
               AND device.revoked_at IS NULL
               AND device.device_uuid <> ?
-              AND (? IS NULL OR device.device_uuid = ?)
-              AND (? IS NULL OR device.device_uuid <> ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
           `).bind(
             deliveryId, conversationId, senderDeviceUuid,
             recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
@@ -1561,8 +1561,8 @@ async function sendDelivery(
             WHERE member.conversation_uuid = ?
               AND device.revoked_at IS NULL
               AND device.device_uuid <> ?
-              AND (? IS NULL OR device.device_uuid = ?)
-              AND (? IS NULL OR device.device_uuid <> ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
               AND EXISTS (
                 SELECT 1 FROM mls_device_revocation_coordinators coordination
                 WHERE coordination.conversation_uuid = ?
