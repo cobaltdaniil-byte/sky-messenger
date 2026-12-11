@@ -12,6 +12,11 @@ assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persi
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
+assert.match(appSource, /meta\[name="theme-color"\]/, "browser status bar color must follow the selected theme");
+assert.match(appSource, /meta\[name="color-scheme"\]/, "browser chrome color scheme must follow the selected theme");
+assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status bar must follow the selected theme");
+const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove.svg"), "utf8");
+assert.ok((doveSvg.match(/<path/g) || []).length >= 7, "official dove needs the detailed feathered silhouette");
 for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove.svg"]) {
   assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
     `missing theme asset: ${asset}`);
