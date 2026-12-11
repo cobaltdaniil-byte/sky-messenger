@@ -2340,3 +2340,10 @@
 - Run `48837569272` is validating exact test-harness commit `a4dd67be21f869b368c4f247336dc8a82def6eee`.
 - At the latest checkpoint, all preparation, TypeScript, unit/integration, D1/PostgreSQL migration, verification, idempotency and PWA build steps passed. The run is on step 20/24: three-user browser E2E for group invitations and encrypted messages. The mobile phone-width regression is the next step and has not run yet.
 - This build changes only `scripts/test-local-worker-auth-e2e.mjs` plus this journal; VDS application code remains deployed at `1551287f128111a28127140e3e2e82876aa9d187`. No production database changes or `main` merge have been made.
+
+## 2026-12-11 — checkpoint: regular expression now matches the complete URL
+
+- Run `48836684832` on `c3c44e3` exposed that the page-level route missed an ACK. Moving it to the context and using a RegExp was the right direction, but the next run showed the request still passed because Playwright applies a RegExp matcher to the full URL, including `http://127.0.0.1:...`, while the pattern started at `/api/v1`.
+- Commit `d559fa75b72bf28c3104e1b013cc95bce32e9af4` corrects the matcher to include `https?://[^/]+` before the exact conversation ACK path. This remains a test-harness-only correction.
+- Validation run `48838041496` has been queued for commit `d559fa7`. The previous run `48837569272` for `a4dd67b` was still active at the time of this checkpoint; its result should be inspected separately, but it does not include this newest matcher fix.
+- VDS remains at deployed application commit `1551287f128111a28127140e3e2e82876aa9d187`. No application/runtime code, production database or `main` changes are part of these test-only commits.
