@@ -102,8 +102,17 @@ test("do not initialize an MLS group on a sibling device or non-creator", () => 
   }), false);
 });
 
-test("joined group creators continue discovering KeyPackages for pending invites", () => {
-  assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", true), true);
+test("group creators discover KeyPackages only while an invite waits for a package", () => {
+  assert.equal(
+    shouldDiscoverMlsKeyPackages("group", "initiator", true, "waiting_for_key_package"),
+    true,
+  );
+  assert.equal(
+    shouldDiscoverMlsKeyPackages("group", "initiator", true, "waiting_for_welcome_ack"),
+    false,
+  );
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", true, null), false);
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", false, null), false);
 });
 
 test("joined direct-chat initiators stop discovering packages after the peer joins", () => {
