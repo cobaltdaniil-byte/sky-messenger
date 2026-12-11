@@ -629,11 +629,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       JOIN accounts a ON a.account_uuid =
         CASE WHEN cr.requester_uuid = ? THEN cr.recipient_uuid ELSE cr.requester_uuid END
       LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = a.account_uuid
-       AND NOT EXISTS (
-         SELECT 1 FROM admin_principals principal
-         WHERE principal.opaque_user_identifier = a.account_uuid
-       )
-      WHERE (cr.requester_uuid = ? OR cr.recipient_uuid = ?)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = a.account_uuid
+      )
+        AND (cr.requester_uuid = ? OR cr.recipient_uuid = ?)
       ORDER BY cr.created_at DESC LIMIT 200
     `).bind(account.accountUuid, account.accountUuid, account.accountUuid, account.accountUuid)
       .all<Record<string, unknown>>();
