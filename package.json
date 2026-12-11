@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "SKY Messenger — Cloudflare Worker и основа защищённой авторизации",
+  "description": "SKY Messenger — Node.js/VDS API, PostgreSQL and WebSocket runtime",
   "engines": {
     "node": ">=22"
   },
@@ -27,18 +27,27 @@
     "build": "vite build",
     "preview": "npm run build && vite preview --host 0.0.0.0",
     "check:local-e2e": "node scripts/test-local-worker-mls-e2e.mjs",
-    "check:local-auth-e2e": "node scripts/test-local-worker-auth-e2e.mjs"
+    "check:local-auth-e2e": "node scripts/test-local-worker-auth-e2e.mjs",
+    "server:start": "tsx server/index.ts",
+    "db:migrate:postgres": "tsx server/migrate-postgres.ts",
+    "db:import:d1": "tsx server/import-d1-export.ts"
   },
   "dependencies": {
     "@serenity-kit/opaque": "1.1.0",
     "@scure/bip39": "2.4.0",
     "ts-mls": "2.0.0",
-    "@noble/ed25519": "3.2.0"
+    "@noble/ed25519": "3.2.0",
+    "pg": "^8.16.3",
+    "ws": "^8.18.3",
+    "tsx": "^4.20.6"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "wrangler": "4.171.0",
     "vite": "8.4.1",
-    "playwright": "1.65.2"
+    "playwright": "1.65.2",
+    "@types/node": "^22.15.3",
+    "@types/pg": "^8.15.4",
+    "@types/ws": "^8.18.1"
   }
 }

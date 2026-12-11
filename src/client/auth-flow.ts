@@ -45,9 +45,12 @@ export interface BeginRegistrationInput {
   login: string;
   displayName: string;
   password: string;
-  ownerBootstrapToken?: string;
   phoneSource: "manual" | "android_hint";
   privateProfile: Record<string, unknown>;
+}
+
+export interface BeginOwnerRegistrationInput extends BeginRegistrationInput {
+  ownerBootstrapToken: string;
 }
 
 export interface CompletedRegistration {
@@ -90,8 +93,22 @@ interface AuthApiPort {
     login: string;
     displayName: string;
     registrationRequest: string;
-    ownerBootstrapToken?: string;
   }): Promise<RegistrationStartResult>;
+  startOwnerRegistration(input: {
+    login: string;
+    displayName: string;
+    registrationRequest: string;
+    ownerBootstrapToken: string;
+  }): Promise<RegistrationStartResult>;
+  finishOwnerRegistration(input: {
+    registrationTicket: string;
+    registrationRecord: string;
+    passwordKeyEnvelope: EncryptedEnvelope;
+    recoveryKeyEnvelope: EncryptedEnvelope;
+    privateProfileEnvelope: EncryptedEnvelope;
+    recoveryPublicKey: string;
+    phoneSource: "manual" | "android_hint";
+  }): Promise<RegistrationFinishResult>;
   finishRegistration(input: {
     registrationTicket: string;
     registrationRecord: string;
@@ -260,20 +277,26 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
     ...overrides,
   };
 
-  return {
-    async beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
+  const beginRegistration = async (
+    input: BeginRegistrationInput,
+    ownerBootstrapToken?: string,
+  ): Promise<PendingRegistration> => {
       requirePinnedClient(dependencies);
       await requireFeature(dependencies, "registration");
 
       const opaqueStart = await dependencies.opaque.startRegistration(input.password);
-      const serverStart = await dependencies.api.startRegistration({
-        login: input.login,
-        displayName: input.displayName,
-        registrationRequest: opaqueStart.registrationRequest,
-        ...(input.ownerBootstrapToken
-          ? { ownerBootstrapToken: input.ownerBootstrapToken }
-          : {}),
-      });
+      const serverStart = ownerBootstrapToken
+        ? await dependencies.api.startOwnerRegistration({
+            login: input.login,
+            displayName: input.displayName,
+            registrationRequest: opaqueStart.registrationRequest,
+            ownerBootstrapToken: ownerBootstrapToken,
+          })
+        : await dependencies.api.startRegistration({
+            login: input.login,
+            displayName: input.displayName,
+            registrationRequest: opaqueStart.registrationRequest,
+          });
 
       const opaqueFinish = await dependencies.opaque.finishRegistration({
         password: input.password,
@@ -336,7 +359,7 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
               throw new AuthFlowError("registration_session_closed", "Сеанс регистрации завершён или отменён.");
             }
 
-            const result = await dependencies.api.finishRegistration({
+            const finishInput = {
               registrationTicket,
               registrationRecord,
               passwordKeyEnvelope: keyMaterial.passwordKeyEnvelope,
@@ -344,7 +367,10 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
               privateProfileEnvelope: keyMaterial.privateProfileEnvelope,
               recoveryPublicKey: keyMaterial.recoveryPublicKey,
               phoneSource: input.phoneSource,
-            });
+            };
+            const result = ownerBootstrapToken
+              ? await dependencies.api.finishOwnerRegistration(finishInput)
+              : await dependencies.api.finishRegistration(finishInput);
 
             const masterKey = keyMaterial.masterKey;
             dispose();
@@ -361,6 +387,15 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
 
         dispose,
       };
+    };
+
+  return {
+    beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
+      return beginRegistration(input);
+    },
+
+    beginOwnerRegistration(input: BeginOwnerRegistrationInput): Promise<PendingRegistration> {
+      return beginRegistration(input, input.ownerBootstrapToken);
     },
 
     async login(input: LoginInput): Promise<AuthenticatedClient> {

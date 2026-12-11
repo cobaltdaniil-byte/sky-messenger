@@ -1855,3 +1855,193 @@
 - Commits in this UI slice: eeb23d3cc38933bfcfd98d819c0219cdcbd37981 (verified MLS sender identity accessor), bb4b2adbc659eaff264f22a1ac5f8cf6ed471631 (render stacked avatar/name header), d53907dd3e743435a79b7abdd0b5b9d9b53fc25d (regex correction), 7484bcbd48609d6b355bcbed2b381f8df27a70bf (round avatar styling), 7e390784b3725dfe17703c5d8de8ab3d26947b92 (author-to-roster mapping), 914ea946a659899b3abc8715bda9c8b9dab2beba (Chromium assertions).
 - CI run 48583537666 is queued/pending for exact HEAD 914ea946a659899b3abc8715bda9c8b9dab2beba. No pass result is claimed yet. Earlier intermediate CI jobs were cancelled when later commits superseded their heads.
 - Stage 8 remains open until the independent three-account automatic invitation/Welcome flow passes end-to-end. Stage 17 full owner administration also remains open; current admin tab is only the Cloudflare usage/limits dashboard. PR #1 remains Draft/open/unmerged. main, production Worker/D1, and Android APK were not changed.
+
+## 2026-12-11 — восстановление MLS outbox после перезапуска PWA
+
+- Причина статуса «Сообщение сохранено на устройстве…»: зашифрованный пакет уже сохранён в IndexedDB, но сервер ещё не подтвердил его приём. Повторы до исправления планировались таймерами только в памяти вкладки; после закрытия или перезагрузки PWA таймер терялся, хотя сам зашифрованный outbox оставался на устройстве.
+- В `src/client/main.ts` добавлен `retryLoadedMlsConversationOutboxes()`: после загрузки списка переписок приложение проходит по известным чатам и повторно отправляет уже сохранённые пакеты. Такой же проход запускается при возвращении сети и вкладки на экран, с ограничением частоты. Повтор использует исходные ciphertext bytes и тот же idempotency ID; новый MLS-пакет из текста сообщения не создаётся.
+- Кодовый коммит: `e411a8b89dab2aad5002b056211fef7463ecab19` в `feature/vds-node-migration`. PR #2 остаётся Draft/open; `main` не менялся.
+- GitHub Actions validation run `48727524913`: TypeScript, тесты, PostgreSQL migration/transport checks и PWA build завершились успешно.
+- Важно: push исходного изменения автоматически запустил настроенный в этой ветке VDS deployment workflow `48727524915`. Он завершился успешно и развернул commit `e411a8b89dab2aad5002b056211fef7463ecab19` на `https://msg.cobaltinc.ru`; проверка PostgreSQL schema прошла. Workflow не импортировал D1 snapshot и сообщил, что существующие пользовательские данные не перезаписывались. Деплой перезапустил службу приложения и обновил веб-конфигурацию.
+- Реальная доставка сообщения между двумя независимыми пользовательскими устройствами после этого коммита ещё не подтверждена ручным E2E-тестом. Не считать проблему доставки полностью закрытой до проверки: отправитель должен повторно открыть PWA/войти, дождаться загрузки переписок и проверить переход статуса; получатель должен получить и расшифровать сообщение.
+- Не отправлять тот же текст повторно вручную, пока не проверен исходный queued message: автоматический retry использует его прежний idempotency ID и предназначен для безопасного продолжения той же отправки.
+
+## 2026-12-11 — устранена блокировка MLS-доставки на PostgreSQL
+
+- Read-only диагностика VDS подтвердила: `sky-messenger` активен, localhost/public HTTPS health отвечали OK, PostgreSQL schema ready, 23 миграции установлены. За последние 24 часа было 32 опубликованных KeyPackage (31 активный неприсвоенный, 1 присвоенный), но 0 строк `mls_deliveries`. Значит, устройства публиковали криптографические пакеты, однако серверная очередь доставки не принимала MLS-пакеты.
+- Причина найдена в `src/mls/transport.ts`: SQL для создания device delivery receipts использовал необъявленные параметры в выражениях `? IS NULL` при необязательных получателе и исключённом устройстве. PostgreSQL не выводил тип таких bind-параметров; обработчик перехватывал ошибку batch-записи и возвращал `delivery_store_unavailable` (HTTP 503). Клиент поэтому правильно сохранял ciphertext локально и оставлял outbox для повторной отправки.
+- Исправлены все 6 соответствующих условий в трёх SQL-ветках доставки: `CAST(? AS TEXT) IS NULL`. Это покрывает личные сообщения, Commit/Welcome и групповые device receipts; очередь и содержимое сообщений не очищаются, исходные ciphertext и idempotency ID остаются прежними.
+- Кодовый коммит: `d00fb155f987ee7930e29e34f362ad20dfefb2db`. VDS deployment workflow `48728434900` завершился success: приложение пересобрано и запущено на VDS; миграции не перезаписывали пользовательские данные.
+- Усилен `scripts/check-mls-postgres-transport.mjs`: тест теперь создаёт временные две учётные записи, два устройства и direct conversation в отдельной временной PostgreSQL базе GitHub Actions, подписывает реальный device-bound POST proof, вызывает настоящий `handleMlsTransportRequest`, проверяет HTTP 201, созданную MLS delivery row и receipt на устройстве второго пользователя. Временные записи удаляются в `finally`; production PostgreSQL и пользовательские данные в этом тесте не задействованы.
+- Финальный GitHub Actions run `48729612098` на HEAD `8e911af4ef6ccf92b09fba7dcfe0199fe2e6118f` завершился success: TypeScript, 277 тестов, все 23 PostgreSQL миграции, authenticated MLS polling, nullable routing predicate, реальный authenticated MLS POST + recipient receipt, 46 security triggers, auth rate-limit upsert, D1 snapshot/import safety, migration idempotency и PWA build.
+- Промежуточные ошибки CI были ошибками самого нового тестового скрипта (TypeScript-аннотация в `.mjs`, затем неверное ожидаемое количество тестовых устройств); обе исправлены. Финальный run выше проходит полностью.
+- PR #2 остаётся Draft/open/unmerged. `main` не менялся. Финальная отправка с двух реальных пользовательских устройств после VDS deployment ещё требует проверки; автоматический CI доказывает, что production-совместимый PostgreSQL handler теперь принимает пакет и записывает receipt, но не заменяет проверку расшифровки на втором устройстве.
+
+
+## 2026-12-11 — исправлена блокировка верификации обычных аккаунтов
+
+- Разобрана ошибка админ-панели при включении верификации. В исходной схеме `migrations/0001_auth.sql` табличное ограничение `accounts_check` требовало, чтобы у любого обычного аккаунта `is_verified = 0`. Админский PATCH корректно пытался сохранить `is_verified = 1`, но PostgreSQL отклонял UPDATE по CHECK constraint; это совпадает с ранее наблюдавшимися ошибками `accounts_check` в журнале.
+- Не изменял уже применённую миграцию `0001_auth.sql` и не переписывал историю миграций. Добавлена отдельная PostgreSQL-only миграция `server/postgres-migrations/0001_allow_regular_user_verification.sql`, которая снимает только старое табличное ограничение и создаёт новое: обычный аккаунт может иметь `is_verified = 0` или `1`; инвариант владельца (owner, SKY ID `1`, verified) сохранён. Колонные ограничения, уникальные индексы, foreign keys и пользовательские данные не меняются.
+- В `server/migrate-postgres.ts` добавлен отдельный checksum-ledger `sky_postgres_schema_migrations` для PostgreSQL-only исправлений. Обычные 23 D1-совместимые миграции остаются неизменными и учитываются в прежнем ledger; повторный запуск проверяет checksum и не применяет исправление повторно.
+- В `.github/workflows/vds-node-ci.yml` добавлена регрессия на реальном PostgreSQL: тестовая обычная запись вставляется внутри транзакции, получает `is_verified = 1`, проверяются неизменность role=user/is_owner=0 и запись версии миграции, затем вся транзакция откатывается. Пользовательские/production данные тест не использует.
+- Коммиты: `b4f851ff503e012f82b9b865f7608d3367300de9` (SQL migration), `2949b6c1f8c27153a0da217e8d0634c4cc07a81c` (PostgreSQL migration runner), `8ccf9b7addb5d29d90932f0c3890d6019db89af5` (PostgreSQL regression test).
+- Push автоматически запустил VDS schema/deploy workflow `48730886277` на коммите `2949b6c1...` и VDS CI `48730886295`; на момент этой записи оба были pending. Проверка реального теста и факт успешного production deployment пока не объявляются до завершения этих запусков.
+- PR #2 остаётся Draft/open/unmerged в `feature/vds-node-migration`; `main` не менялся. Миграция не сбрасывает таблицы и не переимпортирует D1 snapshot. Полное разделение admin principal и обычной user session — отдельная архитектурная работа, не считается выполненной этим исправлением.
+
+
+- Дополнительная проверка перед применением на VDS обнаружила ошибку в regex списка PostgreSQL-only migration files: двойное экранирование не позволяло найти файл миграции. Исправлено в коммите `4812340abd740e62b9a984ff71fb7188cfbb45c2`; файл прочитан обратно из GitHub, regex подтверждён как `/^\\d{4}_[a-z0-9_]+\\.sql$/i`.
+- Предыдущий deploy run `48730886277` завершился success на HEAD `2949b6c1...`, но его версия мигратора содержала неправильный regex; поэтому этот запуск не считается подтверждением применения verification migration. Новый deploy run `48731095568` и новый VDS CI `48731095413` запущены на исправленном HEAD `4812340abd740e62b9a984ff71fb7188cfbb45c2`. До их завершения исправление на production/VDS не считается подтверждённым.
+
+
+- Повторный запуск на исправленном HEAD `4812340abd740e62b9a984ff71fb7188cfbb45c2` завершился success: deploy run `48731095568`. По журналу GitHub Actions мигратор вывел `[postgres] applied PostgreSQL-only migration 0001_allow_regular_user_verification.sql`, затем `schema ready; applied migrations: 23`; второй запуск пропустил уже применённую версию. Проверка БД подтвердила 23 штатные миграции и сохранение существующих данных.
+- Сборка Vite прошла; скрипт развертывания вывел `[vds] DEPLOYMENT_OK https://msg.cobaltinc.ru/`, `Build commit: 4812340` и `PostgreSQL data preserved; no D1 snapshot imported`. Все шаги deploy workflow завершились success. Значит, исправленная схема и серверный build фактически установлены на VDS; пользовательские аккаунты, пароли/OPAQUE identity, сессии, переписки и ключи не сбрасывались.
+- CI run `48731095413` для того же кода пока остаётся в состоянии pending без созданных jobs (очередь GitHub Actions); поэтому отдельный автоматический regression test на временной PostgreSQL базе пока не объявляется пройденным. Production deploy, однако, подтвердил само применение миграции.
+
+
+## 2026-12-11 — отображение значка верификации и PostgreSQL BIGINT
+
+- Разобрана причина отсутствующей галочки. Серверный `publicAccount()` сравнивал `account.is_verified === 1`. PostgreSQL через пакет `pg` возвращает `BIGINT` строкой (`"1"`), поэтому API превращал реально включённую верификацию в `verified: false`. Такая же строгая проверка была в публичном профиле и в выдаче админского списка.
+- Исправлено преобразование на `Number(value) === 1` в публичном API аккаунта, публичном профиле контакта и админской карточке. Типы отражают оба допустимых представления значения `BIGINT`.
+- Публичные API контактов и переписок теперь возвращают признак верификации второго участника. Интерфейс принимает число или строку и рисует синюю галочку рядом с именем в списке контактов, списке личных чатов, заголовке открытого личного чата и публичной карточке профиля.
+- Собственный аккаунт также показывает галочку рядом с именем в верхней панели и в разделе аккаунта. Статус берётся из существующего `/api/v1/auth/me` и обновляется при восстановлении сессии/повторном входе; клиент не хранит и не придумывает верификацию локально.
+- Коммиты: `8bb462e1d38d726f66935fb9a1e7c549cf2f52e9` (включить флаг в API контактов/чатов), `d93d2b69f45f2e420530f6d1f60264360718c575` (типы полей), `803b0bb40675ce71e3be03496570062c254c1293` (галочки в интерфейсе), `6055ef1a89660e1ed8f138c3e936251152c2f291` (стили), `cd035b49909ced450cd62b39f82783ea9b15851d` (auth API BIGINT normalization), `8fb05f128c3b10f62b6a089cdf63d150b0325cef` (public contact profile normalization), `358481ecd45a84f00a52bcad6c4fdc1e10b1289e` (admin list normalization), `22fd0da053a4aeed4353e87349f6ea8d01c0d932` (contact/chat API types), `ef567be4f5ccb5b279c72be7870e1e1291d57bdb` (client handles bigint strings).
+- Все изменения выполняются только в `feature/vds-node-migration`; PR #2 остаётся Draft/open/unmerged, `main` не менялся. Финальная сборка/деплой и TypeScript/тесты ожидают проверки GitHub Actions; до них не заявлять новую галочку как уже установленную на сайте.
+
+
+- Финальная проверка выявила побочный эффект нового ledger: CI D1-import preflight считал непустой служебный `sky_postgres_schema_migrations` пользовательскими данными и правильно отказывался продолжать. Исправлена только allowlist системных таблиц в `server/import-d1-export.ts`: оба журнала миграций (`sky_schema_migrations`, `sky_postgres_schema_migrations`) и маркер импорта исключаются из подсчёта пользовательских таблиц; любая таблица с пользовательскими строками по-прежнему блокирует импорт.
+- Добавлен `test/d1-import-protection.test.mjs`, фиксирующий этот инвариант.
+- Коммиты исправления импорта/теста: `5c9b90fa043887e564c71bf40622c81261a45f44`, `5bf8e46d4f504634716e3d3569fdb8de301a1563`.
+- Финальный VDS deployment run `48732290723` на commit `5c9b90fa...` завершился success: все семь шагов, включая проверку SSH host identity, применение схемы PostgreSQL, сборку и запуск SKY Messenger, прошли. Деплой обновил приложение без сброса PostgreSQL и без D1 snapshot import.
+- Финальный VDS CI run `48732303290` на commit `5bf8e46d...` завершился success: TypeScript, все unit-тесты, миграции PostgreSQL, тест включения `is_verified=1` для обычного пользователя с rollback тестовой строки, authenticated MLS transport, проверка 46 security triggers, rate-limit upsert, безопасный D1 snapshot/import preflight, binary preservation, idempotency и PWA build — все этапы success.
+- Обновление галочки уже установлено на `https://msg.cobaltinc.ru/`. После жёсткого обновления страницы (`Ctrl+F5`) клиент запрашивает актуальный `/api/v1/auth/me`; верифицированный владелец аккаунта увидит синюю галочку у собственного имени и в профиле. Контакты и личные переписки также получают признак верификации собеседника и показывают значок рядом с его именем.
+- PR #2 остаётся Draft/open/unmerged; `main` не менялся.
+
+
+## 2026-12-11 — изоляция административной личности и пользовательской сессии
+
+- Добавлен отдельный административный клиент и OPAQUE-flow: `src/client/admin-auth-api.ts`, `src/client/admin-auth-flow.ts`. Вход на `/admin` использует только отдельные маршруты `/api/v1/admin/auth/*` и cookie `__Host-sky_admin_session`; парольная OPAQUE-проверка и выпуск сессии не используют пользовательскую cookie `__Host-sky_session`.
+- Экран `/admin` больше не восстанавливает пользовательскую сессию, локальный master key или MLS-устройство. Для администратора показывается отдельная административная сессия; выход из админки отзывает только её cookie/session и не затрагивает одновременную пользовательскую сессию браузера.
+- Обычная авторизация больше не выдаёт пользователю административную роль через `publicAccount()`. Административные API панели и лимитов принимают только `__Host-sky_admin_session`; регрессионные тесты отдельно проверяют, что `__Host-sky_session` не авторизует административные запросы.
+- Добавлена миграция `0025_retire_legacy_admin_user_sessions.sql`: существующие административные principals блокируются в старом пользовательском контуре причиной `administrative_identity_migrated`, а старые messenger sessions отзываются. Таблицы аккаунтов, устройств, контактов, зашифрованных переписок и MLS-истории не очищаются; новая таблица `admin_sessions` остаётся отдельной.
+- Назначение роли в админ-панели создаёт/обновляет запись в `admin_principals`, блокирует старый пользовательский вход и удаляет только его обычные server sessions. При снятии административной роли удаляется principal и снимается только специальная блокировка миграции, чтобы аккаунт можно было вернуть в обычный режим.
+- В админ-каталоге административные записи отображаются отдельно: без SKY ID, верификации и пользовательских устройств. Для них скрыты действия смены SKY ID/верификации/блокировки и недоступен список устройств; журнал аудита и авторство ботов отображают административное имя, не SKY ID.
+- PostgreSQL-конвертер дополнен поддержкой SQLite `strftime('%s','now')`; тест отдельно проверяет преобразование в `EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)`. Проверка списка миграций обновлена с 23 до 25; CI проверяет 49 триггеров и 20 ключевых таблиц.
+- Важные коммиты этого этапа: `9de89621b09adf9d16f7b37a5a34f7f0f3a0cfd2` (независимое хранилище principals), `ab03a6f97e278ee3671d36f1150910011aa9653f` (OPAQUE-сессии администратора), `4ebd6cca55e2c15ece9babb0438f2913293c6272` (авторизация админ-консоли), `b8861e8b03361559b58feb9f9109e78d563e1c07` (инфраструктурные лимиты), `6b6c4c450689eb218613fda2b06a7f1a705ac2c7` (маршрутизация admin auth), `f135478fcdd170e98d0e988b2a1c7879eae176b9` / `390295ceecb28278dd159877dc987c6c7f5bdd95` / `4b3f17473f85a260cc6c0ff54c0143bd738b6322` (клиентский вход и разделение UI), `b99c6295392b390d691da074a9c76ac025068672` и `1b961af69734a586eb344bb3433cf56cc17d74d6` (изоляция пользовательской авторизации и отзыв старых сессий), `cc768b74b31dc68a7330d46b55e325c5e2060796` (серверные ограничения административной записи), `c8186afa791b4a36aa809ff741eb5d66e5d91eb8` и `3fba7762ac21a28020b682f1ec5f16e8b2c608e0` (интерфейс без SKY ID), `a4aeda959d90f500464f43762b2785ed3db1ad12` / `51b4e58a91868bf9f1e69144c73c14e2c4f06ab1` (PostgreSQL timestamp conversion).
+- VDS deployment run `48739291612` завершился success на commit `51b4e58a91868bf9f1e69144c73c14e2c4f06ab1`: PostgreSQL сообщил `MIGRATIONS=25`, `SECURITY_TRIGGERS=49`, `ACCOUNTS=3`; миграция `0025` применена, повторный запуск idempotent, сборка и проверка Nginx прошли, `DEPLOYMENT_OK https://msg.cobaltinc.ru/`. Лог явно подтверждает сохранность PostgreSQL и отсутствие D1 snapshot import.
+- VDS Node CI run `48739319464` завершился success на текущем HEAD `845580dcb289fa779cf58f4f96d9a8ec17424d63`. Последний коммит относительно задеплоенного SHA изменил только тест PostgreSQL-конвертера; runtime-код совпадает с задеплоенным commit `51b4e58`.
+- PR #2 остаётся Draft/open/unmerged и направлен в `feature/account-registration`; `main` не изменялся. Все изменения сохранены только в `feature/vds-node-migration`.
+
+
+### 2026-12-11 — восстановление и аудит разделения административной личности
+
+- Проверен актуальный PR #2: Draft/open, base `feature/account-registration`, head `feature/vds-node-migration`, подтверждённый HEAD на момент восстановления: `f51289edb03ed02aea13220a0de73aabf4835428`. PR не слит; `main` и production не менялись.
+- Повторно прочитаны `migrations/0020_admin_console.sql`, `0022_admin_owner_role_and_bootstrap_grantor.sql`, `0024_independent_admin_identities.sql`, `0025_retire_legacy_admin_user_sessions.sql`, `src/admin-auth.ts`, `src/admin-console.ts`, `src/auth/handlers.ts`, `src/client/main.ts` и связанные клиентские auth API/flow.
+- Подтверждено частичное разделение: существуют `admin_principals`, `admin_sessions`, `admin_identity_audit_log`, отдельная HttpOnly cookie `__Host-sky_admin_session`; административные API используют `resolveAuthenticatedAdmin`, а пользовательские жалобы по-прежнему требуют обычную пользовательскую сессию.
+- Подтверждён оставшийся критический дефект первичной настройки: `src/client/main.ts` вызывает `authFlow.beginOwnerRegistration()`; маршруты `/api/v1/auth/admin-registration/*` идут через обычные `startRegistration/finishRegistration`; создаются запись в `accounts`, обычная cookie/session, owner-роль через `account_admin_roles`, затем клиент запускает recovery phrase, сохраняет пользовательский ключ, регистрирует устройство и вызывает `showAccount()`. Это воспроизводит смешение администратора с обычным профилем.
+- Подтверждён второй дефект: изменение `adminRole` в `src/admin-console.ts` копирует `login_digest` и OPAQUE registration record обычного аккаунта в `admin_principals`, а затем блокирует обычный аккаунт. Назначение административной роли всё ещё использует аккаунт пользователя как источник личности/учётных данных.
+- Миграции `0024` и `0025` уже существуют; повторно создавать их или считать их полным решением нельзя. Текущие проверки только подтверждают наличие раздельных таблиц/сессий, но тест миграции по-прежнему моделирует owner как обычный аккаунт.
+- Безопасный план продолжения: перевести создание первого owner на отдельный OPAQUE registration и `admin_sessions`, запретить legacy admin-registration через пользовательскую auth-систему, убрать recovery/device/user session из админ-настройки, затем заменить promotion из пользовательского аккаунта независимым созданием административной личности. Существующие аккаунты, чаты, устройства и зашифрованные данные не удалять без отдельного анализа миграции и сохранности.
+- Все эти действия пока являются аудитом; исходники и БД в этом блоке не изменялись. Следующий шаг — реализовать отдельный owner-bootstrap внутри `src/admin-auth.ts` и его клиентского flow, с тестами на отсутствие любых записей в `accounts`, `sessions`, `account_devices` и MLS-таблицах.
+
+
+## 2026-12-11 — административные записи исключены из публичного поиска контактов
+
+- Уточнён переходный сценарий: административная запись может иметь сохранённый legacy account row для сохранности зашифрованных архивов, но этот внутренний row не должен обнаруживаться обычным пользователям по старому SKY ID и не должен становиться новым контактом.
+- Общий lookup `findAccountByPublicId()`, публичный профиль `contacts/profile`, создание личного чата `contacts/open` и выдача контактов теперь исключают аккаунты, связанные с `admin_principals`. Создание нового чата с административной записью возвращает `account_not_found`; существующие зашифрованные исторические записи не удаляются.
+- Добавлен тест, который доказывает, что административная запись не раскрывается публичным профилем и не может стать участником нового личного чата. Обновлены тестовые заглушки lookup-запросов.
+- Коммиты: `5638003448d7eb71dea37fb55b7642f4dc389df3` (серверный фильтр), `f51289edb03ed02aea13220a0de73aabf4835428` (регрессионный тест), `fd5b72bd9001493441b24923e2faf440fed594d9` и `00bd343cc709fccedcf0d25772d40d6f4c2586a2` (обновление тестовых заглушек).
+- VDS deployment run `48740046583` завершился success на runtime commit `5638003448d7eb71dea37fb55b7642f4dc389df3`: `MIGRATIONS=25`, `SECURITY_TRIGGERS=49`, `ACCOUNTS=3`, PostgreSQL данные сохранены, D1 snapshot не импортировался, `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- CI run `48740173620` на commit `00bd343cc709fccedcf0d25772d40d6f4c2586a2` завершился success: typecheck, все тесты, 25 миграций, 49 security triggers, регулярная верификация пользователя, MLS transport, importer protection, idempotency и PWA build прошли.
+- PR #2 остаётся Draft/open/unmerged. `main` не менялся.
+
+
+## 2026-12-11 — изоляция независимой административной личности (продолжение)
+
+- Подтверждён текущий контур PR #2: `feature/vds-node-migration` → `feature/account-registration`; PR остаётся Draft/open/unmerged. `main` не менялся.
+- Реализован отдельный первичный OPAQUE owner setup в `src/admin-auth.ts`: создаётся случайный административный идентификатор, запись в `admin_registration_invites` и затем независимая запись в `admin_principals`; сессия выдаётся только cookie `__Host-sky_admin_session`. Клиентский flow `src/client/admin-auth-flow.ts` больше не запускает обычную регистрацию и не создаёт пользовательский master key, recovery phrase, устройство или MLS-состояние.
+- Экран `/admin/setup#token=...` читает одноразовый токен из URL-фрагмента и удаляет его из адресной строки до сетевых запросов. Поле телефона убрано. После настройки открывается `/admin`.
+- Обычная авторизация в `src/auth/handlers.ts` больше не содержит owner-bootstrap/админ-роли и отвечает HTTP 410 на старые `/api/v1/auth/admin-registration/*` маршруты. В пользовательских ответах больше нет вычисления административной роли через `account_admin_roles`.
+- Серверный PATCH пользовательского профиля отклоняет `adminRole` с `independent_admin_identity_required`; из UI удалено назначение админской роли обычному пользователю. В пользовательский каталог админские shadow-аккаунты не включаются.
+- Добавлена миграция `0027_admin_identity_isolation.sql`: удаляет legacy role-sync triggers, запрещает больше одного активного owner, блокирует вход через старые messenger-shadow аккаунты, удаляет только их обычные сессии и отзывает их device credentials. Сами account rows, ciphertext, contacts и история не удаляются; отдельные `admin_sessions` сохраняются.
+- Добавлены проверки: запрет promotion обычного профиля; HTTP 410 для старых admin-registration routes; SQLite-проверка отзыва shadow-сессий/устройств без удаления исторических данных; PostgreSQL-конвертер тестирует table-qualified `DROP TRIGGER`.
+- Исправлена проверка числа D1 миграций: теперь их 27. Устранена двойная обратная косая черта в regex PostgreSQL-конвертера `DROP TRIGGER`; ранее выявленный CI failure был вызван тем, что regex не совпадал и оставлял несовместимый SQLite-синтаксис. Исправление закоммичено в `18dc2e775ad729e7b4a1411c948f9a69a20c7f67`.
+- Последние коммиты этого этапа: `52ac30d52148f0209a42e133f70e516f856bc1ad` (миграция 0027), `23a0aaff05305ac49d6910c315ec354cc708436d` (атомарный owner claim), `3d6f55a04acdb2b261d651675e127ee4d43930da` / `f4c4145434ba63675ffe0a32e6a781c14c76c40d` (migration tests), `cb6ed09b49ae6144ebcf93b1b465718cfff0bf5f` (trigger converter tests), `18dc2e775ad729e7b4a1411c948f9a69a20c7f67` (fix converter regex).
+- CI run `48742186870` на `cb6ed09` завершился failure из-за regex с двойным экранированием; исправление уже находится в `18dc2e7`. Предшествующие TypeScript ошибки обработчика пустого owner state и вызовов старых параметров были исправлены: `npm run typecheck` прошёл в run `48741977003`.
+- VDS schema apply runs до фикса regex завершались failure на PostgreSQL migration `0027`, без сообщения об успешном применении; это исправлено в `18dc2e7`. Запуски CI и schema apply на `18dc2e7` запущены; их финальные результаты ещё не подтверждены.
+- Production не переключался на эту версию вручную. Не выполнять merge PR и не менять `main` без явного согласия пользователя.
+
+
+### Контрольные проверки PostgreSQL после независимой admin-миграции
+
+- VDS deployment run `48742311882` на runtime commit `18dc2e775ad729e7b4a1411c948f9a69a20c7f67` завершился success: применена `0027_admin_identity_isolation.sql`, миграционный runner дважды подтвердил `27` миграций, PostgreSQL показал `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`; затем приложение запустилось с `DEPLOYMENT_OK https://msg.cobaltinc.ru/`. Это подтверждает сохранность трёх account rows; дамп D1 не импортировался.
+- CI run `48742477546` на `8f565fb3a84163c6559e5a0e60a4b9125b930282` прошёл typecheck, все unit tests, 27 миграций, ручную проверку verified-флага и MLS PostgreSQL polling. Последний guard остановился только на устаревшем ожидании 49 триггеров; в новой схеме корректное значение 46, поскольку migration 0027 удаляет три retired role-sync triggers.
+- В workflow исправлены ожидание на 46 активных триггеров и сообщение о 21 критической таблице. Commit: `4ef8992c1e8784f071b4dfbcab210a7fa4970f95`. Новый CI run на этом коммите ещё не подтверждён как completed.
+- Следующий контроль: дождаться полного CI для commit `4ef8992`, убедиться в успешном migration guard, auth rate-limit upsert, безопасном D1 preflight/import test, idempotency и PWA build; затем проверить живые `/admin` и обычный пользовательский вход отдельно, не сливая PR.
+
+
+### Полный CI подтверждён и финальная фильтрация жалоб
+
+- CI run `48742685344` на `4ef8992c1e8784f071b4dfbcab210a7fa4970f95` завершился `success`. Подтверждены: TypeScript, тесты, 27 D1 миграций, PostgreSQL-only schema, обновление regular-user verification с rollback тестовой строки, authenticated MLS polling, 27 migrations / 46 triggers / 21 критическая таблица, auth rate-limit upsert, D1 dry-run, guarded import с binary preservation, idempotent повторный импорт/миграции и PWA build.
+- После этого повторно проверены оставшиеся API для legacy admin-shadow: список пользователей и устройства уже исключали admin principal, однако отправка пользовательской жалобы могла найти старый shadow SKY ID, а список жалоб мог отобразить его как обычного пользователя.
+- В `src/admin-console.ts` lookup цели жалобы теперь исключает `admin_principals` как по текущему public ID, так и по прежним alias ID. В выдаче модераторам исключаются исторические жалобы, чья reporter/target запись является административным shadow. Старые записи в БД не удаляются.
+- Добавлен регрессионный тест: обычный пользователь не может отправить жалобу на старый SKY ID admin-shadow; сервер отвечает `target_not_found`, никаких записей жалобы не создаётся.
+- Коммиты текущего мини-этапа: `9811bf799b1875e9b56b679185bcab88060668e6` (server filter) и `115b75a9f28a563a50d5cdaa6bb4d28f6a6a5196` (test). VDS deploy и новый CI для этих коммитов ожидаются/выполняются на момент записи.
+- PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; основная ветка `main` не менялась.
+
+
+### Проверка последнего изменения жалоб
+
+- CI run `48742907061` на test commit `115b75a9f28a563a50d5cdaa6bb4d28f6a6a5196` завершился `success`; все 20 шагов workflow успешно выполнены.
+- Новый тест `user reports cannot target a legacy admin shadow by its former SKY ID` прошёл. Весь пакет проверок повторно подтвердил typecheck, unit tests, 27 миграций, 46 security triggers, 21 критическую таблицу, MLS polling, rate-limit, guarded D1 import, binary preservation, idempotency и PWA build.
+- VDS deployment run `48742901901` на runtime commit `9811bf799b1875e9b56b679185bcab88060668e6` успешно применил/повторно проверил схему; заключительный шаг сборки и запуска приложения ещё выполняется на момент этой записи.
+- Последний подтверждённый PR head на момент записи: `3b89896c4ed6330c44f708a076fbe07e90de3ba2` (включает журналирование). PR #2 открыт, Draft, не слит; `main` не менялся.
+
+
+### Завершение последнего VDS-развёртывания
+
+- VDS deployment run `48742901901` завершился `success` на runtime commit `9811bf799b1875e9b56b679185bcab88060668e6`. Логи подтвердили `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`, два успешных прохода migration runner и `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Последняя версия приложения содержит фильтр жалоб на legacy admin-shadow из commit `9811bf7`; соответствующий тест прошёл в CI run `48742907061` на test commit `115b75a`.
+- Документационный commit этого статуса: `ac8d6a1683d4b943c6af055eaab0974bb2229e48`. Он обновляет только журнал проекта и не меняет runtime.
+- Актуальное состояние PR #2: head `ac8d6a1683d4b943c6af055eaab0974bb2229e48`, base `feature/account-registration`, Draft/open/unmerged. `main` остался неизменным.
+- Невозможность отдельной проверки через браузер из CI-среды остаётся отмеченной: VDS workflow подтвердил deploy/health marker, но самостоятельный внешний GET к домену из текущей среды не удался из-за недоступного DNS. Следующий пользовательский шаг — проверить визуально /admin и отдельный обычный вход в браузере; не считать это уже подтверждённым.
+
+
+### Управление отдельными admin-ролями — реализация и проверки
+
+- Сервер API: GET/POST/DELETE `/api/v1/admin/console/admin-invitations`. Только owner может создавать приглашения ролей `admin`, `moderator`, `support`; ссылка `/admin/register#token=...&login=...`, токен одноразовый, срок действия 24 часа. Логин хранится только как keyed digest. Владелец и user/messenger account через этот endpoint не создаются.
+- Сервер API: PATCH `/api/v1/admin/console/admin-principals/:id`. Только owner может сменить роль между admin/moderator/support или отключить/восстановить отдельную admin-личность. Нельзя менять/отключать owner и нельзя изменять самого себя. Отключение отзывает все admin_sessions.
+- Клиент: роли-панель теперь содержит список отдельных admin identities, активных приглашений, форму создания ссылки, копирование ссылки, смену роли, включение/отключение и отмену приглашения. Роли проверяются сервером, а сама вкладка доступна только owner.
+- Приглашённая регистрация использует отдельный OPAQUE registration flow на `/admin/register`; имя/логин читаются из приглашения; token убирается из URL до сетевых запросов. Она создаёт только `admin_principals` и `admin_sessions`, не создаёт account/SKY ID/device/master key/recovery phrase/MLS.
+- Исправлен revoke-path regex в `src/admin-console.ts`, а PostgreSQL BIGINT timestamps нормализуются в number перед JSON-ответами (иначе Node `pg` мог вернуть строки и клиент отвергал бы приглашение).
+- Добавлены тесты для API flow check/start/finish, недопустимой owner-role в приглашении, создания/списка/отзыва приглашений, запрета non-owner создавать invitations, запрета second owner, изменения роли, отзыва admin sessions при отключении, защиты self/owner и проверки отсутствия inserts в messenger tables.
+- CI run `48744380169` на test commit `05888d16155c0c8dcd2e3d1bc3efb82f4b8c5f0b` завершился success: typecheck, все unit/PostgreSQL проверки, миграции, guarded import, idempotency и PWA build прошли; новые тесты admin-invitation API и server role management прошли.
+- Предыдущий runtime deployment run `48744932168` завершился success и подтвердил `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`, `DEPLOYMENT_OK`, но он был закреплён за SHA `28771a073f49cdaf02c01f42ceb06fef640e79cf` и потому ещё не содержит финальную нормализацию timestamps в `src/admin-console.ts`.
+- Для текущего commit `4d9490ff23f9f3f8f986eb301f1f231bd74f42e2` полный CI run `48744937786` завершился success (все 21 шага); VDS deploy run `48744937793` был в очереди на момент записи. Нельзя считать timestamp fix развёрнутым, пока deploy log не подтвердит pinned SHA `4d9490f` и `DEPLOYMENT_OK`.
+- На последнем этапе PR #2 остаётся Draft/open/unmerged, base `feature/account-registration`; `main` не менялся. Не merge без явного согласия пользователя.
+
+
+### Подтверждение точного VDS deploy для timestamp normalization
+
+- VDS deployment run `48744937793`, job `149846612884`, завершился `success`; лог подтвердил точный checkout SHA `4d9490ff23f9f3f8f986eb301f1f231bd74f42e2` (нормализация PostgreSQL BIGINT timestamp в admin API), а не более ранний commit.
+- На сервере проверены `MIGRATIONS=27`, `SECURITY_TRIGGERS=46`, `ACCOUNTS=3`, `DB_ROLE=postgres`; после build/restart получен `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Полный CI `48744937786` на том же SHA завершился success; все шаги, включая TypeScript, unit tests, PostgreSQL, 27 migrations, guarded import, idempotency и PWA build, зелёные.
+- Последний коммит ветки/PR — `e15ff3ddeedc29ea2326aecb3bb18f85ed1f35d7` (только Work Log после runtime SHA). PR #2 открыт, Draft, не слит; `main` остаётся `16ac1d585d3ec10473827c672263cfa67d96c4c7`.
+
+### Профиль собеседника из шапки чата и загрузка аватара — 2026-12-11
+
+- В обычной личной переписке нажатие на аватар или имя в верхней шапке открывает существующую публичную карточку собеседника. Групповой чат не меняет поведение: имя группы по-прежнему раскрывает участников и сведения о группе, аватар группы не открывает пользовательский профиль.
+- Добавлена загрузка и удаление собственного фото в разделе «Настройки» → «Фото профиля». Поддерживаются входные JPEG, PNG и WebP; браузер кадрирует фото в квадрат 512×512 и перекодирует в JPEG. Исходный файл до 10 МБ, результат до 256 КиБ.
+- Фото хранится в PostgreSQL отдельно от сообщений и приватных ключей, привязано к account_uuid; API загрузки и удаления действует только для текущей авторизованной учётной записи. Публичная карточка, список чатов и шапка показывают аватар по версии updated_at; при отсутствии фото остаются инициалы.
+- Добавлена миграция 0028_user_profile_avatars.sql, а также проверки JPEG upload/read/delete, запрета SVG и oversized payload, изоляции admin identity, привязки данных к существующему аккаунту и PostgreSQL-конвертации. Серверный endpoint выдачи изображения требует активную сессию и отвечает image/jpeg с nosniff.
+- Основные коммиты реализации: 0038c301 (схема), 2f18a514 (серверное хранение и выдача), ada55a1b (клиентский профиль и загрузка), 9835270f (API-тесты), 210da8ce (ограничения схемы). Последующие коммиты исправили проверки/типы и обновили VDS workflow до 28 миграций.
+- VDS deployment run 48747738159 завершился success на runtime commit e2e0185c8f12583ee7ca6b5e3ef78d26f811cefd: PostgreSQL повторно подтвердил 28 миграций, SECURITY_TRIGGERS=46, ACCOUNTS=3, DB_ROLE=postgres; PWA собрана, сервис запущен, лог содержит DEPLOYMENT_OK https://msg.cobaltinc.ru/. Существующие account rows не импортировались заново и не удалялись.
+- Первичный CI run 48747738244 прошёл typecheck, unit tests и PostgreSQL/MLS migration steps, но остановился на устаревшем guard, ожидавшем 27 миграций. Guard обновлён в d53083e2 (28 миграций и 22 критические таблицы). Полный повторный VDS Node validation run 48748122663 на d53083e2 завершился success: typecheck, все unit tests, 28 D1→PostgreSQL миграций, 46 security triggers, проверка 22 таблиц, auth rate-limit, безопасный D1 preflight/import, idempotency и PWA build прошли.
+- Изображение и карточка проверены автоматическими API/unit/type/build проверками; ручной визуальный click-through в браузере отдельно не выполнялся. PR #2 остаётся Draft/open/unmerged; main не менялся.
+
+### Повторная проверка и точный VDS deploy профилей/аватаров
+
+- Дополнительный UI guard в commit 915976bc73645dee993d9ad205fbc04a28071f72 явно скрывает загрузку пользовательского аватара в отдельной административной сессии; функция доступна только роли обычного messenger user.
+- CI run 48748522121 завершился SUCCESS на точном code SHA 915976bc73645dee993d9ad205fbc04a28071f72. Успешны TypeScript, unit/API tests, все 28 миграций, PostgreSQL conversion/schema invariants, 46 active security triggers, 22 критические таблицы, MLS transport, auth rate-limit, guarded D1 preflight/import, idempotency и PWA build.
+- VDS deployment run 48748522280 завершился SUCCESS. В логе подтверждён pinned checkout SHA 915976bc73645dee993d9ad205fbc04a28071f72, повторное применение миграций 28, MIGRATIONS=28, SECURITY_TRIGGERS=46, ACCOUNTS=3, DB_ROLE=postgres и DEPLOYMENT_OK https://msg.cobaltinc.ru/. Существующие account rows не сбрасывались и не импортировались заново.
+- Ветка feature/vds-node-migration после runtime deploy имеет code HEAD 915976b; этот документационный commit добавляет только журнал. PR #2 остаётся Draft/open/unmerged, target feature/account-registration; main не менялся.
+- Ограничение проверки: CI/API/unit/type/build и живой deploy подтверждены; ручное визуальное прохождение интерфейса в браузере отдельно не выполнялось.

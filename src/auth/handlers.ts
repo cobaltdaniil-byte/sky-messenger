@@ -1,6 +1,5 @@
 import type { D1Database, Env } from "../env.js";
 import {
-  constantTimeEqual,
   deserializeProtocolValue,
   keyedDigest,
   randomToken,
@@ -30,17 +29,12 @@ const LOGIN_TTL_MS = 2 * 60 * 1000;
 const RECOVERY_TTL_MS = 5 * 60 * 1000;
 const RECOVERY_ENROLL_RECENT_AUTH_MS = 10 * 60 * 1000;
 
-interface OwnerStateRow {
-  owner_claimed: number;
-}
-
 interface AccountRow {
   account_uuid: string;
   public_id: string;
   display_name: string;
   role: string;
-  admin_role?: "admin" | "moderator" | "support" | null;
-  is_verified: number;
+  is_verified: number | string;
   opaque_registration_record?: string;
   password_key_envelope?: string;
   recovery_key_envelope?: string;
@@ -137,8 +131,8 @@ function publicAccount(account: AccountRow) {
   return {
     id: account.public_id,
     name: account.display_name,
-    role: account.role === "owner" ? "owner" : account.admin_role ?? "user",
-    verified: account.is_verified === 1,
+    role: "user",
+    verified: Number(account.is_verified) === 1,
   };
 }
 
@@ -284,12 +278,6 @@ async function requireAuthEnvironment(env: Env): Promise<
   }
 }
 
-async function ownerState(db: D1Database): Promise<OwnerStateRow | null> {
-  return db.prepare(
-    "SELECT owner_claimed FROM system_state WHERE id = 1",
-  ).first<OwnerStateRow>();
-}
-
 async function consumeRateLimit(
   db: D1Database,
   authIndexSecret: string,
@@ -306,8 +294,8 @@ async function consumeRateLimit(
     INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits)
     VALUES (?, ?, ?, 1)
     ON CONFLICT(subject_hash, action, window_start)
-    DO UPDATE SET hits = hits + 1
-    WHERE hits < ?
+    DO UPDATE SET hits = auth_rate_limits.hits + 1
+    WHERE auth_rate_limits.hits < ?
   `).bind(subjectHash, action, windowStart, maximum).run();
 
   // Prune old hashed rate-limit buckets at most once per hour.
@@ -347,35 +335,15 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
     return errorResponse(429, "rate_limited", "Слишком много попыток. Попробуй позже.");
   }
 
-  const state = await ownerState(db);
-  if (!state) {
+  const schema = await db.prepare(
+    "SELECT 1 AS ready FROM system_state WHERE id = 1",
+  ).first<{ ready: number }>();
+  if (!schema) {
     return errorResponse(
       503,
       "database_migration_required",
       "Схема базы аккаунтов ещё не установлена.",
     );
-  }
-
-  const isOwner = state.owner_claimed === 0;
-  if (isOwner) {
-    if (!env.OWNER_BOOTSTRAP_TOKEN) {
-      return errorResponse(
-        503,
-        "owner_bootstrap_not_configured",
-        "Первоначальная настройка владельца ещё не завершена.",
-      );
-    }
-
-    const suppliedToken = typeof body.ownerBootstrapToken === "string"
-      ? body.ownerBootstrapToken
-      : "";
-    if (!constantTimeEqual(suppliedToken, env.OWNER_BOOTSTRAP_TOKEN)) {
-      return errorResponse(
-        403,
-        "owner_bootstrap_required",
-        "Для первоначального создания SKY нужен одноразовый код владельца.",
-      );
-    }
   }
 
   const loginDigest = await keyedDigest(authIndexSecret, "sky-login-index-v1", login);
@@ -406,7 +374,7 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
       accountUuid,
       loginDigest,
       displayName,
-      isOwner ? 1 : 0,
+      0,
       existing ? 0 : 1,
       Date.now(),
       expiresAt,
@@ -416,7 +384,7 @@ async function startRegistration(request: Request, env: Env): Promise<Response> 
       registrationTicket,
       registrationResponse,
       serverStaticPublicKey: publicKey,
-      firstAccountSetup: isOwner,
+      firstAccountSetup: false,
       expiresInSeconds: Math.floor(REGISTRATION_TTL_MS / 1000),
     });
   } catch {
@@ -475,7 +443,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
 
   const ticketHash = await sha256Base64Url(ticket);
   const challenge = await db.prepare(`
-    SELECT account_uuid, login_digest, display_name, is_owner, accepted, expires_at
+    SELECT account_uuid, login_digest, display_name, accepted, expires_at
     FROM registration_challenges
     WHERE ticket_hash = ?
   `).bind(ticketHash).first<RegistrationChallengeRow>();
@@ -501,10 +469,10 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
   const now = Date.now();
   const sessionToken = randomToken();
   const sessionHash = await sha256Base64Url(sessionToken);
-  const expectedOwnerState = challenge.is_owner === 1 ? 0 : 1;
 
   try {
-    const publicId = challenge.is_owner === 1 ? "1" : await generateUniquePublicId(db);
+    // This route creates ordinary messenger accounts only.
+    const publicId = await generateUniquePublicId(db);
     const insertAccount = db.prepare(`
       INSERT INTO accounts (
         account_uuid, public_id, login_digest, display_name,
@@ -512,7 +480,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
         recovery_key_envelope, private_profile_envelope,
         phone_source, recovery_public_key, is_owner, is_verified, role, created_at
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'user', ?
       WHERE EXISTS (
         SELECT 1 FROM registration_challenges
         WHERE ticket_hash = ? AND account_uuid = ?
@@ -520,7 +488,7 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       )
       AND EXISTS (
         SELECT 1 FROM system_state
-        WHERE id = 1 AND owner_claimed = ?
+        WHERE id = 1
       )
     `).bind(
       challenge.account_uuid,
@@ -533,14 +501,10 @@ async function finishRegistration(request: Request, env: Env): Promise<Response>
       privateProfileEnvelope,
       phoneSource,
       recoveryPublicKey,
-      challenge.is_owner,
-      challenge.is_owner,
-      challenge.is_owner === 1 ? "owner" : "user",
       now,
       ticketHash,
       challenge.account_uuid,
       now,
-      expectedOwnerState,
     );
 
     const insertSession = db.prepare(`
@@ -775,9 +739,7 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
 
     const account = await db.prepare(`
       SELECT account_uuid, public_id, display_name, role, is_verified,
-             password_key_envelope, recovery_key_envelope, recovery_public_key,
-             (SELECT r.role FROM account_admin_roles r
-              WHERE r.account_uuid = accounts.account_uuid) AS admin_role
+             password_key_envelope, recovery_key_envelope, recovery_public_key
       FROM accounts
       WHERE account_uuid = ?
     `).bind(challenge.account_uuid).first<AccountRow>();
@@ -828,8 +790,7 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
   `).bind(now + SESSION_LIFETIME_SECONDS * 1000, tokenHash, now).run();
 
   const account = await configured.db.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified,
-      (SELECT r.role FROM account_admin_roles r WHERE r.account_uuid = a.account_uuid) AS admin_role
+    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
@@ -1059,8 +1020,7 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
 
     const recovered = await db.prepare(`
       SELECT a.account_uuid, a.public_id, a.display_name, a.role,
-             a.is_verified, a.recovery_key_envelope, a.private_profile_envelope,
-             (SELECT r.role FROM account_admin_roles r WHERE r.account_uuid = a.account_uuid) AS admin_role
+             a.is_verified, a.recovery_key_envelope, a.private_profile_envelope
       FROM accounts a
       INNER JOIN sessions s ON s.account_uuid = a.account_uuid
       WHERE a.account_uuid = ? AND s.token_hash = ? AND s.expires_at > ?
@@ -1362,6 +1322,16 @@ export async function handleAuthRequest(
         : methodNotAllowed("POST");
     }
 
+    if (endpoint === "admin-registration/status" ||
+        endpoint === "admin-registration/start" ||
+        endpoint === "admin-registration/finish") {
+      return errorResponse(
+        410,
+        "admin_registration_moved",
+        "Регистрация администратора теперь проходит отдельно и не создаёт пользовательский аккаунт.",
+      );
+    }
+
     if (endpoint === "login/start") {
       return request.method === "POST"
         ? await startLogin(request, env)
@@ -1454,10 +1424,8 @@ export async function resolveAuthenticatedAccount(
   const now = Date.now();
   const account = await env.DB.prepare(
     "SELECT a.account_uuid, a.public_id, a.display_name, " +
-    "CASE WHEN a.role = 'owner' THEN 'owner' ELSE COALESCE(admin_role.role, 'user') END AS role, " +
-    "s.device_uuid " +
+    "a.role AS role, s.device_uuid " +
     "FROM sessions s INNER JOIN accounts a ON a.account_uuid = s.account_uuid " +
-    "LEFT JOIN account_admin_roles admin_role ON admin_role.account_uuid = a.account_uuid " +
     "WHERE s.token_hash = ? AND s.expires_at > ? " +
     "AND (s.device_uuid IS NULL OR EXISTS (" +
       "SELECT 1 FROM account_devices device WHERE device.device_uuid = s.device_uuid " +
@@ -1478,7 +1446,7 @@ export async function resolveAuthenticatedAccount(
     accountUuid: account.account_uuid,
     publicId: account.public_id,
     displayName: account.display_name,
-    role: account.role,
+    role: "user",
     deviceId: account.device_uuid,
   };
 }

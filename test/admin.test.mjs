@@ -2,31 +2,36 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleAdminRequest } from "../.test-build/src/admin.js";
 
-function fakeRequest() {
+const adminToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+function fakeRequest(cookie = "__Host-sky_admin_session=" + adminToken) {
   return new Request("https://sky.example/api/v1/admin/limits", {
     method: "GET",
     headers: {
-      Cookie: "__Host-sky_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      Cookie: cookie,
       Origin: "https://sky.example",
     },
   });
 }
 
 function fakeEnv(role) {
-  const account = {
-    account_uuid: "account-uuid",
-    public_id: "1",
-    display_name: "Owner",
+  const admin = {
+    adminId: "admin-uuid",
+    displayName: "Owner",
     role,
-    device_uuid: "device-uuid",
   };
   return {
     DB: {
       prepare(query) {
-        assert.match(query, /FROM sessions/);
         return {
           bind() {
-            return { async first() { return account; } };
+            return {
+              async first() {
+                if (query.includes("FROM admin_sessions session")) return admin;
+                return null;
+              },
+              async run() { return { success: true, meta: { changes: 1 } }; },
+            };
           },
         };
       },
@@ -39,15 +44,21 @@ test("admin limits endpoint rejects unauthenticated sessions", async () => {
     headers: { Origin: "https://sky.example" },
   });
   const env = {
-    DB: { prepare() { return { bind() { return { async first() { return null; } }; } }; } },
+    DB: { prepare() { return { bind() { return { async first() { return null; }, async run() { return { success: true, meta: { changes: 0 } }; } }; } }; } },
   };
   const response = await handleAdminRequest(request, new URL(request.url), env);
   assert.equal(response?.status, 401);
 });
 
-test("admin limits endpoint rejects non-owner accounts", async () => {
+test("messenger session cannot authorize admin limits", async () => {
+  const request = fakeRequest("__Host-sky_session=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+  const response = await handleAdminRequest(request, new URL(request.url), fakeEnv("owner"));
+  assert.equal(response?.status, 401);
+});
+
+test("admin limits endpoint rejects non-owner administrators", async () => {
   const request = fakeRequest();
-  const response = await handleAdminRequest(request, new URL(request.url), fakeEnv("user"));
+  const response = await handleAdminRequest(request, new URL(request.url), fakeEnv("admin"));
   assert.equal(response?.status, 403);
 });
 
@@ -78,7 +89,7 @@ test("admin limits endpoint returns configured limits without inventing usage", 
 test("admin limits endpoint blocks a foreign Origin", async () => {
   const request = new Request("https://sky.example/api/v1/admin/limits", {
     headers: {
-      Cookie: "__Host-sky_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      Cookie: "__Host-sky_admin_session=" + adminToken,
       Origin: "https://evil.example",
     },
   });

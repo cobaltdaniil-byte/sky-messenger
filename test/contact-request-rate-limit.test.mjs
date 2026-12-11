@@ -6,7 +6,7 @@ const ORIGIN = "https://sky-messenger.test";
 const SESSION_COOKIE = "__Host-sky_session";
 const TOKEN = "r".repeat(43);
 
-function createRateLimitDatabase() {
+function createRateLimitDatabase(options = {}) {
   const buckets = new Map();
   let accountLookups = 0;
   let insertedRequests = 0;
@@ -27,16 +27,20 @@ function createRateLimitDatabase() {
             return {
               async first() {
                 if (query.includes("FROM sessions")) return account;
-                if (query.includes("SELECT account_uuid FROM accounts WHERE public_id = ?")) {
+                if (query.includes("FROM accounts") && query.includes("WHERE public_id = ?")) {
                   accountLookups += 1;
                   return { account_uuid: "target-account" };
                 }
                 return null;
               },
               async run() {
+                if (query.includes("DELETE FROM auth_rate_limits")) {
+                  if (options.failCleanup) throw new Error("cleanup temporarily unavailable");
+                  return { meta: { changes: 0 } };
+                }
                 if (query.includes("INSERT INTO auth_rate_limits")) {
-                  const [subjectHash, windowStart, maximum] = values;
-                  const key = [subjectHash, "contact-request", windowStart].join(":");
+                  const [subjectHash, action, windowStart, maximum] = values;
+                  const key = [subjectHash, action, windowStart].join(":");
                   const hits = buckets.get(key) ?? 0;
                   if (hits >= maximum) return { meta: { changes: 0 } };
                   buckets.set(key, hits + 1);
@@ -69,35 +73,43 @@ function requestFrom(ip) {
   });
 }
 
-test("contact requests are rate limited per client IP before looking up another Sky ID", async () => {
+test("contact requests are rate limited per authenticated account, regardless of proxy IP", async () => {
   const db = createRateLimitDatabase();
-  const env = { DB: db.DB, AUTH_INDEX_SECRET: "contact-rate-limit-test-secret" };
+  const env = { DB: db.DB };
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const response = await worker.fetch(requestFrom("203.0.113.10"), env);
+    const ip = attempt % 2 === 0 ? "203.0.113.10" : "203.0.113.11";
+    const response = await worker.fetch(requestFrom(ip), env);
     assert.equal(response.status, 201, "request " + (attempt + 1));
   }
 
-  const limited = await worker.fetch(requestFrom("203.0.113.10"), env);
+  const limited = await worker.fetch(requestFrom("203.0.113.12"), env);
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).error, "rate_limited");
 
   // The rejected request is stopped before account lookup and DB insert.
   assert.equal(db.accountLookups, 20);
   assert.equal(db.insertedRequests, 20);
-
-  // A different source IP has a separate keyed bucket.
-  const otherIp = await worker.fetch(requestFrom("203.0.113.11"), env);
-  assert.equal(otherIp.status, 201);
-  assert.equal(db.accountLookups, 21);
-  assert.equal(db.insertedRequests, 21);
 });
 
-test("contact requests fail closed when the keyed rate-limit secret is unavailable", async () => {
+test("authenticated contact requests do not depend on the IP hashing secret", async () => {
   const db = createRateLimitDatabase();
   const response = await worker.fetch(requestFrom("203.0.113.12"), { DB: db.DB });
-  assert.equal(response.status, 503);
-  assert.equal((await response.json()).error, "rate_limit_unavailable");
-  assert.equal(db.accountLookups, 0);
-  assert.equal(db.insertedRequests, 0);
+  assert.equal(response.status, 201);
+  assert.equal(db.accountLookups, 1);
+  assert.equal(db.insertedRequests, 1);
+});
+
+test("hourly rate-limit cleanup failure does not block contact requests", async () => {
+  const db = createRateLimitDatabase({ failCleanup: true });
+  const originalNow = Date.now;
+  Date.now = () => 1_800_000_000_000; // exact UTC hour boundary
+  try {
+    const response = await worker.fetch(requestFrom("203.0.113.44"), { DB: db.DB });
+    assert.equal(response.status, 201);
+    assert.equal(db.accountLookups, 1);
+    assert.equal(db.insertedRequests, 1);
+  } finally {
+    Date.now = originalNow;
+  }
 });

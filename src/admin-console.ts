@@ -1,7 +1,9 @@
 import type { Env, D1Database } from "./env.js";
-import { randomToken, sha256Base64Url } from "./auth/encoding.js";
-import { normalizeDisplayName, readJsonObject } from "./auth/validation.js";
-import { originIsAllowed, resolveAuthenticatedAccount, type AuthenticatedAccount } from "./auth/handlers.js";
+import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
+import { normalizeDisplayName, normalizeLogin, readJsonObject } from "./auth/validation.js";
+import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
+import { resolveAuthenticatedAdmin, type AuthenticatedAdmin } from "./admin-auth.js";
+import { publishLiveEvent } from "./live-events.js";
 
 const PREFIX = "/api/v1/admin/console";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -29,16 +31,15 @@ const ROLE_PERMISSIONS: Record<string, ReadonlySet<Permission>> = {
 
 interface AdminContext {
   db: D1Database;
-  actor: AuthenticatedAccount;
+  actor: AuthenticatedAdmin;
 }
 
 interface UserRow {
   account_uuid: string;
   public_id: string;
   display_name: string;
-  is_verified: number;
+  is_verified: number | string;
   role: string;
-  admin_role: string | null;
   created_at: number;
   status: "active" | "suspended" | "banned";
   reason: string | null;
@@ -66,7 +67,7 @@ function fail(status: number, error: string, message: string): Response {
   return json({ error, message }, status);
 }
 
-function can(account: AuthenticatedAccount, permission: Permission): boolean {
+function can(account: AuthenticatedAdmin, permission: Permission): boolean {
   if (account.role === "owner") return true;
   return ROLE_PERMISSIONS[account.role]?.has(permission) ?? false;
 }
@@ -80,7 +81,7 @@ async function authorize(
     return { response: fail(403, "origin_not_allowed", "Запрос отклонён политикой безопасности.") };
   }
   if (!env.DB) return { response: fail(503, "database_not_configured", "База данных недоступна.") };
-  const actor = await resolveAuthenticatedAccount(request, env);
+  const actor = await resolveAuthenticatedAdmin(request, env);
   if (!actor) return { response: fail(401, "not_authenticated", "Войди в аккаунт.") };
   if (!can(actor, permission)) {
     return { response: fail(403, "permission_denied", "У этой роли нет прав на действие.") };
@@ -90,7 +91,7 @@ async function authorize(
 
 async function audit(
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
   action: string,
   targetType: string,
   targetId: string,
@@ -98,11 +99,11 @@ async function audit(
 ): Promise<void> {
   const serialized = JSON.stringify(details);
   await db.prepare(`
-    INSERT INTO admin_audit_log (
-      actor_account_uuid, action, target_type, target_id, details_json, created_at
+    INSERT INTO admin_identity_audit_log (
+      actor_admin_id, action, target_type, target_id, details_json, created_at
     ) VALUES (?, ?, ?, ?, ?, ?)
   `).bind(
-    actor.accountUuid, action, targetType, targetId, serialized.slice(0, 4000), Date.now(),
+    actor.adminId, action, targetType, targetId, serialized.slice(0, 4000), Date.now(),
   ).run();
 }
 
@@ -118,8 +119,8 @@ function publicUser(row: UserRow, now: number) {
     id: row.account_uuid,
     skyId: row.public_id,
     displayName: row.display_name,
-    verified: row.is_verified === 1,
-    role: row.role === "owner" ? "owner" : row.admin_role ?? "user",
+    verified: Number(row.is_verified) === 1,
+    role: "user" as const,
     status,
     statusReason: status === "active" ? null : row.reason,
     statusExpiresAt: status === "active" ? null : row.expires_at,
@@ -137,11 +138,11 @@ async function overview(db: D1Database): Promise<Response> {
     accounts, verified, recent, devices, groups, reports, openReports,
     administrators, bots, activeBots, banned,
   ] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS count FROM accounts").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE is_verified = 1").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE created_at >= ?").bind(week)
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").first<{ count: number }>(),
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE is_verified = 1 AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").first<{ count: number }>(),
+    db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE created_at >= ? AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)").bind(week)
       .first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM account_devices WHERE revoked_at IS NULL")
+    db.prepare("SELECT COUNT(*) AS count FROM account_devices device WHERE revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = device.account_uuid)")
       .first<{ count: number }>(),
     db.prepare("SELECT COUNT(*) AS count FROM conversations WHERE kind = 'group'")
       .first<{ count: number }>(),
@@ -149,19 +150,23 @@ async function overview(db: D1Database): Promise<Response> {
       .first<{ count: number }>(),
     db.prepare("SELECT COUNT(*) AS count FROM abuse_reports WHERE status IN ('new', 'reviewing')")
       .first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM account_admin_roles")
+    db.prepare("SELECT COUNT(*) AS count FROM admin_principals")
       .first<{ count: number }>(),
     db.prepare("SELECT COUNT(*) AS count FROM managed_bots")
       .first<{ count: number }>(),
     db.prepare("SELECT COUNT(*) AS count FROM managed_bots WHERE status = 'active'")
       .first<{ count: number }>(),
     db.prepare(`
-      SELECT COUNT(*) AS count FROM account_controls
+      SELECT COUNT(*) AS count FROM account_controls control
       WHERE status IN ('banned', 'suspended')
         AND (expires_at IS NULL OR expires_at > ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = control.account_uuid
+        )
     `).bind(now).first<{ count: number }>(),
   ]);
-  const signupsToday = await db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE created_at >= ?")
+  const signupsToday = await db.prepare("SELECT COUNT(*) AS count FROM accounts account WHERE created_at >= ? AND NOT EXISTS (SELECT 1 FROM admin_principals principal WHERE principal.opaque_user_identifier = account.account_uuid)")
     .bind(day).first<{ count: number }>();
   return json({
     ok: true,
@@ -193,7 +198,6 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
     SELECT
       account.account_uuid, account.public_id, account.display_name,
       account.is_verified, account.role, account.created_at,
-      admin_role.role AS admin_role,
       COALESCE(control.status, 'active') AS status,
       control.reason,
       control.expires_at AS expires_at,
@@ -202,15 +206,18 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
       (SELECT MAX(device.last_seen_at) FROM account_devices device
         WHERE device.account_uuid = account.account_uuid) AS last_seen_at
     FROM accounts account
-    LEFT JOIN account_admin_roles admin_role ON admin_role.account_uuid = account.account_uuid
     LEFT JOIN account_controls control ON control.account_uuid = account.account_uuid
-    WHERE (? = '' OR account.public_id LIKE ? ESCAPE '\\'
-      OR account.display_name LIKE ? ESCAPE '\\'
-      OR account.account_uuid = ?
-      OR EXISTS (
-        SELECT 1 FROM account_public_id_aliases alias
-        WHERE alias.account_uuid = account.account_uuid AND alias.alias_public_id = ?
-      ))
+    WHERE NOT EXISTS (
+      SELECT 1 FROM admin_principals principal
+      WHERE principal.opaque_user_identifier = account.account_uuid
+    )
+      AND (? = '' OR account.public_id LIKE ? ESCAPE '\\\\'
+        OR account.display_name LIKE ? ESCAPE '\\\\'
+        OR account.account_uuid = ?
+        OR EXISTS (
+          SELECT 1 FROM account_public_id_aliases alias
+          WHERE alias.account_uuid = account.account_uuid AND alias.alias_public_id = ?
+        ))
     ORDER BY account.created_at DESC
     LIMIT ?
   `).bind(query, pattern, pattern, query, query, limit).all<UserRow>();
@@ -219,29 +226,44 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
 }
 
 async function getAccount(db: D1Database, accountUuid: string): Promise<{
-  account_uuid: string; public_id: string; role: string; is_verified: number;
+  account_uuid: string; public_id: string; role: string; is_verified: number | string;
 } | null> {
   return db.prepare(`
-    SELECT account_uuid, public_id, role, is_verified
-    FROM accounts WHERE account_uuid = ?
+    SELECT account.account_uuid, account.public_id,
+      account.role AS role, account.is_verified
+    FROM accounts account
+    WHERE account.account_uuid = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = account.account_uuid
+      )
   `).bind(accountUuid).first();
 }
 
 async function updateUser(
   request: Request,
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
   accountUuid: string,
+  env: Env,
 ): Promise<Response> {
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const body = await readJsonObject(request, 16 * 1024);
   if (!body) return fail(400, "invalid_request", "Проверь данные запроса.");
+  if ("adminRole" in body) {
+    return fail(
+      409,
+      "independent_admin_identity_required",
+      "Административную роль нельзя назначить профилю мессенджера. Для этого создаётся отдельная административная учётная запись.",
+    );
+  }
   const target = await getAccount(db, accountUuid);
   if (!target) return fail(404, "account_not_found", "Аккаунт не найден.");
   if (target.role === "owner") {
     return fail(403, "owner_protected", "Аккаунт владельца нельзя изменять из панели.");
   }
   const changed: string[] = [];
+  let previousSkyId: string | null = null;
   const auditDetails: Record<string, unknown> = { targetSkyId: target.public_id };
 
   if ("displayName" in body) {
@@ -259,7 +281,7 @@ async function updateUser(
     if (!SKY_ID_PATTERN.test(skyId)) {
       return fail(400, "invalid_sky_id", "SKY ID должен состоять из девяти цифр.");
     }
-    if (target.role === "owner") return fail(403, "owner_id_locked", "SKY ID владельца закреплён.");
+
     const collision = await db.prepare(`
       SELECT account_uuid FROM accounts WHERE public_id = ?
       UNION ALL
@@ -277,6 +299,7 @@ async function updateUser(
       await db.prepare("UPDATE accounts SET public_id = ? WHERE account_uuid = ? AND is_owner = 0")
         .bind(skyId, accountUuid).run();
       changed.push("sky_id");
+      previousSkyId = target.public_id;
       auditDetails.previousSkyId = target.public_id;
       auditDetails.newSkyId = skyId;
     }
@@ -311,17 +334,17 @@ async function updateUser(
     }
     await db.prepare(`
       INSERT INTO account_controls (
-        account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
+        account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_by_admin_id, updated_at
+      ) VALUES (?, ?, ?, ?, NULL, ?, ?)
       ON CONFLICT(account_uuid) DO UPDATE SET
         status = excluded.status,
         reason = excluded.reason,
         expires_at = excluded.expires_at,
-        updated_by_account_uuid = excluded.updated_by_account_uuid,
+        updated_by_account_uuid = NULL,
+        updated_by_admin_id = excluded.updated_by_admin_id,
         updated_at = excluded.updated_at
-    `).bind(accountUuid, status, reason, expiresAt, actor.accountUuid, Date.now()).run();
+    `).bind(accountUuid, status, reason, expiresAt, actor.adminId, Date.now()).run();
     if (status !== "active") {
-      // Existing sessions are removed immediately; device keys stay on their owners' devices.
       await db.prepare("DELETE FROM sessions WHERE account_uuid = ?").bind(accountUuid).run();
     }
     changed.push("account_status");
@@ -330,45 +353,247 @@ async function updateUser(
     auditDetails.expiresAt = expiresAt;
   }
 
-  if ("adminRole" in body) {
-    if (actor.role !== "owner" || !can(actor, "roles:manage")) {
-      return fail(403, "owner_required", "Назначать административные роли может только владелец SKY.");
-    }
-    if (target.role === "owner") return fail(400, "owner_role_immutable", "Роль владельца закреплена.");
-    const adminRole = body.adminRole;
-    if (adminRole !== null && adminRole !== "admin" &&
-        adminRole !== "moderator" && adminRole !== "support") {
-      return fail(400, "invalid_admin_role", "Допустимые роли: администратор, модератор, поддержка или без роли.");
-    }
-    if (adminRole === null) {
-      await db.prepare("DELETE FROM account_admin_roles WHERE account_uuid = ?").bind(accountUuid).run();
-    } else {
-      await db.prepare(`
-        INSERT INTO account_admin_roles (
-          account_uuid, role, granted_by_account_uuid, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(account_uuid) DO UPDATE SET
-          role = excluded.role,
-          granted_by_account_uuid = excluded.granted_by_account_uuid,
-          updated_at = excluded.updated_at
-      `).bind(accountUuid, adminRole, actor.accountUuid, Date.now(), Date.now()).run();
-    }
-    changed.push("admin_role");
-    auditDetails.adminRole = adminRole;
-  }
-
   if (changed.length === 0) return fail(400, "no_changes", "Не указаны изменения для сохранения.");
   await audit(db, actor, "user.updated", "account", accountUuid, {
     changed,
     ...auditDetails,
   });
+  if (previousSkyId !== null) {
+    try {
+      const friends = await db.prepare(`
+        SELECT CASE WHEN requester_uuid = ? THEN recipient_uuid ELSE requester_uuid END AS account_uuid
+        FROM contact_requests
+        WHERE status = 'accepted' AND (requester_uuid = ? OR recipient_uuid = ?)
+      `).bind(accountUuid, accountUuid, accountUuid).all<{ account_uuid: string }>();
+      await publishLiveEvent(env, (friends.results ?? []).map((row) => row.account_uuid), {
+        type: "conversation.changed",
+        conversationId: null,
+        createdAt: Date.now(),
+      });
+    } catch {
+      // The persisted change remains valid; clients receive the new ID on their next refresh.
+    }
+  }
   return json({ ok: true, accountId: accountUuid, changed });
+}
+
+async function listAdminInvitations(db: D1Database): Promise<Response> {
+  const now = Date.now();
+  const [admins, invitations] = await Promise.all([
+    db.prepare(`
+      SELECT admin_id, display_name, role, created_at, disabled_at
+      FROM admin_principals
+      ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,
+        created_at ASC
+    `).all<{
+      admin_id: string; display_name: string; role: "owner" | "admin" | "moderator" | "support";
+      created_at: number | string; disabled_at: number | string | null;
+    }>(),
+    db.prepare(`
+      SELECT invitation.admin_id, invitation.display_name, invitation.role,
+        invitation.created_at, invitation.expires_at, creator.display_name AS created_by_name
+      FROM admin_registration_invites invitation
+      LEFT JOIN admin_principals creator ON creator.admin_id = invitation.created_by_admin_id
+      WHERE invitation.role <> 'owner' AND invitation.expires_at > ?
+      ORDER BY invitation.created_at DESC
+    `).bind(now).all<{
+      admin_id: string; display_name: string; role: "admin" | "moderator" | "support";
+      created_at: number | string; expires_at: number | string; created_by_name: string | null;
+    }>(),
+  ]);
+  return json({
+    ok: true,
+    administrators: (admins.results ?? []).map((row) => ({
+      id: row.admin_id,
+      displayName: row.display_name,
+      role: row.role,
+      createdAt: Number(row.created_at),
+      disabledAt: row.disabled_at === null ? null : Number(row.disabled_at),
+    })),
+    invitations: (invitations.results ?? []).map((row) => ({
+      id: row.admin_id,
+      displayName: row.display_name,
+      role: row.role,
+      createdAt: Number(row.created_at),
+      expiresAt: Number(row.expires_at),
+      createdBy: row.created_by_name,
+    })),
+  });
+}
+
+async function createAdminInvitation(
+  request: Request,
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, 8 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь данные приглашения.");
+  const login = normalizeLogin(body.login);
+  const displayName = normalizeDisplayName(body.displayName);
+  const role = body.role;
+  if (!login || !displayName ||
+      (role !== "admin" && role !== "moderator" && role !== "support")) {
+    return fail(
+      400,
+      "invalid_invitation",
+      "Укажи имя, логин и роль: администратор, модератор или поддержка.",
+    );
+  }
+  if (!env.AUTH_INDEX_SECRET) {
+    return fail(503, "admin_auth_not_configured", "Система административных учётных записей не настроена.");
+  }
+
+  const loginDigest = await keyedDigest(
+    env.AUTH_INDEX_SECRET, "sky-login-index-v1", login,
+  );
+  const [existingAdmin, existingInvite] = await Promise.all([
+    db.prepare(
+      "SELECT 1 AS present FROM admin_principals WHERE login_digest = ? LIMIT 1",
+    ).bind(loginDigest).first<{ present: number }>(),
+    db.prepare(
+      "SELECT 1 AS present FROM admin_registration_invites WHERE login_digest = ? AND expires_at > ? LIMIT 1",
+    ).bind(loginDigest, Date.now()).first<{ present: number }>(),
+  ]);
+  if (existingAdmin || existingInvite) {
+    return fail(409, "admin_login_unavailable", "Этот логин уже занят в административной системе.");
+  }
+
+  const invitationToken = randomToken();
+  const invitationHash = await sha256Base64Url(invitationToken);
+  const adminId = crypto.randomUUID();
+  const opaqueUserIdentifier = crypto.randomUUID();
+  const now = Date.now();
+  const expiresAt = now + 24 * 60 * 60 * 1000;
+  try {
+    const result = await db.prepare(`
+      INSERT INTO admin_registration_invites (
+        invite_token_hash, admin_id, opaque_user_identifier, login_digest,
+        display_name, role, created_by_admin_id, created_at, expires_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      invitationHash, adminId, opaqueUserIdentifier, loginDigest,
+      displayName, role, actor.adminId, now, expiresAt,
+    ).run();
+    if (result.meta.changes !== 1) {
+      return fail(409, "admin_invitation_conflict", "Не удалось создать приглашение. Попробуй ещё раз.");
+    }
+  } catch {
+    return fail(409, "admin_invitation_conflict", "Приглашение для этого логина уже существует.");
+  }
+
+  await audit(db, actor, "admin.invitation.created", "admin", adminId, {
+    displayName, role, expiresAt,
+  });
+  const invitationUrl = new URL("/admin/register", request.url);
+  invitationUrl.hash = new URLSearchParams({ token: invitationToken, login }).toString();
+  return json({
+    ok: true,
+    invitation: {
+      id: adminId,
+      displayName,
+      role,
+      expiresAt,
+      registrationUrl: invitationUrl.toString(),
+    },
+  }, 201);
+}
+
+async function revokeAdminInvitation(
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  adminId: string,
+): Promise<Response> {
+  if (!UUID_PATTERN.test(adminId)) return fail(400, "invalid_invitation_id", "Некорректный ID приглашения.");
+  const result = await db.prepare(`
+    DELETE FROM admin_registration_invites
+    WHERE admin_id = ? AND role <> 'owner' AND expires_at > ?
+  `).bind(adminId, Date.now()).run();
+  if (result.meta.changes !== 1) {
+    return fail(404, "invitation_not_found", "Активное приглашение не найдено.");
+  }
+  await audit(db, actor, "admin.invitation.revoked", "admin", adminId);
+  return json({ ok: true, invitationId: adminId, revoked: true });
+}
+
+async function updateAdminPrincipal(
+  request: Request,
+  db: D1Database,
+  actor: AuthenticatedAdmin,
+  adminId: string,
+): Promise<Response> {
+  if (!UUID_PATTERN.test(adminId)) {
+    return fail(400, "invalid_admin_id", "Некорректный ID административной учётной записи.");
+  }
+  if (adminId === actor.adminId) {
+    return fail(409, "cannot_manage_self", "Нельзя менять собственную административную роль или отключать свой доступ.");
+  }
+  const body = await readJsonObject(request, 8 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь изменения административной учётной записи.");
+
+  const role = body.role;
+  if (role !== undefined && role !== "admin" && role !== "moderator" && role !== "support") {
+    return fail(400, "invalid_admin_role", "Допустимые роли: администратор, модератор или поддержка. Владельца назначить нельзя.");
+  }
+  const disabled = body.disabled;
+  if (disabled !== undefined && typeof disabled !== "boolean") {
+    return fail(400, "invalid_admin_status", "Поле disabled должно быть логическим.");
+  }
+  if (role === undefined && disabled === undefined) {
+    return fail(400, "no_changes", "Не указаны изменения роли или статуса.");
+  }
+
+  const target = await db.prepare(`
+    SELECT admin_id, display_name, role, disabled_at
+    FROM admin_principals
+    WHERE admin_id = ?
+  `).bind(adminId).first<{
+    admin_id: string;
+    display_name: string;
+    role: "owner" | "admin" | "moderator" | "support";
+    disabled_at: number | string | null;
+  }>();
+  if (!target) return fail(404, "admin_not_found", "Административная учётная запись не найдена.");
+  if (target.role === "owner") {
+    return fail(403, "owner_protected", "Роль владельца нельзя изменить или отключить.");
+  }
+
+  const nextRole = role ?? target.role;
+  const nextDisabledAt = disabled === true ? Date.now()
+    : disabled === false ? null
+      : target.disabled_at === null ? null : Number(target.disabled_at);
+  const result = await db.prepare(`
+    UPDATE admin_principals
+    SET role = ?, disabled_at = ?
+    WHERE admin_id = ? AND role <> 'owner'
+  `).bind(nextRole, nextDisabledAt, adminId).run();
+  if (result.meta.changes !== 1) {
+    return fail(409, "admin_update_conflict", "Административная учётная запись уже изменилась.");
+  }
+  if (disabled === true) {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(adminId).run();
+  }
+  await audit(db, actor, "admin.updated", "admin", adminId, {
+    role: nextRole,
+    disabled: nextDisabledAt !== null,
+  });
+  return json({
+    ok: true,
+    admin: {
+      id: target.admin_id,
+      displayName: target.display_name,
+      role: nextRole,
+      disabledAt: nextDisabledAt,
+    },
+  });
 }
 
 async function listDevices(db: D1Database, accountUuid: string): Promise<Response> {
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const account = await getAccount(db, accountUuid);
   if (!account) return fail(404, "account_not_found", "Аккаунт не найден.");
+  if (account.role !== "user") return fail(409, "admin_identity_has_no_devices", "У административной учётной записи нет пользовательских устройств.");
   const result = await db.prepare(`
     SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at
     FROM account_devices WHERE account_uuid = ?
@@ -390,7 +615,7 @@ async function listDevices(db: D1Database, accountUuid: string): Promise<Respons
 
 async function revokeDevice(
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
   accountUuid: string,
   deviceUuid: string,
 ): Promise<Response> {
@@ -399,7 +624,8 @@ async function revokeDevice(
   }
   const ownerTarget = await getAccount(db, accountUuid);
   if (!ownerTarget) return fail(404, "account_not_found", "Аккаунт не найден.");
-  if (ownerTarget.role === "owner") return fail(403, "owner_device_protected", "Устройства владельца защищены.");
+  if (ownerTarget.role !== "user") return fail(409, "admin_identity_has_no_devices", "У административной учётной записи нет пользовательских устройств.");
+
   const target = await db.prepare(`
     SELECT device_uuid, created_at, revoked_at
     FROM account_devices WHERE account_uuid = ? AND device_uuid = ?
@@ -442,12 +668,20 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
       report.resolution_note, report.created_at, report.updated_at,
       reporter.public_id AS reporter_sky_id, reporter.display_name AS reporter_name,
       target.public_id AS target_sky_id, target.display_name AS target_name,
-      assignee.public_id AS assigned_sky_id
+      assignee.display_name AS assigned_admin_name
     FROM abuse_reports report
     INNER JOIN accounts reporter ON reporter.account_uuid = report.reporter_account_uuid
     INNER JOIN accounts target ON target.account_uuid = report.target_account_uuid
-    LEFT JOIN accounts assignee ON assignee.account_uuid = report.assigned_to_account_uuid
+    LEFT JOIN admin_principals assignee ON assignee.admin_id = report.assigned_to_admin_id
     WHERE (? IS NULL OR report.status = ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = report.reporter_account_uuid
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = report.target_account_uuid
+      )
     ORDER BY CASE report.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,
       report.created_at DESC
     LIMIT ?
@@ -455,7 +689,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
     report_uuid: string; category: string; details: string; status: string;
     resolution_note: string | null; created_at: number; updated_at: number;
     reporter_sky_id: string; reporter_name: string; target_sky_id: string;
-    target_name: string; assigned_sky_id: string | null;
+    target_name: string; assigned_admin_name: string | null;
   }>();
   return json({
     ok: true,
@@ -465,7 +699,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
       createdAt: report.created_at, updatedAt: report.updated_at,
       reporter: { skyId: report.reporter_sky_id, displayName: report.reporter_name },
       target: { skyId: report.target_sky_id, displayName: report.target_name },
-      assignedSkyId: report.assigned_sky_id,
+      assignedAdminName: report.assigned_admin_name,
     })),
   });
 }
@@ -473,7 +707,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
 async function updateReport(
   request: Request,
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
   reportUuid: string,
 ): Promise<Response> {
   if (!UUID_PATTERN.test(reportUuid)) return fail(400, "invalid_report_id", "Некорректный ID жалобы.");
@@ -490,11 +724,11 @@ async function updateReport(
   const now = Date.now();
   const result = await db.prepare(`
     UPDATE abuse_reports
-    SET status = ?, resolution_note = ?, assigned_to_account_uuid = ?,
+    SET status = ?, resolution_note = ?, assigned_to_account_uuid = NULL, assigned_to_admin_id = ?,
         updated_at = ?, resolved_at = ?
     WHERE report_uuid = ? AND status IN ('new', 'reviewing')
   `).bind(
-    status, note || null, actor.accountUuid, now,
+    status, note || null, actor.adminId, now,
     status === "resolved" || status === "rejected" ? now : null,
     reportUuid,
   ).run();
@@ -508,9 +742,9 @@ async function listAudit(db: D1Database, url: URL): Promise<Response> {
   const result = await db.prepare(`
     SELECT log.event_id, log.action, log.target_type, log.target_id,
       log.details_json, log.created_at,
-      actor.public_id AS actor_sky_id, actor.display_name AS actor_name
-    FROM admin_audit_log log
-    INNER JOIN accounts actor ON actor.account_uuid = log.actor_account_uuid
+      '' AS actor_sky_id, actor.display_name AS actor_name
+    FROM admin_identity_audit_log log
+    INNER JOIN admin_principals actor ON actor.admin_id = log.actor_admin_id
     ORDER BY log.event_id DESC LIMIT ?
   `).bind(limit).all<{
     event_id: number; action: string; target_type: string; target_id: string;
@@ -527,7 +761,7 @@ async function listAudit(db: D1Database, url: URL): Promise<Response> {
       return {
         id: event.event_id, action: event.action, targetType: event.target_type,
         targetId: event.target_id, details, createdAt: event.created_at,
-        actor: { skyId: event.actor_sky_id, displayName: event.actor_name },
+        actor: { skyId: "", displayName: event.actor_name },
       };
     }),
   });
@@ -538,15 +772,15 @@ async function listBots(db: D1Database): Promise<Response> {
     SELECT bot.bot_uuid, bot.bot_id, bot.display_name, bot.description,
       bot.status, bot.commands_json, bot.permissions_json,
       bot.rate_limit_per_minute, bot.created_at, bot.updated_at,
-      creator.public_id AS creator_sky_id
+      creator.display_name AS creator_name
     FROM managed_bots bot
-    INNER JOIN accounts creator ON creator.account_uuid = bot.created_by_account_uuid
+    LEFT JOIN admin_principals creator ON creator.admin_id = COALESCE(bot.created_by_admin_id, bot.created_by_account_uuid)
     ORDER BY bot.created_at DESC
   `).all<{
     bot_uuid: string; bot_id: string; display_name: string; description: string;
     status: string; commands_json: string; permissions_json: string;
     rate_limit_per_minute: number; created_at: number; updated_at: number;
-    creator_sky_id: string;
+    creator_name: string | null;
   }>();
   return json({
     ok: true,
@@ -557,7 +791,7 @@ async function listBots(db: D1Database): Promise<Response> {
       permissions: JSON.parse(bot.permissions_json) as string[],
       rateLimitPerMinute: bot.rate_limit_per_minute,
       createdAt: bot.created_at, updatedAt: bot.updated_at,
-      createdBySkyId: bot.creator_sky_id,
+      createdByName: bot.creator_name ?? 'Администратор',
     })),
   });
 }
@@ -565,7 +799,7 @@ async function listBots(db: D1Database): Promise<Response> {
 async function createBot(
   request: Request,
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
 ): Promise<Response> {
   const body = await readJsonObject(request, 16 * 1024);
   if (!body) return fail(400, "invalid_request", "Проверь данные запроса.");
@@ -592,13 +826,13 @@ async function createBot(
     INSERT INTO managed_bots (
       bot_uuid, bot_id, display_name, description, status, token_digest,
       commands_json, permissions_json, rate_limit_per_minute,
-      created_by_account_uuid, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'disabled', ?, ?, ?, 30, ?, ?, ?)
+      created_by_account_uuid, created_by_admin_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'disabled', ?, ?, ?, 30, ?, ?, ?, ?)
   `).bind(
     botUuid, botId, name, description, tokenDigest,
     JSON.stringify([...new Set(commands)]),
     JSON.stringify([...new Set(permissions)]),
-    actor.accountUuid, now, now,
+    actor.adminId, actor.adminId, now, now,
   ).run();
   await audit(db, actor, "bot.created", "bot", botUuid, { botId, name });
   // The token is returned once and never stored or listed in plaintext.
@@ -608,7 +842,7 @@ async function createBot(
 async function updateBot(
   request: Request,
   db: D1Database,
-  actor: AuthenticatedAccount,
+  actor: AuthenticatedAdmin,
   botUuid: string,
 ): Promise<Response> {
   if (!UUID_PATTERN.test(botUuid)) return fail(400, "invalid_bot_id", "Некорректный ID бота.");
@@ -667,9 +901,21 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
   }
   const safeCategory = category as typeof allowedCategories[number];
   const target = await env.DB.prepare(`
-    SELECT account_uuid FROM accounts WHERE public_id = ?
+    SELECT account.account_uuid
+    FROM accounts account
+    WHERE account.public_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = account.account_uuid
+      )
     UNION ALL
-    SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = ?
+    SELECT alias.account_uuid
+    FROM account_public_id_aliases alias
+    WHERE alias.alias_public_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = alias.account_uuid
+      )
     LIMIT 1
   `).bind(targetSkyId, targetSkyId).first<{ account_uuid: string }>();
   if (!target) return fail(404, "target_not_found", "Пользователь не найден.");
@@ -697,9 +943,13 @@ async function submitReport(request: Request, env: Env): Promise<Response> {
       details, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, 'new', ?, ?)
   `).bind(reportId, reporter.accountUuid, target.account_uuid, safeCategory, details, now, now).run();
-  await audit(env.DB, reporter, "report.submitted", "report", reportId, {
+  await env.DB.prepare(`
+    INSERT INTO admin_audit_log (
+      actor_account_uuid, action, target_type, target_id, details_json, created_at
+    ) VALUES (?, 'report.submitted', 'report', ?, ?, ?)
+  `).bind(reporter.accountUuid, reportId, JSON.stringify({
     targetSkyId, category: safeCategory,
-  });
+  }).slice(0, 4000), now).run();
   return json({ ok: true, reportId, message: "Жалоба отправлена модераторам." }, 201);
 }
 
@@ -717,12 +967,15 @@ export async function handleAdminConsoleRequest(
   const path = url.pathname.slice(PREFIX.length).replace(/\/$/u, "");
   const permission: Permission =
     path === "/overview" ? "stats:read" :
+    path === "/runtime" ? "stats:read" :
     path === "/users" ? (request.method === "GET" ? "users:read" : "users:manage") :
     /^\/users\/[0-9a-f-]+$/iu.test(path) && request.method === "PATCH" ? "users:manage" :
     path.startsWith("/users/") ? "users:read" :
     path === "/reports" ? "reports:read" :
     path.startsWith("/reports/") ? "reports:manage" :
     path === "/audit" ? "audit:read" :
+    path === "/admin-invitations" || path.startsWith("/admin-invitations/") ? "roles:manage" :
+    path.startsWith("/admin-principals/") ? "roles:manage" :
     path === "/bots" ? (request.method === "GET" ? "bots:read" : "bots:manage") :
     path.startsWith("/bots/") ? "bots:manage" : "stats:read";
   const authorized = await authorize(request, env, permission);
@@ -730,6 +983,10 @@ export async function handleAdminConsoleRequest(
   const { db, actor } = authorized.context;
 
   if (path === "/overview" && request.method === "GET") return overview(db);
+  if (path === "/runtime" && request.method === "GET") {
+    if (!env.RUNTIME_METRICS) return fail(503, "runtime_metrics_unavailable", "Метрики VDS пока не подключены.");
+    return json(await env.RUNTIME_METRICS.snapshot());
+  }
   if (path === "/users" && request.method === "GET") return listUsers(db, url);
 
   const devicesMatch = path.match(/^\/users\/([0-9a-f-]+)\/devices$/iu);
@@ -743,7 +1000,7 @@ export async function handleAdminConsoleRequest(
     return revokeDevice(db, actor, revokeMatch[1]!, revokeMatch[2]!);
   }
   const userMatch = path.match(/^\/users\/([0-9a-f-]+)$/iu);
-  if (userMatch && request.method === "PATCH") return updateUser(request, db, actor, userMatch[1]!);
+  if (userMatch && request.method === "PATCH") return updateUser(request, db, actor, userMatch[1]!, env);
 
   if (path === "/reports" && request.method === "GET") {
     if (!can(actor, "reports:read")) return fail(403, "permission_denied", "Нет прав на просмотр жалоб.");
@@ -753,6 +1010,20 @@ export async function handleAdminConsoleRequest(
   if (reportMatch && request.method === "PATCH") return updateReport(request, db, actor, reportMatch[1]!);
 
   if (path === "/audit" && request.method === "GET") return listAudit(db, url);
+  if (path === "/admin-invitations" && request.method === "GET") {
+    return listAdminInvitations(db);
+  }
+  if (path === "/admin-invitations" && request.method === "POST") {
+    return createAdminInvitation(request, db, actor, env);
+  }
+  const invitationMatch = path.match(/^\/admin-invitations\/([0-9a-f-]+)$/iu);
+  if (invitationMatch && request.method === "DELETE") {
+    return revokeAdminInvitation(db, actor, invitationMatch[1]!);
+  }
+  const adminPrincipalMatch = path.match(/^\/admin-principals\/([0-9a-f-]+)$/iu);
+  if (adminPrincipalMatch && request.method === "PATCH") {
+    return updateAdminPrincipal(request, db, actor, adminPrincipalMatch[1]!);
+  }
   if (path === "/bots" && request.method === "GET") return listBots(db);
   if (path === "/bots" && request.method === "POST") return createBot(request, db, actor);
   const botMatch = path.match(/^\/bots\/([0-9a-f-]+)$/iu);

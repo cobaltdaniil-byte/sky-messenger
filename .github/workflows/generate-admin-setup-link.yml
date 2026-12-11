@@ -1,0 +1,138 @@
+name: Generate one-time SKY admin setup link
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/generate-admin-setup-link.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-admin-setup-link
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate a private one-day setup link from the VDS secret store
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate SSH settings and install sshpass
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || {
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          }
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the provider-confirmed SSH host key
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing to read the setup secret."
+            exit 1
+          }
+          echo "VDS SSH host identity verified."
+
+      - name: Read the unclaimed setup token into a private temporary file
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          OWNER_TOKEN="$(
+            sshpass -e ssh \
+              -p "$VPS_SSH_PORT" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+              -o PreferredAuthentications=password \
+              -o PubkeyAuthentication=no \
+              -o PasswordAuthentication=yes \
+              -o ConnectTimeout=10 \
+              -o LogLevel=ERROR \
+              root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          DB_ENV=/etc/sky-messenger/database.env
+          AUTH_ENV=/etc/sky-messenger/auth.env
+          test -s "$DB_ENV"
+          test -s "$AUTH_ENV"
+          test "$(stat -c '%a' "$AUTH_ENV")" = "640"
+          test "$(stat -c '%U:%G' "$AUTH_ENV")" = "root:skyapp"
+          OWNER_CLAIMED="$(runuser -u postgres -- psql -d sky_messenger -Atc "SELECT owner_claimed FROM system_state WHERE id = 1;")"
+          [[ "$OWNER_CLAIMED" == "0" ]] || {
+            echo "The first administrator has already been created; no setup link will be issued." >&2
+            exit 1
+          }
+          TOKEN_B64="$(awk -F= '$1 == "OWNER_BOOTSTRAP_TOKEN_B64" { print substr($0, index($0, "=") + 1) }' "$AUTH_ENV")"
+          [[ -n "$TOKEN_B64" ]] || {
+            echo "The protected owner setup token is missing." >&2
+            exit 1
+          }
+          printf '%s' "$TOKEN_B64" | base64 --decode
+          REMOTE
+          )"
+          [[ "$OWNER_TOKEN" =~ ^[A-Za-z0-9_-]{43}$ ]] || {
+            echo "::error::The VDS returned an invalid setup token."
+            exit 1
+          }
+          echo "::add-mask::$OWNER_TOKEN"
+          OUT_DIR="$RUNNER_TEMP/sky-admin-setup"
+          install -d -m 0700 "$OUT_DIR"
+          {
+            printf 'SKY admin panel: https://msg.cobaltinc.ru/admin\n'
+            printf 'One-time owner registration: https://msg.cobaltinc.ru/admin/setup#token=%s\n' "$OWNER_TOKEN"
+            printf '\nThis setup link is a private bearer credential. Do not forward or publish it.\n'
+            printf 'It becomes invalid automatically after the first owner account is created.\n'
+          } > "$OUT_DIR/admin-setup-link.txt"
+          chmod 0600 "$OUT_DIR/admin-setup-link.txt"
+          unset OWNER_TOKEN
+
+      - name: Publish the link as a private one-day artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-admin-setup-link-${{ github.run_id }}
+          path: ${{ runner.temp }}/sky-admin-setup/admin-setup-link.txt
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Add safe instructions to the run summary
+        shell: bash
+        run: |
+          {
+            echo "## SKY administrator portal"
+            echo
+            echo "Permanent admin login: https://msg.cobaltinc.ru/admin"
+            echo
+            echo "The one-time registration link is in the private artifact `sky-admin-setup-link-${GITHUB_RUN_ID}`."
+            echo "Download it from this run's Artifacts section. It expires in one day; a new one can be generated while the owner slot is still unclaimed."
+            echo
+            echo "The artifact is the only place where the bearer link is stored. The token is not printed in workflow logs."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -7,6 +7,8 @@ import {
 import { toBase64Url } from "../auth/encoding.js";
 import { decodeBase64Url, deviceRequestProofPayload } from "../device-identity.js";
 import type { ActiveDeviceSession } from "./device-registration.js";
+
+const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 import { decodeMlsWireMessage, encodeMlsWireMessage } from "./mls-wire.js";
 
 export type MlsPacketType = "proposal" | "commit" | "welcome" | "application";
@@ -75,6 +77,7 @@ export interface PolledMlsDelivery {
 }
 
 export interface MlsTransportApi {
+  getAvailableKeyPackageCount(session: ActiveDeviceSession): Promise<number>;
   publishKeyPackage(
     packageId: string,
     session: ActiveDeviceSession,
@@ -308,6 +311,25 @@ export function createMlsTransportApi(
     }
   }
   return {
+    async getAvailableKeyPackageCount(session) {
+      const response = await fetcher(KEY_PACKAGE_PATH, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "X-SKY-Device-ID": session.deviceId,
+        },
+      });
+      const payload = await readJson(response);
+      if (typeof payload.availableCount !== "number" ||
+          !Number.isSafeInteger(payload.availableCount) ||
+          payload.availableCount < 0 || payload.availableCount > 20) {
+        throw new Error("MLS KeyPackage pool count response is malformed");
+      }
+      return payload.availableCount;
+    },
+
     async publishKeyPackage(packageId, session, publicPackage) {
       if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
       const bytes = encodeMlsWireMessage({
@@ -327,7 +349,7 @@ export function createMlsTransportApi(
 
       let response: Response;
       try {
-        response = await fetcher("/api/v1/mls/key-packages", {
+        response = await fetcher(KEY_PACKAGE_PATH, {
           method: "POST",
           cache: "no-store",
           credentials: "same-origin",

@@ -14,6 +14,37 @@ export interface AdminOverview {
     restrictedAccounts: number;
   };
 }
+export interface AdminRuntimeCounters {
+  requests: number;
+  httpRequestBytes: number;
+  httpResponseBytes: number;
+  websocketInBytes: number;
+  websocketOutBytes: number;
+  clientErrors: number;
+  serverErrors: number;
+  durationMsTotal: number;
+  durationMsMax: number;
+}
+export interface AdminRuntimeMetrics {
+  ok: true;
+  asOf: string;
+  dayStartAt: number;
+  today: AdminRuntimeCounters;
+  lifetime: AdminRuntimeCounters;
+  process: {
+    startedAt: number;
+    uptimeSeconds: number;
+    cpuUserMs: number;
+    cpuSystemMs: number;
+    memoryRssBytes: number;
+  };
+  database: {
+    activeConnections: number;
+    idleConnections: number;
+    waitingConnections: number;
+    maxConnections: number;
+  };
+}
 export interface AdminUser {
   id: string;
   skyId: string;
@@ -45,7 +76,7 @@ export interface AdminReport {
   updatedAt: number;
   reporter: { skyId: string; displayName: string };
   target: { skyId: string; displayName: string };
-  assignedSkyId: string | null;
+  assignedAdminName: string | null;
 }
 export interface AdminAuditEvent {
   id: number;
@@ -67,7 +98,7 @@ export interface AdminBot {
   rateLimitPerMinute: number;
   createdAt: number;
   updatedAt: number;
-  createdBySkyId: string;
+  createdByName: string;
 }
 export interface AdminBotCreated {
   ok: true;
@@ -75,6 +106,36 @@ export interface AdminBotCreated {
   token: string;
 }
 
+export interface AdminPrincipalSummary {
+  id: string;
+  displayName: string;
+  role: Exclude<AdminRole, "user">;
+  createdAt: number;
+  disabledAt: number | null;
+}
+export interface AdminPendingInvitation {
+  id: string;
+  displayName: string;
+  role: Exclude<AdminRole, "owner" | "user">;
+  createdAt: number;
+  expiresAt: number;
+  createdBy: string | null;
+}
+export interface AdminInvitationsResult {
+  ok: true;
+  administrators: AdminPrincipalSummary[];
+  invitations: AdminPendingInvitation[];
+}
+export interface AdminInvitationCreated {
+  ok: true;
+  invitation: {
+    id: string;
+    displayName: string;
+    role: Exclude<AdminRole, "owner" | "user">;
+    expiresAt: number;
+    registrationUrl: string;
+  };
+}
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -110,6 +171,7 @@ export async function submitUserReport(input: {
 
 export const adminConsoleApi = {
   overview: () => request<AdminOverview>(root + "/overview"),
+  runtime: () => request<AdminRuntimeMetrics>(root + "/runtime"),
   users: (query = "") => request<{ ok: true; users: AdminUser[] }>(
     root + "/users?q=" + encodeURIComponent(query) + "&limit=80",
   ),
@@ -130,6 +192,22 @@ export const adminConsoleApi = {
       root + "/reports/" + encodeURIComponent(reportId), patch(changes),
     ),
   audit: () => request<{ ok: true; events: AdminAuditEvent[] }>(root + "/audit?limit=120"),
+  administrators: () => request<AdminInvitationsResult>(root + "/admin-invitations"),
+  createAdminInvitation: (body: {
+    displayName: string;
+    login: string;
+    role: Exclude<AdminRole, "owner" | "user">;
+  }) => request<AdminInvitationCreated>(root + "/admin-invitations", post(body)),
+  revokeAdminInvitation: (id: string) =>
+    request<{ ok: true; invitationId: string; revoked: true }>(
+      root + "/admin-invitations/" + encodeURIComponent(id), { method: "DELETE" },
+    ),
+  updateAdminPrincipal: (id: string, changes: {
+    role?: Exclude<AdminRole, "owner" | "user">;
+    disabled?: boolean;
+  }) => request<{ ok: true; admin: AdminPrincipalSummary }>(
+    root + "/admin-principals/" + encodeURIComponent(id), patch(changes),
+  ),
   bots: () => request<{ ok: true; bots: AdminBot[] }>(root + "/bots"),
   createBot: (body: { name: string; description: string; commands: string[]; permissions: string[] }) =>
     request<AdminBotCreated>(root + "/bots", post(body)),

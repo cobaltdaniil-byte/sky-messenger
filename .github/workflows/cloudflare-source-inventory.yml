@@ -1,0 +1,78 @@
+name: Cloudflare source inventory for VDS migration
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/cloudflare-source-inventory.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Count known source tables through D1 read-only API
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate Cloudflare migration token
+        shell: bash
+        env:
+          CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_MIGRATION_API_TOKEN:-}"
+          echo "Migration API token present."
+
+      - name: Run read-only count queries on the database bound to the preview Worker
+        shell: bash
+        env:
+          CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="$CLOUDFLARE_MIGRATION_API_TOKEN"
+          ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
+          DATABASE_ID="d751f63c-7e41-44ea-984e-986937988773"
+          ENDPOINT="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/d1/database/$DATABASE_ID/raw"
+          OUT="$RUNNER_TEMP/sky-d1-count.json"
+          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+
+          query_count() {
+            local table="$1"
+            local sql="SELECT COUNT(*) AS row_count FROM \"$table\""
+            local body
+            body="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+            local status
+            status="$(curl --silent --show-error -w '%{http_code}' -o "$OUT" -X POST "${AUTH[@]}" --data "$body" "$ENDPOINT")"
+            if [[ "$status" != "200" ]] || ! jq -e '.success == true' "$OUT" >/dev/null; then
+              echo "D1_TABLE table=$table count_unavailable=true http=$status"
+              jq -r '.errors[]? | "D1_QUERY_ERROR " + (.message // "unknown")' "$OUT" | head -n 2 || true
+              return 0
+            fi
+            local count
+            count="$(jq -r '.result[0].results.rows[0][0] // 0' "$OUT")"
+            echo "D1_TABLE table=$table rows=$count"
+          }
+
+          # These are the known application tables from the prior schema inventory.
+          tables=(
+            accounts sessions account_devices auth_rate_limits
+            contact_requests conversations conversation_members conversation_groups
+            conversation_group_admins conversation_group_devices conversation_group_invite_links
+            conversation_group_join_requests conversation_group_pending_invites
+            encrypted_messages message_receipts registration_challenges
+            login_challenges recovery_challenges recovery_enrollment_challenges
+            device_registration_challenges mls_key_packages mls_deliveries
+            mls_delivery_exclusions mls_delivery_receipts mls_device_delivery_receipts
+            mls_device_request_nonces mls_device_revocation_coordinators
+            mls_group_member_removal_coordinators mls_history_backup_active
+            mls_history_backup_chunks mls_history_backup_rate_limits
+            mls_history_backup_staging mls_rate_limits system_state
+            account_admin_roles account_controls managed_bots
+          )
+          echo "D1_TABLE_COUNTS_BEGIN"
+          for table in "${tables[@]}"; do query_count "$table"; done
+          echo "D1_TABLE_COUNTS_END"
+          echo "Only row counts were requested. No records or secrets were read."

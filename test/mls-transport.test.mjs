@@ -147,6 +147,7 @@ class MemoryTransportDb {
     ]);
     this.device = null;
     this.devices = new Map();
+    this.liveSessions = new Map();
     this.nonces = new Map();
     this.packages = new Map();
     this.deliveries = new Map();
@@ -282,6 +283,22 @@ class MemoryTransportDb {
           return db.groupDevices.has(values[0] + ":" + values[1] + ":" + values[2])
             ? { ok: 1 } : null;
         }
+        if (sql.includes("SELECT device_uuid FROM account_devices") &&
+            sql.includes("revoked_at IS NULL") && sql.includes("account_uuid = ?")) {
+          const device = db.devices.get(values[0]) ??
+            (db.device?.deviceId === values[0] ? db.device : null);
+          return device && device.accountUuid === values[1] && device.active
+            ? { device_uuid: device.deviceId }
+            : null;
+        }
+        if (sql.includes("SELECT COUNT(*) AS available FROM mls_key_packages")) {
+          const [accountUuid, requestedDeviceId, now] = values;
+          const available = [...db.packages.values()].filter((item) =>
+            item.accountUuid === accountUuid && item.deviceId === requestedDeviceId &&
+            item.claimedAt === null && item.expiresAt > now
+          ).length;
+          return { available };
+        }
         if (sql.includes("SELECT signing_public_key FROM account_devices")) {
           const device = db.devices.get(values[0]) ??
             (db.device?.deviceId === values[0] ? db.device : null);
@@ -391,6 +408,44 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("FROM conversations conversation") &&
+            sql.includes("INNER JOIN conversation_members mine") &&
+            sql.includes("INNER JOIN conversation_members peer") &&
+            sql.includes("conversation.kind = 'direct'")) {
+          const [senderAccountUuid] = values;
+          const conversationIds = new Set(
+            [...db.members]
+              .filter((entry) => entry.endsWith(":" + senderAccountUuid))
+              .map((entry) => entry.slice(0, entry.lastIndexOf(":"))),
+          );
+          const results = [];
+          for (const id of conversationIds) {
+            if (db.groupConversations.has(id)) continue;
+            for (const entry of db.members) {
+              if (!entry.startsWith(id + ":")) continue;
+              const peerAccountUuid = entry.slice(id.length + 1);
+              if (peerAccountUuid !== senderAccountUuid) {
+                results.push({ account_uuid: peerAccountUuid, conversation_uuid: id });
+              }
+            }
+          }
+          return { results };
+        }
+        if (sql.includes("FROM account_devices device") &&
+            sql.includes("INNER JOIN sessions session") &&
+            sql.includes("WHERE device.account_uuid IN")) {
+          const now = values[values.length - 1];
+          const accountUuids = new Set(values.slice(0, -1));
+          return {
+            results: [...db.devices.values()]
+              .filter((device) => accountUuids.has(device.accountUuid) &&
+                device.active && (db.liveSessions.get(device.deviceId) ?? 0) > now)
+              .map((device) => ({
+                account_uuid: device.accountUuid,
+                device_uuid: device.deviceId,
+              })),
+          };
+        }
         if (sql.includes("AS unread_count") && sql.includes("FROM mls_deliveries d")) {
           const [senderUuid, now, memberAccount, deliveredAccount, readAccount] = values;
           const counts = new Map();
@@ -1088,6 +1143,36 @@ test("group member removal claim is restricted to the original creator device an
   }
 });
 
+test("a registered device can count only its own unclaimed, unexpired MLS KeyPackages", async () => {
+  const db = new MemoryTransportDb();
+  const ownerDevice = await makeRegisteredTestDevice(account, deviceId);
+  activateTestDevice(db, account, ownerDevice);
+  const now = Date.now();
+  db.packages.set("available-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: null, expiresAt: now + 60_000,
+  });
+  db.packages.set("claimed-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: now - 1, expiresAt: now + 60_000,
+  });
+  db.packages.set("expired-1", {
+    accountUuid: account.accountUuid, deviceId, claimedAt: null, expiresAt: now - 1,
+  });
+  db.packages.set("other-device", {
+    accountUuid: account.accountUuid, deviceId: "123e4567-e89b-42d3-a456-426614174099",
+    claimedAt: null, expiresAt: now + 60_000,
+  });
+
+  const request = makeRequest(KEY_PACKAGE_PATH, {
+    headers: { "X-SKY-Device-ID": deviceId },
+  });
+  const response = await handleMlsTransportRequest(
+    request, new URL(request.url), { DB: db },
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { availableCount: 1 });
+});
+
 test("KeyPackage publishing requires an active registered device and a valid Ed25519 attestation", async () => {
   const db = new MemoryTransportDb();
   const signing = await makeDevice();
@@ -1174,6 +1259,70 @@ test("KeyPackage publishing requires an active registered device and a valid Ed2
   assert.deepEqual(db.packages.get(packageId).payload, payload);
 });
 
+test("publishing a direct-chat KeyPackage notifies the other active conversation member", async () => {
+  const db = new MemoryTransportDb();
+  const peerAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Peer",
+  };
+  const senderDeviceId = deviceId;
+  const peerDeviceId = "123e4567-e89b-42d3-a456-426614174003";
+  const peerDevice = await makeRegisteredTestDevice(peerAccount, peerDeviceId);
+  const signing = await makeDevice();
+  db.currentAccount = account;
+  db.device = {
+    deviceId: senderDeviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  db.devices.set(peerDeviceId, peerDevice.device);
+  db.liveSessions.set(peerDeviceId, Date.now() + 60_000);
+
+  const notifications = [];
+  const env = {
+    DB: db,
+    LIVE_EVENTS: {
+      idFromName: (name) => name,
+      get: (name) => ({
+        async fetch(request) {
+          notifications.push({ room: name, event: await request.json() });
+          return Response.json({ ok: true, delivered: 1 });
+        },
+      }),
+    },
+  };
+  const payload = Uint8Array.from([9, 8, 7, 6]);
+  const signed = await attestationFor(signing.privateKey, payload);
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": senderDeviceId,
+      "X-SKY-Attestation": signed.signature,
+    },
+    body: payload,
+  });
+
+  try {
+    const response = await handleMlsTransportRequest(request, new URL(request.url), env);
+    assert.equal(response.status, 201);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].room, peerAccount.accountUuid + ":" + peerDeviceId);
+    assert.deepEqual(
+      { ...notifications[0].event, createdAt: 0 },
+      { type: "conversation.changed", conversationId, createdAt: 0 },
+    );
+    assert.ok(notifications[0].event.createdAt > 0);
+  } finally {
+    // WebCrypto CryptoKey objects are non-exportable handles, not byte arrays;
+    // they are released with the test scope and cannot be zero-filled directly.
+    peerDevice.session.dispose();
+  }
+});
+
 test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {
   const db = new MemoryTransportDb();
   const oversized = new Uint8Array(256 * 1024 + 1);
@@ -1212,6 +1361,7 @@ test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", 
 });
 
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
+const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 
 // Regression: ordinary direct delivery must stay usable before group-only migration 0016.
 test("MLS delivery send is idempotent and polling works before group-removal migration 0016", async () => {

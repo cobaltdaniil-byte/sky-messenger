@@ -3883,3 +3883,1220 @@ input::placeholder { color: #a4b5c1; }
   .admin-audit-row { grid-template-columns: minmax(0,1fr); }
   .admin-audit-row small { grid-column: 1; text-align: left; }
 }
+
+
+/* Restore vertical scrolling for long-form messenger sections inside the fixed app shell. */
+@media (min-width: 761px) {
+  .messenger-main-area > .main-view:not([hidden]) {
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+  }
+
+  /* Chats and message history keep their own independently scrollable regions. */
+  #main-view-chats {
+    overflow: hidden !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .messenger-main-area > .main-view:not([hidden]) {
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* The chat list and active conversation have dedicated scroll containers. */
+  #main-view-chats {
+    overflow: hidden !important;
+  }
+}
+
+
+/* Dedicated administrator portal: standalone sign-in and one-time owner setup. */
+body.admin-portal .page-shell {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: max(24px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
+}
+
+body.admin-portal .auth-card {
+  width: min(100%, 480px);
+  padding: 30px clamp(20px, 5vw, 36px);
+}
+
+body.admin-portal .tab-list {
+  display: none !important;
+}
+
+body.admin-portal #panel-login,
+body.admin-portal #panel-admin-setup {
+  width: 100%;
+  margin: 0;
+}
+
+body.admin-portal #panel-admin-setup h2,
+body.admin-portal #panel-login h2 {
+  margin-top: 0;
+  color: #284f67;
+}
+
+body.admin-portal #admin-setup-form {
+  display: grid;
+  gap: 9px;
+}
+
+body.admin-portal #admin-setup-form label {
+  color: #45677c;
+  font-size: .84rem;
+  font-weight: 650;
+}
+
+body.admin-portal #admin-setup-form input,
+body.admin-portal #panel-login input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #dceaf3;
+  border-radius: 12px;
+  background: #fbfdff;
+}
+
+body.admin-portal #admin-setup-submit {
+  width: 100%;
+  margin-top: 8px;
+}
+
+body.admin-portal .admin-portal-link {
+  display: inline-block;
+  margin-top: 18px;
+  color: #168fd4;
+  font-size: .84rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+body.admin-portal .admin-portal-link:hover {
+  text-decoration: underline;
+}
+
+body.admin-portal #panel-login[hidden],
+body.admin-portal #panel-admin-setup[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  body.admin-portal .page-shell {
+    min-height: 100dvh;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
+  }
+
+  body.admin-portal .auth-card {
+    padding: 24px 18px;
+    border-radius: 22px;
+  }
+}
+
+/* Once authenticated, the admin portal uses the same full-screen management workspace. */
+body.admin-portal:has(#account-panel:not([hidden])) .page-shell {
+  display: block;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .auth-card {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+
+/* The dedicated /admin portal has no chat navigation or chat surface. */
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-bottom-nav {
+  display: none !important;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+body.admin-portal:has(#account-panel:not([hidden])) .messenger-main-area > #main-view-admin:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: clamp(18px, 3vw, 36px);
+}
+
+
+/* Long-form sections must flow naturally inside the fixed app viewport.
+   Keep the chat workspace fixed; scroll only contacts, calls, profile and admin. */
+@media (min-width: 761px) {
+  .messenger-main-area > .main-view:not([hidden]):not(#main-view-chats):not(.admin-view) {
+    display: block !important;
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .messenger-main-area > .main-view.admin-view:not([hidden]) {
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    align-content: start;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .messenger-main-area > .main-view:not([hidden]) > .messenger-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+  }
+}
+
+@media (max-width: 760px) {
+  .messenger-main-area > .main-view:not([hidden]):not(#main-view-chats):not(.admin-view) {
+    display: block !important;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .messenger-main-area > .main-view.admin-view:not([hidden]) {
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    align-content: start;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .messenger-main-area > .main-view:not([hidden]) > .messenger-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+  }
+}
+
+
+/* Mobile auth and recovery forms must remain reachable on short phone viewports. */
+@media (max-width: 760px) {
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  #app {
+    min-height: 100svh;
+  }
+
+  .page-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .auth-card {
+    flex: 0 0 auto;
+    margin-block: auto;
+  }
+
+  body.admin-portal .page-shell {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100dvh;
+    height: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.admin-portal .auth-card {
+    flex: 0 0 auto;
+    margin-block: auto;
+  }
+
+  .page-shell:has(#account-panel:not([hidden])) {
+    display: block;
+    min-height: 100dvh;
+    height: auto;
+    overflow: visible;
+  }
+
+  .auth-card:has(#account-panel:not([hidden])) {
+    height: auto;
+    margin-block: 0;
+  }
+}
+
+
+/* Mobile overflow: let the document grow on login, registration and recovery screens. */
+@media (max-width: 760px) {
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  #app {
+    width: 100%;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    margin-block: auto;
+  }
+}
+
+
+/* Admin workspace: fixed left navigation, independently scrollable work area. */
+.admin-view {
+  display: flex !important;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden !important;
+  padding: 0;
+}
+
+.admin-view > .messenger-topbar {
+  flex: 0 0 auto;
+}
+
+.admin-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid #e8f0f6;
+  background: #fff;
+}
+
+.admin-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 12px 12px;
+  border-right: 1px solid #e6eff6;
+  background: #f8fbfe;
+}
+
+.admin-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 15px;
+  border-bottom: 1px solid #e7f0f6;
+}
+
+.admin-sidebar-mark {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px;
+  color: #fff;
+  background: #168fd4;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.admin-sidebar-brand-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-sidebar-brand-copy strong {
+  color: #31566d;
+  font-size: .9rem;
+  letter-spacing: .12em;
+}
+
+.admin-sidebar-brand-copy small {
+  color: #8299a8;
+  font-size: .68rem;
+}
+
+.admin-sidebar .admin-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-height: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-sidebar .admin-tabs button {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 43px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: #547185;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  font-size: .78rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.admin-sidebar .admin-tabs button:hover {
+  background: #eef7fd;
+}
+
+.admin-sidebar .admin-tabs button.is-active {
+  border-color: #d7ecf9;
+  color: #087fc5;
+  background: #e8f5fe;
+}
+
+.admin-nav-glyph {
+  display: inline-grid;
+  flex: 0 0 21px;
+  width: 21px;
+  place-items: center;
+  color: #6a9cbb;
+  font-size: 1.08rem;
+  line-height: 1;
+}
+
+.admin-sidebar-footer {
+  display: grid;
+  gap: 9px;
+  margin-top: auto;
+  padding: 13px 5px 0;
+  border-top: 1px solid #e7f0f6;
+}
+
+.admin-sidebar-footer p {
+  margin: 0 5px;
+  color: #91a5b1;
+  font-size: .66rem;
+  line-height: 1.4;
+}
+
+.admin-logout-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 10px;
+  border: 1px solid #f0dede;
+  border-radius: 11px;
+  color: #b34e4e;
+  background: #fffafa;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
+.admin-logout-button:hover {
+  border-color: #e7c2c2;
+  background: #fff2f2;
+}
+
+.admin-logout-button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.admin-logout-button svg {
+  flex: 0 0 19px;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.admin-content-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+
+.admin-content-column > .admin-heading {
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 18px 22px;
+  border-bottom: 1px solid #edf2f6;
+}
+
+.admin-content-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 22px 30px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-content-scroll > .admin-status {
+  margin: 0 0 16px;
+}
+
+.admin-content-scroll > .admin-console-panel {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  /* Do not clip tall sign-in, registration or recovery forms to the viewport. */
+  html,
+  body {
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  #app {
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    min-height: 100svh;
+    height: auto;
+    overflow: visible !important;
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    height: auto;
+    min-height: 0;
+    flex: 0 0 auto;
+  }
+
+  .admin-layout {
+    grid-template-columns: 138px minmax(0, 1fr);
+  }
+
+  .admin-sidebar {
+    gap: 12px;
+    padding: 12px 7px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .admin-sidebar-brand {
+    gap: 7px;
+    padding: 0 3px 11px;
+  }
+
+  .admin-sidebar-mark {
+    flex-basis: 31px;
+    width: 31px;
+    height: 31px;
+    border-radius: 10px;
+    font-size: .95rem;
+  }
+
+  .admin-sidebar-brand-copy strong {
+    font-size: .78rem;
+  }
+
+  .admin-sidebar-brand-copy small {
+    font-size: .6rem;
+  }
+
+  .admin-sidebar .admin-tabs {
+    gap: 4px;
+  }
+
+  .admin-sidebar .admin-tabs button {
+    gap: 6px;
+    min-height: 42px;
+    padding: 8px 6px;
+    border-radius: 9px;
+    font-size: .66rem;
+  }
+
+  .admin-nav-glyph {
+    flex-basis: 17px;
+    width: 17px;
+    font-size: .96rem;
+  }
+
+  .admin-sidebar-footer {
+    gap: 7px;
+    padding: 10px 1px 0;
+  }
+
+  .admin-sidebar-footer p {
+    margin: 0 3px;
+    font-size: .58rem;
+  }
+
+  .admin-logout-button {
+    gap: 6px;
+    min-height: 40px;
+    padding: 8px 6px;
+    font-size: .68rem;
+  }
+
+  .admin-logout-button svg {
+    flex-basis: 17px;
+    width: 17px;
+    height: 17px;
+  }
+
+  .admin-content-column > .admin-heading {
+    gap: 8px;
+    padding: 13px 12px;
+  }
+
+  .admin-heading h2 {
+    font-size: 1rem;
+  }
+
+  .admin-heading p:not(.eyebrow) {
+    font-size: .68rem;
+  }
+
+  .admin-content-scroll {
+    padding: 12px 11px max(24px, env(safe-area-inset-bottom));
+    scrollbar-gutter: auto;
+  }
+
+  .admin-summary-row {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-content-scroll .admin-section-heading {
+    flex-wrap: wrap;
+  }
+}
+
+/* Mobile auth uses a single registration link below the login form, not a tab bar. */
+.mobile-register-link {
+  display: none;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .auth-card > .tab-list {
+    display: none !important;
+  }
+
+  #panel-login .mobile-register-link {
+    display: block;
+  }
+
+  #panel-login .mobile-register-link + .text-button {
+    margin-top: 2px;
+  }
+
+  body.admin-portal .mobile-register-link {
+    display: none !important;
+  }
+}
+
+/* Installed PWA: keep long sign-in, registration and recovery screens scrollable
+   inside the standalone window, even when the document itself cannot scroll. */
+@media (display-mode: standalone) and (max-width: 760px) {
+  html,
+  body {
+    width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden !important;
+  }
+
+  #app {
+    width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden !important;
+  }
+
+  .page-shell:not(:has(#account-panel:not([hidden]))) {
+    display: block !important;
+    width: 100%;
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .auth-card:not(:has(#account-panel:not([hidden]))) {
+    width: min(100%, 456px);
+    height: auto !important;
+    min-height: max-content;
+    margin: 0 auto;
+  }
+}
+
+/* The install call-to-action is intentionally visible only on mobile browsers. */
+.pwa-install-panel {
+  display: none !important;
+  max-width: 456px;
+  margin: 0 auto 18px;
+  padding: 9px 11px;
+  border-radius: 12px;
+}
+.pwa-install-panel strong { font-size: .76rem; }
+.pwa-install-panel p { margin: 2px 0 0; font-size: .69rem; }
+.pwa-install-panel .install-button {
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: .7rem;
+}
+.pwa-install-help {
+  grid-column: 1 / -1;
+  margin: 0 !important;
+  color: #557386 !important;
+  font-size: .72rem !important;
+  line-height: 1.45;
+}
+@media (max-width: 760px) {
+  .pwa-install-panel:not([hidden]) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px 10px;
+  }
+}
+body.admin-portal .pwa-install-panel { display: none !important; }
+
+
+
+/* SKY profile card and contact search dialogs. */
+.sky-dialog {
+  width: min(460px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: min(88dvh, 760px);
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 22px;
+  color: #28495e;
+  background: transparent;
+  box-shadow: 0 24px 80px rgba(21, 64, 91, .24);
+}
+.sky-dialog::backdrop {
+  background: rgba(17, 44, 64, .38);
+  backdrop-filter: blur(5px);
+}
+.sky-dialog-card,
+.profile-dialog-card {
+  display: grid;
+  gap: 14px;
+  max-height: min(88dvh, 760px);
+  padding: 21px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #e3eef6;
+  border-radius: 22px;
+  background: #fff;
+  -webkit-overflow-scrolling: touch;
+}
+.sky-dialog-header,
+.profile-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sky-dialog-header h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  color: #294c63;
+}
+.sky-dialog-header .eyebrow {
+  margin: 0 0 3px;
+  color: #7d9aab;
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.sky-dialog-copy {
+  margin: 0;
+  color: #758c9b;
+  font-size: .83rem;
+  line-height: 1.5;
+}
+.sky-dialog-card label {
+  color: #42637a;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.contact-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+}
+.contact-search-row input {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #dce8f1;
+  border-radius: 11px;
+  color: #294c63;
+  background: #fbfdff;
+  font-size: 16px;
+}
+.dialog-close-button,
+.profile-menu-trigger {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #e3edf4;
+  border-radius: 11px;
+  color: #618095;
+  background: #f7fbfe;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+.profile-dialog-card { gap: 16px; padding: 17px 19px 19px; }
+.profile-dialog-header { gap: 8px; }
+.profile-dialog-label,
+.profile-detail-caption {
+  color: #84a1b3;
+  font-size: .65rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+.profile-menu-anchor { position: relative; margin-left: auto; }
+.profile-menu-trigger svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
+}
+.profile-actions-menu {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 7px);
+  right: 0;
+  display: grid;
+  width: 220px;
+  padding: 6px;
+  border: 1px solid #e2edf4;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 12px 35px rgba(32, 75, 100, .18);
+}
+.profile-actions-menu[hidden] { display: none; }
+.profile-actions-menu button {
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  color: #36586e;
+  background: transparent;
+  text-align: left;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.profile-actions-menu button:hover { background: #f0f8fd; }
+.profile-actions-menu .profile-report-action { color: #b25555; }
+.profile-identity {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 6px 0 1px;
+  text-align: center;
+}
+.profile-large-avatar {
+  display: grid;
+  width: 92px;
+  height: 92px;
+  margin-bottom: 4px;
+  place-items: center;
+  border: 4px solid #e5f4fd;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #72c4f1, #168fd4);
+  box-shadow: 0 9px 24px rgba(22, 143, 212, .18);
+  font-size: 1.65rem;
+  font-weight: 800;
+}
+.profile-identity h2 {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #28495e;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+.profile-id-line {
+  margin: 0;
+  color: #7b94a4;
+  font-size: .8rem;
+}
+.profile-id-line strong { color: #2587bf; letter-spacing: .04em; }
+.profile-verified {
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #147cad;
+  background: #eaf7fe;
+  font-size: .69rem;
+  font-weight: 750;
+}
+.profile-alias-note {
+  margin: 0;
+  color: #92a4b0;
+  font-size: .68rem;
+}
+.profile-primary-actions {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 8px;
+}
+.profile-primary-button,
+.profile-secondary-button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 66px;
+  padding: 8px 5px;
+  border: 1px solid #dcecf6;
+  border-radius: 13px;
+  color: #1687c5;
+  background: #f0f8fe;
+  font-size: .72rem;
+  font-weight: 750;
+}
+.profile-primary-button svg,
+.profile-secondary-button svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.profile-primary-button { border-color: #168fd4; color: #fff; background: #168fd4; }
+.profile-secondary-button:disabled {
+  border-color: #edf2f6;
+  color: #a7b7c1;
+  background: #f8fafc;
+  cursor: not-allowed;
+}
+.profile-detail-section {
+  display: grid;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid #e6f0f6;
+  border-radius: 15px;
+  background: #fbfdff;
+}
+.profile-id-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.profile-id-copy > div { display: grid; gap: 3px; }
+.profile-id-copy strong { color: #315a73; font-size: .96rem; letter-spacing: .06em; }
+.profile-copy-button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid #d8eaf5;
+  border-radius: 9px;
+  color: #1687c5;
+  background: #fff;
+  font-size: .7rem;
+  font-weight: 700;
+}
+.profile-qr-panel {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding-top: 11px;
+  border-top: 1px solid #eaf1f6;
+  text-align: center;
+}
+.profile-qr-code {
+  display: grid;
+  width: 154px;
+  height: 154px;
+  padding: 8px;
+  place-items: center;
+  border: 1px solid #e5eef4;
+  border-radius: 12px;
+  background: #fff;
+}
+.profile-qr-code svg { display: block; width: 100%; height: 100%; }
+.profile-qr-panel strong { color: #42657b; font-size: .76rem; }
+.profile-qr-panel p {
+  margin: 0;
+  color: #8ca0ac;
+  font-size: .67rem;
+}
+.profile-media-section {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #e6f0f6;
+  border-radius: 15px;
+}
+.profile-media-section > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.profile-media-section h3 { margin: 0; color: #365a70; font-size: .83rem; }
+.profile-media-section span { color: #91a5b1; font-size: .65rem; }
+.profile-media-section p { margin: 0; color: #8b9eaa; font-size: .72rem; line-height: 1.45; }
+.profile-dialog-status:empty { display: none; }
+.add-contact-button {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  margin-left: auto;
+  place-items: center;
+  border: 1px solid #dcecf6;
+  border-radius: 12px;
+  color: #168fd4;
+  background: #f0f8fe;
+  box-shadow: 0 3px 10px rgba(22, 143, 212, .06);
+}
+.add-contact-button svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.chat-sidebar .main-view-heading { align-items: center; }
+.chat-sidebar .main-view-heading > div { min-width: 0; }
+@media (max-width: 760px) {
+  .sky-dialog {
+    width: calc(100vw - 18px);
+    max-width: calc(100vw - 18px);
+    max-height: calc(100dvh - 24px);
+    margin: auto;
+    border-radius: 19px;
+  }
+  .sky-dialog-card,
+  .profile-dialog-card {
+    max-height: calc(100dvh - 24px);
+    padding: 16px;
+    border-radius: 19px;
+  }
+  .profile-large-avatar { width: 82px; height: 82px; }
+  .profile-primary-actions { gap: 6px; }
+  .profile-primary-button,
+  .profile-secondary-button { min-height: 62px; font-size: .68rem; }
+  .profile-qr-code { width: 144px; height: 144px; }
+  .add-contact-button { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; }
+}
+
+/* Settings are reachable near the top of the desktop navigation rail. */
+@media (min-width: 761px) {
+  .rail-nav-spacer { display: none !important; }
+}
+
+/* Verified account marks are shown beside public identities across SKY. */
+.verified-badge {
+  display: inline-flex;
+  flex: 0 0 17px;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 6px;
+  border-radius: 50%;
+  color: #fff;
+  background: #168fd4;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  vertical-align: middle;
+}
+.verified-badge[hidden] { display: none !important; }
+#account-copy .verified-badge { margin-left: 8px; }
+#messenger-top-name .verified-badge { width: 15px; height: 15px; font-size: 10px; }
+#conversation-title .verified-badge { margin-left: 7px; }
+.conversation-copy > strong .verified-badge { width: 16px; height: 16px; font-size: 10px; }
+#contact-profile-name .verified-badge { width: 19px; height: 19px; font-size: 12px; }
+
+/* Public profile photos are metadata for signed-in accounts, never chat attachments. */
+.conversation-avatar,
+.conversation-list-avatar,
+.profile-large-avatar,
+.profile-avatar-preview,
+.messenger-account-avatar {
+  position: relative;
+  overflow: hidden;
+}
+.conversation-avatar {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.conversation-avatar:disabled { cursor: default; }
+.sky-avatar-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.profile-avatar-panel {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 18px;
+  padding: 20px;
+  border: 1px solid #e1edf6;
+  border-radius: 18px;
+  background: #fff;
+}
+.profile-avatar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.profile-avatar-heading h3 {
+  margin: 0 0 5px;
+  color: #28495e;
+  font-size: 1rem;
+}
+.profile-avatar-heading p {
+  max-width: 560px;
+  margin: 0;
+  color: #7d94a4;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.profile-avatar-preview {
+  display: grid;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  place-items: center;
+  border: 3px solid #e6f4fc;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #72c4f1, #168fd4);
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.profile-avatar-panel .form-message { margin: 0; }
+
+@media (max-width: 560px) {
+  .profile-avatar-panel { padding: 15px; border-radius: 15px; }
+  .profile-avatar-preview { flex-basis: 62px; width: 62px; height: 62px; }
+  .profile-avatar-heading { gap: 10px; }
+  .profile-avatar-heading p { font-size: .76rem; }
+}

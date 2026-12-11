@@ -175,6 +175,38 @@ async function isConversationMember(
   return Boolean(row);
 }
 
+async function isDirectConversationBlocked(
+  db: D1Database,
+  conversationId: string,
+  accountUuid: string,
+): Promise<boolean> {
+  const peer = await db.prepare(`
+    SELECT peer.account_uuid
+    FROM conversations conversation
+    JOIN conversation_members mine
+      ON mine.conversation_uuid = conversation.conversation_uuid
+     AND mine.account_uuid = ?
+    JOIN conversation_members peer
+      ON peer.conversation_uuid = conversation.conversation_uuid
+     AND peer.account_uuid <> mine.account_uuid
+    WHERE conversation.conversation_uuid = ? AND conversation.kind = 'direct'
+    LIMIT 1
+  `).bind(accountUuid, conversationId).first<{ account_uuid: string }>();
+  if (!peer) return false;
+  const blocked = await db.prepare(`
+    SELECT 1 AS blocked
+    FROM contact_requests
+    WHERE status = 'blocked'
+      AND (
+        (requester_uuid = ? AND recipient_uuid = ?)
+        OR (requester_uuid = ? AND recipient_uuid = ?)
+      )
+    LIMIT 1
+  `).bind(accountUuid, peer.account_uuid, peer.account_uuid, accountUuid)
+    .first<{ blocked: number }>();
+  return Boolean(blocked);
+}
+
 async function consumeRateLimit(
   db: D1Database,
   accountUuid: string,
@@ -188,8 +220,8 @@ async function consumeRateLimit(
     INSERT INTO mls_rate_limits (account_uuid, action, window_start, hits)
     VALUES (?, ?, ?, 1)
     ON CONFLICT(account_uuid, action, window_start)
-    DO UPDATE SET hits = hits + 1
-    WHERE hits < ?
+    DO UPDATE SET hits = mls_rate_limits.hits + 1
+    WHERE mls_rate_limits.hits < ?
   `).bind(accountUuid, action, windowStart, limit).run();
 
   // Prune only this account's stale counters; no scheduled/paid cleanup resource is needed.
@@ -300,6 +332,33 @@ async function requireAccount(request: Request, env: Env): Promise<
   const account = await resolveAuthenticatedAccount(request, env);
   if (!account) return { response: json({ error: "not_authenticated" }, 401) };
   return { account, db: env.DB };
+}
+
+async function getAvailableKeyPackageCount(
+  request: Request,
+  account: Account,
+  db: D1Database,
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const deviceId = request.headers.get("X-SKY-Device-ID");
+  if (!isUuid(deviceId)) return json({ error: "invalid_device_id" }, 400);
+
+  const device = await db.prepare(`
+    SELECT device_uuid
+    FROM account_devices
+    WHERE device_uuid = ? AND account_uuid = ? AND revoked_at IS NULL
+  `).bind(deviceId, account.accountUuid).first<{ device_uuid: string }>();
+  if (!device) return json({ error: "device_not_active" }, 403);
+
+  const now = Date.now();
+  const row = await db.prepare(`
+    SELECT COUNT(*) AS available
+    FROM mls_key_packages
+    WHERE account_uuid = ? AND device_uuid = ?
+      AND claimed_at IS NULL AND expires_at > ?
+  `).bind(account.accountUuid, deviceId, now).first<{ available: number }>();
+
+  return json({ availableCount: Number(row?.available ?? 0) });
 }
 
 async function publishKeyPackage(
@@ -426,8 +485,39 @@ async function publishKeyPackage(
       }),
     ));
   } catch {
-    // KeyPackage publication is durable. A later client reconciliation will
-    // recover if the live notification cannot be sent.
+    // Group invitation notification is best-effort; the durable invitation
+    // remains available to the creator device on its next reconciliation.
+  }
+
+  // A direct-chat initiator waits for the recipient's first KeyPackage before
+  // creating the MLS Commit + Welcome. Notify the other members when that
+  // package is published so their active chat can discover it immediately.
+  // This is an invalidation event only; it contains no key or message material.
+  try {
+    const directPeers = await db.prepare(`
+      SELECT DISTINCT peer.account_uuid, mine.conversation_uuid
+      FROM conversations conversation
+      INNER JOIN conversation_members mine
+        ON mine.conversation_uuid = conversation.conversation_uuid
+       AND mine.account_uuid = ?
+      INNER JOIN conversation_members peer
+        ON peer.conversation_uuid = conversation.conversation_uuid
+       AND peer.account_uuid <> mine.account_uuid
+      WHERE conversation.kind = 'direct'
+    `).bind(account.accountUuid).all<{
+      account_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(directPeers.results.map((peer) =>
+      publishLiveEvent(env, [peer.account_uuid], {
+        type: "conversation.changed",
+        conversationId: peer.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // KeyPackage publication is durable. Reopening the direct chat also
+    // discovers an already-published package if live delivery is unavailable.
   }
 
   return json({ ok: true, packageId, digest, createdAt: now, expiresAt }, 201);
@@ -531,6 +621,7 @@ async function claimKeyPackage(
   packageId: string,
   account: Account,
   db: D1Database,
+  env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
@@ -579,6 +670,7 @@ async function claimKeyPackage(
   const row = await db.prepare(`
     SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at,
       a.public_id AS owner_public_id,
+      kp.account_uuid AS owner_account_uuid,
       kp.device_uuid,
       device.signing_key_fingerprint,
       device.signing_public_key
@@ -599,6 +691,16 @@ async function claimKeyPackage(
   const payload = asBytes(row.payload);
   if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
     return json({ error: "key_package_storage_invalid" }, 503);
+  }
+
+  try {
+    await publishLiveEvent(env, [String(row.owner_account_uuid)], {
+      type: "conversation.changed",
+      conversationId: null,
+      createdAt: now,
+    });
+  } catch {
+    // The durable package count is reconciled again on the owner's next login.
   }
 
   return json({
@@ -928,6 +1030,9 @@ async function sendDelivery(
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!(await isConversationMember(db, conversationId, account.accountUuid))) {
     return json({ error: "conversation_not_found" }, 404);
+  }
+  if (await isDirectConversationBlocked(db, conversationId, account.accountUuid)) {
+    return json({ error: "contact_blocked", message: "Отправка защищённых сообщений заблокирована." }, 403);
   }
   if (!isBinaryRequest(request)) return json({ error: "content_type_must_be_octet_stream" }, 415);
 
@@ -1378,7 +1483,7 @@ async function sendDelivery(
                 "WHERE member.conversation_uuid = ?",
                 " AND device.revoked_at IS NULL",
                 " AND device.device_uuid <> ?",
-                " AND (? IS NULL OR device.device_uuid <> ?)",
+                " AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)",
               ].join("\n")).bind(
                 deliveryId, conversationId, senderDeviceUuid,
                 excludedDeviceUuid, excludedDeviceUuid,
@@ -1393,7 +1498,7 @@ async function sendDelivery(
                 "WHERE member.conversation_uuid = ?",
                 " AND device.revoked_at IS NULL",
                 " AND device.device_uuid <> ?",
-                " AND (? IS NULL OR device.device_uuid <> ?)",
+                " AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)",
                 " AND EXISTS (",
                 "  SELECT 1 FROM mls_device_revocation_coordinators coordination",
                 "  WHERE coordination.conversation_uuid = ?",
@@ -1442,8 +1547,8 @@ async function sendDelivery(
             WHERE member.conversation_uuid = ?
               AND device.revoked_at IS NULL
               AND device.device_uuid <> ?
-              AND (? IS NULL OR device.device_uuid = ?)
-              AND (? IS NULL OR device.device_uuid <> ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
           `).bind(
             deliveryId, conversationId, senderDeviceUuid,
             recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
@@ -1456,8 +1561,8 @@ async function sendDelivery(
             WHERE member.conversation_uuid = ?
               AND device.revoked_at IS NULL
               AND device.device_uuid <> ?
-              AND (? IS NULL OR device.device_uuid = ?)
-              AND (? IS NULL OR device.device_uuid <> ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
+              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
               AND EXISTS (
                 SELECT 1 FROM mls_device_revocation_coordinators coordination
                 WHERE coordination.conversation_uuid = ?
@@ -2325,13 +2430,17 @@ export async function handleMlsTransportRequest(
   if ("response" in authenticated) return authenticated.response;
   const { account, db } = authenticated;
 
-  if (isPublish) return publishKeyPackage(request, account, db, env);
+  if (isPublish) {
+    return request.method === "GET"
+      ? getAvailableKeyPackageCount(request, account, db)
+      : publishKeyPackage(request, account, db, env);
+  }
 
   if (listPackages && isUuid(listPackages[1])) {
     return listKeyPackages(request, listPackages[1], account, db, url);
   }
   if (claimPackage && isUuid(claimPackage[1]) && isUuid(claimPackage[2])) {
-    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db);
+    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db, env);
   }
   if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
     return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);

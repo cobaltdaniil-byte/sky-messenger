@@ -1,0 +1,178 @@
+name: Verify public VDS HTTPS
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/verify-msg-https.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify public DNS, HTTPS certificate and HTTP redirect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check public DNS points to the VDS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          EXPECTED_IP="194.147.114.241"
+          ANSWERS="$(dig +time=5 +tries=1 @1.1.1.1 +short "$DOMAIN" A | awk -F. 'NF == 4 {print}' | sort -u)"
+          echo "DNS A answers: ${ANSWERS:-none}"
+          grep -Fxq "$EXPECTED_IP" <<< "$ANSWERS"
+          echo "PUBLIC_DNS_OK"
+
+      - name: Check HTTP permanently redirects to HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          HEADERS="$RUNNER_TEMP/http-headers.txt"
+          CODE="$(curl --silent --show-error --max-time 20 -D "$HEADERS" -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
+          LOCATION_RAW="$(awk 'tolower($1) == "location:" {print $2}' "$HEADERS" | tail -n 1)"
+          LOCATION="${LOCATION_RAW%$'\r'}"
+          echo "HTTP status: $CODE"
+          echo "Location: ${LOCATION:-missing}"
+          [[ "$CODE" == "301" || "$CODE" == "308" ]]
+          [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
+          echo "HTTP_TO_HTTPS_REDIRECT_OK"
+
+      - name: Verify certificate trust, hostname and HTTPS health
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          timeout 20 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/health" >/dev/null
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/" >/dev/null
+          echo "HTTPS_CERTIFICATE_AND_HEALTH_OK"
+
+      - name: Inspect served HTML and assets for insecure HTTP requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const origin = "https://msg.cobaltinc.ru";
+          const response = await fetch(origin);
+          if (!response.ok) throw new Error("Homepage fetch failed: " + response.status);
+          const html = await response.text();
+          const cspHeader = response.headers.get("content-security-policy") || "";
+          const cspMeta = /<meta[^>]+http-equiv=["']content-security-policy["'][^>]+content=["']([^"']+)/i.exec(html)?.[1] || "";
+          const hsts = response.headers.get("strict-transport-security") || "";
+          console.log("Homepage content-type:", response.headers.get("content-type"));
+          console.log("CSP configured:", Boolean(cspHeader || cspMeta));
+          console.log("HSTS header present:", Boolean(hsts));
+          const attrs = [...html.matchAll(/\b(src|href|action|poster|data|srcset)=["']([^"']+)["']/gi)];
+          const insecure = [];
+          const assets = [];
+          for (const [, attribute, ref] of attrs) {
+            if (/^http:\/\//i.test(ref)) insecure.push(attribute + "=" + ref);
+            if (ref.startsWith("/") && !ref.startsWith("//")) assets.push(ref);
+          }
+          for (const ref of [...new Set(assets)]) {
+            const asset = await fetch(new URL(ref, origin));
+            if (!asset.ok) throw new Error("Asset fetch failed: " + ref);
+            const body = await asset.text();
+            if (/\.css(?:\?|$)/i.test(ref)) {
+              for (const match of body.matchAll(/(?:url\(\s*["']?|@import\s+["']?)http:\/\/[^\s"'\)]+/gi)) {
+                insecure.push(ref + " -> " + match[0]);
+              }
+            } else if (/\.js(?:\?|$)/i.test(ref)) {
+              for (const match of body.matchAll(/(?:fetch\s*\(\s*["']|new\s+(?:WebSocket|EventSource|Request)\s*\(\s*["']|\.src\s*=\s*["'])http:\/\/[^"'\s]+/gi)) {
+                insecure.push(ref + " -> " + match[0]);
+              }
+            }
+          }
+          if (insecure.length) {
+            console.error("INSECURE_HTTP_REQUESTS_FOUND");
+            for (const item of [...new Set(insecure)]) console.error(item);
+            process.exit(1);
+          }
+          console.log("NO_INSECURE_HTTP_RESOURCE_REQUESTS_FOUND");
+          NODE
+      - name: Run a real browser mixed-content scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/sky-playwright"
+          npm install --prefix "$PLAYWRIGHT_DIR" --no-audit --no-fund playwright
+          "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$PLAYWRIGHT_DIR/node_modules" node <<'NODE'
+          const { chromium } = require("playwright");
+          (async () => {
+            const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+            const context = await browser.newContext();
+            const page = await context.newPage();
+            const insecureRequests = new Set();
+            const mixedContentMessages = new Set();
+          await page.addInitScript(() => {
+            window.__skyCspViolations = [];
+            document.addEventListener("securitypolicyviolation", event => {
+              window.__skyCspViolations.push({
+                blockedURI: event.blockedURI,
+                violatedDirective: event.violatedDirective,
+                effectiveDirective: event.effectiveDirective
+              });
+            }, true);
+          });
+            page.on("request", request => {
+              const url = request.url();
+              if (url.startsWith("http://") || url.startsWith("ws://")) insecureRequests.add(url);
+            });
+            page.on("websocket", socket => {
+              if (socket.url().startsWith("ws://")) insecureRequests.add(socket.url());
+            });
+            page.on("console", message => {
+              if (/mixed content|insecure content|was loaded over an insecure/i.test(message.text())) {
+                mixedContentMessages.add(message.text());
+              }
+            });
+            page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR:", error.message));
+            await page.goto("https://msg.cobaltinc.ru/", { waitUntil: "domcontentloaded", timeout: 45000 });
+            await page.waitForTimeout(7000);
+            console.log("Browser final URL:", page.url());
+            console.log("Browser page title:", await page.title());
+            const cspViolations = await page.evaluate(() => window.__skyCspViolations || []);
+            const insecureCspViolations = cspViolations.filter(item =>
+              item.blockedURI.startsWith("http://") || item.blockedURI.startsWith("ws://")
+            );
+            console.log("CSP violation count:", cspViolations.length);
+            for (const item of cspViolations) {
+              console.log("CSP_VIOLATION:", JSON.stringify(item));
+            }
+            if (insecureRequests.size || mixedContentMessages.size || insecureCspViolations.length) {
+              console.error("BROWSER_MIXED_CONTENT_FOUND");
+              for (const url of insecureRequests) console.error("INSECURE_REQUEST:", url);
+              for (const message of mixedContentMessages) console.error("MIXED_CONTENT_CONSOLE:", message);
+              process.exitCode = 1;
+            } else {
+              console.log("BROWSER_MIXED_CONTENT_SCAN_OK");
+              console.log("No HTTP/WS subresource requests or mixed-content console warnings observed.");
+            }
+            await context.close();
+            await browser.close();
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          NODE
+      - name: Verify registration and authentication API over HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="msg.cobaltinc.ru"
+          curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/v1/status" |
+            node --input-type=module -e '
+              let input = "";
+              for await (const chunk of process.stdin) input += chunk;
+              const status = JSON.parse(input);
+              if (status.authenticationConfigured !== true ||
+                  status.features?.registration !== true ||
+                  status.features?.authentication !== true) {
+                throw new Error("Authentication/registration is not enabled");
+              }
+              console.log("HTTPS_AUTH_AND_REGISTRATION_OK");
+            '

@@ -1,5 +1,4 @@
 import "./styles.css";
-import { loadAdminLimits, type AdminMetric, type AdminLimitsResult } from "./admin-api.js";
 import {
   adminConsoleApi,
   submitUserReport,
@@ -8,9 +7,11 @@ import {
   type AdminReport,
   type AdminAuditEvent,
   type AdminBot,
+  type AdminRuntimeMetrics,
 } from "./admin-console-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
+import { adminAuthFlow } from "./admin-auth-flow.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
 import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
 import { getAuthAvailability } from "./auth-availability.js";
@@ -19,13 +20,14 @@ import { deviceRegistration, type ActiveDeviceSession } from "./device-registrat
 import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
-import { messagingApi, type ContactEntry, type ConversationEntry } from "./messaging-api.js";
+import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
+import { renderQrCodeSvg } from "./qr-code.js";
 import { mlsStateVault } from "./mls-vault.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
@@ -41,6 +43,14 @@ import {
 
 const groupInviteFragmentMatch = window.location.hash.match(/^#join=([A-Za-z0-9_-]{43})$/);
 let pendingGroupInviteToken: string | null = groupInviteFragmentMatch?.[1] ?? null;
+
+type AdminPortalMode = "login" | "setup" | "register" | null;
+let adminPortalMode: AdminPortalMode =
+  window.location.pathname === "/admin/setup" ? "setup" :
+    window.location.pathname === "/admin/register" ? "register" :
+      window.location.pathname === "/admin" ? "login" : null;
+let adminSetupAvailable = false;
+let adminInvitationToken = "";
 
 const app = document.querySelector<HTMLElement>("#app");
 
@@ -63,13 +73,14 @@ app.innerHTML = `
         <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
       </header>
 
-      <section class="install-panel" id="install-panel" hidden aria-live="polite">
+      <div class="install-panel pwa-install-panel" id="pwa-install-panel">
         <div>
-          <strong>Установи SKY на телефон</strong>
-          <p id="install-help">Открой SKY как приложение — с отдельной иконкой и полноэкранным режимом.</p>
+          <strong>SKY всегда под рукой</strong>
+          <p>Установи приложение на главный экран телефона.</p>
         </div>
-        <button class="install-button" id="install-button" type="button" hidden>Установить</button>
-      </section>
+        <button class="install-button" id="pwa-install-button" type="button">Скачать приложение</button>
+        <p class="pwa-install-help" id="pwa-install-help" role="status" aria-live="polite" hidden></p>
+      </div>
 
       <div class="tab-list" role="tablist" aria-label="Раздел авторизации">
         <button class="tab-button is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="panel-login" data-tab="login">Войти</button>
@@ -87,6 +98,7 @@ app.innerHTML = `
           <button class="primary-button" id="login-submit" type="submit" disabled>Вход временно отключён</button>
           <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
         </form>
+        <button class="text-button mobile-register-link" type="button" data-tab="register" aria-controls="panel-register">Создать аккаунт</button>
         <button class="text-button" type="button" data-tab="recoveryInfo">Восстановить доступ</button>
       </section>
 
@@ -103,12 +115,27 @@ app.innerHTML = `
           <p class="field-help">Номер попадёт только в зашифрованный приватный профиль. Сервер не получит его открытым текстом.</p>
           <label for="register-password">Пароль</label>
           <input id="register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
-          <label for="owner-bootstrap-token">Код первоначальной настройки владельца</label>
-          <input id="owner-bootstrap-token" name="owner-bootstrap-token" type="password" autocomplete="off" placeholder="Заполняется только при создании первого аккаунта" />
-          <p class="field-help">Оставь поле пустым, если создаёшь обычный аккаунт. Код не сохраняется в приложении.</p>
           <button class="primary-button" id="register-submit" type="submit" disabled>Регистрация временно отключена</button>
           <p class="form-message" id="register-message" role="status" aria-live="polite"></p>
         </form>
+      </section>
+
+      <section id="panel-admin-setup" class="form-panel admin-portal-card" hidden>
+        <p class="eyebrow">ЗАЩИЩЁННАЯ НАСТРОЙКА</p>
+        <h2>Создание владельца SKY</h2>
+        <p class="section-copy">Одноразовая регистрация главного администратора. После завершения этот адрес автоматически закроется.</p>
+        <form id="admin-setup-form" autocomplete="on">
+          <label for="admin-register-name">Имя</label>
+          <input id="admin-register-name" name="name" type="text" autocomplete="name" maxlength="48" placeholder="Как тебя будут видеть" required />
+          <label for="admin-register-login">Логин</label>
+          <input id="admin-register-login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="От 3 до 32 символов" required />
+          <label for="admin-register-password">Пароль</label>
+          <input id="admin-register-password" name="new-password" type="password" autocomplete="new-password" minlength="8" placeholder="Надёжный пароль" required />
+          <input id="admin-bootstrap-token" name="admin-bootstrap-token" type="hidden" />
+          <button class="primary-button" id="admin-setup-submit" type="submit">Создать администратора</button>
+          <p class="form-message" id="admin-setup-message" role="status" aria-live="polite"></p>
+        </form>
+        <a class="admin-portal-link" href="/admin">Уже есть аккаунт? Войти в админ-панель</a>
       </section>
 
       <section id="panel-recovery-info" class="form-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
@@ -190,6 +217,10 @@ app.innerHTML = `
                   <h2>Чаты</h2>
                   <p>Личные и групповые переписки</p>
                 </div>
+                <button class="add-contact-button" id="contact-add-open" type="button"
+                  aria-label="Найти контакт по SKY ID" title="Добавить контакт">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
                 <button class="small-action group-create-toggle" id="group-create-toggle"
                   type="button" aria-expanded="false" aria-controls="group-create-form"
                   disabled hidden>Создать группу</button>
@@ -243,7 +274,7 @@ app.innerHTML = `
                       aria-label="Вернуться к списку переписок" title="Назад">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
                     </button>
-                    <span class="conversation-avatar" id="conversation-avatar" aria-hidden="true">?</span>
+                    <button class="conversation-avatar" id="conversation-avatar" type="button" aria-label="Открыть профиль пользователя" disabled>?</button>
                     <div class="conversation-heading-copy" id="group-info-trigger"
                       tabindex="-1" aria-controls="group-members-panel">
                       <h3 id="conversation-title">Переписка</h3>
@@ -414,6 +445,23 @@ app.innerHTML = `
                 <h2 id="account-heading">Аккаунт готов</h2>
                 <p class="section-copy" id="account-copy"></p>
               </div>
+              <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
+                <div class="profile-avatar-heading">
+                  <div>
+                    <h3 id="profile-avatar-title">Фото профиля</h3>
+                    <p>Это фото увидят другие пользователи SKY, открывшие твой профиль или переписку с тобой.</p>
+                  </div>
+                  <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
+                </div>
+                <div class="profile-avatar-actions">
+                  <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                  <button class="small-action" id="profile-avatar-choose" type="button">Загрузить аватар</button>
+                  <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить аватар</button>
+                </div>
+                <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">
+                  Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.
+                </p>
+              </section>
               <section class="device-management-panel" aria-labelledby="device-management-title">
                 <div class="device-management-heading">
                   <div>
@@ -444,20 +492,36 @@ app.innerHTML = `
             </section>
 
             <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
-              <div class="admin-heading">
-                <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
-                <button class="small-action" id="admin-refresh" type="button">Обновить</button>
-              </div>
-              <div class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
-                <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true">Обзор</button>
-                <button type="button" data-admin-panel="users" role="tab" aria-selected="false">Пользователи</button>
-                <button type="button" data-admin-panel="reports" role="tab" aria-selected="false">Жалобы</button>
-                <button type="button" data-admin-panel="bots" role="tab" aria-selected="false">Боты</button>
-                <button type="button" data-admin-panel="roles" role="tab" aria-selected="false">Роли и права</button>
-                <button type="button" data-admin-panel="audit" role="tab" aria-selected="false">Журнал действий</button>
-                <button type="button" data-admin-panel="resources" role="tab" aria-selected="false">Ресурсы</button>
-              </div>
-              <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
+              <div class="admin-layout">
+                <aside class="admin-sidebar" aria-label="Навигация по админ-панели">
+                  <div class="admin-sidebar-brand">
+                    <span class="admin-sidebar-mark" aria-hidden="true">S</span>
+                    <span class="admin-sidebar-brand-copy"><strong>SKY</strong><small>Управление</small></span>
+                  </div>
+                  <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
+                    <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true"><span class="admin-nav-glyph">◫</span><span>Обзор</span></button>
+                    <button type="button" data-admin-panel="reports" role="tab" aria-selected="false"><span class="admin-nav-glyph">⚑</span><span>Жалобы</span></button>
+                    <button type="button" data-admin-panel="users" role="tab" aria-selected="false"><span class="admin-nav-glyph">♙</span><span>Пользователи</span></button>
+                    <button type="button" data-admin-panel="bots" role="tab" aria-selected="false"><span class="admin-nav-glyph">⌘</span><span>Боты</span></button>
+                    <button type="button" data-admin-panel="roles" role="tab" aria-selected="false"><span class="admin-nav-glyph">◇</span><span>Роли и права</span></button>
+                    <button type="button" data-admin-panel="audit" role="tab" aria-selected="false"><span class="admin-nav-glyph">≡</span><span>Журнал действий</span></button>
+                    <button type="button" data-admin-panel="resources" role="tab" aria-selected="false"><span class="admin-nav-glyph">▥</span><span>Ресурсы</span></button>
+                  </nav>
+                  <div class="admin-sidebar-footer">
+                    <p>Сессия администратора активна</p>
+                    <button class="admin-logout-button" id="admin-logout-button" type="button">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
+                      <span>Выйти</span>
+                    </button>
+                  </div>
+                </aside>
+                <div class="admin-content-column">
+                  <div class="admin-heading">
+                    <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
+                    <button class="small-action" id="admin-refresh" type="button">Обновить</button>
+                  </div>
+                  <div class="admin-content-scroll">
+                    <p class="form-message admin-status" id="admin-status" role="status" aria-live="polite">Загружаем настройки панели…</p>
 
               <section class="admin-console-panel" data-admin-content="overview" id="admin-console-overview">
                 <div class="admin-stats-grid" id="admin-stats-grid">
@@ -525,7 +589,36 @@ app.innerHTML = `
                   <article><strong>Модератор</strong><p>Просмотр пользователей, проверка аккаунтов, обработка жалоб, статистика и журнал действий.</p></article>
                   <article><strong>Поддержка</strong><p>Просмотр аккаунтов, зарегистрированных устройств и обращений. Без блокировок и изменения идентификаторов.</p></article>
                 </div>
-                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API.</p>
+                <section id="admin-role-management" hidden>
+                  <div class="admin-section-heading">
+                    <div><h3>Отдельные административные учётные записи</h3><p>Приглашённые сотрудники создаются в отдельной системе управления — без SKY ID, пользовательских чатов и устройств.</p></div>
+                  </div>
+                  <form class="admin-bot-form" id="admin-role-invite-form">
+                    <label for="admin-role-invite-name">Имя сотрудника</label>
+                    <input id="admin-role-invite-name" type="text" maxlength="48" required placeholder="Имя для панели управления" />
+                    <label for="admin-role-invite-login">Логин для входа</label>
+                    <input id="admin-role-invite-login" type="text" minlength="3" maxlength="32" required autocapitalize="none" spellcheck="false" placeholder="Логин сотрудника" />
+                    <label for="admin-role-invite-role">Роль</label>
+                    <select id="admin-role-invite-role">
+                      <option value="admin">Администратор</option>
+                      <option value="moderator">Модератор</option>
+                      <option value="support">Поддержка</option>
+                    </select>
+                    <button class="small-action" id="admin-role-invite-submit" type="submit">Создать приглашение</button>
+                  </form>
+                  <p class="form-message" id="admin-role-invite-status" role="status" aria-live="polite"></p>
+                  <div class="admin-bot-token" id="admin-role-invite-output" hidden>
+                    <label for="admin-role-invite-url">Одноразовая ссылка регистрации</label>
+                    <input id="admin-role-invite-url" type="text" readonly />
+                    <button class="small-action" id="admin-role-invite-copy" type="button">Скопировать ссылку</button>
+                    <p class="privacy-note">Передай ссылку и указанный логин только приглашённому сотруднику. Ссылка действует 24 часа и используется один раз.</p>
+                  </div>
+                  <div class="admin-section-heading"><div><h3>Административные учётные записи</h3><p>Изменение роли действует сразу. Отключение отзывает все активные admin-сессии.</p></div></div>
+                  <div class="admin-user-list" id="admin-principals-list"><p class="empty-state">Список сотрудников ещё не загружен.</p></div>
+                  <div class="admin-section-heading"><div><h3>Ожидают регистрации</h3><p>Неиспользованные приглашения можно отменить.</p></div></div>
+                  <div class="admin-user-list" id="admin-invitations-list"><p class="empty-state">Приглашения ещё не загружены.</p></div>
+                </section>
+                <p class="privacy-note">Роли работают на сервере: скрытие кнопок в интерфейсе не заменяет проверку разрешений API. Владелец единственный и не может быть назначен через приглашение.</p>
               </section>
 
               <section class="admin-console-panel" data-admin-content="audit" id="admin-console-audit" hidden>
@@ -536,31 +629,24 @@ app.innerHTML = `
               </section>
 
               <section class="admin-console-panel" data-admin-content="resources" id="admin-console-resources" hidden>
-                <div class="admin-summary-row">
-                  <div class="admin-summary-card"><span>Тариф Cloudflare</span><strong id="admin-plan">Workers Free</strong></div>
-                  <div class="admin-summary-card"><span>Cloudflare Analytics</span><strong id="admin-analytics-state">Не подключён</strong></div>
-                  <div class="admin-summary-card"><span>Данные актуальны на</span><strong id="admin-updated-at">—</strong></div>
+                <div class="admin-section-heading">
+                  <div><h3>Использование VDS</h3><p>Фактические запросы, трафик, нагрузка Node.js и PostgreSQL.</p></div>
+                  <button class="small-action" id="admin-runtime-refresh" type="button">Обновить</button>
                 </div>
-                <section class="admin-section" aria-labelledby="admin-workers-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-workers-title">Workers</h3><p>Запросы и время CPU на один вызов.</p></div><span class="admin-source-state" id="admin-workers-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-workers-metrics"></div>
+                <div class="admin-summary-row">
+                  <div class="admin-summary-card"><span>HTTP-запросы сегодня</span><strong id="admin-runtime-today-requests">—</strong></div>
+                  <div class="admin-summary-card"><span>Трафик сегодня</span><strong id="admin-runtime-today-traffic">—</strong></div>
+                  <div class="admin-summary-card"><span>Время работы процесса</span><strong id="admin-runtime-uptime">—</strong></div>
+                </div>
+                <section class="admin-section" aria-labelledby="admin-runtime-usage-title">
+                  <div class="admin-section-heading"><div><h3 id="admin-runtime-usage-title">Счётчики сервера</h3><p>Сегодня и за всё время сбора статистики.</p></div><span class="admin-source-state" id="admin-runtime-source">Ожидает данных</span></div>
+                  <div class="admin-metrics-grid" id="admin-runtime-metrics"><p class="empty-state">Загружаем статистику…</p></div>
                 </section>
-                <section class="admin-section" aria-labelledby="admin-d1-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-d1-title">D1 Databases</h3><p>Чтение, запись, объём хранения и лимиты баз.</p></div><span class="admin-source-state" id="admin-d1-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-d1-metrics"></div>
-                </section>
-                <section class="admin-section" aria-labelledby="admin-do-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-do-title">Durable Objects</h3><p>Вызовы, хранилище и доступная длительность выполнения.</p></div><span class="admin-source-state" id="admin-do-source">Нет данных</span></div>
-                  <div class="admin-metrics-grid" id="admin-do-metrics"></div>
-                </section>
-                <section class="admin-section" aria-labelledby="admin-runtime-title">
-                  <div class="admin-section-heading"><div><h3 id="admin-runtime-title">Ограничения на один запрос</h3><p>Технические пределы платформы, а не общая дневная квота.</p></div></div>
-                  <div class="admin-static-limits" id="admin-runtime-limits"></div>
-                </section>
-                <section class="admin-notes-panel"><h3>Пояснения</h3><ul id="admin-notes"></ul>
-                  <p id="admin-analytics-help" class="privacy-note">Для фактического использования понадобится read-only токен Cloudflare Analytics.</p>
-                </section>
+                <p class="privacy-note">Трафик учитывает тела HTTP-запросов и ответов, а также WebSocket-пакеты. Заголовки и расходы TCP/TLS сюда не входят. Содержимое сообщений не сохраняется.</p>
               </section>
+                  </div>
+                </div>
+              </div>
             </section>
           </div>
 
@@ -576,6 +662,10 @@ app.innerHTML = `
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span>
               <span>Чаты</span>
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
+              <span>Настройки</span>
             </button>
             <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
@@ -593,7 +683,6 @@ app.innerHTML = `
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
               <span>Боты</span>
             </button>
-            <span class="rail-nav-spacer" aria-hidden="true"></span>
             <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
               <span>Контакты</span>
@@ -601,10 +690,6 @@ app.innerHTML = `
             <button class="bottom-nav-item admin-nav-item" type="button" data-main-nav="admin" aria-label="Админ-панель" hidden>
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
               <span>Админка</span>
-            </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5L8 16l1.1-.9a7.4 7.4 0 0 1 0-1.8L8 12.4l1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7.4 7.4 0 0 1-.1 1.7Z"/></svg></span>
-              <span>Настройки</span>
             </button>
           </nav>
         </div>
@@ -630,14 +715,199 @@ if (messengerTopbar && chatSidebarRoot) chatSidebarRoot.prepend(messengerTopbar)
 
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
 const tabList = document.querySelector<HTMLElement>(".tab-list");
+const contactSearchDialog = document.createElement("dialog");
+contactSearchDialog.id = "contact-search-dialog";
+contactSearchDialog.className = "sky-dialog contact-search-dialog";
+contactSearchDialog.innerHTML = `
+  <form id="contact-search-form" class="sky-dialog-card">
+    <header class="sky-dialog-header">
+      <div><p class="eyebrow">НОВЫЙ КОНТАКТ</p><h2>Найти по SKY ID</h2></div>
+      <button class="dialog-close-button" type="button" data-close-search aria-label="Закрыть">×</button>
+    </header>
+    <p class="sky-dialog-copy">Введи девятизначный SKY ID пользователя. Номер телефона и имя для поиска не нужны.</p>
+    <label for="contact-search-public-id">SKY ID</label>
+    <div class="contact-search-row">
+      <input id="contact-search-public-id" inputmode="numeric" maxlength="9"
+        autocomplete="off" placeholder="Например, 123456789" required />
+      <button class="install-button" id="contact-search-submit" type="submit">Найти</button>
+    </div>
+    <p class="form-message" id="contact-search-status" role="status" aria-live="polite"></p>
+  </form>`;
+const contactProfileDialog = document.createElement("dialog");
+contactProfileDialog.id = "contact-profile-dialog";
+contactProfileDialog.className = "sky-dialog contact-profile-dialog";
+contactProfileDialog.innerHTML = `
+  <section class="profile-dialog-card" aria-labelledby="contact-profile-name">
+    <header class="profile-dialog-header">
+      <span class="profile-dialog-label">ПРОФИЛЬ SKY</span>
+      <div class="profile-menu-anchor">
+        <button class="profile-menu-trigger" id="profile-menu-trigger" type="button"
+          aria-label="Действия с контактом" aria-expanded="false" aria-controls="profile-actions-menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+        </button>
+        <div class="profile-actions-menu" id="profile-actions-menu" hidden>
+          <button type="button" data-profile-action="share">Поделиться контактом</button>
+          <button type="button" data-profile-action="block">Заблокировать</button>
+          <button type="button" data-profile-action="edit">Изменить контакт</button>
+          <button type="button" data-profile-action="delete">Удалить контакт</button>
+          <button type="button" class="profile-report-action" data-profile-action="report">Пожаловаться</button>
+        </div>
+      </div>
+      <button class="dialog-close-button" type="button" data-close-profile aria-label="Закрыть">×</button>
+    </header>
+    <div class="profile-identity">
+      <div class="profile-large-avatar" id="contact-profile-avatar" aria-hidden="true">SK</div>
+      <h2 id="contact-profile-name">Пользователь SKY</h2>
+      <p class="profile-id-line">SKY ID <strong id="contact-profile-id"></strong></p>
+      <span class="profile-verified" id="contact-profile-verified" hidden>✓ Подтверждённый аккаунт</span>
+      <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
+    </div>
+    <div class="profile-primary-actions">
+      <button class="profile-primary-button" id="contact-profile-message" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg>
+        <span>Написать</span>
+      </button>
+      <button class="profile-secondary-button" type="button" disabled title="Голосовые звонки пока не подключены">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
+        <span>Звонок</span>
+      </button>
+      <button class="profile-secondary-button" type="button" disabled title="Видеозвонки пока не подключены">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+        <span>Видео</span>
+      </button>
+    </div>
+    <section class="profile-detail-section">
+      <div class="profile-id-copy">
+        <div><span class="profile-detail-caption">SKY ID</span><strong id="contact-profile-id-copy"></strong></div>
+        <button type="button" class="profile-copy-button" id="contact-profile-copy-id">Копировать</button>
+      </div>
+      <div class="profile-qr-panel">
+        <div class="profile-qr-code" id="contact-profile-qr-code"></div>
+        <strong>QR-код профиля</strong>
+        <p>Отсканируй, чтобы открыть этот профиль в SKY.</p>
+      </div>
+    </section>
+    <section class="profile-media-section">
+      <div><h3>Фото и видео</h3><span>Общие медиа</span></div>
+      <p>Здесь появятся фотографии и видео из переписки после подключения отправки медиафайлов.</p>
+    </section>
+    <p class="form-message profile-dialog-status" id="contact-profile-status" role="status" aria-live="polite"></p>
+  </section>`;
+app.append(contactSearchDialog, contactProfileDialog);
+
+const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
+
+type DeferredPwaInstallPrompt = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
+type NavigatorWithWebAppInstall = Navigator & { install?: () => Promise<void> };
+
+const pwaInstallPanel = document.querySelector<HTMLElement>("#pwa-install-panel");
+const pwaInstallButton = document.querySelector<HTMLButtonElement>("#pwa-install-button");
+const pwaInstallHelp = document.querySelector<HTMLElement>("#pwa-install-help");
+const navigatorWithWebAppInstall = navigator as NavigatorWithWebAppInstall;
+const supportsWebAppInstall = typeof navigatorWithWebAppInstall.install === "function";
+const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalonePwa = window.matchMedia("(display-mode: standalone)").matches ||
+  Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+let deferredPwaInstallPrompt: DeferredPwaInstallPrompt | null = null;
+
+// Android: show our button only after the browser confirms it can display
+// the real, browser-owned install dialog. iPhone uses the supported Home Screen flow.
+if (pwaInstallPanel) {
+  pwaInstallPanel.hidden = isStandalonePwa || (!isAppleMobile && !supportsWebAppInstall);
+}
+if (isAppleMobile && pwaInstallHelp && !isStandalonePwa) {
+  pwaInstallHelp.textContent = "На iPhone: нажми «Поделиться» в Safari, затем «На экран Домой» и «Добавить».";
+  pwaInstallHelp.hidden = false;
+}
+
+window.addEventListener("beforeinstallprompt", (event: Event) => {
+  event.preventDefault();
+  deferredPwaInstallPrompt = event as DeferredPwaInstallPrompt;
+  if (pwaInstallPanel && !isStandalonePwa) pwaInstallPanel.hidden = false;
+});
+
+function showManualPwaInstallHelp(): void {
+  if (!pwaInstallHelp) return;
+  pwaInstallHelp.textContent = isAppleMobile
+    ? "На iPhone: открой SKY в Safari, нажми «Поделиться», затем «На экран Домой»."
+    : "В этом браузере нет встроенного окна установки. Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».";
+  pwaInstallHelp.hidden = false;
+}
+
+pwaInstallButton?.addEventListener("click", async () => {
+  if (pwaInstallButton.getAttribute("aria-disabled") === "true") return;
+  pwaInstallButton.setAttribute("aria-disabled", "true");
+  try {
+    if (supportsWebAppInstall) {
+      // Call from the click handler so the browser receives the user gesture.
+      await navigatorWithWebAppInstall.install!.call(navigator);
+      if (pwaInstallHelp) {
+        pwaInstallHelp.textContent = "SKY установлено или уже добавлено на главный экран.";
+        pwaInstallHelp.hidden = false;
+      }
+      pwaInstallPanel?.setAttribute("hidden", "");
+    } else if (deferredPwaInstallPrompt) {
+      const installPrompt = deferredPwaInstallPrompt;
+      deferredPwaInstallPrompt = null;
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        if (pwaInstallHelp) {
+          pwaInstallHelp.textContent = "Подтверди установку SKY в окне браузера. Значок появится на главном экране.";
+          pwaInstallHelp.hidden = false;
+        }
+      } else {
+        showManualPwaInstallHelp();
+      }
+    } else {
+      showManualPwaInstallHelp();
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      if (pwaInstallHelp) {
+        pwaInstallHelp.textContent = "Установка отменена. Её можно запустить ещё раз из меню браузера.";
+        pwaInstallHelp.hidden = false;
+      }
+    } else {
+      showManualPwaInstallHelp();
+    }
+  } finally {
+    pwaInstallButton.removeAttribute("aria-disabled");
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredPwaInstallPrompt = null;
+  if (pwaInstallPanel) pwaInstallPanel.hidden = true;
+});
+
 const panels = {
   login: document.querySelector<HTMLElement>("#panel-login"),
   register: document.querySelector<HTMLElement>("#panel-register"),
   recoveryInfo: document.querySelector<HTMLElement>("#panel-recovery-info"),
 };
 
+// Hide the desktop auth tabs immediately on phones/touch-first devices,
+// including when the browser requests a desktop-width viewport.
+if (tabList && mobileAuthLayout.matches) {
+  tabList.hidden = true;
+  tabList.style.setProperty("display", "none", "important");
+}
+
 const loginForm = document.querySelector<HTMLFormElement>("#login-form");
 const registerForm = document.querySelector<HTMLFormElement>("#register-form");
+const adminSetupPanel = document.querySelector<HTMLElement>("#panel-admin-setup");
+const adminSetupForm = document.querySelector<HTMLFormElement>("#admin-setup-form");
+const adminSetupNameInput = document.querySelector<HTMLInputElement>("#admin-register-name");
+const adminSetupLoginInput = document.querySelector<HTMLInputElement>("#admin-register-login");
+const adminSetupPasswordInput = document.querySelector<HTMLInputElement>("#admin-register-password");
+const adminBootstrapTokenInput = document.querySelector<HTMLInputElement>("#admin-bootstrap-token");
+const adminSetupSubmit = document.querySelector<HTMLButtonElement>("#admin-setup-submit");
+const adminSetupMessage = document.querySelector<HTMLElement>("#admin-setup-message");
 const recoveryForm = document.querySelector<HTMLFormElement>("#recovery-form");
 const recoveryButton = document.querySelector<HTMLButtonElement>("#recovery-submit");
 const recoveryMessage = document.querySelector<HTMLElement>("#recovery-message");
@@ -663,6 +933,7 @@ const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-vi
 const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
 const chatCategoryTabs = document.querySelector<HTMLElement>("#chat-category-tabs");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button");
+const adminLogoutButton = document.querySelector<HTMLButtonElement>("#admin-logout-button");
 const adminNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="admin"]');
 const adminRefreshButton = document.querySelector<HTMLButtonElement>("#admin-refresh");
 const adminPanelButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-admin-panel]")];
@@ -675,6 +946,18 @@ const adminReportsList = document.querySelector<HTMLElement>("#admin-reports-lis
 const adminReportFilter = document.querySelector<HTMLSelectElement>("#admin-report-filter");
 const adminAuditList = document.querySelector<HTMLElement>("#admin-audit-list");
 const adminAuditRefreshButton = document.querySelector<HTMLButtonElement>("#admin-audit-refresh");
+const adminRoleManagement = document.querySelector<HTMLElement>("#admin-role-management");
+const adminRoleInviteForm = document.querySelector<HTMLFormElement>("#admin-role-invite-form");
+const adminRoleInviteName = document.querySelector<HTMLInputElement>("#admin-role-invite-name");
+const adminRoleInviteLogin = document.querySelector<HTMLInputElement>("#admin-role-invite-login");
+const adminRoleInviteRole = document.querySelector<HTMLSelectElement>("#admin-role-invite-role");
+const adminRoleInviteSubmit = document.querySelector<HTMLButtonElement>("#admin-role-invite-submit");
+const adminRoleInviteStatus = document.querySelector<HTMLElement>("#admin-role-invite-status");
+const adminRoleInviteOutput = document.querySelector<HTMLElement>("#admin-role-invite-output");
+const adminRoleInviteUrl = document.querySelector<HTMLInputElement>("#admin-role-invite-url");
+const adminRoleInviteCopy = document.querySelector<HTMLButtonElement>("#admin-role-invite-copy");
+const adminPrincipalsList = document.querySelector<HTMLElement>("#admin-principals-list");
+const adminInvitationsList = document.querySelector<HTMLElement>("#admin-invitations-list");
 const adminBotsList = document.querySelector<HTMLElement>("#admin-bots-list");
 const adminBotForm = document.querySelector<HTMLFormElement>("#admin-bot-form");
 const adminBotName = document.querySelector<HTMLInputElement>("#admin-bot-name");
@@ -684,21 +967,22 @@ const adminBotPermissions = document.querySelector<HTMLSelectElement>("#admin-bo
 const adminBotStatus = document.querySelector<HTMLElement>("#admin-bot-status");
 const adminBotToken = document.querySelector<HTMLElement>("#admin-bot-token");
 const adminStatus = document.querySelector<HTMLElement>("#admin-status");
-const adminPlan = document.querySelector<HTMLElement>("#admin-plan");
-const adminAnalyticsState = document.querySelector<HTMLElement>("#admin-analytics-state");
-const adminUpdatedAt = document.querySelector<HTMLElement>("#admin-updated-at");
-const adminWorkersSource = document.querySelector<HTMLElement>("#admin-workers-source");
-const adminD1Source = document.querySelector<HTMLElement>("#admin-d1-source");
-const adminDoSource = document.querySelector<HTMLElement>("#admin-do-source");
-const adminWorkersMetrics = document.querySelector<HTMLElement>("#admin-workers-metrics");
-const adminD1Metrics = document.querySelector<HTMLElement>("#admin-d1-metrics");
-const adminDoMetrics = document.querySelector<HTMLElement>("#admin-do-metrics");
-const adminRuntimeLimits = document.querySelector<HTMLElement>("#admin-runtime-limits");
-const adminNotes = document.querySelector<HTMLElement>("#admin-notes");
-const adminAnalyticsHelp = document.querySelector<HTMLElement>("#admin-analytics-help");
+const adminRuntimeRefreshButton = document.querySelector<HTMLButtonElement>("#admin-runtime-refresh");
+const adminRuntimeGrid = document.querySelector<HTMLElement>("#admin-runtime-metrics");
+const adminRuntimeTodayRequests = document.querySelector<HTMLElement>("#admin-runtime-today-requests");
+const adminRuntimeTodayTraffic = document.querySelector<HTMLElement>("#admin-runtime-today-traffic");
+const adminRuntimeUptime = document.querySelector<HTMLElement>("#admin-runtime-uptime");
+const adminRuntimeSource = document.querySelector<HTMLElement>("#admin-runtime-source");
 const deviceManagementRefreshButton = document.querySelector<HTMLButtonElement>("#device-management-refresh");
 const deviceManagementStatus = document.querySelector<HTMLElement>("#device-management-status");
 const deviceManagementList = document.querySelector<HTMLElement>("#device-management-list");
+const profileAvatarPanel = document.querySelector<HTMLElement>("#profile-avatar-panel");
+const profileAvatarPreview = document.querySelector<HTMLElement>("#profile-avatar-preview");
+const profileAvatarFile = document.querySelector<HTMLInputElement>("#profile-avatar-file");
+const profileAvatarChoose = document.querySelector<HTMLButtonElement>("#profile-avatar-choose");
+const profileAvatarRemove = document.querySelector<HTMLButtonElement>("#profile-avatar-remove");
+const profileAvatarStatus = document.querySelector<HTMLElement>("#profile-avatar-status");
+const ownAccountAvatar = document.querySelector<HTMLElement>(".messenger-account-avatar");
 const historyBackupSaveButton = document.querySelector<HTMLButtonElement>("#history-backup-save");
 const historyBackupDownloadButton = document.querySelector<HTMLButtonElement>("#history-backup-download");
 const historyBackupStatus = document.querySelector<HTMLElement>("#history-backup-status");
@@ -718,7 +1002,7 @@ let activeAdminPanel = "overview";
 let recoveryProofAllowsLocalDrafts = false;
 let activeDeviceSession: ActiveDeviceSession | null = null;
 let mlsGroupManager: MlsGroupManager | null = null;
-let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts"> | null = null;
+let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts" | "getAvailableKeyPackageCount"> | null = null;
 let activeMlsReadReceiptFingerprint = "";
 let disposePendingRegistration: (() => void) | null = null;
 let busy = false;
@@ -734,6 +1018,72 @@ let livePongTimeout: number | null = null;
 let liveRetryDelay = 1000;
 let liveStopped = true;
 let liveAccountPublicId: string | null = null;
+let mlsKeyPackagePoolBusy = false;
+let mlsKeyPackagePoolRefreshPending = false;
+let mlsKeyPackagePoolRetryTimer: number | null = null;
+let mlsKeyPackagePoolRetryDelay = 1_000;
+const MLS_KEY_PACKAGE_POOL_TARGET = 8;
+
+function clearMlsKeyPackagePoolRetry(): void {
+  if (mlsKeyPackagePoolRetryTimer !== null) {
+    window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+    mlsKeyPackagePoolRetryTimer = null;
+  }
+  mlsKeyPackagePoolRetryDelay = 1_000;
+  mlsKeyPackagePoolRefreshPending = false;
+}
+
+function scheduleMlsKeyPackagePoolRetry(
+  session: ActiveDeviceSession,
+  manager: MlsGroupManager,
+): void {
+  if (mlsKeyPackagePoolRetryTimer !== null) window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+  const delay = mlsKeyPackagePoolRetryDelay;
+  mlsKeyPackagePoolRetryDelay = Math.min(mlsKeyPackagePoolRetryDelay * 2, 60_000);
+  mlsKeyPackagePoolRetryTimer = window.setTimeout(() => {
+    mlsKeyPackagePoolRetryTimer = null;
+    if (session !== activeDeviceSession || manager !== mlsGroupManager) return;
+    void replenishMlsKeyPackagePool();
+  }, delay);
+}
+
+async function replenishMlsKeyPackagePool(): Promise<void> {
+  const session = activeDeviceSession;
+  const manager = mlsGroupManager;
+  const transport = activeMlsReceiptTransport;
+  if (!session || !manager || !transport) return;
+  if (mlsKeyPackagePoolBusy) {
+    mlsKeyPackagePoolRefreshPending = true;
+    return;
+  }
+  if (mlsKeyPackagePoolRetryTimer !== null) {
+    window.clearTimeout(mlsKeyPackagePoolRetryTimer);
+    mlsKeyPackagePoolRetryTimer = null;
+  }
+
+  mlsKeyPackagePoolBusy = true;
+  try {
+    let available = await transport.getAvailableKeyPackageCount(session);
+    while (available < MLS_KEY_PACKAGE_POOL_TARGET) {
+      if (session !== activeDeviceSession || manager !== mlsGroupManager) return;
+      await manager.publishKeyPackage(crypto.randomUUID());
+      available += 1;
+    }
+    mlsKeyPackagePoolRetryDelay = 1_000;
+  } catch (error) {
+    console.warn("[SKY] Background MLS KeyPackage pool replenishment failed:", publicError(error));
+    if (session === activeDeviceSession && manager === mlsGroupManager &&
+        isRetryableMlsOutboxError(error)) {
+      scheduleMlsKeyPackagePoolRetry(session, manager);
+    }
+  } finally {
+    mlsKeyPackagePoolBusy = false;
+    if (mlsKeyPackagePoolRefreshPending) {
+      mlsKeyPackagePoolRefreshPending = false;
+      void replenishMlsKeyPackagePool();
+    }
+  }
+}
 
 function clearLiveSocketTimers(): void {
   if (liveReconnectTimer !== null) window.clearTimeout(liveReconnectTimer);
@@ -784,9 +1134,13 @@ function openLiveEventsSocket(): void {
       }
     }, 25_000);
 
+    // Keep an account-wide stock of device-bound KeyPackages ready before a chat is opened.
+    void replenishMlsKeyPackagePool();
     // Reconcile active and background inboxes missed while this browser was offline or asleep.
     void refreshMessenger().then(() => syncBackgroundMlsConversations());
-    if (activeConversation) void syncActiveMlsConversation();
+    if (activeConversation) {
+      void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
+    }
   });
 
   socket.addEventListener("message", (message) => {
@@ -804,6 +1158,14 @@ function openLiveEventsSocket(): void {
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
          value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
+
+    if (value.type === "conversation.changed" && value.conversationId === null) {
+      // The server emits this account-wide invalidation after another member
+      // consumes one of our pre-published KeyPackages.
+      void replenishMlsKeyPackagePool();
+      void refreshMessenger();
+      return;
+    }
 
     if (value.type === "receipt.updated") {
       if (typeof value.conversationId === "string" &&
@@ -855,8 +1217,7 @@ function openLiveEventsSocket(): void {
           if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
             await messengerRefresh;
           }
-          await syncActiveMlsConversation();
-          if (activeInvitationRole === "initiator") await refreshAvailableMlsKeyPackages();
+          await runAutomaticMlsConversationSetup(value.conversationId as string);
         })();
       } else {
         void messengerRefresh.then(() => syncBackgroundMlsConversation(value.conversationId as string));
@@ -917,6 +1278,8 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
 
   mlsOutboxRetryInFlight.clear();
   activeDeviceSession?.dispose();
@@ -927,6 +1290,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
+  // Publish a small stock of signed, device-bound KeyPackages as soon as the
+  // account device is ready. The peer never needs to open a conversation first.
+  void replenishMlsKeyPackagePool();
   await refreshDeviceManagement();
 
   let localRestoredCount: number | null = null;
@@ -977,12 +1343,30 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
 }
 
 function showTab(name: "login" | "register" | "recoveryInfo"): void {
-  if (tabList) tabList.hidden = false;
+  if (adminPortalMode === "setup" || adminPortalMode === "register") return;
+  if (adminPortalMode === "login") {
+    if (name !== "login") return;
+    if (tabList) tabList.hidden = true;
+    if (recoveryRoot) recoveryRoot.hidden = true;
+    if (accountPanel) accountPanel.hidden = true;
+    for (const [panelName, panel] of Object.entries(panels)) {
+      if (panel) panel.hidden = panelName !== "login";
+    }
+    return;
+  }
+
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = true;
 
   for (const [panelName, panel] of Object.entries(panels)) {
     if (panel) panel.hidden = panelName !== name;
+  }
+
+  if (tabList) {
+    const hideAuthTabs = mobileAuthLayout.matches;
+    tabList.hidden = hideAuthTabs;
+    if (hideAuthTabs) tabList.style.setProperty("display", "none", "important");
+    else tabList.style.removeProperty("display");
   }
 
   for (const button of tabButtons) {
@@ -1058,198 +1442,162 @@ function setAvailability(registration: boolean, authentication: boolean): void {
   }
 }
 
-function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user"): void {
+function showAdminAccount(name: string, role: "owner" | "admin" | "moderator" | "support"): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
   if (accountPanel) accountPanel.hidden = false;
-  if (accountHeading) accountHeading.textContent = message;
-  if (accountCopy) accountCopy.textContent = `${name} · SKY ID ${id}`;
+  if (accountHeading) accountHeading.textContent = "Отдельная административная система";
+  if (accountCopy) accountCopy.textContent = name + " · Администратор";
   if (topAccountName) topAccountName.textContent = name;
-  if (topAccountId) topAccountId.textContent = "SKY ID " + id;
-  showMainView("chats");
+  if (profileAvatarPanel) profileAvatarPanel.hidden = true;
+  if (topAccountId) {
+    topAccountId.textContent = "Административная сессия";
+    topAccountId.hidden = true;
+  }
   if (mainSearchInput) mainSearchInput.value = "";
-  if (logoutButton) logoutButton.disabled = false;
+  if (logoutButton) logoutButton.hidden = true;
+  if (adminLogoutButton) {
+    adminLogoutButton.hidden = false;
+    adminLogoutButton.disabled = false;
+  }
   activeAccountRole = role;
   refreshAdminPanelAccess();
+  if (adminNavButton) adminNavButton.hidden = true;
+  showMainView("admin");
+  setAdminPanel("overview");
+  void refreshAdminPanel();
+}
+
+function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user", verified = false): void {
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+
+  if (accountPanel) accountPanel.hidden = false;
+  if (accountHeading) accountHeading.textContent = message;
+  if (accountCopy) {
+    accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id}`));
+    if (verified) accountCopy.append(createVerifiedBadge());
+  }
+  if (topAccountName) {
+    topAccountName.replaceChildren(document.createTextNode(name));
+    if (verified) topAccountName.append(createVerifiedBadge());
+  }
+  if (topAccountId) {
+    topAccountId.textContent = "SKY ID " + id;
+    topAccountId.hidden = false;
+  }
+  if (logoutButton) logoutButton.hidden = false;
+  if (mainSearchInput) mainSearchInput.value = "";
+  if (logoutButton) logoutButton.disabled = false;
+  if (adminLogoutButton) adminLogoutButton.disabled = false;
+  activeAccountRole = role;
+  refreshAdminPanelAccess();
+  if (profileAvatarPanel) profileAvatarPanel.hidden = role !== "user";
   if (adminNavButton) adminNavButton.hidden = role === "user";
-  if (role === "user" && document.querySelector<HTMLElement>("#main-view-admin")?.hidden === false) {
+  if (role === "user") void refreshOwnAvatarDisplay();
+
+  if (adminPortalMode === "login") {
+    showMainView("admin");
+    setAdminPanel("overview");
+    void refreshAdminPanel();
+  } else {
     showMainView("chats");
+    void openSharedProfileLink();
   }
 }
 
 
-function formatAdminValue(value: number, unit: string): string {
-  const safe = Math.max(0, value);
-  if (unit === "байт") {
-    if (safe >= 1_000_000_000) return (safe / 1_000_000_000).toFixed(2) + " GB";
-    if (safe >= 1_000_000) return (safe / 1_000_000).toFixed(1) + " MB";
-    if (safe >= 1_000) return (safe / 1_000).toFixed(1) + " KB";
+function formatRuntimeBytes(value: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = Math.max(0, value);
+  let unitIndex = 0;
+  while (amount >= 1024 && unitIndex < units.length - 1) {
+    amount /= 1024;
+    unitIndex += 1;
   }
-  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(safe) + " " + unit;
+  return new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: unitIndex === 0 ? 0 : 2,
+  }).format(amount) + " " + units[unitIndex];
 }
-function adminMetricCard(metric: AdminMetric): HTMLElement {
+
+function formatRuntimeDuration(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(value / 86_400);
+  const hours = Math.floor((value % 86_400) / 3_600);
+  const minutes = Math.floor((value % 3_600) / 60);
+  if (days) return days + " дн. " + hours + " ч.";
+  if (hours) return hours + " ч. " + minutes + " мин.";
+  return minutes + " мин. " + (value % 60) + " сек.";
+}
+
+function createRuntimeMetric(label: string, value: string, note: string): HTMLElement {
   const card = document.createElement("article");
   card.className = "admin-metric-card";
-  card.dataset.status = metric.status;
   const heading = document.createElement("div");
   heading.className = "admin-metric-heading";
-  const label = document.createElement("strong");
-  label.textContent = metric.label;
-  const period = document.createElement("span");
-  period.textContent = metric.period;
-  heading.append(label, period);
-
-  const values = document.createElement("div");
-  values.className = "admin-metric-values";
+  const title = document.createElement("strong");
+  title.textContent = label;
+  heading.append(title);
   const used = document.createElement("div");
   used.className = "admin-metric-used";
-  const usedLabel = document.createElement("span");
-  usedLabel.textContent = "Использовано";
-  const usedValue = document.createElement("strong");
-  usedValue.textContent = metric.used === null ? "Нет данных" : formatAdminValue(metric.used, metric.unit);
-  used.append(usedLabel, usedValue);
-  const remaining = document.createElement("div");
-  remaining.className = "admin-metric-remaining";
-  const remainingLabel = document.createElement("span");
-  remainingLabel.textContent = metric.limitKind === "included"
-    ? "Осталось до платного объёма"
-    : "Осталось";
-  const remainingValue = document.createElement("strong");
-  remainingValue.textContent = metric.remaining === null
-    ? metric.limit === null ? "Нет общего лимита" : "Не рассчитано"
-    : formatAdminValue(metric.remaining, metric.unit);
-  remaining.append(remainingLabel, remainingValue);
-  values.append(used, remaining);
-  card.append(heading, values);
-
-  if (metric.used !== null && metric.limit !== null && metric.limit > 0) {
-    const progress = document.createElement("div");
-    progress.className = "admin-progress";
-    progress.setAttribute("role", "progressbar");
-    progress.setAttribute("aria-label", metric.label);
-    progress.setAttribute("aria-valuemin", "0");
-    progress.setAttribute("aria-valuemax", "100");
-    const fill = document.createElement("span");
-    const percentage = Math.min(100, Math.max(0, metric.used / metric.limit * 100));
-    fill.style.width = percentage.toFixed(2) + "%";
-    progress.setAttribute("aria-valuenow", percentage.toFixed(1));
-    if (percentage >= 90) progress.dataset.level = "critical";
-    else if (percentage >= 75) progress.dataset.level = "warning";
-    progress.append(fill);
-    card.append(progress);
-  }
-  const limit = document.createElement("p");
-  limit.className = "admin-metric-limit";
-  limit.textContent = metric.limit === null
-    ? "Лимит: не установлен"
-    : (metric.limitKind === "included" ? "Включено: " : "Предел: ") + formatAdminValue(metric.limit, metric.unit);
-  card.append(limit);
-  if (metric.note) {
-    const note = document.createElement("p");
-    note.className = "admin-metric-note";
-    note.textContent = metric.note;
-    card.append(note);
-  }
+  const amount = document.createElement("strong");
+  amount.textContent = value;
+  used.append(amount);
+  const detail = document.createElement("p");
+  detail.className = "admin-metric-note";
+  detail.textContent = note;
+  card.append(heading, used, detail);
   return card;
 }
-function renderAdminMetricGroup(container: HTMLElement | null, metrics: AdminMetric[], group: AdminMetric["group"]): void {
-  if (!container) return;
-  container.replaceChildren();
-  const matches = metrics.filter((metric) => metric.group === group);
-  if (!matches.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty-state";
-    empty.textContent = "Показатели пока не получены.";
-    container.append(empty);
-    return;
-  }
-  for (const item of matches) container.append(adminMetricCard(item));
-}
-function renderAdminRuntimeLimits(plan: "free" | "paid"): void {
-  if (!adminRuntimeLimits) return;
-  const rows: Array<[string, string, string]> = [
-    ["Worker CPU на один запрос", plan === "free" ? "10 мс" : "30 сек по умолчанию · максимум 5 мин", "На один вызов"],
-    ["Память одного isolate", "128 MB", "На один isolate"],
-    ["Subrequests одного Worker-вызова", plan === "free" ? "50" : "10 000", "На один вызов"],
-    ["D1-запросов из одного Worker-вызова", plan === "free" ? "50" : "1 000", "На один вызов"],
-    ["Размер одной D1-базы", plan === "free" ? "500 MB" : "10 GB", "На одну базу"],
-    ["Хранилище D1 всего", plan === "free" ? "5 GB" : "1 TB", "Технический максимум аккаунта"],
-    ["Количество D1-баз", plan === "free" ? "10" : "1 000 000", "Технический максимум аккаунта"],
-    ["Классы Durable Objects", plan === "free" ? "100" : "500", "На аккаунт"],
-    ["Хранилище Durable Objects", plan === "free" ? "5 GB" : "Без общего лимита", "На аккаунт"],
-    ["Хранилище одного Durable Object", plan === "free" ? "1 GB" : "10 GB", "На один объект"],
-    ["D1 Time Travel", plan === "free" ? "7 дней" : "30 дней", "Глубина восстановления"],
+
+function renderAdminRuntimeMetrics(result: AdminRuntimeMetrics): void {
+  if (!adminRuntimeGrid) return;
+  const number = (value: number) => new Intl.NumberFormat("ru-RU").format(Math.max(0, value));
+  const incomingToday = result.today.httpRequestBytes + result.today.websocketInBytes;
+  const outgoingToday = result.today.httpResponseBytes + result.today.websocketOutBytes;
+  const incomingAll = result.lifetime.httpRequestBytes + result.lifetime.websocketInBytes;
+  const outgoingAll = result.lifetime.httpResponseBytes + result.lifetime.websocketOutBytes;
+  const averageToday = result.today.requests > 0
+    ? Math.round(result.today.durationMsTotal / result.today.requests) : 0;
+  const averageAll = result.lifetime.requests > 0
+    ? Math.round(result.lifetime.durationMsTotal / result.lifetime.requests) : 0;
+  const metrics: Array<[string, string, string]> = [
+    ["Запросы сегодня", number(result.today.requests), "Обработано приложением"],
+    ["Запросы за всё время", number(result.lifetime.requests), "С начала постоянного сбора статистики"],
+    ["Входящий трафик сегодня", formatRuntimeBytes(incomingToday), "HTTP + WebSocket"],
+    ["Исходящий трафик сегодня", formatRuntimeBytes(outgoingToday), "HTTP + WebSocket"],
+    ["Трафик за всё время", formatRuntimeBytes(incomingAll + outgoingAll), "Входящий и исходящий вместе"],
+    ["Ошибки сегодня", number(result.today.clientErrors) + " / " + number(result.today.serverErrors), "Коды 4xx / 5xx"],
+    ["Среднее время ответа", averageToday + " мс", "Сегодня · максимум " + number(result.today.durationMsMax) + " мс"],
+    ["Среднее время за всё время", averageAll + " мс", "За весь период"],
+    ["PostgreSQL", number(result.database.activeConnections) + " активных", number(result.database.idleConnections) + " свободных · " + number(result.database.waitingConnections) + " ожидают · максимум " + number(result.database.maxConnections)],
+    ["Память Node.js", formatRuntimeBytes(result.process.memoryRssBytes), "Текущий RSS процесса"],
+    ["CPU процесса", formatRuntimeDuration((result.process.cpuUserMs + result.process.cpuSystemMs) / 1000), "Суммарное CPU-время с запуска"],
+    ["Время работы", formatRuntimeDuration(result.process.uptimeSeconds), "Старт: " + adminDate(result.process.startedAt)],
   ];
-  adminRuntimeLimits.replaceChildren();
-  for (const [label, value, context] of rows) {
-    const row = document.createElement("div");
-    row.className = "admin-runtime-limit";
-    const title = document.createElement("span");
-    title.textContent = label;
-    const amount = document.createElement("strong");
-    amount.textContent = value;
-    const detail = document.createElement("small");
-    detail.textContent = context;
-    row.append(title, amount, detail);
-    adminRuntimeLimits.append(row);
+  adminRuntimeGrid.replaceChildren(...metrics.map(([label, value, note]) =>
+    createRuntimeMetric(label, value, note),
+  ));
+  if (adminRuntimeTodayRequests) adminRuntimeTodayRequests.textContent = number(result.today.requests);
+  if (adminRuntimeTodayTraffic) {
+    adminRuntimeTodayTraffic.textContent = formatRuntimeBytes(incomingToday + outgoingToday);
+  }
+  if (adminRuntimeUptime) adminRuntimeUptime.textContent = formatRuntimeDuration(result.process.uptimeSeconds);
+  if (adminRuntimeSource) {
+    adminRuntimeSource.textContent = "Обновлено " + new Date(result.asOf).toLocaleTimeString("ru-RU");
   }
 }
-function renderAdminDashboard(result: AdminLimitsResult): void {
-  if (adminPlan) adminPlan.textContent = result.plan === "free" ? "Workers Free" : "Workers Paid";
-  if (adminAnalyticsState) {
-    adminAnalyticsState.textContent = result.analyticsConnected
-      ? Object.values(result.sources).every((state) => state === "ready") ? "Подключён" : "Подключён частично"
-      : "Не подключён";
-  }
-  if (adminUpdatedAt) {
-    adminUpdatedAt.textContent = new Date(result.asOf).toLocaleString("ru-RU", {
-      dateStyle: "short", timeStyle: "medium", timeZone: "Europe/Vilnius",
-    }) + " (Вильнюс)";
-  }
-  if (adminWorkersSource) adminWorkersSource.textContent = result.sources.workers === "ready" ? "Данные получены" : "Нет данных";
-  if (adminD1Source) {
-    adminD1Source.textContent = result.sources.d1 === "ready"
-      ? "Данные получены"
-      : result.sources.d1 === "partial" ? "Данные частично" : "Нет данных";
-  }
-  if (adminDoSource) adminDoSource.textContent = result.sources.durableObjects === "ready" ? "Данные получены" : "Нет данных";
-  renderAdminMetricGroup(adminWorkersMetrics, result.metrics, "workers");
-  renderAdminMetricGroup(adminD1Metrics, result.metrics, "d1");
-  renderAdminMetricGroup(adminDoMetrics, result.metrics, "durable_objects");
-  renderAdminRuntimeLimits(result.plan);
-  if (adminNotes) {
-    adminNotes.replaceChildren();
-    for (const noteText of result.notes) {
-      const item = document.createElement("li");
-      item.textContent = noteText;
-      adminNotes.append(item);
-    }
-  }
-  if (adminAnalyticsHelp) {
-    adminAnalyticsHelp.textContent = result.analyticsConnected
-      ? "Analytics API подключён. Показатели Cloudflare могут поступать с задержкой."
-      : "Чтобы видеть фактическое использование и остаток, добавь в GitHub → Settings → Secrets and variables → Actions секрет CLOUDFLARE_ANALYTICS_API_TOKEN. Токен Cloudflare должен иметь только права Account Analytics Read и D1 Metadata Read; workflow сохранит его как Worker Secret, браузер его не получит.";
-  }
-  if (adminStatus) {
-    adminStatus.textContent = result.analyticsConnected
-      ? "Показатели загружены из Cloudflare Analytics. Для ограничений без счётчика остаток не рассчитывается."
-      : "Пределы тарифа показаны. Фактическое использование появится после подключения read-only Analytics API.";
-  }
-}
-async function refreshAdminDashboard(): Promise<void> {
-  if (activeAccountRole !== "owner" || adminRefreshBusy) return;
-  adminRefreshBusy = true;
-  if (adminRefreshButton) adminRefreshButton.disabled = true;
-  if (adminStatus) adminStatus.textContent = "Запрашиваем Cloudflare Analytics…";
-  try {
-    renderAdminDashboard(await loadAdminLimits());
-  } catch (error) {
-    if (adminStatus) adminStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить лимиты.";
-  } finally {
-    adminRefreshBusy = false;
-    if (adminRefreshButton) adminRefreshButton.disabled = false;
-  }
+
+async function refreshAdminRuntimeMetrics(): Promise<void> {
+  if (!adminRuntimeGrid) return;
+  adminRuntimeGrid.textContent = "Загружаем статистику VDS…";
+  const result = await adminConsoleApi.runtime();
+  renderAdminRuntimeMetrics(result);
+  adminSetStatus("Статистика VDS обновлена · " + adminDate(Date.parse(result.asOf)));
 }
 
 function adminSetStatus(message: string, isError = false): void {
@@ -1387,7 +1735,7 @@ function renderAdminUsers(users: AdminUser[]): void {
     const name = document.createElement("strong");
     name.textContent = user.displayName;
     const skyId = document.createElement("span");
-    skyId.textContent = "SKY ID " + user.skyId;
+    skyId.textContent = user.role === "user" ? "SKY ID " + user.skyId : "Отдельная административная учётная запись";
     identity.append(name, skyId);
     const state = document.createElement("span");
     state.className = "admin-status-chip";
@@ -1398,11 +1746,13 @@ function renderAdminUsers(users: AdminUser[]): void {
 
     const facts = document.createElement("p");
     facts.className = "admin-user-facts";
-    facts.textContent = (user.verified ? "Верифицирован" : "Не верифицирован") +
-      " · Роль: " + user.role +
-      " · Устройств: " + user.activeDevices +
-      " · Создан: " + adminDate(user.createdAt) +
-      " · Активность: " + adminDate(user.lastSeenAt);
+    facts.textContent = user.role === "user"
+      ? (user.verified ? "Верифицирован" : "Не верифицирован") +
+        " · Роль: пользователь · Устройств: " + user.activeDevices +
+        " · Создан: " + adminDate(user.createdAt) +
+        " · Активность: " + adminDate(user.lastSeenAt)
+      : "Роль: " + user.role + " · Создана: " + adminDate(user.createdAt) +
+        " · Вход и полномочия хранятся отдельно от мессенджера";
     card.append(facts);
     if (user.statusReason) {
       const reason = document.createElement("p");
@@ -1414,14 +1764,14 @@ function renderAdminUsers(users: AdminUser[]): void {
     const actions = document.createElement("div");
     actions.className = "admin-user-actions";
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator") {
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "moderator")) {
       actions.append(adminActionButton(
         user.verified ? "Снять верификацию" : "Верифицировать",
         () => updateAdminUser(user.id, { verified: !user.verified }),
       ));
     }
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin") {
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin")) {
       const idInput = document.createElement("input");
       idInput.className = "admin-inline-input";
       idInput.inputMode = "numeric";
@@ -1451,28 +1801,9 @@ function renderAdminUsers(users: AdminUser[]): void {
         user.status === "active" ? "small-action danger-action" : "small-action",
       ));
 
-      if (activeAccountRole === "owner") {
-        const roleSelect = document.createElement("select");
-        roleSelect.className = "admin-inline-select";
-        const roleOptions: Array<[string, string]> = [
-          ["user", "Обычный пользователь"], ["admin", "Администратор"],
-          ["moderator", "Модератор"], ["support", "Поддержка"],
-        ];
-        for (const [value, label] of roleOptions) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          roleSelect.append(option);
-        }
-        roleSelect.value = user.role === "owner" ? "user" : user.role;
-        roleSelect.disabled = user.role === "owner";
-        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
-          await updateAdminUser(user.id, { adminRole: roleSelect.value === "user" ? null : roleSelect.value });
-        }));
-      }
     }
 
-    if (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support") {
+    if (user.role === "user" && (activeAccountRole === "owner" || activeAccountRole === "admin" || activeAccountRole === "support")) {
       actions.append(adminActionButton("Устройства", async () => {
         const existing = card.querySelector<HTMLElement>(".admin-device-detail");
         if (existing) { existing.remove(); return; }
@@ -1526,7 +1857,7 @@ function renderAdminReports(reports: AdminReport[]): void {
     details.textContent = report.details;
     const meta = document.createElement("small");
     meta.textContent = "Отправитель: " + report.reporter.displayName + " · " +
-      adminDate(report.createdAt);
+      adminDate(report.createdAt) + (report.assignedAdminName ? " · Назначено: " + report.assignedAdminName : "");
     card.append(heading, details, meta);
     if (report.resolutionNote) {
       const note = document.createElement("p");
@@ -1616,7 +1947,7 @@ function renderAdminBots(bots: AdminBot[]): void {
     description.textContent = bot.description || "Без описания.";
     const meta = document.createElement("small");
     meta.textContent = "Команды: " + (bot.commands.length ? bot.commands.join(", ") : "не заданы") +
-      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt);
+      " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt) + " · Автор: " + bot.createdByName;
     card.append(heading, description, meta);
     if (activeAccountRole === "owner" || activeAccountRole === "admin") {
       const actions = document.createElement("div");
@@ -1673,7 +2004,7 @@ function renderAdminAudit(events: AdminAuditEvent[]): void {
     const action = document.createElement("strong");
     action.textContent = event.action;
     const actor = document.createElement("span");
-    actor.textContent = event.actor.displayName + " · SKY ID " + event.actor.skyId;
+    actor.textContent = event.actor.displayName + " · Администратор";
     const target = document.createElement("small");
     target.textContent = event.targetType + " · " + event.targetId;
     const date = document.createElement("small");
@@ -1689,6 +2020,149 @@ async function refreshAdminAudit(): Promise<void> {
   const result = await adminConsoleApi.audit();
   renderAdminAudit(result.events);
   adminSetStatus("Событий в журнале: " + result.events.length);
+}
+
+function adminRoleLabel(role: "owner" | "admin" | "moderator" | "support"): string {
+  switch (role) {
+    case "owner": return "Владелец";
+    case "admin": return "Администратор";
+    case "moderator": return "Модератор";
+    case "support": return "Поддержка";
+  }
+}
+
+async function refreshAdminInvitations(): Promise<void> {
+  if (activeAccountRole !== "owner") {
+    adminSetStatus("Управление административными ролями доступно только владельцу.");
+    return;
+  }
+  if (adminPrincipalsList) adminPrincipalsList.textContent = "Загружаем административные учётные записи…";
+  if (adminInvitationsList) adminInvitationsList.textContent = "Загружаем приглашения…";
+  const result = await adminConsoleApi.administrators();
+
+  if (adminPrincipalsList) {
+    adminPrincipalsList.replaceChildren();
+    if (!result.administrators.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Административных учётных записей пока нет.";
+      adminPrincipalsList.append(empty);
+    }
+    for (const admin of result.administrators) {
+      const card = document.createElement("article");
+      card.className = "admin-user-card";
+      const heading = document.createElement("div");
+      heading.className = "admin-user-heading";
+      const identity = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = admin.displayName;
+      const subtitle = document.createElement("span");
+      subtitle.textContent = "Отдельная admin-личность · " + admin.id;
+      identity.append(name, subtitle);
+      const state = document.createElement("span");
+      state.className = "admin-status-chip";
+      state.textContent = admin.disabledAt === null ? "Доступ активен" : "Отключён";
+      heading.append(identity, state);
+      const facts = document.createElement("p");
+      facts.className = "admin-user-facts";
+      facts.textContent = adminRoleLabel(admin.role) + " · Создана: " + adminDate(admin.createdAt) +
+        (admin.disabledAt === null ? "" : " · Отключена: " + adminDate(admin.disabledAt));
+      card.append(heading, facts);
+
+      if (admin.role !== "owner") {
+        const actions = document.createElement("div");
+        actions.className = "admin-user-actions";
+        const roleSelect = document.createElement("select");
+        roleSelect.className = "admin-inline-select";
+        roleSelect.setAttribute("aria-label", "Роль сотрудника " + admin.displayName);
+        for (const [value, label] of [
+          ["admin", "Администратор"],
+          ["moderator", "Модератор"],
+          ["support", "Поддержка"],
+        ] as const) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          roleSelect.append(option);
+        }
+        roleSelect.value = admin.role;
+        actions.append(roleSelect, adminActionButton("Сохранить роль", async () => {
+          try {
+            await adminConsoleApi.updateAdminPrincipal(admin.id, {
+              role: roleSelect.value as "admin" | "moderator" | "support",
+            });
+            adminSetStatus("Роль сотрудника обновлена.");
+            await refreshAdminInvitations();
+          } catch (error) {
+            adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить роль.", true);
+          }
+        }));
+        actions.append(adminActionButton(
+          admin.disabledAt === null ? "Отключить доступ" : "Восстановить доступ",
+          async () => {
+            try {
+              await adminConsoleApi.updateAdminPrincipal(admin.id, {
+                disabled: admin.disabledAt === null,
+              });
+              adminSetStatus(admin.disabledAt === null
+                ? "Доступ отключён, активные admin-сессии отозваны."
+                : "Доступ восстановлен. Сотрудник может войти снова.");
+              await refreshAdminInvitations();
+            } catch (error) {
+              adminSetStatus(error instanceof Error ? error.message : "Не удалось изменить доступ.", true);
+            }
+          },
+          admin.disabledAt === null ? "small-action danger-action" : "small-action",
+        ));
+        card.append(actions);
+      }
+      adminPrincipalsList.append(card);
+    }
+  }
+
+  if (adminInvitationsList) {
+    adminInvitationsList.replaceChildren();
+    if (!result.invitations.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Активных неиспользованных приглашений нет.";
+      adminInvitationsList.append(empty);
+    }
+    for (const invitation of result.invitations) {
+      const card = document.createElement("article");
+      card.className = "admin-user-card";
+      const heading = document.createElement("div");
+      heading.className = "admin-user-heading";
+      const title = document.createElement("strong");
+      title.textContent = invitation.displayName;
+      const state = document.createElement("span");
+      state.className = "admin-status-chip";
+      state.textContent = "Ожидает регистрации";
+      heading.append(title, state);
+      const facts = document.createElement("p");
+      facts.className = "admin-user-facts";
+      facts.textContent = adminRoleLabel(invitation.role) + " · Логин задан владельцем · До: " +
+        adminDate(invitation.expiresAt) + (invitation.createdBy ? " · Создал: " + invitation.createdBy : "");
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      actions.append(adminActionButton("Отменить приглашение", async () => {
+        try {
+          await adminConsoleApi.revokeAdminInvitation(invitation.id);
+          adminSetStatus("Приглашение отменено.");
+          await refreshAdminInvitations();
+        } catch (error) {
+          adminSetStatus(error instanceof Error ? error.message : "Не удалось отменить приглашение.", true);
+        }
+      }, "small-action danger-action"));
+      card.append(heading, facts, actions);
+      adminInvitationsList.append(card);
+    }
+  }
+
+  adminSetStatus(
+    "Административных учётных записей: " + result.administrators.length +
+    " · активных приглашений: " + result.invitations.length,
+  );
 }
 
 function setAdminPanel(name: string): void {
@@ -1707,9 +2181,11 @@ function refreshAdminPanelAccess(): void {
     button.hidden =
       (panel === "bots" && activeAccountRole !== "owner" && activeAccountRole !== "admin") ||
       (panel === "resources" && activeAccountRole !== "owner") ||
-      (panel === "audit" && activeAccountRole === "support");
+      (panel === "audit" && activeAccountRole === "support") ||
+      (panel === "roles" && activeAccountRole !== "owner");
   }
   if (adminBotForm) adminBotForm.hidden = activeAccountRole !== "owner" && activeAccountRole !== "admin";
+  if (adminRoleManagement) adminRoleManagement.hidden = activeAccountRole !== "owner";
 }
 
 async function refreshAdminPanel(): Promise<void> {
@@ -1724,9 +2200,9 @@ async function refreshAdminPanel(): Promise<void> {
       case "bots": await refreshAdminBots(); break;
       case "audit": await refreshAdminAudit(); break;
       case "resources":
-        if (activeAccountRole === "owner") await refreshAdminDashboard();
+        if (activeAccountRole === "owner") await refreshAdminRuntimeMetrics();
         break;
-      case "roles": adminSetStatus("Роли проверяются сервером при каждом запросе."); break;
+      case "roles": await refreshAdminInvitations(); break;
       default: setAdminPanel("overview"); await refreshAdminOverview();
     }
   } catch (error) {
@@ -1749,6 +2225,10 @@ for (const button of adminPanelButtons) {
 }
 
 adminRefreshButton?.addEventListener("click", () => { void refreshAdminPanel(); });
+adminRuntimeRefreshButton?.addEventListener("click", () => {
+  void refreshAdminRuntimeMetrics().catch((error) =>
+    adminSetStatus(error instanceof Error ? error.message : "Не удалось обновить статистику VDS.", true));
+});
 adminUsersRefreshButton?.addEventListener("click", () => {
   void refreshAdminUsers(adminUserSearch?.value ?? "").catch((error) =>
     adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить пользователей.", true));
@@ -1772,6 +2252,53 @@ adminAuditRefreshButton?.addEventListener("click", () => {
   void refreshAdminAudit().catch((error) =>
     adminSetStatus(error instanceof Error ? error.message : "Не удалось загрузить аудит.", true));
 });
+adminRoleInviteForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (activeAccountRole !== "owner" || busy || !adminRoleInviteName || !adminRoleInviteLogin || !adminRoleInviteRole) return;
+  const displayName = adminRoleInviteName.value.trim();
+  const login = adminRoleInviteLogin.value.trim();
+  const role = adminRoleInviteRole.value;
+  if (!displayName || !login || (role !== "admin" && role !== "moderator" && role !== "support")) {
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Заполни имя, логин и допустимую роль.";
+    return;
+  }
+  const submit = adminRoleInviteSubmit;
+  if (submit) submit.disabled = true;
+  if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Создаём отдельное административное приглашение…";
+  if (adminRoleInviteOutput) adminRoleInviteOutput.hidden = true;
+  try {
+    const result = await adminConsoleApi.createAdminInvitation({ displayName, login, role });
+    if (adminRoleInviteUrl) adminRoleInviteUrl.value = result.invitation.registrationUrl;
+    if (adminRoleInviteOutput) adminRoleInviteOutput.hidden = false;
+    if (adminRoleInviteStatus) {
+      adminRoleInviteStatus.textContent =
+        "Приглашение для роли «" + adminRoleLabel(result.invitation.role) +
+        "» создано. Передай ссылку и логин только этому сотруднику.";
+    }
+    adminRoleInviteForm.reset();
+    if (adminRoleInviteRole) adminRoleInviteRole.value = "admin";
+    await refreshAdminInvitations();
+    await refreshAdminOverview();
+  } catch (error) {
+    if (adminRoleInviteStatus) {
+      adminRoleInviteStatus.textContent = error instanceof Error ? error.message : "Не удалось создать приглашение.";
+    }
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
+adminRoleInviteCopy?.addEventListener("click", async () => {
+  if (!adminRoleInviteUrl?.value) return;
+  try {
+    await navigator.clipboard.writeText(adminRoleInviteUrl.value);
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Одноразовая ссылка скопирована.";
+  } catch {
+    adminRoleInviteUrl.focus();
+    adminRoleInviteUrl.select();
+    if (adminRoleInviteStatus) adminRoleInviteStatus.textContent = "Скопируй выделенную ссылку вручную.";
+  }
+});
+
 adminBotForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions) return;
@@ -2033,6 +2560,7 @@ function mountRecoveryEnrollment(
   masterKey: CryptoKey,
   recoveryKeyEnvelope: string,
   role: "owner" | "admin" | "moderator" | "support" | "user",
+  verified: boolean,
 ): void {
   if (!recoveryRoot) {
     setStatus(
@@ -2053,7 +2581,7 @@ function mountRecoveryEnrollment(
     onComplete: async (phrase) => {
       await authFlow.enrollRecoveryPhrase(phrase, masterKey, recoveryKeyEnvelope);
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен", role);
+      showAccount(name, id, "Вход выполнен", role, verified);
       setStatus(
         "Прежний код восстановления подтверждён. Фраза не отправлялась серверу.",
         "online",
@@ -2061,7 +2589,7 @@ function mountRecoveryEnrollment(
     },
     onCancel: () => {
       activeRecoveryDispose = null;
-      showAccount(name, id, "Вход выполнен", role);
+      showAccount(name, id, "Вход выполнен", role, verified);
       setStatus(
         "Recovery phrase не настроена. Аккаунт остаётся доступен, но для включения восстановления потребуется повторный вход.",
         "offline",
@@ -2104,6 +2632,23 @@ async function persistAccountKeyForDevice(
 }
 
 async function restoreRememberedSession(): Promise<void> {
+  if (adminPortalMode === "setup" || adminPortalMode === "register") return;
+  if (adminPortalMode === "login") {
+    try {
+      const admin = await adminAuthFlow.getCurrentAdmin();
+      showAdminAccount(admin.displayName, admin.role);
+      setStatus("Административная сессия восстановлена. Загружаем панель управления…", "online");
+    } catch (error) {
+      const status = typeof error === "object" && error !== null && "status" in error
+        ? (error as { status?: unknown }).status : undefined;
+      if (status === 401) {
+        setStatus("Войди в отдельную административную систему.", "locked");
+        return;
+      }
+      setStatus("Не удалось проверить административную сессию: " + publicError(error), "offline");
+    }
+    return;
+  }
   let account: Awaited<ReturnType<typeof authApi.getCurrentAccount>>;
   try {
     account = await authApi.getCurrentAccount();
@@ -2150,7 +2695,7 @@ async function restoreRememberedSession(): Promise<void> {
 
   accountMasterKey = stored.masterKey;
   activeAccountPublicId = account.id;
-  showAccount(account.name, account.id, "Сессия восстановлена", account.role);
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified);
   setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
 
   try {
@@ -2162,14 +2707,182 @@ async function restoreRememberedSession(): Promise<void> {
       "offline",
     );
   }
-  await refreshMessenger();
+  if (adminPortalMode === "login") {
+    setStatus("Администратор вошёл. Загружаем панель управления…", "online");
+    void refreshAdminPanel();
+  } else {
+    await refreshMessenger();
+  }
+}
+
+const SESSION_LEASE_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
+let sessionLeaseRefreshInFlight = false;
+let lastSessionLeaseRefreshAt = 0;
+
+async function refreshSessionLease(): Promise<void> {
+  if (busy || historyBackupBusy || !accountMasterKey || !activeAccountPublicId || sessionLeaseRefreshInFlight) return;
+  if (Date.now() - lastSessionLeaseRefreshAt < 5 * 60 * 1000) return;
+
+  sessionLeaseRefreshInFlight = true;
+  try {
+    await authApi.getCurrentAccount();
+    lastSessionLeaseRefreshAt = Date.now();
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+    if (status === 401) {
+      setStatus("Серверная сессия завершена или отозвана. Войди снова, чтобы продолжить.", "locked");
+    }
+  } finally {
+    sessionLeaseRefreshInFlight = false;
+  }
+}
+
+// The server renews the HttpOnly cookie and its matching database expiry together.
+window.setInterval(() => {
+  void refreshSessionLease();
+}, SESSION_LEASE_REFRESH_INTERVAL_MS);
+
+function prepareAdminLoginPortal(): void {
+  if (adminPortalMode !== "login") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = panel !== panels.login;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+
+  const heading = panels.login?.querySelector("h2");
+  const description = panels.login?.querySelector(".section-copy");
+  if (heading) heading.textContent = "Отдельный вход администратора";
+  if (description) description.textContent =
+    "Эта учётная запись не является аккаунтом мессенджера. Здесь нет SKY ID, устройств и переписок.";
+  const loginLabel = panels.login?.querySelector<HTMLLabelElement>('label[for="login-identifier"]');
+  const loginInput = panels.login?.querySelector<HTMLInputElement>("#login-identifier");
+  if (loginLabel) loginLabel.textContent = "Логин администратора";
+  if (loginInput) loginInput.placeholder = "Логин администратора";
+  if (loginButton) loginButton.textContent = "Войти в систему управления";
+  if (pwaInstallPanel) pwaInstallPanel.hidden = true;
+  panels.login?.querySelector<HTMLButtonElement>('[data-tab="recoveryInfo"]')?.setAttribute("hidden", "");
+  if (loginMessage) loginMessage.textContent = "";
+}
+
+async function prepareAdminSetupPortal(): Promise<void> {
+  if (adminPortalMode !== "setup") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = false;
+
+  const fragment = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : "";
+  const suppliedToken = new URLSearchParams(fragment).get("token") ?? "";
+  // The one-time token is delivered in the URL fragment (never in an HTTP request).
+  // Remove it from the visible URL and browser history before any network call.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm) {
+    if (adminSetupForm) adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Ссылка первичной настройки неполная или уже недействительна. Используй одноразовую ссылку от владельца SKY.";
+    return;
+  }
+
+  adminBootstrapTokenInput.value = suppliedToken;
+  try {
+    const status = await adminAuthFlow.getOwnerSetupStatus();
+    adminSetupAvailable = status.available;
+    if (!status.available) {
+      adminSetupForm.hidden = true;
+      if (adminSetupMessage) adminSetupMessage.textContent =
+        "Первоначальная настройка уже завершена. Регистрация владельца закрыта. Перейди ко входу в админ-панель.";
+      return;
+    }
+    adminSetupForm.hidden = false;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Ссылка действительна для первой настройки. Придумай свой логин и пароль администратора.";
+  } catch (error) {
+    adminSetupAvailable = false;
+    adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "Не удалось проверить состояние первичной настройки: " + publicError(error);
+  }
+}
+
+async function prepareAdminInvitationPortal(): Promise<void> {
+  if (adminPortalMode !== "register") return;
+  document.body.classList.add("admin-portal");
+  if (tabList) tabList.hidden = true;
+  for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
+  if (accountPanel) accountPanel.hidden = true;
+  if (recoveryRoot) recoveryRoot.hidden = true;
+  if (adminSetupPanel) adminSetupPanel.hidden = false;
+
+  const fragment = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : "";
+  const parameters = new URLSearchParams(fragment);
+  const suppliedToken = parameters.get("token") ?? "";
+  const suppliedLogin = parameters.get("login") ?? "";
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  const heading = adminSetupPanel?.querySelector("h2");
+  const description = adminSetupPanel?.querySelector<HTMLElement>(".section-copy");
+  if (heading) heading.textContent = "Регистрация административной учётной записи";
+  if (description) description.textContent =
+    "Это отдельный вход в систему управления SKY. Пользовательский аккаунт, SKY ID, устройство и переписки не создаются.";
+  if (adminSetupSubmit) adminSetupSubmit.textContent = "Создать административную учётную запись";
+
+  if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm ||
+      !adminSetupNameInput || !adminSetupLoginInput || !adminSetupPasswordInput) {
+    adminSetupAvailable = false;
+    if (adminSetupForm) adminSetupForm.hidden = true;
+    if (adminSetupMessage) adminSetupMessage.textContent =
+      "В ссылке нет действительного кода приглашения. Попроси владельца SKY создать новую ссылку.";
+    return;
+  }
+
+  adminInvitationToken = suppliedToken;
+  adminBootstrapTokenInput.value = suppliedToken;
+  if (suppliedLogin) {
+    adminSetupLoginInput.value = suppliedLogin;
+    adminSetupLoginInput.readOnly = true;
+  }
+  adminSetupNameInput.readOnly = true;
+  if (adminSetupMessage) adminSetupMessage.textContent = "Проверяем приглашение…";
+
+  try {
+    const invitation = await adminAuthFlow.inspectInvitation(suppliedToken);
+    adminSetupNameInput.value = invitation.displayName;
+    adminSetupAvailable = true;
+    adminSetupForm.hidden = false;
+    const roleLabel = adminRoleLabel(invitation.role);
+    if (adminSetupMessage) {
+      adminSetupMessage.textContent =
+        "Приглашение действительно: роль «" + roleLabel + "», срок до " +
+        adminDate(invitation.expiresAt) + ". Введи логин из приглашения и придумай пароль.";
+    }
+  } catch (error) {
+    adminSetupAvailable = false;
+    adminSetupForm.hidden = true;
+    if (adminSetupMessage) {
+      adminSetupMessage.textContent = "Приглашение недействительно или истекло: " + publicError(error);
+    }
+  }
 }
 
 async function bootstrapApplication(): Promise<void> {
   busy = true;
   try {
+    prepareAdminLoginPortal();
+    await prepareAdminSetupPortal();
+    await prepareAdminInvitationPortal();
     await refreshAuthAvailability();
-    await restoreRememberedSession();
+    if (adminPortalMode !== "setup" && adminPortalMode !== "register") await restoreRememberedSession();
   } finally {
     busy = false;
     setAvailability(canRegister, canLogin);
@@ -2238,6 +2951,25 @@ const contactForm = document.querySelector<HTMLFormElement>("#contact-add-form")
 const contactInput = document.querySelector<HTMLInputElement>("#contact-sky-id");
 const contactMessage = document.querySelector<HTMLElement>("#contact-message");
 const contactList = document.querySelector<HTMLElement>("#contact-list");
+const contactAddOpenButton = document.querySelector<HTMLButtonElement>("#contact-add-open");
+const contactSearchForm = document.querySelector<HTMLFormElement>("#contact-search-form");
+const contactSearchInput = document.querySelector<HTMLInputElement>("#contact-search-public-id");
+const contactSearchSubmit = document.querySelector<HTMLButtonElement>("#contact-search-submit");
+const contactSearchStatus = document.querySelector<HTMLElement>("#contact-search-status");
+const contactProfileStatus = document.querySelector<HTMLElement>("#contact-profile-status");
+const contactProfileName = document.querySelector<HTMLElement>("#contact-profile-name");
+const contactProfileAvatar = document.querySelector<HTMLElement>("#contact-profile-avatar");
+const contactProfileId = document.querySelector<HTMLElement>("#contact-profile-id");
+const contactProfileIdCopy = document.querySelector<HTMLElement>("#contact-profile-id-copy");
+const contactProfileQr = document.querySelector<HTMLElement>("#contact-profile-qr-code");
+const contactProfileVerified = document.querySelector<HTMLElement>("#contact-profile-verified");
+const contactProfileAliasNote = document.querySelector<HTMLElement>("#contact-profile-alias-note");
+const contactProfileMessageButton = document.querySelector<HTMLButtonElement>("#contact-profile-message");
+const profileMenuTrigger = document.querySelector<HTMLButtonElement>("#profile-menu-trigger");
+const profileActionsMenu = document.querySelector<HTMLElement>("#profile-actions-menu");
+let activeContactProfile: ContactProfile | null = null;
+let sharedProfileLinkHandled = false;
+
 const userReportForm = document.querySelector<HTMLFormElement>("#user-report-form");
 const userReportSkyId = document.querySelector<HTMLInputElement>("#user-report-sky-id");
 const userReportCategory = document.querySelector<HTMLSelectElement>("#user-report-category");
@@ -2415,7 +3147,7 @@ mainSearchInput?.addEventListener("input", () => {
 const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
 const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
-const conversationAvatar = document.querySelector<HTMLElement>("#conversation-avatar");
+const conversationAvatar = document.querySelector<HTMLButtonElement>("#conversation-avatar");
 const conversationHeaderActions = document.querySelector<HTMLElement>(".conversation-header-actions");
 const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
 const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
@@ -2681,6 +3413,9 @@ async function refreshMessenger(): Promise<void> {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
     await openPendingGroupInvitesAutomatically(refreshSequence);
+    // Recover durable ciphertext outboxes after login/page reload. Retry timers are
+    // intentionally in-memory, but the queue itself survives in IndexedDB.
+    void retryLoadedMlsConversationOutboxes(true);
   } catch (error) {
     if (refreshSequence !== messengerRefreshSequence) return;
     if (contactList.childElementCount === 0) {
@@ -2695,6 +3430,266 @@ async function refreshMessenger(): Promise<void> {
   }
 }
 
+
+function contactLabelsStorageKey(): string {
+  return "sky.contact-labels:" + (activeAccountPublicId ?? "guest");
+}
+
+function readContactLabels(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(contactLabelsStorageKey());
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([id, name]) =>
+        /^(1|[0-9]{9})$/.test(id) && typeof name === "string" && name.length <= 64,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function getContactDisplayName(publicId: string | null, fallback: string): string {
+  if (!publicId) return fallback;
+  return readContactLabels()[publicId] || fallback;
+}
+
+function createVerifiedBadge(): HTMLSpanElement {
+  const badge = document.createElement("span");
+  badge.className = "verified-badge";
+  badge.textContent = "✓";
+  badge.title = "Подтверждённый аккаунт";
+  badge.setAttribute("role", "img");
+  badge.setAttribute("aria-label", "Подтверждённый аккаунт");
+  return badge;
+}
+
+function renderContactProfile(profile: ContactProfile): void {
+  if (!contactProfileName || !contactProfileId || !contactProfileQr ||
+      !contactProfileAvatar || !contactProfileStatus) return;
+  const alias = readContactLabels()[profile.publicId] ?? "";
+  const displayName = alias || profile.displayName || "Пользователь SKY";
+  contactProfileName.replaceChildren(document.createTextNode(displayName));
+  if (profile.verified) contactProfileName.append(createVerifiedBadge());
+  renderAvatarImage(contactProfileAvatar, profile.publicId, profile.avatarUpdatedAt, conversationInitials(displayName));
+  contactProfileId.textContent = profile.publicId;
+  if (contactProfileIdCopy) contactProfileIdCopy.textContent = profile.publicId;
+  if (contactProfileVerified) contactProfileVerified.hidden = !profile.verified;
+  if (contactProfileAliasNote) contactProfileAliasNote.hidden = !alias;
+  const profileUrl = new URL(window.location.origin + "/");
+  profileUrl.searchParams.set("sky", profile.publicId);
+  contactProfileQr.innerHTML = renderQrCodeSvg(profileUrl.toString());
+  contactProfileStatus.textContent = "";
+  const blockAction = profileActionsMenu?.querySelector<HTMLButtonElement>('[data-profile-action="block"]');
+  if (blockAction) {
+    blockAction.textContent = profile.blockedByMe ? "Разблокировать" : "Заблокировать";
+  }
+}
+
+async function showContactProfile(publicId: string): Promise<void> {
+  if (!/^(1|[0-9]{9})$/.test(publicId)) throw new Error("SKY ID должен содержать 9 цифр.");
+  if (contactProfileStatus) contactProfileStatus.textContent = "Ищем пользователя…";
+  const profile = await messagingApi.profile(publicId);
+  activeContactProfile = profile;
+  renderContactProfile(profile);
+  if (!contactProfileDialog.open) contactProfileDialog.showModal();
+  profileActionsMenu?.setAttribute("hidden", "");
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+}
+
+function openContactSearch(prefill = ""): void {
+  if (!contactSearchDialog.open) contactSearchDialog.showModal();
+  if (contactSearchInput) {
+    contactSearchInput.value = prefill;
+    contactSearchInput.focus();
+    contactSearchInput.select();
+  }
+  if (contactSearchStatus) contactSearchStatus.textContent = "";
+}
+
+async function openSharedProfileLink(): Promise<void> {
+  if (!accountMasterKey || adminPortalMode === "login" || sharedProfileLinkHandled) return;
+  const publicId = new URLSearchParams(window.location.search).get("sky");
+  if (!publicId || !/^(1|[0-9]{9})$/.test(publicId)) return;
+  sharedProfileLinkHandled = true;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("sky");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    await showContactProfile(publicId);
+  } catch (error) {
+    openContactSearch(publicId);
+    if (contactSearchStatus) contactSearchStatus.textContent = publicError(error);
+  }
+}
+
+async function openDirectConversationWithProfile(): Promise<void> {
+  const profile = activeContactProfile;
+  if (!profile || busy) return;
+  busy = true;
+  if (contactProfileMessageButton) contactProfileMessageButton.disabled = true;
+  if (contactProfileStatus) contactProfileStatus.textContent = "Открываем личную переписку…";
+  try {
+    const result = await messagingApi.openDirect(profile.publicId);
+    await refreshMessenger();
+    const conversation = loadedConversations.find(
+      (item) => item.conversation_uuid === result.conversationId,
+    );
+    if (!conversation) throw new Error("Переписка создана, но пока не появилась в списке. Обнови список чатов.");
+    contactProfileDialog.close();
+    showMainView("chats");
+    setActiveChatCategory("all");
+    await openConversation(conversation);
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  } finally {
+    busy = false;
+    if (contactProfileMessageButton) contactProfileMessageButton.disabled = false;
+  }
+}
+
+async function copyProfileText(value: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    if (contactProfileStatus) contactProfileStatus.textContent = "Скопировано.";
+  } catch {
+    if (contactProfileStatus) contactProfileStatus.textContent = value;
+  }
+}
+
+contactAddOpenButton?.addEventListener("click", () => openContactSearch());
+document.querySelector<HTMLButtonElement>("[data-close-search]")?.addEventListener("click", () => {
+  contactSearchDialog.close();
+});
+document.querySelector<HTMLButtonElement>("[data-close-profile]")?.addEventListener("click", () => {
+  contactProfileDialog.close();
+});
+contactSearchDialog.addEventListener("click", (event) => {
+  if (event.target === contactSearchDialog) contactSearchDialog.close();
+});
+contactProfileDialog.addEventListener("click", (event) => {
+  if (event.target === contactProfileDialog) contactProfileDialog.close();
+});
+contactSearchForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const publicId = contactSearchInput?.value.trim() ?? "";
+  if (!/^(1|[0-9]{9})$/.test(publicId)) {
+    if (contactSearchStatus) contactSearchStatus.textContent = "Введи SKY ID из 9 цифр.";
+    return;
+  }
+  if (contactSearchSubmit) contactSearchSubmit.disabled = true;
+  if (contactSearchStatus) contactSearchStatus.textContent = "Ищем пользователя…";
+  try {
+    await showContactProfile(publicId);
+    contactSearchDialog.close();
+  } catch (error) {
+    if (contactSearchStatus) contactSearchStatus.textContent = publicError(error);
+  } finally {
+    if (contactSearchSubmit) contactSearchSubmit.disabled = false;
+  }
+});
+contactProfileMessageButton?.addEventListener("click", () => {
+  void openDirectConversationWithProfile();
+});
+document.querySelector<HTMLButtonElement>("#contact-profile-copy-id")?.addEventListener("click", () => {
+  if (activeContactProfile) void copyProfileText(activeContactProfile.publicId);
+});
+
+profileMenuTrigger?.addEventListener("click", () => {
+  if (!profileActionsMenu) return;
+  const hidden = profileActionsMenu.hidden;
+  profileActionsMenu.hidden = !hidden;
+  profileMenuTrigger?.setAttribute("aria-expanded", String(hidden));
+});
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element) || target.closest(".profile-menu-anchor")) return;
+  if (profileActionsMenu) profileActionsMenu.hidden = true;
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+});
+profileActionsMenu?.addEventListener("click", async (event) => {
+  const target = event.target;
+  if (!(target instanceof Element) || !activeContactProfile) return;
+  const action = target.closest<HTMLButtonElement>("[data-profile-action]")?.dataset.profileAction;
+  if (!action) return;
+  const profile = activeContactProfile;
+  profileActionsMenu.hidden = true;
+  profileMenuTrigger?.setAttribute("aria-expanded", "false");
+  try {
+    if (action === "share") {
+      const url = new URL(window.location.origin + "/");
+      url.searchParams.set("sky", profile.publicId);
+      const text = "Добавь меня в SKY. Мой SKY ID: " + profile.publicId;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: "Контакт SKY", text, url: url.toString() });
+          if (contactProfileStatus) contactProfileStatus.textContent = "Контакт передан.";
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "AbortError")) {
+            await copyProfileText(text + "\n" + url.toString());
+          }
+        }
+      } else {
+        await copyProfileText(text + "\n" + url.toString());
+      }
+    } else if (action === "block") {
+      if (profile.blockedByMe) {
+        await messagingApi.unblockContact(profile.publicId);
+      } else {
+        if (!window.confirm("Заблокировать пользователя " + profile.publicId + "? Он не сможет отправлять тебе сообщения.")) return;
+        await messagingApi.blockContact(profile.publicId);
+      }
+      activeContactProfile = await messagingApi.profile(profile.publicId);
+      renderedContactsFingerprint = null;
+      renderContactProfile(activeContactProfile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent =
+        activeContactProfile.blockedByMe ? "Пользователь заблокирован." : "Блокировка снята.";
+    } else if (action === "edit") {
+      const current = readContactLabels()[profile.publicId] ?? profile.displayName;
+      const value = window.prompt("Имя этого контакта на твоём устройстве:", current);
+      if (value === null) return;
+      const alias = value.trim().slice(0, 64);
+      const labels = readContactLabels();
+      if (alias && alias !== profile.displayName) labels[profile.publicId] = alias;
+      else delete labels[profile.publicId];
+      try {
+        localStorage.setItem(contactLabelsStorageKey(), JSON.stringify(labels));
+      } catch {
+        throw new Error("Браузер не разрешил сохранить имя контакта на этом устройстве.");
+      }
+      activeContactProfile = profile;
+      renderedContactsFingerprint = null;
+      renderContactProfile(profile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent = alias
+        ? "Имя контакта изменено только у тебя."
+        : "Отображение имени восстановлено.";
+    } else if (action === "delete") {
+      if (!window.confirm("Удалить " + profile.publicId + " из контактов? Переписка и история сообщений останутся.")) return;
+      await messagingApi.deleteContact(profile.publicId);
+      const labels = readContactLabels();
+      delete labels[profile.publicId];
+      try { localStorage.setItem(contactLabelsStorageKey(), JSON.stringify(labels)); } catch { /* local alias cleanup is optional */ }
+      activeContactProfile = await messagingApi.profile(profile.publicId);
+      renderContactProfile(activeContactProfile);
+      await refreshMessenger();
+      if (contactProfileStatus) contactProfileStatus.textContent = "Контакт удалён. История переписки сохранена.";
+    } else if (action === "report") {
+      if (userReportSkyId) userReportSkyId.value = profile.publicId;
+      if (userReportDetails) userReportDetails.value = "Прошу проверить профиль пользователя SKY ID " + profile.publicId + ".";
+      if (userReportCategory) userReportCategory.value = "other";
+      contactProfileDialog.close();
+      showMainView("contacts");
+      userReportForm?.scrollIntoView({ behavior: "smooth", block: "start" });
+      userReportDetails?.focus();
+    }
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  }
+});
+
 let renderedContactsFingerprint: string | null = null;
 
 function renderContacts(contacts: ContactEntry[]): void {
@@ -2702,6 +3697,7 @@ function renderContacts(contacts: ContactEntry[]): void {
   const fingerprint = JSON.stringify(contacts.map((contact) => [
     contact.other_public_id,
     contact.other_display_name ?? "",
+    contact.other_verified,
     contact.status,
     contact.direction,
   ]));
@@ -2712,8 +3708,9 @@ function renderContacts(contacts: ContactEntry[]): void {
   for (const contact of contacts) {
     const item = document.createElement("div");
     item.className = "messenger-item";
-    const name = contact.other_display_name || "Пользователь SKY";
-    appendText(item, "strong", name);
+    const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
+    const nameElement = appendText(item, "strong", name);
+    if (Number(contact.other_verified) === 1) nameElement.append(createVerifiedBadge());
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
     const addAction = (
       label: string,
@@ -2734,6 +3731,8 @@ function renderContacts(contacts: ContactEntry[]): void {
         }
       });
     };
+
+    addAction("Открыть профиль", () => showContactProfile(contact.other_public_id), "Профиль открыт.");
 
     if (contact.status === "pending" && contact.direction === "incoming") {
       appendText(item, "span", "Входящий запрос", "item-meta");
@@ -3057,7 +4056,7 @@ function renderConversations(conversations: ConversationEntry[]): void {
     const isGroup = conversation.kind === "group";
     const title = isGroup
       ? conversation.group_name || "Группа"
-      : conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`;
+      : getContactDisplayName(conversation.other_public_id, conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`);
     const subtitle = isGroup
       ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
       : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
@@ -3085,11 +4084,19 @@ function renderConversations(conversations: ConversationEntry[]): void {
 
     const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
     if (avatar) {
-      avatar.textContent = conversationInitials(title);
+      renderAvatarImage(
+        avatar,
+        isGroup ? null : conversation.other_public_id,
+        isGroup ? null : conversation.other_avatar_updated_at,
+        conversationInitials(title),
+      );
       avatar.dataset.kind = conversation.kind;
     }
     const name = button.querySelector<HTMLElement>(".conversation-copy > strong");
-    if (name && name.textContent !== title) name.textContent = title;
+    if (name) {
+      name.replaceChildren(document.createTextNode(title));
+      if (!isGroup && Number(conversation.other_verified) === 1) name.append(createVerifiedBadge());
+    }
     const details = button.querySelector<HTMLElement>(".conversation-copy > .item-meta");
     if (details && details.textContent !== subtitle) details.textContent = subtitle;
 
@@ -3160,6 +4167,27 @@ function clearAllMlsOutboxRetryTimers(): void {
   mlsOutboxRetryTimers.clear();
 }
 
+let lastMlsOutboxRecoverySweepAt = 0;
+
+async function retryLoadedMlsConversationOutboxes(force = false): Promise<void> {
+  const manager = mlsGroupManager;
+  if (!manager || !activeDeviceSession || !navigator.onLine) return;
+  const now = Date.now();
+  if (!force && now - lastMlsOutboxRecoverySweepAt < 10_000) return;
+  lastMlsOutboxRecoverySweepAt = now;
+
+  // Outbox payloads are already encrypted and immutable. Sweep known
+  // conversations after login and when connectivity returns so a page reload
+  // cannot strand a durable message merely because its old timer was lost.
+  for (const conversation of [...loadedConversations]) {
+    if (manager !== mlsGroupManager || !navigator.onLine) return;
+    await retryMlsConversationOutboxAutomatically(
+      manager,
+      conversation.conversation_uuid,
+    );
+  }
+}
+
 function retryDueMlsOutboxes(): void {
   const manager = mlsGroupManager;
   if (!manager || !navigator.onLine) return;
@@ -3169,6 +4197,7 @@ function retryDueMlsOutboxes(): void {
       void retryMlsConversationOutboxAutomatically(manager, conversationId);
     }
   }
+  void retryLoadedMlsConversationOutboxes();
 }
 
 window.addEventListener("online", retryDueMlsOutboxes);
@@ -3189,6 +4218,8 @@ function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): stri
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
+const mlsSyncRetryTimers = new Map<string, number>();
+const mlsSyncRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 let mlsPackageListBusy = false;
 let mlsSendBusy = false;
 let mlsInvitationBusy = false;
@@ -3209,13 +4240,16 @@ function isActiveConversationViewVisible(): boolean {
   );
 }
 
-function canQueueRecoveredDirectMessage(): boolean {
-  return Boolean(
-    recoveryProofAllowsLocalDrafts &&
+function canQueueDirectConversationMessage(): boolean {
+  const hasReadOnlyArchivedHistory = Boolean(
     activeConversationId &&
+    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
+  );
+  const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
+  return Boolean(
     activeConversation?.kind === "direct" &&
     activeInvitationRole !== null &&
-    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
+    archiveAllowsDraft,
   );
 }
 
@@ -3226,7 +4260,7 @@ function flushPendingActiveMlsSync(): void {
   if (activeConversationId !== pendingConversationId || !activeConversation) return;
   queueMicrotask(() => {
     if (activeConversationId === pendingConversationId && !mlsSendBusy && !mlsInvitationBusy) {
-      void syncActiveMlsConversation();
+      void runAutomaticMlsConversationSetup(pendingConversationId);
     }
   });
 }
@@ -3237,7 +4271,7 @@ function setMlsInvitationBusy(busy: boolean): void {
   if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
-    const canQueueDirectMessage = canQueueRecoveredDirectMessage();
+    const canQueueDirectMessage = canQueueDirectConversationMessage();
     mlsMessageSend.disabled =
       busy || (!activeMlsJoined && !canQueueDirectMessage) ||
       mlsSendBusy ||
@@ -3908,8 +4942,9 @@ async function inviteMlsKeyPackage(
     mlsSetupStatus.textContent = "Сохраняем состояние приглашения…";
     invitationFlushed = true;
   } catch (error) {
-    if (activeConversationId === conversationId && mlsSetupStatus) {
-      mlsSetupStatus.textContent = "Не удалось подключить защищённую переписку: " + publicError(error);
+    console.warn("[SKY] Background MLS invitation failed:", publicError(error));
+    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     setMlsInvitationBusy(false);
@@ -3980,8 +5015,10 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       automaticGroupInvitationInFlight.delete(attemptKey);
     }
   } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
-      mlsSetupStatus.textContent = "Не удалось подготовить защищённое подключение: " + publicError(error);
+    console.warn("[SKY] Background MLS KeyPackage lookup failed:", publicError(error));
+    if (activeConversationId === conversation.conversation_uuid &&
+        isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
     }
   } finally {
     mlsPackageListBusy = false;
@@ -4016,8 +5053,9 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
       mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
     }
   } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid) {
-      mlsSetupStatus.textContent = "Не удалось автоматически подключить устройство: " + publicError(error);
+    console.warn("[SKY] Background MLS KeyPackage publication failed:", publicError(error));
+    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+      scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     mlsKeyPackagePublishBusy = false;
@@ -4039,7 +5077,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
     (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
-  const canQueueDirectMessage = canQueueRecoveredDirectMessage();
+  const canQueueDirectMessage = canQueueDirectConversationMessage();
   const canTypeDraft = Boolean(
     mlsGroupManager && activeConversation &&
     (joined || activeInvitationRole !== null) &&
@@ -4297,11 +5335,16 @@ function syncBackgroundMlsConversations(): void {
 }
 
 async function syncActiveMlsConversation(): Promise<void> {
-  await mlsSyncRunner.run(async () => {  
+  await mlsSyncRunner.run(async () => {
     const manager = mlsGroupManager;
     const conversation = activeConversation;
-    if (!manager || !conversation || !mlsSetupStatus || mlsSyncBusy ||
+    if (!conversation || !activeConversationId ||
         document.visibilityState !== "visible") return;
+    if (!manager || !mlsSetupStatus) return;
+    if (mlsSyncBusy) {
+      pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
+      return;
+    }
     if (mlsSendBusy || mlsInvitationBusy) {
       // The event has been received; retry exactly once when the send/invite
       // transaction releases the MLS state lock instead of polling the inbox.
@@ -4398,8 +5441,9 @@ async function syncActiveMlsConversation(): Promise<void> {
           renderMlsMessages(displayMessages, authorsByDeliveryId);
         }
       } else if (messageHistory && activeMlsRenderedFingerprint !== "__not-joined__") {
+        // Keep the conversation visually empty while the internal MLS handshake
+        // is completing; protocol state is never rendered as chat content.
         messageHistory.replaceChildren();
-        appendText(messageHistory, "p", "Готовим чат. Сообщения появятся автоматически после подключения участников.", "empty-state");
         activeMlsRenderedFingerprint = "__not-joined__";
       }
       const inboundReadFingerprint = synced.messages.filter((message) => message.direction === "inbound")
@@ -4451,7 +5495,10 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
-        mlsSetupStatus.textContent = "Не удалось проверить MLS-входящие: " + publicError(error);
+        console.warn("[SKY] Background MLS synchronization failed:", publicError(error));
+        if (isRetryableMlsOutboxError(error)) {
+          scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+        }
       }
     } finally {
       for (const message of synced?.messages ?? []) {
@@ -4472,10 +5519,160 @@ async function syncActiveMlsConversation(): Promise<void> {
   });
 }
 
+function clearMlsConversationSyncRetry(conversationId: string): void {
+  const timer = mlsSyncRetryTimers.get(conversationId);
+  if (timer !== undefined) window.clearTimeout(timer);
+  mlsSyncRetryTimers.delete(conversationId);
+  mlsSyncRetrySchedules.delete(conversationId);
+}
+
+function clearAllMlsConversationSyncRetries(): void {
+  for (const timer of mlsSyncRetryTimers.values()) window.clearTimeout(timer);
+  mlsSyncRetryTimers.clear();
+  mlsSyncRetrySchedules.clear();
+}
+
+function scheduleMlsConversationSyncRetry(conversationId: string): void {
+  const oldTimer = mlsSyncRetryTimers.get(conversationId);
+  if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+  mlsSyncRetryTimers.delete(conversationId);
+  const previous = mlsSyncRetrySchedules.get(conversationId);
+  const attempt = (previous?.attempt ?? 0) + 1;
+  const delay = Math.min(1_500 * (2 ** Math.min(attempt - 1, 5)), 30_000);
+  mlsSyncRetrySchedules.set(conversationId, { attempt, retryAt: Date.now() + delay });
+  const timer = window.setTimeout(() => {
+    mlsSyncRetryTimers.delete(conversationId);
+    if (!navigator.onLine || document.visibilityState !== "visible" ||
+        activeConversationId !== conversationId || !activeConversation) return;
+    void runAutomaticMlsConversationSetup(conversationId);
+  }, delay);
+  mlsSyncRetryTimers.set(conversationId, timer);
+}
+
+function retryDueMlsConversationSyncs(): void {
+  if (!navigator.onLine || document.visibilityState !== "visible" || !activeConversation) return;
+  const now = Date.now();
+  for (const [conversationId, schedule] of mlsSyncRetrySchedules) {
+    if (schedule.retryAt > now || activeConversationId !== conversationId) continue;
+    const timer = mlsSyncRetryTimers.get(conversationId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    mlsSyncRetryTimers.delete(conversationId);
+    void runAutomaticMlsConversationSetup(conversationId);
+  }
+}
+
+/** Runs the direct-chat MLS handshake and recovery entirely in the background. */
+async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {
+  const conversation = activeConversation;
+  if (!conversation || activeConversationId !== conversationId ||
+      !isActiveConversationViewVisible()) return;
+
+  await syncActiveMlsConversation();
+  if (activeConversationId !== conversationId || activeConversation !== conversation ||
+      mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
+      mlsKeyPackagePublishBusy) return;
+
+  if (activeMlsJoined) {
+    clearMlsConversationSyncRetry(conversationId);
+    return;
+  }
+  if (activeInvitationRole === "recipient") {
+    await publishActiveMlsKeyPackage();
+  } else if (activeInvitationRole === "initiator") {
+    await refreshAvailableMlsKeyPackages();
+  }
+}
+
 function conversationInitials(value: string): string {
   const parts = value.trim().split(/\s+/u).filter(Boolean);
   const initials = parts.slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
   return initials.toLocaleUpperCase() || "SK";
+}
+
+function renderAvatarImage(
+  element: HTMLElement | null,
+  publicId: string | null,
+  updatedAt: number | string | null | undefined,
+  initials: string,
+): void {
+  if (!element) return;
+  element.querySelector(".sky-avatar-image")?.remove();
+  element.textContent = initials;
+  const version = Number(updatedAt);
+  if (!publicId || !Number.isSafeInteger(version) || version <= 0) return;
+  const image = document.createElement("img");
+  image.className = "sky-avatar-image";
+  image.alt = "";
+  image.setAttribute("aria-hidden", "true");
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.addEventListener("error", () => image.remove(), { once: true });
+  image.src = "/api/v1/contacts/avatar?publicId=" +
+    encodeURIComponent(publicId) + "&v=" + String(version);
+  element.append(image);
+}
+
+async function refreshOwnAvatarDisplay(): Promise<void> {
+  const publicId = activeAccountPublicId;
+  if (!publicId || activeAccountRole !== "user") return;
+  try {
+    const profile = await messagingApi.myProfile();
+    if (activeAccountPublicId !== publicId) return;
+    const name = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, publicId, profile.avatarUpdatedAt, conversationInitials(name));
+    renderAvatarImage(ownAccountAvatar, publicId, profile.avatarUpdatedAt, conversationInitials(name));
+    if (profileAvatarRemove) profileAvatarRemove.hidden = profile.avatarUpdatedAt === null;
+  } catch {
+    // The avatar is decorative; profile settings remain usable when metadata is unavailable.
+  }
+}
+
+async function fileToProfileAvatarBase64(file: File): Promise<string> {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new Error("Выбери фотографию в формате JPEG, PNG или WebP.");
+  }
+  if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+    throw new Error("Размер исходной фотографии не должен превышать 10 МБ.");
+  }
+  let bitmap: ImageBitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw new Error("Не удалось открыть выбранное изображение."); }
+  try {
+    const side = Math.min(bitmap.width, bitmap.height);
+    if (!side) throw new Error("Не удалось прочитать изображение.");
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Браузер не поддерживает обработку изображения.");
+    context.drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      512,
+      512,
+    );
+    let blob: Blob | null = null;
+    for (const quality of [0.82, 0.72, 0.62, 0.52]) {
+      blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", quality));
+      if (blob && blob.size <= 256 * 1024) break;
+    }
+    if (!blob || blob.size > 256 * 1024) {
+      throw new Error("Фото получилось слишком большим. Выбери другое изображение.");
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return btoa(binary);
+  } finally {
+    bitmap.close();
+  }
 }
 
 function closeConversation(): void {
@@ -4520,12 +5717,73 @@ function toggleGroupDetails(): void {
   groupInfoTrigger.setAttribute("aria-expanded", String(groupDetailsExpanded));
 }
 
-groupInfoTrigger?.addEventListener("click", toggleGroupDetails);
+function openActiveConversationProfile(): void {
+  const conversation = activeConversation;
+  if (conversation?.kind !== "direct" || !conversation.other_public_id) return;
+  void showContactProfile(conversation.other_public_id).catch((error) => {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+  });
+}
+
+groupInfoTrigger?.addEventListener("click", () => {
+  if (activeConversation?.kind === "group") toggleGroupDetails();
+  else openActiveConversationProfile();
+});
 groupInfoTrigger?.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
   if (groupInfoTrigger.getAttribute("role") !== "button") return;
   event.preventDefault();
-  toggleGroupDetails();
+  if (activeConversation?.kind === "group") toggleGroupDetails();
+  else openActiveConversationProfile();
+});
+conversationAvatar?.addEventListener("click", openActiveConversationProfile);
+
+profileAvatarChoose?.addEventListener("click", () => profileAvatarFile?.click());
+profileAvatarFile?.addEventListener("change", async () => {
+  const file = profileAvatarFile.files?.[0];
+  const publicId = activeAccountPublicId;
+  if (!file || !publicId || activeAccountRole !== "user") return;
+  if (profileAvatarChoose) profileAvatarChoose.disabled = true;
+  if (profileAvatarRemove) profileAvatarRemove.disabled = true;
+  if (profileAvatarStatus) profileAvatarStatus.textContent = "Подготавливаем фото…";
+  try {
+    const imageBase64 = await fileToProfileAvatarBase64(file);
+    const result = await messagingApi.uploadAvatar(imageBase64);
+    if (activeAccountPublicId !== publicId) return;
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
+    renderAvatarImage(ownAccountAvatar, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
+    if (profileAvatarRemove) profileAvatarRemove.hidden = false;
+    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар загружен и сохранён в профиле SKY.";
+    await refreshMessenger();
+  } catch (error) {
+    if (profileAvatarStatus) profileAvatarStatus.textContent = publicError(error);
+  } finally {
+    profileAvatarFile.value = "";
+    if (profileAvatarChoose) profileAvatarChoose.disabled = false;
+    if (profileAvatarRemove) profileAvatarRemove.disabled = false;
+  }
+});
+profileAvatarRemove?.addEventListener("click", async () => {
+  const publicId = activeAccountPublicId;
+  if (!publicId || activeAccountRole !== "user") return;
+  profileAvatarRemove.disabled = true;
+  if (profileAvatarChoose) profileAvatarChoose.disabled = true;
+  if (profileAvatarStatus) profileAvatarStatus.textContent = "Удаляем аватар…";
+  try {
+    await messagingApi.deleteAvatar();
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
+    renderAvatarImage(profileAvatarPreview, null, null, conversationInitials(displayName));
+    renderAvatarImage(ownAccountAvatar, null, null, conversationInitials(displayName));
+    profileAvatarRemove.hidden = true;
+    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар удалён.";
+    await refreshMessenger();
+  } catch (error) {
+    if (profileAvatarStatus) profileAvatarStatus.textContent = publicError(error);
+  } finally {
+    profileAvatarRemove.disabled = false;
+    if (profileAvatarChoose) profileAvatarChoose.disabled = false;
+  }
 });
 
 mlsPublishButton?.addEventListener("click", () => void publishActiveMlsKeyPackage());
@@ -4549,7 +5807,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
-    if (canQueueRecoveredDirectMessage()) {
+    if (canQueueDirectConversationMessage()) {
       pendingMlsDraftSendConversationId = conversationId;
       if (mlsMessageSend) mlsMessageSend.disabled = true;
       if (mlsMessageStatus) {
@@ -4575,7 +5833,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
-      if (canQueueRecoveredDirectMessage()) {
+      if (canQueueDirectConversationMessage()) {
         pendingMlsDraftSendConversationId = conversationId;
         if (mlsMessageStatus) {
           mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
@@ -4671,17 +5929,13 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   // button or cryptographic action is exposed to members.
   if (groupInfoTrigger) {
     const isGroup = conversation.kind === "group";
-    if (isGroup) {
-      groupInfoTrigger.setAttribute("role", "button");
-      groupInfoTrigger.tabIndex = 0;
-      groupInfoTrigger.setAttribute("aria-label", "Открыть участников и информацию о группе");
-      groupInfoTrigger.classList.add("is-interactive");
-    } else {
-      groupInfoTrigger.removeAttribute("role");
-      groupInfoTrigger.tabIndex = -1;
-      groupInfoTrigger.removeAttribute("aria-label");
-      groupInfoTrigger.classList.remove("is-interactive");
-    }
+    groupInfoTrigger.setAttribute("role", "button");
+    groupInfoTrigger.tabIndex = 0;
+    groupInfoTrigger.setAttribute(
+      "aria-label",
+      isGroup ? "Открыть участников и информацию о группе" : "Открыть профиль собеседника",
+    );
+    groupInfoTrigger.classList.add("is-interactive");
     groupInfoTrigger.setAttribute("aria-expanded", "false");
   }
   if (groupMembersPanel) groupMembersPanel.hidden = true;
@@ -4719,10 +5973,23 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   const title = conversation.kind === "group"
     ? conversation.group_name || "Группа"
     : conversation.other_display_name || "Переписка";
-  conversationTitle.textContent = title;
+  conversationTitle.replaceChildren(document.createTextNode(title));
+  if (conversation.kind === "direct" && Number(conversation.other_verified) === 1) {
+    conversationTitle.append(createVerifiedBadge());
+  }
   if (conversationAvatar) {
-    conversationAvatar.textContent = conversationInitials(title);
+    renderAvatarImage(
+      conversationAvatar,
+      conversation.kind === "direct" ? conversation.other_public_id : null,
+      conversation.kind === "direct" ? conversation.other_avatar_updated_at : null,
+      conversationInitials(title),
+    );
     conversationAvatar.dataset.kind = conversation.kind;
+    conversationAvatar.disabled = conversation.kind !== "direct" || !conversation.other_public_id;
+    conversationAvatar.setAttribute(
+      "aria-label",
+      conversation.kind === "direct" ? "Открыть профиль собеседника" : "Аватар группы",
+    );
   }
   if (conversationSubtitle) {
     conversationSubtitle.textContent = conversation.kind === "group"
@@ -4763,33 +6030,26 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   const archivedMessages = restoredHistoryMessages.get(conversation.conversation_uuid) ?? [];
   if (archivedMessages.length > 0) {
     renderMlsMessages(mergeMlsConversationMessages([], archivedMessages));
-  } else {
-    appendText(messageHistory, "p", "Загружаем историю…", "empty-state");
   }
   await Promise.all([
     conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
   ]);
-  // Restore/sync the group state first. Only devices that have not joined need
-  // a KeyPackage publication or a new direct-chat invitation.
-  await syncActiveMlsConversation();
-  if (activeConversationId !== conversation.conversation_uuid) return;
-  if (!activeMlsJoined) {
-    if (activeInvitationRole === "recipient") {
-      await publishActiveMlsKeyPackage();
-    } else if (activeInvitationRole === "initiator") {
-      await refreshAvailableMlsKeyPackages();
-    }
-  }
+  // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
+  await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
 }
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  void refreshSessionLease();
   if (liveSocket?.readyState === WebSocket.OPEN) {
     // A one-time resume reconciliation covers messages missed while the OS
     // suspended the page, without adding a periodic D1 poll.
     void refreshMessenger().then(() => {
       syncBackgroundMlsConversations();
-      if (activeConversation) void syncActiveMlsConversation();
+      if (activeConversation) {
+        void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
+      }
+      retryDueMlsConversationSyncs();
     });
   } else {
     openLiveEventsSocket();
@@ -4797,6 +6057,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("pageshow", () => {
+  void refreshSessionLease();
   openLiveEventsSocket();
 });
 
@@ -4807,6 +6068,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   // The WebSocket open handler performs one catch-up sync after reconnect.
   openLiveEventsSocket();
+  retryDueMlsConversationSyncs();
 });
 
 window.addEventListener("pagehide", () => {
@@ -4815,23 +6077,17 @@ window.addEventListener("pagehide", () => {
 
 contactForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!accountMasterKey || !contactInput || busy) return;
+  if (!accountMasterKey || !contactInput) return;
   const publicId = contactInput.value.trim();
   if (!/^(1|[0-9]{9})$/.test(publicId)) {
     if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
     return;
   }
-  busy = true;
-  if (contactMessage) contactMessage.textContent = "Отправляем запрос…";
   try {
-    await messagingApi.requestContact(publicId);
-    contactInput.value = "";
-    if (contactMessage) contactMessage.textContent = "Запрос отправлен.";
-    await refreshMessenger();
+    await showContactProfile(publicId);
+    if (contactMessage) contactMessage.textContent = "";
   } catch (error) {
     if (contactMessage) contactMessage.textContent = publicError(error);
-  } finally {
-    busy = false;
   }
 });
 
@@ -4885,7 +6141,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
     const rememberMessage = await persistAccountKeyForDevice(recovered.account.id, recovered.masterKey);
     accountMasterKey = recovered.masterKey;
     activeAccountPublicId = recovered.account.id;
-    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role);
+    showAccount(recovered.account.name, recovered.account.id, "Доступ восстановлен", recovered.account.role, recovered.account.verified);
     try {
       await ensureActiveDevice(recovered.account.id, recovered.masterKey);
       setStatus(
@@ -4923,13 +6179,20 @@ loginForm?.addEventListener("submit", async (event) => {
   showFormError(loginMessage, "Выполняем защищённый вход…");
 
   try {
+    if (adminPortalMode === "login") {
+      const admin = await adminAuthFlow.login({ login, password });
+      if (passwordInput) passwordInput.value = "";
+      showAdminAccount(admin.displayName, admin.role);
+      setStatus("Вход в административную систему выполнен. Пользовательская сессия и её ключи не затронуты.", "online");
+      return;
+    }
     recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
     const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
     if (passwordInput) passwordInput.value = "";
-    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role);
+    showAccount(result.account.name, result.account.id, "Вход выполнен", result.account.role, result.account.verified);
     try {
       await ensureActiveDevice(result.account.id, result.masterKey);
       setStatus("Аккаунт разблокирован, криптографическое устройство подтверждено. " + rememberMessage, "online");
@@ -4945,6 +6208,7 @@ loginForm?.addEventListener("submit", async (event) => {
         result.masterKey,
         result.recoveryKeyEnvelope,
         result.account.role,
+        result.account.verified,
       );
     }
   } catch (error) {
@@ -4963,13 +6227,11 @@ registerForm?.addEventListener("submit", async (event) => {
   const loginInput = document.querySelector<HTMLInputElement>("#register-login");
   const phoneInput = document.querySelector<HTMLInputElement>("#register-phone");
   const passwordInput = document.querySelector<HTMLInputElement>("#register-password");
-  const ownerTokenInput = document.querySelector<HTMLInputElement>("#owner-bootstrap-token");
 
   const displayName = (nameInput?.value ?? "").trim();
   const login = (loginInput?.value ?? "").trim();
   const phoneNumber = (phoneInput?.value ?? "").trim();
   const password = passwordInput?.value ?? "";
-  const ownerBootstrapToken = ownerTokenInput?.value ?? "";
 
   if (!displayName || !login || !phoneNumber || !password) {
     showFormError(registerMessage, "Заполни имя, логин, номер телефона и пароль.");
@@ -4985,13 +6247,11 @@ registerForm?.addEventListener("submit", async (event) => {
       login,
       displayName,
       password,
-      ...(ownerBootstrapToken ? { ownerBootstrapToken } : {}),
       phoneSource: "manual",
       privateProfile: { phoneNumber },
     });
 
     if (passwordInput) passwordInput.value = "";
-    if (ownerTokenInput) ownerTokenInput.value = "";
     if (phoneInput) phoneInput.value = "";
     if (nameInput) nameInput.value = "";
     if (loginInput) loginInput.value = "";
@@ -5017,7 +6277,7 @@ registerForm?.addEventListener("submit", async (event) => {
         activeAccountPublicId = completed.account.id;
         disposePendingRegistration = null;
         activeRecoveryDispose = null;
-        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role);
+        showAccount(completed.account.name, completed.account.id, "Аккаунт создан", completed.account.role, completed.account.verified);
         try {
           await ensureActiveDevice(completed.account.id, completed.masterKey);
           setStatus("Регистрация завершена, устройство подтверждено. " + rememberMessage, "online");
@@ -5045,6 +6305,70 @@ registerForm?.addEventListener("submit", async (event) => {
   }
 });
 
+adminSetupForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!adminSetupAvailable || busy) return;
+
+  const displayName = (adminSetupNameInput?.value ?? "").trim();
+  const login = (adminSetupLoginInput?.value ?? "").trim();
+  const password = adminSetupPasswordInput?.value ?? "";
+  const ownerBootstrapToken = adminBootstrapTokenInput?.value ?? "";
+  const invitationRegistration = adminPortalMode === "register";
+  const registrationToken = invitationRegistration ? adminInvitationToken : ownerBootstrapToken;
+
+  if (!displayName || !login || !password || !registrationToken) {
+    showFormError(adminSetupMessage, "Заполни имя, логин и пароль. Проверь одноразовую ссылку.");
+    return;
+  }
+
+  busy = true;
+  if (adminSetupSubmit) adminSetupSubmit.disabled = true;
+  showFormError(
+    adminSetupMessage,
+    invitationRegistration ? "Создаём отдельную административную учётную запись…" :
+      "Создаём отдельную административную личность владельца…",
+  );
+
+  try {
+    const admin = invitationRegistration
+      ? await adminAuthFlow.registerInvitedAdmin({
+          token: registrationToken,
+          login,
+          password,
+        })
+      : await adminAuthFlow.registerOwner({
+          login,
+          displayName,
+          password,
+          ownerBootstrapToken,
+        });
+
+    if (adminSetupPasswordInput) adminSetupPasswordInput.value = "";
+    if (adminSetupNameInput) adminSetupNameInput.value = "";
+    if (adminSetupLoginInput) adminSetupLoginInput.value = "";
+    if (adminBootstrapTokenInput) adminBootstrapTokenInput.value = "";
+    adminInvitationToken = "";
+    adminSetupAvailable = false;
+    adminPortalMode = "login";
+    window.history.replaceState(null, "", "/admin");
+    showAdminAccount(admin.displayName, admin.role);
+    setStatus(
+      invitationRegistration
+        ? "Приглашение принято. Отдельная административная учётная запись создана; пользовательский аккаунт, SKY ID, устройства и переписки не создавались."
+        : "Первичная настройка завершена. Отдельная административная система готова; пользовательский аккаунт, ключи и переписки не создавались.",
+      "online",
+    );
+    void refreshAdminPanel();
+  } catch (error) {
+    showFormError(adminSetupMessage, publicError(error));
+    if (adminSetupPanel) adminSetupPanel.hidden = false;
+  } finally {
+    busy = false;
+    if (adminSetupSubmit) adminSetupSubmit.disabled = !adminSetupAvailable;
+    setAvailability(canRegister, canLogin);
+  }
+});
+
 function pendingCleanup(): void {
   activeRecoveryDispose?.();
   activeRecoveryDispose = null;
@@ -5053,89 +6377,130 @@ function pendingCleanup(): void {
   if (recoveryRoot) recoveryRoot.hidden = true;
 }
 
-logoutButton?.addEventListener("click", async () => {
+async function logoutFromAdminPortal(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  if (adminLogoutButton) adminLogoutButton.disabled = true;
+  try {
+    await adminAuthFlow.logout();
+  } catch (error) {
+    busy = false;
+    if (adminLogoutButton) adminLogoutButton.disabled = false;
+    setStatus("Не удалось завершить административную сессию: " + publicError(error), "offline");
+    return;
+  }
+  activeAccountRole = "user";
+  if (accountPanel) accountPanel.hidden = true;
+  if (adminLogoutButton) adminLogoutButton.disabled = false;
+  busy = false;
+  showTab("login");
+  showFormError(loginMessage, "");
+  setStatus("Административная сессия завершена. Пользовательский вход не затронут.", "locked");
+  setAvailability(canRegister, canLogin);
+}
+
+async function logoutFromCurrentAccount(): Promise<void> {
   if (busy || historyBackupBusy) return;
   busy = true;
   if (logoutButton) logoutButton.disabled = true;
-  let serverRevoked = false;
+  if (adminLogoutButton) adminLogoutButton.disabled = true;
+
   let rememberedKeyRemoved = false;
   const accountToForget = activeAccountPublicId ?? activeDeviceSession?.accountPublicId ?? null;
+
+  // A logout is only complete after the server has revoked the cookie-backed session.
+  // On network failure, keep the current account and its local key intact so the user
+  // can retry rather than silently leaving a still-valid server session behind.
   try {
     await authApi.logout();
-    serverRevoked = true;
-  } catch {
-    // The local key is still cleared, but server-side revocation is not confirmed.
-  } finally {
-    if (accountToForget) {
-      try {
-        await accountKeyStore.remove(accountToForget);
-        rememberedKeyRemoved = true;
-      } catch {
-        // Keep the final status honest if IndexedDB could not remove the key.
-      }
-    }
-    stopLiveEvents();
-    activeMlsReceiptTransport = null;
-    activeMlsReadReceiptFingerprint = "";
-    updateUnreadChatBadge(0);
-    activeDeviceSession?.dispose();
-    activeDeviceSession = null;
-    mlsGroupManager = null;
-    accountMasterKey = null;
-    activeAccountPublicId = null;
-    activeAccountRole = "user";
-    if (adminNavButton) adminNavButton.hidden = true;
-    recoveryProofAllowsLocalDrafts = false;
-    activeConversationId = null;
-    activeConversation = null;
-    activeMlsRenderedFingerprint = "";
-    activeMlsOutboundMessageIds = [];
-    activeMlsReceiptSummaryCache.clear();
-    backgroundMlsInboxCursors.clear();
-    backgroundMlsSyncInFlight.clear();
-
-    mlsOutboxRetrySchedules.clear();
-  clearAllMlsOutboxRetryTimers();
-
-    mlsOutboxRetryInFlight.clear();
-    pendingRejoinKeyPackagesPublished.clear();
-    publishedMlsKeyPackages.clear();
-    automaticGroupInvitationInFlight.clear();
-    automaticGroupInvitationRetryAt.clear();
-    pendingGroupInviteCheckedAt.clear();
-    activeInvitationRole = null;
-    activeMlsInboxCursor = undefined;
-    updateMlsComposerAvailability(false);
-    if (conversationPreview) conversationPreview.hidden = true;
-    if (chatEmptyPanel) chatEmptyPanel.hidden = false;
-    messengerApp?.classList.remove("has-open-conversation");
-    if (contactList) contactList.replaceChildren();
-    if (conversationList) conversationList.replaceChildren();
-    if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
-    if (deviceManagementList) deviceManagementList.replaceChildren();
-    if (deviceManagementStatus) deviceManagementStatus.textContent = "";
-    if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
-    clearRestoredHistoryMessages();
-    if (historyBackupStatus) historyBackupStatus.textContent = "";
-    updateHistoryBackupControls();
+  } catch (error) {
     busy = false;
-    showTab("login");
+    if (logoutButton) logoutButton.disabled = false;
+    if (adminLogoutButton) adminLogoutButton.disabled = false;
     setStatus(
-      serverRevoked && rememberedKeyRemoved
-        ? "Сервер подтвердил завершение сессии. Сохранённый ключ удалён из этого браузера."
-        : serverRevoked
-          ? "Серверная сессия завершена, но локальный ключ не удалось гарантированно удалить. Очисти данные сайта в настройках браузера."
-          : "Локальный ключ закрыт, но серверное завершение сессии не подтверждено. Проверь соединение и повтори выход.",
-      serverRevoked && rememberedKeyRemoved ? "locked" : "offline",
+      "Не удалось связаться с сервером. Сессия не завершена — проверь соединение и нажми «Выйти» ещё раз. " + publicError(error),
+      "offline",
     );
-    setAvailability(canRegister, canLogin);
+    return;
   }
+
+  if (accountToForget) {
+    try {
+      await accountKeyStore.remove(accountToForget);
+      rememberedKeyRemoved = true;
+    } catch {
+      // The server cookie and session are already revoked; report local cleanup separately.
+    }
+  }
+
+  stopLiveEvents();
+  activeMlsReceiptTransport = null;
+  activeMlsReadReceiptFingerprint = "";
+  updateUnreadChatBadge(0);
+  activeDeviceSession?.dispose();
+  activeDeviceSession = null;
+  mlsGroupManager = null;
+  accountMasterKey = null;
+  activeAccountPublicId = null;
+  activeAccountRole = "user";
+  if (adminNavButton) adminNavButton.hidden = true;
+  recoveryProofAllowsLocalDrafts = false;
+  activeConversationId = null;
+  activeConversation = null;
+  activeMlsRenderedFingerprint = "";
+  activeMlsOutboundMessageIds = [];
+  activeMlsReceiptSummaryCache.clear();
+  backgroundMlsInboxCursors.clear();
+  backgroundMlsSyncInFlight.clear();
+
+  mlsOutboxRetrySchedules.clear();
+  clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
+  mlsOutboxRetryInFlight.clear();
+  pendingRejoinKeyPackagesPublished.clear();
+  publishedMlsKeyPackages.clear();
+  automaticGroupInvitationInFlight.clear();
+  automaticGroupInvitationRetryAt.clear();
+  pendingGroupInviteCheckedAt.clear();
+  activeInvitationRole = null;
+  activeMlsInboxCursor = undefined;
+  updateMlsComposerAvailability(false);
+  if (conversationPreview) conversationPreview.hidden = true;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+  messengerApp?.classList.remove("has-open-conversation");
+  if (contactList) contactList.replaceChildren();
+  if (conversationList) conversationList.replaceChildren();
+  if (mlsKeyPackageList) mlsKeyPackageList.replaceChildren();
+  if (deviceManagementList) deviceManagementList.replaceChildren();
+  if (deviceManagementStatus) deviceManagementStatus.textContent = "";
+  if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = true;
+  clearRestoredHistoryMessages();
+  if (historyBackupStatus) historyBackupStatus.textContent = "";
+  updateHistoryBackupControls();
+  busy = false;
+  showTab("login");
+  setStatus(
+    rememberedKeyRemoved
+      ? "Сервер подтвердил выход. Сохранённый ключ удалён из этого браузера."
+      : "Серверная сессия завершена. Локальный ключ не удалось гарантированно удалить — очисти данные сайта в настройках браузера.",
+    rememberedKeyRemoved ? "locked" : "offline",
+  );
+  setAvailability(canRegister, canLogin);
+}
+
+logoutButton?.addEventListener("click", () => { void logoutFromCurrentAccount(); });
+adminLogoutButton?.addEventListener("click", () => {
+  if (adminPortalMode === "login") void logoutFromAdminPortal();
+  else void logoutFromCurrentAccount();
 });
 
 window.addEventListener("pagehide", () => {
   pendingCleanup();
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
+  clearAllMlsConversationSyncRetries();
+  clearMlsKeyPackagePoolRetry();
   activeConversationId = null;
   activeConversation = null;
   pendingActiveMlsSyncConversationId = null;
@@ -5152,65 +6517,6 @@ window.addEventListener("pagehide", () => {
 });
 
 void bootstrapApplication();
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-}
-
-const installPanel = document.querySelector<HTMLElement>("#install-panel");
-const installButton = document.querySelector<HTMLButtonElement>("#install-button");
-const installHelp = document.querySelector<HTMLElement>("#install-help");
-let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
-
-function isRunningAsInstalledApp(): boolean {
-  return window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-}
-
-function configureInstallExperience(): void {
-  if (!installPanel || isRunningAsInstalledApp()) return;
-  const userAgent = navigator.userAgent;
-  const isAppleMobile = /iPhone|iPad|iPod/iu.test(userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
-  if (isAppleMobile) {
-    installPanel.hidden = false;
-    if (installHelp) installHelp.textContent =
-      "На iPhone нажми «Поделиться» в Safari, затем «На экран Домой» и подтверди добавление SKY.";
-    if (installButton) installButton.hidden = true;
-  }
-}
-
-configureInstallExperience();
-
-window.addEventListener("beforeinstallprompt", (event: Event) => {
-  event.preventDefault();
-  deferredInstallPrompt = event as BeforeInstallPromptEvent;
-  if (installPanel) installPanel.hidden = false;
-  if (installHelp) installHelp.textContent =
-    "Добавь SKY на главный экран Android. Приложение откроется отдельно от вкладок браузера.";
-  if (installButton) installButton.hidden = false;
-});
-
-installButton?.addEventListener("click", async () => {
-  if (!deferredInstallPrompt) return;
-  const prompt = deferredInstallPrompt;
-  deferredInstallPrompt = null;
-  installButton.disabled = true;
-  try {
-    await prompt.prompt();
-    await prompt.userChoice;
-  } finally {
-    installButton.disabled = false;
-    if (installPanel) installPanel.hidden = true;
-  }
-});
-
-window.addEventListener("appinstalled", () => {
-  deferredInstallPrompt = null;
-  if (installPanel) installPanel.hidden = true;
-});
 
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {

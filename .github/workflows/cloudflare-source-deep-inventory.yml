@@ -1,0 +1,117 @@
+name: Cloudflare production binding deep inventory
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/cloudflare-source-deep-inventory.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Read sanitized production Worker resource bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect D1 database inventory and Worker settings
+        shell: bash
+        env:
+          CLOUDFLARE_MIGRATION_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATION_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="${CLOUDFLARE_MIGRATION_API_TOKEN:-}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::CLOUDFLARE_MIGRATION_API_TOKEN is missing."
+            exit 1
+          fi
+          ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
+          API="https://api.cloudflare.com/client/v4"
+          work="$RUNNER_TEMP/sky-cloudflare"
+          mkdir -p "$work"
+          AUTH=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+
+          # Read-only workers.dev route discovery. This does not deploy or change any Worker.
+          account_subdomain="$work/account-subdomain.json"
+          code="$(curl --silent --show-error -w '%{http_code}' -o "$account_subdomain" "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/workers/subdomain")"
+          if [[ "$code" == "200" ]] && jq -e '.success == true' "$account_subdomain" >/dev/null; then
+            subdomain="$(jq -r '.result.subdomain // empty' "$account_subdomain")"
+            echo "WORKERS_DEV_ACCOUNT_SUBDOMAIN=$subdomain"
+            for worker in sky-messenger sky-messenger-pr-1; do
+              route="$work/$worker-subdomain.json"
+              route_code="$(curl --silent --show-error -w '%{http_code}' -o "$route" "${AUTH[@]}" \
+                "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/subdomain")"
+              if [[ "$route_code" == "200" ]] && jq -e '.success == true' "$route" >/dev/null; then
+                enabled="$(jq -r '.result.enabled // false' "$route")"
+                previews="$(jq -r '.result.previews_enabled // false' "$route")"
+                echo "WORKER_ROUTE worker=$worker enabled=$enabled previews_enabled=$previews"
+                if [[ -n "$subdomain" ]]; then
+                  echo "WORKER_URL worker=$worker url=https://$worker.$subdomain.workers.dev"
+                fi
+              else
+                echo "WORKER_ROUTE worker=$worker unavailable_http=$route_code"
+              fi
+            done
+          else
+            echo "WORKERS_DEV_ACCOUNT_SUBDOMAIN_UNAVAILABLE http=$code"
+          fi
+
+          d1="$work/d1.json"
+          code="$(curl --silent --show-error -w '%{http_code}' -o "$d1" "${AUTH[@]}" \
+            "$API/accounts/$ACCOUNT_ID/d1/database?per_page=100&page=1")"
+          if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$d1" >/dev/null; then
+            echo "::error::D1 inventory request failed (HTTP $code)."
+            exit 1
+          fi
+          echo "D1_COUNT=$(jq '.result | length' "$d1")"
+          jq -r '.result[] | "D1_DATABASE name=" + .name + " id=" + .uuid + " version=" + (.version // "unknown")' "$d1"
+
+          for worker in sky-messenger sky-messenger-pr-1; do
+            settings="$work/$worker.json"
+            code="$(curl --silent --show-error -w '%{http_code}' -o "$settings" "${AUTH[@]}" \
+              "$API/accounts/$ACCOUNT_ID/workers/scripts/$worker/settings")"
+            if [[ "$code" != "200" ]] || ! jq -e '.success == true' "$settings" >/dev/null; then
+              echo "WORKER=$worker SETTINGS_HTTP=$code"
+              jq -r '.errors[]? | "WORKER_ERROR=" + (.message // "unknown")' "$settings" | head -n 3 || true
+              continue
+            fi
+            echo "WORKER=$worker SETTINGS=OK"
+            jq -r --arg worker "$worker" '
+              (.result.bindings // [])[]
+              | "BINDING worker=" + $worker
+                + " type=" + (.type // "unknown")
+                + " name=" + (.name // "unknown")
+                + (if .type == "d1" then " database_id=" + (.id // "unknown") else "" end)
+                + (if .type == "durable_object_namespace" then " namespace_id=" + (.namespace_id // "unknown") + " class_name=" + (.class_name // "unknown") else "" end)
+                + (if .type == "kv_namespace" then " namespace_id=" + (.namespace_id // "unknown") else "" end)
+                + (if .type == "r2_bucket" then " bucket_name=" + (.bucket_name // "unknown") else "" end)
+                + (if .type == "service" then " service=" + (.service // "unknown") else "" end)
+            ' "$settings"
+            jq -r --arg worker "$worker" '
+              "WORKER_SUMMARY worker=" + $worker
+                + " bindings=" + ((.result.bindings // []) | length | tostring)
+                + " var_names=" + ([.result.vars[]?.name] | join(","))
+            ' "$settings"
+          done
+
+          # Publicly verify the existing pages and sanitized API status (no writes).
+          if [[ -n "${subdomain:-}" ]]; then
+            for worker in sky-messenger sky-messenger-pr-1; do
+              base="https://$worker.$subdomain.workers.dev"
+              page="$work/$worker-page.txt"
+              page_code="$(curl --silent --show-error --location --max-time 15 -w '%{http_code}' -o "$page" "$base/")" || page_code="000"
+              echo "PUBLIC_PAGE worker=$worker http=$page_code"
+              status="$work/$worker-status.json"
+              status_code="$(curl --silent --show-error --max-time 15 -w '%{http_code}' -o "$status" "$base/api/v1/status")" || status_code="000"
+              echo "PUBLIC_STATUS worker=$worker http=$status_code"
+              if [[ "$status_code" == "200" ]] && jq -e 'type == "object"' "$status" >/dev/null 2>&1; then
+                jq -c '{service, apiVersion, stage, authenticationConfigured, features}' "$status"
+              fi
+            done
+          fi
+
+          echo "Inventory contains binding metadata only. No secret values or user rows were read."

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the additive SKY admin-console and public-ID alias migrations in SQLite."""
+"""Exercise the SKY admin-console and independent administrator identity migrations in SQLite."""
 from pathlib import Path
 import sqlite3
 
@@ -13,6 +13,11 @@ for name in (
     "0012_device_bound_sessions.sql",
     "0020_admin_console.sql",
     "0021_public_id_aliases.sql",
+    "0022_admin_owner_role_and_bootstrap_grantor.sql",
+    "0023_runtime_usage_hourly.sql",
+    "0024_independent_admin_identities.sql",
+    "0025_retire_legacy_admin_user_sessions.sql",
+    "0026_admin_registration_invites.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -34,8 +39,48 @@ def account(account_uuid: str, public_id: str, *, owner: bool = False) -> None:
         ),
     )
 
-account("owner-account", "1", owner=True)
+account("owner-account", "483920175")
 account("user-account", "123456789")
+account("target-account", "223456789")
+
+# The platform owner is a normal nine-digit account with a separate, one-time owner grant.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('owner-account', 'owner', NULL, 5, 5)
+    """
+)
+assert connection.execute(
+    "SELECT role, granted_by_account_uuid FROM account_admin_roles WHERE account_uuid = 'owner-account'"
+).fetchone() == ("owner", None)
+
+# The role grant is mirrored into an independent principal with no SKY account fields.
+admin = connection.execute(
+    """
+    SELECT admin_id, opaque_user_identifier, login_digest,
+           opaque_registration_record, display_name, role
+    FROM admin_principals WHERE admin_id = 'owner-account'
+    """
+).fetchone()
+assert admin == (
+    "owner-account", "owner-account", "owner-account-login",
+    "opaque-registration", "Test 483920175", "owner",
+)
+admin_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(admin_principals)")
+}
+assert "public_id" not in admin_columns and "account_uuid" not in admin_columns
+
+# Admin and messenger sessions are stored separately and can coexist.
+connection.execute(
+    "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES ('user-session', 'owner-account', 1, 999999)"
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('admin-session', 'owner-account', 1, 999999)"
+)
+assert connection.execute("SELECT COUNT(*) FROM sessions WHERE token_hash = 'user-session'").fetchone() == (1,)
+assert connection.execute("SELECT COUNT(*) FROM admin_sessions WHERE token_hash = 'admin-session'").fetchone() == (1,)
 
 # Owner can assign a scoped role; role is not stored in the account's owner/user invariant.
 connection.execute(
@@ -49,18 +94,143 @@ assert connection.execute(
     "SELECT role FROM account_admin_roles WHERE account_uuid = 'user-account'"
 ).fetchone() == ("moderator",)
 
+# A second migration pass models roles granted after the independent principal
+# table exists. Messenger sessions are revoked, while the independent admin
+# session remains valid and is not tied to account_devices or MLS state.
+connection.execute(
+    "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES ('moderator-user-session', 'user-account', 2, 999999)"
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('moderator-admin-session', 'user-account', 2, 999999)"
+)
+connection.executescript(
+    (root / "migrations" / "0025_retire_legacy_admin_user_sessions.sql").read_text(encoding="utf-8")
+)
+assert connection.execute(
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'owner-account'"
+).fetchone() == ("banned", "administrative_identity_migrated")
+assert connection.execute(
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
+).fetchone() == ("banned", "administrative_identity_migrated")
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
+).fetchone() == (2,)
+
+# Legacy admin devices are revoked while their records and messenger history stay stored.
+for device_uuid, account_uuid in (
+    ("40000000-0000-4000-8000-000000000011", "owner-account"),
+    ("40000000-0000-4000-8000-000000000012", "user-account"),
+):
+    connection.execute(
+        """
+        INSERT INTO account_devices (
+          device_uuid, account_uuid, signing_public_key,
+          signing_key_fingerprint, created_at, last_seen_at
+        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        """,
+        (device_uuid, account_uuid),
+    )
+
+# 0027 removes legacy role-sync triggers and blocks old shadow messenger identities.
+connection.executescript(
+    (root / "migrations" / "0027_admin_identity_isolation.sql").read_text(encoding="utf-8")
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM accounts WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM account_devices WHERE account_uuid IN ('owner-account', 'user-account') AND revoked_at IS NOT NULL"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'account_admin_roles_sync_admin_%'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'admin_principals_single_active_owner'"
+).fetchone() == (1,)
+
+# A future legacy role assignment must not produce an admin principal.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('target-account', 'support', 'owner-account', 11, 11)
+    """
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_principals WHERE opaque_user_identifier = 'target-account'"
+).fetchone() == (0,)
+
+# Legacy admin device credentials are revoked, but rows and user history remain.
+for device_uuid, account_uuid in (
+    ("40000000-0000-4000-8000-000000000011", "owner-account"),
+    ("40000000-0000-4000-8000-000000000012", "user-account"),
+):
+    connection.execute(
+        """
+        INSERT INTO account_devices (
+          device_uuid, account_uuid, signing_public_key,
+          signing_key_fingerprint, created_at, last_seen_at
+        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        """,
+        (device_uuid, account_uuid),
+    )
+
+# 0027 removes the legacy role-sync triggers and locks only the shadow messenger rows.
+connection.executescript(
+    (root / "migrations" / "0027_admin_identity_isolation.sql").read_text(encoding="utf-8")
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM accounts WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM account_devices WHERE account_uuid IN ('owner-account', 'user-account') AND revoked_at IS NOT NULL"
+).fetchone() == (2,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'account_admin_roles_sync_admin_%'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'admin_principals_single_active_owner'"
+).fetchone() == (1,)
+
+# A future role change on a user row cannot silently promote it into the admin plane.
+connection.execute(
+    """
+    INSERT INTO account_admin_roles (
+      account_uuid, role, granted_by_account_uuid, created_at, updated_at
+    ) VALUES ('target-account', 'support', 'owner-account', 11, 11)
+    """
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_principals WHERE opaque_user_identifier = 'target-account'"
+).fetchone() == (0,)
+
 # Restriction records support permanent and temporary suspension/ban.
 connection.execute(
     """
     INSERT INTO account_controls (
       account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_at
-    ) VALUES ('user-account', 'banned', 'test abuse', NULL, 'owner-account', 20)
+    ) VALUES ('target-account', 'banned', 'test abuse', NULL, 'owner-account', 20)
     """
 )
 assert connection.execute(
-    "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'target-account'"
 ).fetchone() == ("banned", "test abuse")
-connection.execute("DELETE FROM account_controls WHERE account_uuid = 'user-account'")
+connection.execute("DELETE FROM account_controls WHERE account_uuid = 'target-account'")
 
 # A report can be submitted by one account against another.
 connection.execute(
@@ -70,7 +240,7 @@ connection.execute(
       details, status, created_at, updated_at
     ) VALUES (
       '20000000-0000-4000-8000-000000000001',
-      'owner-account', 'user-account', 'spam',
+      'owner-account', 'target-account', 'spam',
       'Repeated unsolicited messages', 'new', 30, 30
     )
     """
@@ -88,6 +258,60 @@ connection.execute(
     """
 )
 assert connection.execute("SELECT COUNT(*) FROM admin_audit_log").fetchone() == (1,)
+
+connection.execute(
+    """
+    INSERT INTO admin_identity_audit_log (
+      actor_admin_id, action, target_type, target_id, details_json, created_at
+    ) VALUES ('owner-account', 'user.verified', 'account', 'user-account', '{}', 41)
+    """
+)
+assert connection.execute("SELECT actor_admin_id FROM admin_identity_audit_log").fetchone() == ("owner-account",)
+
+# A newly registered administrator is a standalone principal. It has a random
+# OPAQUE identifier and creates no account row, messenger session or device.
+connection.execute(
+    """
+    INSERT INTO admin_registration_invites (
+      invite_token_hash, admin_id, opaque_user_identifier, login_digest,
+      display_name, role, created_by_admin_id, created_at, expires_at
+    ) VALUES (
+      'invite-token-digest', 'independent-admin-id', 'opaque-admin-identity',
+      'independent-admin-login-digest', 'Independent Admin', 'support',
+      'owner-account', 70, 999999
+    )
+    """
+)
+connection.execute(
+    """
+    INSERT INTO admin_principals (
+      admin_id, opaque_user_identifier, login_digest, opaque_registration_record,
+      display_name, role, created_at
+    )
+    SELECT admin_id, opaque_user_identifier, login_digest, 'opaque-admin-record',
+      display_name, role, created_at
+    FROM admin_registration_invites WHERE invite_token_hash = 'invite-token-digest'
+    """
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('independent-admin-session', 'independent-admin-id', 71, 999999)"
+)
+connection.execute("DELETE FROM admin_registration_invites WHERE invite_token_hash = 'invite-token-digest'")
+assert connection.execute(
+    "SELECT opaque_user_identifier, role FROM admin_principals WHERE admin_id = 'independent-admin-id'"
+).fetchone() == ("opaque-admin-identity", "support")
+assert connection.execute(
+    "SELECT COUNT(*) FROM accounts WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM account_devices WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid = 'independent-admin-id'"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash = 'independent-admin-session'"
+).fetchone() == (1,)
 
 # Bot tokens are represented only by a digest. New bots are disabled by default.
 connection.execute(
@@ -120,6 +344,14 @@ assert connection.execute(
     """
 ).fetchone() == ("user-account",)
 
+# Prior SKY IDs are no longer public lookup keys; the account UUID remains stable.
+assert connection.execute(
+    "SELECT account_uuid FROM accounts WHERE public_id = '123456789'"
+).fetchone() is None
+assert connection.execute(
+    "SELECT account_uuid FROM accounts WHERE public_id = '987654321'"
+).fetchone() == ("user-account",)
+
 try:
     connection.execute(
         "INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at) VALUES ('987654321', 'owner-account', 70)"
@@ -144,7 +376,7 @@ connection.execute(
       signing_key_fingerprint, created_at, last_seen_at
     ) VALUES (
       '40000000-0000-4000-8000-000000000001',
-      'user-account', 'A' || printf('%042d', 0),
+      'target-account', 'A' || printf('%042d', 0),
       'B' || printf('%042d', 0), 1, 1
     )
     """
@@ -152,7 +384,7 @@ connection.execute(
 connection.execute(
     """
     INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
-    VALUES ('session-hash', 'user-account', 1, 999999, '40000000-0000-4000-8000-000000000001')
+    VALUES ('session-hash', 'target-account', 1, 999999, '40000000-0000-4000-8000-000000000001')
     """
 )
 connection.execute(
@@ -160,4 +392,18 @@ connection.execute(
 )
 assert connection.execute("SELECT COUNT(*) FROM sessions WHERE token_hash = 'session-hash'").fetchone() == (0,)
 
-print("SKY admin console and legacy SKY ID alias migration checks passed.")
+# Runtime statistics store aggregate values only, never HTTP or message payloads.
+connection.execute(
+    """
+    INSERT INTO runtime_usage_hourly (
+      hour_start, requests, http_request_bytes, http_response_bytes,
+      websocket_in_bytes, websocket_out_bytes, client_errors, server_errors,
+      duration_ms_total, duration_ms_max, updated_at
+    ) VALUES (1800000000000, 4, 100, 250, 30, 60, 1, 0, 80, 35, 1800000000100)
+    """
+)
+assert connection.execute(
+    "SELECT requests, http_request_bytes, http_response_bytes FROM runtime_usage_hourly"
+).fetchone() == (4, 100, 250)
+
+print("SKY admin console, ID rotation and runtime usage migration checks passed.")

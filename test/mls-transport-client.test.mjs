@@ -57,6 +57,26 @@ function packageAttestationPayload(ownerPublicId, device, id, hash) {
   ].join("\n"));
 }
 
+test("browser MLS transport reads the current device KeyPackage pool count", async () => {
+  const { session } = await makeSession();
+  try {
+    const api = createMlsTransportApi(async (url, init) => {
+      assert.equal(url, "/api/v1/mls/key-packages");
+      assert.equal(init.method, "GET");
+      assert.equal(init.credentials, "same-origin");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("Accept"), "application/json");
+      assert.equal(headers.get("X-SKY-Device-ID"), deviceId);
+      return new Response(JSON.stringify({ availableCount: 6 }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    assert.equal(await api.getAvailableKeyPackageCount(session), 6);
+  } finally {
+    session.dispose();
+  }
+});
+
 test("browser MLS transport signs a KeyPackage publication with the registered device key", async () => {
   const { session, publicKey } = await makeSession();
   try {

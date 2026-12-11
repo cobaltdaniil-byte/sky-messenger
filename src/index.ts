@@ -6,6 +6,7 @@ import { handleMlsRequest } from "./mls/handlers.js";
 import { handleMlsTransportRequest } from "./mls/transport.js";
 import { handleAdminRequest } from "./admin.js";
 import { handleAdminConsoleRequest } from "./admin-console.js";
+import { handleAdminAuthRequest } from "./admin-auth.js";
 import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
 import {
   authenticationConfigured,
@@ -112,6 +113,9 @@ export default {
         },
       });
     }
+
+    const adminAuthResponse = await handleAdminAuthRequest(request, url, env);
+    if (adminAuthResponse) return adminAuthResponse;
 
     const adminConsoleResponse = await handleAdminConsoleRequest(request, url, env);
     if (adminConsoleResponse) return adminConsoleResponse;

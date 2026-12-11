@@ -1,0 +1,191 @@
+name: Export legacy D1 data securely to VDS
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/cloudflare-d1-export-to-vds.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-d1-export-to-vds
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: Export the identified D1 database and transfer it privately to VDS
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Check that the one-purpose export token is available
+        id: token
+        shell: bash
+        env:
+          CLOUDFLARE_D1_EXPORT_TOKEN: ${{ secrets.CLOUDFLARE_D1_EXPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_D1_EXPORT_TOKEN:-}" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "EXPORT_NOT_STARTED: add repository secret CLOUDFLARE_D1_EXPORT_TOKEN with Account > D1 > Edit."
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "D1 export permission is available; token value is not displayed."
+
+      - name: Prepare verified private VDS transfer
+        if: steps.token.outputs.ready == 'true'
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Invalid VPS hostname."
+            exit 1
+          fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          fi
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS host key verified."
+
+      - name: Export D1 database using Cloudflare's polling export API
+        if: steps.token.outputs.ready == 'true'
+        shell: bash
+        env:
+          CLOUDFLARE_D1_EXPORT_TOKEN: ${{ secrets.CLOUDFLARE_D1_EXPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="34840354b98b0f4caf4017be274a15f2"
+          DATABASE_ID="d751f63c-7e41-44ea-984e-986937988773"
+          ENDPOINT="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/d1/database/$DATABASE_ID/export"
+          AUTH=(-H "Authorization: Bearer $CLOUDFLARE_D1_EXPORT_TOKEN" -H "Content-Type: application/json")
+          RESPONSE="$RUNNER_TEMP/d1-export-response.json"
+          BODY='{"output_format":"polling"}'
+
+          status="$(curl --silent --show-error -w '%{http_code}' -o "$RESPONSE" -X POST "${AUTH[@]}" --data "$BODY" "$ENDPOINT")"
+          if [[ "$status" != "200" && "$status" != "202" ]] || ! jq -e '.success == true' "$RESPONSE" >/dev/null; then
+            echo "::error::Cloudflare D1 export could not start (HTTP $status)."
+            jq -r '.errors[]? | "CLOUDFLARE_EXPORT_ERROR " + (.message // "unknown")' "$RESPONSE" | head -n 5 || true
+            exit 1
+          fi
+
+          signed_url=""
+          bookmark="$(jq -r '.result.at_bookmark // empty' "$RESPONSE")"
+          for attempt in $(seq 1 180); do
+            export_status="$(jq -r '.result.status // empty' "$RESPONSE")"
+            if [[ "$export_status" == "complete" ]]; then
+              signed_url="$(jq -r '.result.result.signed_url // empty' "$RESPONSE")"
+              break
+            fi
+            if [[ "$export_status" == "error" ]]; then
+              echo "::error::Cloudflare reported an export failure."
+              jq -r '.result.error // "unknown export error"' "$RESPONSE"
+              exit 1
+            fi
+            if [[ -z "$bookmark" ]]; then
+              echo "::error::Cloudflare export response did not contain a polling bookmark."
+              exit 1
+            fi
+            sleep 2
+            BODY="$(jq -nc --arg bookmark "$bookmark" '{output_format:"polling",current_bookmark:$bookmark}')"
+            status="$(curl --silent --show-error -w '%{http_code}' -o "$RESPONSE" -X POST "${AUTH[@]}" --data "$BODY" "$ENDPOINT")"
+            if [[ "$status" != "200" && "$status" != "202" ]] || ! jq -e '.success == true' "$RESPONSE" >/dev/null; then
+              echo "::error::Cloudflare D1 export polling failed (HTTP $status)."
+              jq -r '.errors[]? | "CLOUDFLARE_EXPORT_ERROR " + (.message // "unknown")' "$RESPONSE" | head -n 5 || true
+              exit 1
+            fi
+            bookmark="$(jq -r '.result.at_bookmark // empty' "$RESPONSE")"
+          done
+
+          if [[ -z "$signed_url" ]]; then
+            echo "::error::Cloudflare export did not finish within the polling window."
+            exit 1
+          fi
+
+          DUMP_FILE="$RUNNER_TEMP/sky-messenger-d1-export.sql"
+          curl --fail --silent --show-error --location "$signed_url" -o "$DUMP_FILE"
+          test -s "$DUMP_FILE"
+          echo "D1_EXPORT_BYTES=$(stat -c '%s' "$DUMP_FILE")"
+          echo "D1_EXPORT_SHA256=$(sha256sum "$DUMP_FILE" | awk '{print $1}')"
+          echo "D1_EXPORT_FILE_READY=true"
+          echo "The SQL dump and signed download URL are not printed to logs."
+
+      - name: Transfer the dump to the VDS through verified SSH
+        if: steps.token.outputs.ready == 'true'
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          DUMP_FILE="$RUNNER_TEMP/sky-messenger-d1-export.sql"
+          REMOTE_DIR="/opt/sky-messenger/private-migration-inbox"
+          REMOTE_FILE="$REMOTE_DIR/sky-messenger-d1-export.sql"
+          ssh_opts=(
+            -p "$VPS_SSH_PORT"
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts"
+            -o PreferredAuthentications=password
+            -o PubkeyAuthentication=no
+            -o PasswordAuthentication=yes
+            -o ConnectTimeout=10
+            -o LogLevel=ERROR
+          )
+
+          sshpass -e ssh "${ssh_opts[@]}" root@"$VPS_HOST" \
+            "install -d -o root -g skyapp -m 0750 '$REMOTE_DIR'"
+
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            "$DUMP_FILE" root@"$VPS_HOST":"$REMOTE_FILE.partial"
+
+          EXPECTED_SHA="$(sha256sum "$DUMP_FILE" | awk '{print $1}')"
+          sshpass -e ssh "${ssh_opts[@]}" root@"$VPS_HOST" \
+            "REMOTE_FILE='$REMOTE_FILE' EXPECTED_SHA='$EXPECTED_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          chown root:skyapp "$REMOTE_FILE.partial"
+          chmod 0640 "$REMOTE_FILE.partial"
+          mv "$REMOTE_FILE.partial" "$REMOTE_FILE"
+          ACTUAL_SHA="$(sha256sum "$REMOTE_FILE" | awk '{print $1}')"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          echo "VDS_D1_DUMP_SHA256=$ACTUAL_SHA"
+          echo "VDS_D1_DUMP_BYTES=$(stat -c '%s' "$REMOTE_FILE")"
+          echo "VDS_D1_DUMP_PERMISSIONS=$(stat -c '%a:%U:%G' "$REMOTE_FILE")"
+          REMOTE
+
+          echo "D1 SQL export securely copied to the private VDS inbox. PostgreSQL user tables were not modified."
+
+# Triggered after CLOUDFLARE_D1_EXPORT_TOKEN was added to repository Actions secrets.

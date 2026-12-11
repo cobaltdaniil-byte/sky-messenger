@@ -36,7 +36,7 @@ function createDatabase(activeAccountUuid, initialRequests = []) {
                     device_uuid: null,
                   };
                 }
-                if (query.includes("SELECT account_uuid FROM accounts WHERE public_id = ?")) {
+                if (query.includes("FROM accounts") && query.includes("WHERE public_id = ?")) {
                   return accounts.get(values[0]) ?? null;
                 }
                 return null;

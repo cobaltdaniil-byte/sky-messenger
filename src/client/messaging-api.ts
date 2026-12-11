@@ -5,7 +5,20 @@ export interface ContactEntry {
   created_at: number;
   other_public_id: string;
   other_display_name: string;
+  other_verified: number | string;
+  other_avatar_updated_at?: number | string | null;
   direction: "incoming" | "outgoing";
+}
+
+export interface ContactProfile {
+  publicId: string;
+  displayName: string;
+  verified: boolean;
+  avatarUpdatedAt: number | null;
+  isContact: boolean;
+  blockedByMe: boolean;
+  blockedByThem: boolean;
+  conversationId: string | null;
 }
 
 export interface ConversationEntry {
@@ -14,6 +27,8 @@ export interface ConversationEntry {
   created_at: number;
   other_public_id: string | null;
   other_display_name: string | null;
+  other_verified: number | string | null;
+  other_avatar_updated_at?: number | string | null;
   group_name: string | null;
   created_by_device_uuid: string | null;
   created_by_public_id: string | null;
@@ -147,6 +162,44 @@ export const messagingApi = {
   async contacts(): Promise<ContactEntry[]> {
     const result = await request<{ contacts: ContactEntry[] }>("/api/v1/contacts");
     return result.contacts;
+  },
+  async profile(publicId: string): Promise<ContactProfile> {
+    const result = await request<{ profile: ContactProfile }>(
+      "/api/v1/contacts/profile?publicId=" + encodeURIComponent(publicId),
+    );
+    return result.profile;
+  },
+  async myProfile(): Promise<ContactProfile> {
+    const result = await request<{ profile: ContactProfile }>("/api/v1/contacts/me");
+    return result.profile;
+  },
+  async uploadAvatar(imageBase64: string): Promise<{ ok: true; avatarUpdatedAt: number }> {
+    return request("/api/v1/contacts/avatar", {
+      method: "PUT", body: JSON.stringify({ imageBase64 }),
+    });
+  },
+  async deleteAvatar(): Promise<void> {
+    await request("/api/v1/contacts/avatar", { method: "DELETE" });
+  },
+  async openDirect(publicId: string): Promise<{ conversationId: string }> {
+    return request("/api/v1/contacts/open", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async blockContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/block", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async unblockContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/unblock", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
+  },
+  async deleteContact(publicId: string): Promise<void> {
+    await request("/api/v1/contacts/delete", {
+      method: "POST", body: JSON.stringify({ publicId }),
+    });
   },
   async requestContact(publicId: string): Promise<void> {
     await request("/api/v1/contacts/request", { method: "POST", body: JSON.stringify({ publicId }) });
