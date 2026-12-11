@@ -90,7 +90,7 @@ connection.execute(
     """
 )
 assert connection.execute(
-    "SELECT role FROM account_admin_roles WHERE account_uuid = 'target-account'"
+    "SELECT role FROM account_admin_roles WHERE account_uuid = 'user-account'"
 ).fetchone() == ("moderator",)
 
 # A second migration pass models roles granted after the independent principal
@@ -188,7 +188,7 @@ assert connection.execute(
 connection.execute(
     """
     INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at)
-    VALUES ('123456789', 'target-account', 60)
+    VALUES ('123456789', 'user-account', 60)
     """
 )
 connection.execute("UPDATE accounts SET public_id = '987654321' WHERE account_uuid = 'user-account'")
