@@ -134,6 +134,36 @@ try {
         if (activeMode === "calls") selectors.push(".feature-placeholder");
         if (activeMode === "profile") selectors.push(".settings-identity-panel", ".settings-privacy-panel", ".settings-session-panel");
         const boxes = Object.fromEntries(selectors.map((selector) => [selector, measured(document.querySelector(selector))]));
+        const styleSnapshot = (element) => {
+          if (!element) return null;
+          const style = getComputedStyle(element);
+          return {
+            display: style.display,
+            position: style.position,
+            width: style.width,
+            maxWidth: style.maxWidth,
+            minWidth: style.minWidth,
+            flex: style.flex,
+            flexBasis: style.flexBasis,
+            flexDirection: style.flexDirection,
+            gridTemplateColumns: style.gridTemplateColumns,
+            gridColumn: style.gridColumn,
+            order: style.order,
+            boxSizing: style.boxSizing,
+          };
+        };
+        const layoutDebug = {
+          app: styleSnapshot(document.querySelector(".messenger-app")),
+          mainArea: styleSnapshot(document.querySelector(".messenger-main-area")),
+          mainAreaChildren: [...document.querySelector(".messenger-main-area").children].map((element) => ({
+            id: element.id,
+            hidden: element.hidden,
+            box: measured(element),
+            style: styleSnapshot(element),
+          })),
+          mainView: styleSnapshot(active),
+          chatWorkspace: styleSnapshot(document.querySelector(".chat-workspace")),
+        };
         const offenders = [...active.querySelectorAll("*")].filter((element) => {
           if (element.hidden) return false;
           const rect = element.getBoundingClientRect();
@@ -151,6 +181,7 @@ try {
           activeWidth: measured(active),
           overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
           boxes,
+          layoutDebug,
           offenders,
         };
       }, mode);
