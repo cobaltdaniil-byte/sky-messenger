@@ -95,6 +95,28 @@ jobs:
           SELECT 'GROUP_INVITES_WAITING_FOR_WELCOME_ACK=' || count(*)
             FROM conversation_group_pending_invites
             WHERE device_uuid IS NOT NULL AND welcome_delivery_uuid IS NOT NULL;
+          SELECT 'GROUP_INVITE_TARGET_ACCOUNTS=' || count(DISTINCT pending.account_uuid)
+            FROM conversation_group_pending_invites pending;
+          SELECT 'GROUP_INVITE_TARGETS_WITH_ACTIVE_DEVICE=' || count(DISTINCT pending.account_uuid)
+            FROM conversation_group_pending_invites pending
+            WHERE EXISTS (
+              SELECT 1 FROM account_devices device
+              WHERE device.account_uuid = pending.account_uuid
+                AND device.revoked_at IS NULL
+            );
+          SELECT 'GROUP_INVITE_TARGETS_WITH_UNCLAIMED_ACTIVE_KEY_PACKAGE=' || count(DISTINCT pending.account_uuid)
+            FROM conversation_group_pending_invites pending
+            WHERE EXISTS (
+              SELECT 1
+              FROM account_devices device
+              INNER JOIN mls_key_packages package
+                ON package.account_uuid = device.account_uuid
+               AND package.device_uuid = device.device_uuid
+              WHERE device.account_uuid = pending.account_uuid
+                AND device.revoked_at IS NULL
+                AND package.claimed_at IS NULL
+                AND package.expires_at > (extract(epoch from now()) * 1000)::bigint
+            );
           SELECT 'GROUP_MLS_DELIVERIES_BY_TYPE=' || d.packet_type || ':' || count(*)
             FROM mls_deliveries d
             INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
