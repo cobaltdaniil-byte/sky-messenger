@@ -80,7 +80,7 @@ async function main(): Promise<void> {
     `);
 
     const postgresFilenames = (await readdir(POSTGRES_MIGRATIONS_DIR))
-      .filter((name) => /^\\d{4}_[a-z0-9_]+\\.sql$/i.test(name))
+      .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(name))
       .sort();
 
     for (const filename of postgresFilenames) {
