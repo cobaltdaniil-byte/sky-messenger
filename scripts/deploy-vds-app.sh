@@ -80,8 +80,9 @@ sudo -u skyapp -H -- bash -lc '
 
 # Read-only diagnostic for the schema gate that controls the Groups tab.
 # The client currently requires all three device-scoped group tables.
-GROUP_SCHEMA_STATUS="$(runuser -u postgres -- psql -d sky_messenger -X -v ON_ERROR_STOP=1 -Atc "
+GROUP_SCHEMA_STATUS="$(psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc "
   SELECT current_schema() || '|' ||
+         current_setting('search_path') || '|' ||
          COUNT(*)::text || '|' ||
          COALESCE(string_agg(table_name, ',' ORDER BY table_name), 'none')
   FROM information_schema.tables
@@ -93,9 +94,9 @@ GROUP_SCHEMA_STATUS="$(runuser -u postgres -- psql -d sky_messenger -X -v ON_ERR
       'conversation_group_pending_invites'
     );
 ")"
-IFS='|' read -r GROUP_SCHEMA_NAME GROUP_SCHEMA_COUNT GROUP_SCHEMA_TABLES <<< "$GROUP_SCHEMA_STATUS"
-printf '[vds] GROUP_SCHEMA=%s; required tables present=%s/3; tables=%s\n' \
-  "$GROUP_SCHEMA_NAME" "$GROUP_SCHEMA_COUNT" "$GROUP_SCHEMA_TABLES"
+IFS='|' read -r GROUP_SCHEMA_NAME GROUP_SEARCH_PATH GROUP_SCHEMA_COUNT GROUP_SCHEMA_TABLES <<< "$GROUP_SCHEMA_STATUS"
+printf '[vds] APP_DB_GROUP_SCHEMA=%s; search_path=%s; required tables visible=%s/3; tables=%s\n' \
+  "$GROUP_SCHEMA_NAME" "$GROUP_SEARCH_PATH" "$GROUP_SCHEMA_COUNT" "$GROUP_SCHEMA_TABLES"
 
 cat > "$SERVICE_FILE" <<'UNIT'
 [Unit]
