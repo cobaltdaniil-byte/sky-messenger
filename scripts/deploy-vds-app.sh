@@ -249,8 +249,15 @@ printf '%s' "$HTTPS_STATUS" | node --input-type=module -e '
 '
 curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
 
+# Verify the dove is a real vector response, not an embedded low-resolution PNG.
+DOVE_CONTENT_TYPE="$(curl --silent --show-error --fail --output /dev/null --write-out '%{content_type}' "https://$DOMAIN/sky-send-dove-v16.svg")"
+[[ "$DOVE_CONTENT_TYPE" == "image/svg+xml" ]] || fail "The SKY dove is not served as image/svg+xml."
+DOVE_BODY="$(curl --silent --show-error --fail "https://$DOMAIN/sky-send-dove-v16.svg")"
+[[ "$DOVE_BODY" == *"<svg"* && "$DOVE_BODY" == *"<path"* && "$DOVE_BODY" != *"data:image"* ]] ||
+  fail "The SKY dove response is incomplete or still embeds a bitmap."
+
 # Verify stable public resources do not carry the one-year immutable policy.
-for STATIC_PATH in "/" "/sw.js" "/manifest.webmanifest" "/sky-send-dove-v15.svg"; do
+for STATIC_PATH in "/" "/sw.js" "/manifest.webmanifest" "/sky-send-dove-v16.svg"; do
   CACHE_CONTROL="$(curl --silent --show-error --fail --dump-header - --output /dev/null "https://$DOMAIN$STATIC_PATH" |
     awk 'tolower($1) == "cache-control:" && !found { $1=""; sub(/^[[:space:]]+/, ""); value=$0; gsub(sprintf("%c", 13), "", value); found=1 } END { if (found) print value }')"
   [[ "$CACHE_CONTROL" == "no-cache, must-revalidate" ]] || {

@@ -2168,3 +2168,14 @@
 - Full VDS validation run `48766294261` completed SUCCESS on the same application code: typecheck, existing/PG tests, migration checks, PWA build and all 35 combinations of 5 screens × 7 viewport widths passed, with both themes and the no-resize composer assertion.
 - PostgreSQL remained intact: 28 migrations recorded, 4 accounts before and after the deployment. No import, truncate or account reset happened.
 - Branch `feature/vds-node-migration` only. Main, Cloudflare production and Android APK not changed.
+
+
+## 2026-12-11 — quality fix: original SKY dove rebuilt as real vector
+
+- Пользователь сообщил, что прежняя птица отображается не полностью и выглядит некачественно. Проверен фактический текущий файл: он был SVG-контейнером, внутри которого лежала PNG всего 61×62 px; при масштабировании терялись чёткость и мелкие детали. Значит, это была не настоящая векторная иконка.
+- По приложенному исходному Android-скриншоту `1000039868.jpg` сделана трассировка формы голубя: отдельный передний распахнутый wing contour, поднятое заднее крыло, раздельные перья хвоста и мягкие фирменные бело-голубые градиенты. Новый `public/sky-send-dove-v16.svg` содержит только vector `<path>` и градиенты, без вложенного PNG/JPEG, base64 и внешних зависимостей.
+- Кнопка сохраняет согласованный размер 42×42 px; меняется только её знак. Существующая отправка сообщения не меняется.
+- Main button uses a new stable URL `/sky-send-dove-v16.svg`; service worker cache bumped to `sky-static-v16`.
+- CI now loads the SVG through Playwright as `image/svg+xml` and awaits `HTMLImageElement.decode()`; it asserts naturalWidth/naturalHeight are positive, vector paths exist, no embedded bitmap is present, and Vite copies the entire SVG to `dist`.
+- VDS deployment verifies the live HTTPS response MIME type, vector path payload and stable-asset Cache-Control. This catches incomplete/incorrectly served icon files before declaring deployment success.
+- New release is isolated to `feature/vds-node-migration`; no database changes, no account resets, no main merge, no Cloudflare production or APK changes.

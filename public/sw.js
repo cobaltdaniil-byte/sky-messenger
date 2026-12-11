@@ -1,9 +1,9 @@
-const STATIC_CACHE = "sky-static-v15";
+const STATIC_CACHE = "sky-static-v16";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE)
-      .then((cache) => cache.addAll(["/", "/manifest.webmanifest", "/favicon.svg", "/chat-bg-light.svg", "/chat-bg-dark.svg", "/sky-send-dove-v15.svg"]))
+      .then((cache) => cache.addAll(["/", "/manifest.webmanifest", "/favicon.svg", "/chat-bg-light.svg", "/chat-bg-dark.svg", "/sky-send-dove-v16.svg"]))
       .then(() => self.skipWaiting())
   );
 });

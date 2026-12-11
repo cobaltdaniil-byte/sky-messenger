@@ -14,7 +14,7 @@ const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8"
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
-assert.ok(appSource.includes('src="/sky-send-dove-v15.svg"'), "official dove send icon must be used");
+assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
 assert.ok(serviceWorkerSource.includes("sky-static-v15"), "PWA cache generation must be bumped");
@@ -32,16 +32,20 @@ assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status
 assert.ok(stylesSource.includes("#mls-message-form #mls-message-input {") &&
   stylesSource.includes("resize: none !important;"),
   "message composer must not expose the native textarea resize grip");
-const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v15.svg"), "utf8");
-assert.match(doveSvg, /data:image\/png;base64,/, "the send icon must use the exact screenshot-derived SKY dove");
-for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v15.svg"]) {
+const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
+assert.match(doveSvg, /<path[^>]+d="/, "the SKY dove must be drawn as scalable SVG vector paths");
+assert.doesNotMatch(doveSvg, /<image|data:image\/|base64,/, "the SKY dove must not contain a small embedded bitmap");
+assert.match(doveSvg, /viewBox="0 0 100 100"/, "the vector dove must have a scalable viewBox");
+assert.ok(readFileSync(join(process.cwd(), "dist", "sky-send-dove-v16.svg"), "utf8").includes("<path"),
+  "Vite must copy the complete vector dove to the production build");
+for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v16.svg"]) {
   assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
     `missing theme asset: ${asset}`);
 }
 
 const fixture = `<!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><base href="https://sky.local/"></head>
 <body>
 <div id="app">
   <main class="page-shell">
@@ -75,7 +79,7 @@ const fixture = `<!doctype html>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
-                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v15.svg" alt=""></button></div>
+                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
                   </form>
                 </section>
@@ -127,7 +131,17 @@ try {
       hasTouch: true,
     });
     const page = await context.newPage();
+    const doveAsset = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
+    await page.route("https://sky.local/sky-send-dove-v16.svg", (route) =>
+      route.fulfill({ status: 200, contentType: "image/svg+xml", body: doveAsset }),
+    );
     await page.setContent(fixture, { waitUntil: "domcontentloaded" });
+    await page.locator(".mls-send-dove").evaluate(async (image) => {
+      await image.decode();
+      if (!(image instanceof HTMLImageElement) || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+        throw new Error("The official SKY dove did not decode as a complete image.");
+      }
+    });
     await page.addStyleTag({ content: css });
 
     for (const mode of modes) {
@@ -254,7 +268,7 @@ try {
           `${theme} chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
-        assert.equal(themeReport.dove, "/sky-send-dove-v15.svg", "send button must retain the official dove");
+        assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
         if (mode === "open-chat") {
           assert.ok(themeReport.sendSize >= 44,
             `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);
