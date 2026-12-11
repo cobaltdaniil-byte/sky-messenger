@@ -36,6 +36,23 @@ export function shouldDiscoverMlsKeyPackages(
 }
 
 /**
+ * A joined group creator must retry discovery when an invitee's KeyPackage
+ * was not published yet. Live events are an optimization, not the only
+ * recovery path: a creator may miss the event while its tab is suspended.
+ */
+export function shouldRetryMlsGroupKeyPackageDiscovery(
+  conversationKind: "direct" | "group",
+  invitationRole: "initiator" | "recipient" | null,
+  pendingInviteStage: "waiting_for_key_package" | "waiting_for_welcome_ack" | null,
+  packageFound: boolean,
+): boolean {
+  return conversationKind === "group" &&
+    invitationRole === "initiator" &&
+    pendingInviteStage === "waiting_for_key_package" &&
+    !packageFound;
+}
+
+/**
  * An initial creator-only MLS epoch may be created only while the server says
  * the original creator is the sole joined account and its first invite has not
  * yet been bound to a KeyPackage. Never create a fresh epoch over an existing
