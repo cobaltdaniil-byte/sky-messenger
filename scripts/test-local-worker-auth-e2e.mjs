@@ -1934,6 +1934,7 @@ async function runThreeUserPwaMessagingE2E(
   const groupBrowserWarnings = [];
   let firstGroupConversationId = null;
   let thirdGroupMemberAddOutcome = null;
+  let e2eStage = "initializing three independent PWA accounts";
   const forbiddenPlaintext = [
     accountAPassword,
     accountBPassword,
@@ -2403,6 +2404,7 @@ async function runThreeUserPwaMessagingE2E(
     await verifyMainNavigation(pageB);
     await verifyMainNavigation(pageC);
 
+    e2eStage = "contact request / cancel / decline / accept UI flow";
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
     // The form is inside the Contacts view, while a successful login opens Chats.
@@ -2498,6 +2500,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
 
+    e2eStage = "refresh both accounts after accepting the contact";
     // Refresh the requester's own PWA state after acceptance; this verifies
     // the real UI reload/login path instead of seeding a conversation row.
     const restoredAId = await login(pageA, accountALogin, accountAPassword);
@@ -2598,6 +2601,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI message after browser reload and MLS restore",
     );
 
+    e2eStage = "create group through the authenticated PWA form";
     // Create a real group through the authenticated PWA form, then join the
     // invitee's exact browser device through its targeted MLS Welcome.
     let groupName = "SKY PWA group E2E";
@@ -2638,6 +2642,9 @@ async function runThreeUserPwaMessagingE2E(
       }
       await route.fulfill({ response });
     });
+    assert.equal(await pageB.locator("#group-create-submit").isEnabled(), true,
+      "The group create button must be enabled after choosing an accepted contact");
+    e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-create-status")?.textContent
@@ -3506,6 +3513,30 @@ async function runThreeUserPwaMessagingE2E(
         const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
         return {
           page: pageIndex,
+          e2eStage: pageIndex === 1 ? "" : undefined,
+          contactMessage: text("#contact-message"),
+          groupCreateStatus: text("#group-create-status"),
+          groupCreateToggle: document.querySelector("#group-create-toggle") instanceof HTMLButtonElement
+            ? {
+                hidden: document.querySelector("#group-create-toggle").hidden,
+                disabled: document.querySelector("#group-create-toggle").disabled,
+                text: document.querySelector("#group-create-toggle").textContent,
+              } : null,
+          groupCreateSubmit: document.querySelector("#group-create-submit") instanceof HTMLButtonElement
+            ? {
+                hidden: document.querySelector("#group-create-form") instanceof HTMLFormElement
+                  ? document.querySelector("#group-create-form").hidden : null,
+                disabled: document.querySelector("#group-create-submit").disabled,
+                text: document.querySelector("#group-create-submit").textContent,
+                name: document.querySelector("#group-create-name") instanceof HTMLInputElement
+                  ? document.querySelector("#group-create-name").value : null,
+                selectedContact: document.querySelector("#group-create-member") instanceof HTMLSelectElement
+                  ? document.querySelector("#group-create-member").value : null,
+                contactOptions: document.querySelector("#group-create-member") instanceof HTMLSelectElement
+                  ? [...document.querySelector("#group-create-member").options].map((option) => ({
+                      value: option.value, text: option.textContent,
+                    })) : [],
+              } : null,
           conversationTitle: text("#conversation-title"),
           mlsSetupStatus: text("#mls-setup-status"),
           mlsMessageStatus: text("#mls-message-status"),
@@ -3549,6 +3580,7 @@ async function runThreeUserPwaMessagingE2E(
     }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
     const details = [
       error instanceof Error ? error.message : String(error),
+      "E2E stage: " + e2eStage,
       "Group conversation ID: " + String(firstGroupConversationId),
       "Group server snapshot: " + JSON.stringify(groupSnapshot),
       "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),
