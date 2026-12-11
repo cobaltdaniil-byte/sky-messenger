@@ -5743,7 +5743,7 @@ loginForm?.addEventListener("submit", async (event) => {
       // Keep login available, but MLS operations remain unavailable until this device is verified.
       setStatus(`Вход выполнен, но устройство не подтверждено: ${publicError(deviceError)}. ${rememberMessage}`, "offline");
     }
-    if (adminPortalMode !== "login") await refreshMessenger();
+    await refreshMessenger();
     if (!result.recoveryConfigured) {
       mountRecoveryEnrollment(
         result.account.name,
