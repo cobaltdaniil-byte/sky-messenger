@@ -251,8 +251,13 @@ curl --silent --show-error --fail "https://$DOMAIN/" >/dev/null
 
 # Verify stable public resources do not carry the one-year immutable policy.
 for STATIC_PATH in "/" "/sw.js" "/manifest.webmanifest" "/sky-send-dove-v15.svg"; do
-  CACHE_CONTROL="$(curl --silent --show-error --fail --dump-header - --output /dev/null "https://$DOMAIN$STATIC_PATH" |
-    awk 'tolower($1) == "cache-control:" && !found { $1=""; sub(/^[[:space:]]+/, ""); value=$0; gsub(sprintf("%c", 13), "", value); found=1 } END { if (found) print value }')"
+  CACHE_CONTROL="$(
+    curl --silent --show-error --fail --dump-header - --output /dev/null "https://$DOMAIN$STATIC_PATH" |
+      awk 'tolower($1) == "cache-control:" { print substr($0, index($0, ":") + 1) }' |
+      tail -n 1 |
+      tr -d '\\r' |
+      sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+  )"
   [[ "$CACHE_CONTROL" == "no-cache, must-revalidate" ]] || {
     printf '[vds] Unexpected Cache-Control on %s: %s\n' "$STATIC_PATH" "$CACHE_CONTROL" >&2
     fail "Stable PWA resource is not revalidated."
