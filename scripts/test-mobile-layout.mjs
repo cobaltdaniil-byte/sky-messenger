@@ -12,6 +12,8 @@ assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persi
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.match(appSource, /src="\/sky-send-dove\.svg"/, "official dove send icon must be used");
+assert.match(stylesSource, /#mls-message-send\\.install-button\\.mls-send-button[\\s\\S]*?width:\\s*42px[\\s\\S]*?height:\\s*42px/, "send control must keep the compact reference-matched circular size");
+assert.match(stylesSource, /:root\\[data-theme="dark"\\] #mls-message-send\\.install-button\\.mls-send-button/, "dark theme must give the send control its glass-blue treatment");
 assert.match(appSource, /meta\[name="theme-color"\]/, "browser status bar color must follow the selected theme");
 assert.match(appSource, /meta\[name="color-scheme"\]/, "browser chrome color scheme must follow the selected theme");
 assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status bar must follow the selected theme");
