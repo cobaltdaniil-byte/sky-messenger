@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canInitializeCreatorOnlyMlsGroup, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canInitializeCreatorOnlyMlsGroup, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5261,13 +5261,29 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     }
 
     const pendingInvite = activeGroupMembersResult?.pendingInvite;
-    if (!pendingInvite || pendingInvite.stage !== "waiting_for_key_package") return;
+    if (!pendingInvite || pendingInvite.stage !== "waiting_for_key_package") {
+      clearMlsConversationSyncRetry(conversation.conversation_uuid);
+      return;
+    }
 
     // The server exposes one serialized pending member. Invite only a package
     // belonging to that exact SKY ID; never offer an arbitrary device picker.
     const inviteePackage = packages.find((item) =>
       item.ownerPublicId === pendingInvite.publicId);
-    if (!inviteePackage) return;
+    if (!inviteePackage) {
+      // The first lookup can race the invitee's startup KeyPackage publication.
+      // Keep reconciling with bounded backoff instead of waiting forever for
+      // the one live invalidation event to arrive.
+      if (shouldRetryMlsGroupKeyPackageDiscovery(
+        conversation.kind,
+        activeInvitationRole,
+        pendingInvite.stage,
+        false,
+      )) {
+        scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+      }
+      return;
+    }
 
     const attemptKey = conversation.conversation_uuid + ":" +
       pendingInvite.publicId + ":" + inviteePackage.packageId;
@@ -5813,7 +5829,15 @@ function scheduleMlsConversationSyncRetry(conversationId: string): void {
     mlsSyncRetryTimers.delete(conversationId);
     if (!navigator.onLine || document.visibilityState !== "visible" ||
         activeConversationId !== conversationId || !activeConversation) return;
-    void runAutomaticMlsConversationSetup(conversationId);
+    void (async () => {
+      // Refresh the server roster before retrying so a completed Welcome ACK
+      // clears this invite's retry instead of using a stale waiting stage.
+      if (activeConversation?.kind === "group") {
+        await refreshGroupMembers(conversationId);
+      }
+      if (activeConversationId !== conversationId || !activeConversation) return;
+      await runAutomaticMlsConversationSetup(conversationId);
+    })();
   }, delay);
   mlsSyncRetryTimers.set(conversationId, timer);
 }
@@ -5826,7 +5850,13 @@ function retryDueMlsConversationSyncs(): void {
     const timer = mlsSyncRetryTimers.get(conversationId);
     if (timer !== undefined) window.clearTimeout(timer);
     mlsSyncRetryTimers.delete(conversationId);
-    void runAutomaticMlsConversationSetup(conversationId);
+    void (async () => {
+      if (activeConversation?.kind === "group") {
+        await refreshGroupMembers(conversationId);
+      }
+      if (activeConversationId !== conversationId || !activeConversation) return;
+      await runAutomaticMlsConversationSetup(conversationId);
+    })();
   }
 }
 
@@ -5896,7 +5926,13 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         !activeMlsJoined || mlsSyncBusy || mlsSendBusy || mlsInvitationBusy) return;
   }
 
-  if (activeMlsJoined) {
+  const pendingGroupKeyPackage = shouldRetryMlsGroupKeyPackageDiscovery(
+    conversation.kind,
+    activeInvitationRole,
+    activeGroupMembersResult?.pendingInvite?.stage ?? null,
+    false,
+  );
+  if (activeMlsJoined && !pendingGroupKeyPackage) {
     clearMlsConversationSyncRetry(conversationId);
   }
   if (activeInvitationRole === "recipient") {
