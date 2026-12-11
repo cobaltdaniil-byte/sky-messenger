@@ -46,11 +46,13 @@ function createProfileDatabase(options = {}) {
           queries.push(query);
           if (query.includes("FROM sessions")) return account;
           if (query.includes("SELECT account_uuid, public_id, display_name, is_verified")) {
+            if (options.targetIsAdmin && query.includes("FROM admin_principals")) return null;
             if (this.values[0] === account.public_id) return account;
             if (options.targetMissing || this.values[0] !== target.public_id) return null;
             return target;
           }
           if (query.includes("SELECT account_uuid, public_id, display_name")) {
+            if (options.targetIsAdmin && query.includes("FROM admin_principals")) return null;
             return options.targetMissing ? null : target;
           }
           if (query.includes("AS blocked_by_me")) {
@@ -131,6 +133,29 @@ test("public profile lookup accepts the new nine-digit SKY ID assigned by admin"
   const body = await response.json();
   assert.equal(body.profile.publicId, "999999999");
   assert.equal(body.profile.displayName, "Target User");
+});
+
+test("administrative identities are not discoverable as messenger contacts or direct chats", async () => {
+  const profileDb = createProfileDatabase({ targetIsAdmin: true });
+  const profile = await worker.fetch(
+    request("/api/v1/contacts/profile?publicId=222222222"),
+    env(profileDb),
+  );
+  assert.equal(profile.status, 404);
+  assert.equal((await profile.json()).error, "account_not_found");
+  assert.equal(
+    profileDb.queries.some((query) => query.includes("FROM admin_principals")),
+    true,
+  );
+
+  const openDb = createProfileDatabase({ targetIsAdmin: true });
+  const opened = await worker.fetch(
+    request("/api/v1/contacts/open", "POST", { publicId: "222222222" }),
+    env(openDb),
+  );
+  assert.equal(opened.status, 404);
+  assert.equal((await opened.json()).error, "account_not_found");
+  assert.equal(openDb.queries.some((query) => query.includes("INSERT INTO conversations")), false);
 });
 
 test("profile lookup rejects self, unknown and malformed SKY IDs", async () => {
