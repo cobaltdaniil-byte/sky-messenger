@@ -16,6 +16,7 @@ for name in (
     "0022_admin_owner_role_and_bootstrap_grantor.sql",
     "0023_runtime_usage_hourly.sql",
     "0024_independent_admin_identities.sql",
+    "0025_retire_legacy_admin_user_sessions.sql",
 ):
     connection.executescript((root / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -39,6 +40,7 @@ def account(account_uuid: str, public_id: str, *, owner: bool = False) -> None:
 
 account("owner-account", "483920175")
 account("user-account", "123456789")
+account("target-account", "223456789")
 
 # The platform owner is a normal nine-digit account with a separate, one-time owner grant.
 connection.execute(
@@ -88,21 +90,46 @@ connection.execute(
     """
 )
 assert connection.execute(
-    "SELECT role FROM account_admin_roles WHERE account_uuid = 'user-account'"
+    "SELECT role FROM account_admin_roles WHERE account_uuid = 'target-account'"
 ).fetchone() == ("moderator",)
+
+# A second migration pass models roles granted after the independent principal
+# table exists. Messenger sessions are revoked, while the independent admin
+# session remains valid and is not tied to account_devices or MLS state.
+connection.execute(
+    "INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at) VALUES ('moderator-user-session', 'user-account', 2, 999999)"
+)
+connection.execute(
+    "INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES ('moderator-admin-session', 'user-account', 2, 999999)"
+)
+connection.executescript(
+    (root / "migrations" / "0025_retire_legacy_admin_user_sessions.sql").read_text(encoding="utf-8")
+)
+assert connection.execute(
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'owner-account'"
+).fetchone() == ("banned", "administrative_identity_migrated")
+assert connection.execute(
+    "SELECT status, reason FROM account_controls WHERE account_uuid = 'target-account'"
+).fetchone() == ("banned", "administrative_identity_migrated")
+assert connection.execute(
+    "SELECT COUNT(*) FROM sessions WHERE account_uuid IN ('owner-account', 'user-account')"
+).fetchone() == (0,)
+assert connection.execute(
+    "SELECT COUNT(*) FROM admin_sessions WHERE token_hash IN ('admin-session', 'moderator-admin-session')"
+).fetchone() == (2,)
 
 # Restriction records support permanent and temporary suspension/ban.
 connection.execute(
     """
     INSERT INTO account_controls (
       account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_at
-    ) VALUES ('user-account', 'banned', 'test abuse', NULL, 'owner-account', 20)
+    ) VALUES ('target-account', 'banned', 'test abuse', NULL, 'owner-account', 20)
     """
 )
 assert connection.execute(
     "SELECT status, reason FROM account_controls WHERE account_uuid = 'user-account'"
 ).fetchone() == ("banned", "test abuse")
-connection.execute("DELETE FROM account_controls WHERE account_uuid = 'user-account'")
+connection.execute("DELETE FROM account_controls WHERE account_uuid = 'target-account'")
 
 # A report can be submitted by one account against another.
 connection.execute(
@@ -112,7 +139,7 @@ connection.execute(
       details, status, created_at, updated_at
     ) VALUES (
       '20000000-0000-4000-8000-000000000001',
-      'owner-account', 'user-account', 'spam',
+      'owner-account', 'target-account', 'spam',
       'Repeated unsolicited messages', 'new', 30, 30
     )
     """
@@ -161,7 +188,7 @@ assert connection.execute(
 connection.execute(
     """
     INSERT INTO account_public_id_aliases (alias_public_id, account_uuid, created_at)
-    VALUES ('123456789', 'user-account', 60)
+    VALUES ('123456789', 'target-account', 60)
     """
 )
 connection.execute("UPDATE accounts SET public_id = '987654321' WHERE account_uuid = 'user-account'")
@@ -203,7 +230,7 @@ connection.execute(
       signing_key_fingerprint, created_at, last_seen_at
     ) VALUES (
       '40000000-0000-4000-8000-000000000001',
-      'user-account', 'A' || printf('%042d', 0),
+      'target-account', 'A' || printf('%042d', 0),
       'B' || printf('%042d', 0), 1, 1
     )
     """
@@ -211,7 +238,7 @@ connection.execute(
 connection.execute(
     """
     INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at, device_uuid)
-    VALUES ('session-hash', 'user-account', 1, 999999, '40000000-0000-4000-8000-000000000001')
+    VALUES ('session-hash', 'target-account', 1, 999999, '40000000-0000-4000-8000-000000000001')
     """
 )
 connection.execute(
