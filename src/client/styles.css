@@ -5021,3 +5021,81 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 #conversation-title .verified-badge { margin-left: 7px; }
 .conversation-copy > strong .verified-badge { width: 16px; height: 16px; font-size: 10px; }
 #contact-profile-name .verified-badge { width: 19px; height: 19px; font-size: 12px; }
+
+/* Public profile photos are metadata for signed-in accounts, never chat attachments. */
+.conversation-avatar,
+.conversation-list-avatar,
+.profile-large-avatar,
+.profile-avatar-preview {
+  position: relative;
+  overflow: hidden;
+}
+.conversation-avatar {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.conversation-avatar:disabled { cursor: default; }
+.sky-avatar-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.profile-avatar-panel {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 18px;
+  padding: 20px;
+  border: 1px solid #e1edf6;
+  border-radius: 18px;
+  background: #fff;
+}
+.profile-avatar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.profile-avatar-heading h3 {
+  margin: 0 0 5px;
+  color: #28495e;
+  font-size: 1rem;
+}
+.profile-avatar-heading p {
+  max-width: 560px;
+  margin: 0;
+  color: #7d94a4;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.profile-avatar-preview {
+  display: grid;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  place-items: center;
+  border: 3px solid #e6f4fc;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #72c4f1, #168fd4);
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.profile-avatar-panel .form-message { margin: 0; }
+
+@media (max-width: 560px) {
+  .profile-avatar-panel { padding: 15px; border-radius: 15px; }
+  .profile-avatar-preview { flex-basis: 62px; width: 62px; height: 62px; }
+  .profile-avatar-heading { gap: 10px; }
+  .profile-avatar-heading p { font-size: .76rem; }
+}
