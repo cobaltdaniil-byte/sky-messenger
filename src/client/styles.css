@@ -6033,3 +6033,62 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .mls-send-button { width: 60px; min-width: 60px; height: 60px; min-height: 60px; }
   .mls-send-dove { width: 46px; height: 46px; }
 }
+
+
+/* Reference-matched compact SKY send button. Use the ID selector so generic
+   .install-button rules cannot stretch or flatten the circular control. */
+#mls-message-send.install-button.mls-send-button {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  height: 42px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.7);
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle at 32% 24%, #74d6ff 0%, #27aef4 38%, #0784df 72%, #086bc1 100%);
+  box-shadow: 0 4px 12px rgba(13,130,210,.28), inset 0 1px 2px rgba(255,255,255,.62), inset 0 -2px 4px rgba(0,73,145,.2);
+  opacity: 1;
+  line-height: 0;
+  overflow: hidden;
+}
+#mls-message-send.install-button.mls-send-button::before { display: none; }
+#mls-message-send .mls-send-dove {
+  display: block;
+  width: 31px;
+  height: 31px;
+  max-width: none;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(0,52,100,.22));
+}
+#mls-message-send.install-button.mls-send-button:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background: radial-gradient(circle at 32% 24%, #74d6ff 0%, #27aef4 38%, #0784df 72%, #086bc1 100%);
+}
+#mls-message-send.install-button.mls-send-button:hover:not(:disabled) {
+  background: radial-gradient(circle at 32% 24%, #8be0ff 0%, #37b9ff 38%, #0b91ed 72%, #0876d0 100%);
+}
+:root[data-theme="dark"] #mls-message-send.install-button.mls-send-button {
+  border: 1px solid rgba(222,247,255,.9);
+  background: radial-gradient(circle at 33% 22%, #f1fcff 0%, #b6e8ff 19%, #68b4e1 47%, #276c9f 78%, #16456e 100%);
+  box-shadow: 0 0 0 1px rgba(184,230,255,.18), 0 0 16px rgba(127,205,250,.52), inset 0 2px 5px rgba(255,255,255,.85), inset 0 -3px 6px rgba(4,29,55,.35);
+}
+:root[data-theme="dark"] #mls-message-send .mls-send-dove {
+  filter: drop-shadow(0 1px 2px rgba(6,26,47,.4));
+}
+@media (max-width: 760px) {
+  #mls-message-send.install-button.mls-send-button {
+    width: 42px;
+    min-width: 42px;
+    max-width: 42px;
+    height: 42px;
+    min-height: 42px;
+  }
+  #mls-message-send .mls-send-dove { width: 31px; height: 31px; }
+}
