@@ -3342,7 +3342,7 @@ connection.executemany(
     """
     INSERT INTO mls_device_rate_limits (account_uuid, device_uuid, action, window_start, hits)
     VALUES (?, ?, ?, ?, ?)
-    """
+    """,
     (
         ("regular-account", "device-user-one", "key-package-publish", challenge_now, 1),
         ("regular-account", "device-user-two", "key-package-publish", challenge_now, 1),
@@ -3358,7 +3358,7 @@ try:
         """
         INSERT INTO mls_device_rate_limits (account_uuid, device_uuid, action, window_start, hits)
         VALUES (?, ?, ?, ?, ?)
-        """
+        """,
         ("regular-account", "device-user-one", "key-package-publish", challenge_now, 1),
     )
 except sqlite3.IntegrityError:

@@ -1934,6 +1934,7 @@ async function runThreeUserPwaMessagingE2E(
   const groupBrowserWarnings = [];
   let firstGroupConversationId = null;
   let thirdGroupMemberAddOutcome = null;
+  let diagnosticPhase = "initialize three browser contexts";
   const forbiddenPlaintext = [
     accountAPassword,
     accountBPassword,
@@ -2393,16 +2394,19 @@ async function runThreeUserPwaMessagingE2E(
   }
 
   try {
+    diagnosticPhase = "login three independent PWA accounts";
     const accountAId = await login(pageA, accountALogin, accountAPassword);
     const accountBId = await login(pageB, accountBLogin, accountBPassword);
     const accountCId = await login(pageC, accountCLogin, accountCPassword, true);
     if (new Set([accountAId, accountBId, accountCId]).size !== 3) {
       throw new Error("The three browser PWA contexts must use independent SKY accounts");
     }
+    diagnosticPhase = "verify signed-in navigation at phone and desktop widths";
     await verifyMainNavigation(pageA);
     await verifyMainNavigation(pageB);
     await verifyMainNavigation(pageC);
 
+    diagnosticPhase = "contact request, cancel, decline and accept flow";
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
     // The form is inside the Contacts view, while a successful login opens Chats.
@@ -2502,6 +2506,7 @@ async function runThreeUserPwaMessagingE2E(
     // the real UI reload/login path instead of seeding a conversation row.
     const restoredAId = await login(pageA, accountALogin, accountAPassword);
     if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
+    diagnosticPhase = "find the accepted contact and open the direct conversation";
     await verifyMessengerSearch(pageA, accountBId);
     await openConversation(pageA, "SKY Local User");
 
@@ -2512,6 +2517,7 @@ async function runThreeUserPwaMessagingE2E(
       false,
       "The user may type immediately, but the message must not send before MLS is ready",
     );
+    diagnosticPhase = "open the peer's direct conversation";
     await openConversation(pageB, "SKY Local Owner");
 
     if (await pageA.locator(".mls-setup-actions").isVisible() ||
@@ -2520,6 +2526,7 @@ async function runThreeUserPwaMessagingE2E(
         await pageB.locator("#mls-key-package-list").isVisible()) {
       throw new Error("Direct chats must not expose technical MLS setup controls");
     }
+    diagnosticPhase = "complete direct-chat MLS KeyPackage, Commit and Welcome";
     // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
@@ -2542,6 +2549,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI reply B to A after MLS Welcome",
     );
 
+    diagnosticPhase = "verify direct message delivery and encrypted outbox retry";
     // Simulate one failed application-packet POST. The encrypted outbox must
     // retry automatically; no manual retry button is part of the chat UI.
     let blockedApplicationDelivery = false;
@@ -2583,6 +2591,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000 },
     );
 
+    diagnosticPhase = "reload PWA and restore direct-chat encrypted history";
     // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
     // restore the same encrypted browser device + MLS state without a password.
     const afterReloadId = await login(pageA, accountALogin, accountAPassword);
@@ -2598,6 +2607,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI message after browser reload and MLS restore",
     );
 
+    diagnosticPhase = "create a group and recover an interrupted create response";
     // Create a real group through the authenticated PWA form, then join the
     // invitee's exact browser device through its targeted MLS Welcome.
     let groupName = "SKY PWA group E2E";
@@ -3549,6 +3559,7 @@ async function runThreeUserPwaMessagingE2E(
     }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
     const details = [
       error instanceof Error ? error.message : String(error),
+      "E2E phase: " + diagnosticPhase,
       "Group conversation ID: " + String(firstGroupConversationId),
       "Group server snapshot: " + JSON.stringify(groupSnapshot),
       "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),
