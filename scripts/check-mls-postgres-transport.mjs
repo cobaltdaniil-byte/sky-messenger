@@ -179,7 +179,7 @@ try {
   const sendPath = `/api/v1/conversations/${conversationId}/mls/deliveries`;
   const sendTimestamp = String(Date.now());
   const sendNonce = randomUUID();
-  const requestBinding = ["application", sendClientMessageId, "", "", "", "", ""].join("\\n");
+  const requestBinding = ["application", sendClientMessageId, "", "", "", "", ""].join("\n");
   const sendProof = deviceRequestProofPayload(
     publicId, deviceId, "POST", sendPath, sendTimestamp, sendNonce, sendDigest, requestBinding,
   );
