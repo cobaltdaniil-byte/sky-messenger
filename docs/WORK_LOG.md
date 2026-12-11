@@ -2318,3 +2318,11 @@
 - The next small test-only change is commit `c4b643aa6caa61fe5416e394d54fa494c61d8e0e`: after the creator verifies the pending state and receives the expected 409 for late cancellation, the ACK gate is released but the route is no longer immediately removed. This avoids an `unroute()` race with ACK requests already in flight.
 - New VDS Node validation run `48835947879` is running for exact commit `c4b643a`. Its three-user E2E and subsequent mobile-layout step must both be checked before declaring this validation milestone complete.
 - The application runtime remains on deployed commit `1551287f128111a28127140e3e2e82876aa9d187`. The current series of follow-ups changes only the browser E2E harness and this log; it has not changed application runtime code or triggered another VDS deployment.
+
+## 2026-12-11 — checkpoint: install ACK barrier before reconnect
+
+- Validation run `48835947879` on commit `c4b643a` confirmed the invitation flow and group MLS exchange progressed far enough for the third invitee to become `joined`, but the test timed out waiting for the intercepted Welcome ACK request. The server snapshot showed all three members joined and `pendingInvite: null`; no API failures or browser errors were recorded.
+- Root cause: the ACK route was installed only after the third browser was brought back online, logged in again and shown its group row. The client's startup/background sync can process the targeted Welcome and ACK it during that login window, before the test installs the route. The test therefore missed the request rather than exposing an application failure.
+- Commit `c3c44e32d721395dc7527d9e5fdfae029cde4d1e` moves the exact-group ACK route and request observer before `contextC.setOffline(false)` and the third account's login. The route is now in place before automatic invitation sync can start. This is a test-only change.
+- New validation run `48836684832` is running for exact commit `c3c44e3`. Verify its three-user E2E and mobile layout step before closing this checkpoint.
+- VDS remains deployed at application commit `1551287f128111a28127140e3e2e82876aa9d187`; no runtime code, database or production data changed in this follow-up.
