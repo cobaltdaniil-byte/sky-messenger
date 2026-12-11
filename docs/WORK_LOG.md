@@ -2356,3 +2356,14 @@
 - Commit `1d69ff3892fa495f69209ba7039a35b05dfbb336` refreshes the authoritative group roster before automatic MLS setup and verifies the active group state before continuing. This is a client-only code fix; no migration or data reset is included.
 - GitHub Actions runs `48857360331` (VDS deploy) and `48857360332` (VDS backend/E2E validation) were triggered by this commit and were in progress when this checkpoint was written. Verify both results, especially the three-user group invite and encrypted message E2E, before calling the issue resolved.
 - Change is isolated to `feature/vds-node-migration`; `main` is unchanged. The two existing VDS groups and all PostgreSQL records must remain untouched.
+
+
+## 2026-12-12 — checkpoint: VDS groups still have only creator-device MLS membership
+
+- User verified that the group Send button remains disabled both on desktop and on the phone after deployment of `1d69ff3`.
+- Re-ran the existing read-only VDS diagnostics (job `150241748315`, workflow run `48856238256`). Service health is `active`; PostgreSQL schema is ready. Aggregate state: 5 accounts, 6 active devices, 2 groups, exactly 2 `conversation_group_devices` rows, 1 distinct joined account, and the original creator device is joined in both groups.
+- Both pending group invitations remain at `waiting_for_key_package`; the two invite rows target the same account. That account has an active device and 40 visible, unclaimed KeyPackages. No Commit/Welcome is pending and there are zero group application deliveries. Diagnostics read only aggregate counts; no user rows, group records, or delivery records were changed.
+- The previous code change `1d69ff3` fixed a stale-roster ordering issue in the add-member submit handler, but it does not add a different browser/device to an already-created MLS group. A device without a targeted MLS Welcome must not be allowed to send by merely enabling the button or generating an independent group epoch.
+- VDS validation run `48857360332` failed after the group invitation/removal stages, at the later direct-chat-after-group-removal assertion (`openConversation(pageC, "SKY Local User")`). It is not a successful full end-to-end pass and must not be reported as one. The mobile layout step was skipped as a result.
+- Next application milestone: add a safe, explicit same-account device rejoin path for existing group members, using a targeted KeyPackage/Commit/Welcome from a device already joined to that MLS group. Keep the two existing group UUIDs, pending invitations, encrypted state and PostgreSQL data untouched; do not unlock Send before the receiving device accepts its own Welcome.
+- Branch remains `feature/vds-node-migration`; `main` is unchanged.
