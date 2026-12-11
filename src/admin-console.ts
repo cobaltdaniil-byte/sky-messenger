@@ -114,7 +114,7 @@ function safeLimit(value: string | null, fallback = 50, maximum = 100): number {
 }
 
 function publicUser(row: UserRow, now: number) {
-  const status = row.status !== "active" && row.expires_at !== null && row.expires_at <= now
+  const status = row.admin_role || (row.status !== "active" && row.expires_at !== null && row.expires_at <= now)
     ? "active" : row.status;
   return {
     id: row.account_uuid,
@@ -587,7 +587,7 @@ async function listAudit(db: D1Database, url: URL): Promise<Response> {
       return {
         id: event.event_id, action: event.action, targetType: event.target_type,
         targetId: event.target_id, details, createdAt: event.created_at,
-        actor: { skyId: event.actor_sky_id, displayName: event.actor_name },
+        actor: { skyId: "", displayName: event.actor_name },
       };
     }),
   });
