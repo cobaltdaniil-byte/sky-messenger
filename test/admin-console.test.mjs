@@ -132,3 +132,54 @@ test("owner cannot promote a messenger profile into an administrator identity", 
   assert.equal(response?.status, 409);
   assert.equal((await response.json()).error, "independent_admin_identity_required");
 });
+
+
+test("user reports cannot target a legacy admin shadow by its former SKY ID", async () => {
+  let writes = 0;
+  let targetLookup = "";
+  const reporter = {
+    account_uuid: "20000000-0000-4000-8000-000000000001",
+    public_id: "223456789",
+    display_name: "Reporter",
+    role: "user",
+    device_uuid: null,
+  };
+  const env = {
+    DB: {
+      prepare(query) {
+        const statement = {
+          bind() { return statement; },
+          async first() {
+            if (query.includes("FROM sessions s INNER JOIN accounts a")) return reporter;
+            if (query.includes("FROM accounts account") && query.includes("public_id")) {
+              targetLookup = query;
+              return null;
+            }
+            return null;
+          },
+          async run() { writes += 1; return { success: true, meta: { changes: 1 } }; },
+          async all() { return { results: [] }; },
+        };
+        return statement;
+      },
+    },
+  };
+  const req = new Request("https://sky.example/api/v1/reports", {
+    method: "POST",
+    headers: {
+      Cookie: "__Host-sky_session=" + userToken,
+      Origin: "https://sky.example",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      targetSkyId: "123456789",
+      category: "spam",
+      details: "This account should not be reportable as a messenger user.",
+    }),
+  });
+  const response = await call(req, env);
+  assert.equal(response?.status, 404);
+  assert.equal((await response.json()).error, "target_not_found");
+  assert.match(targetLookup, /FROM admin_principals/u);
+  assert.equal(writes, 0);
+});
