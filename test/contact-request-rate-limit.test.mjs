@@ -27,7 +27,7 @@ function createRateLimitDatabase(options = {}) {
             return {
               async first() {
                 if (query.includes("FROM sessions")) return account;
-                if (query.includes("SELECT account_uuid FROM accounts WHERE public_id = ?")) {
+                if (query.includes("FROM accounts") && query.includes("WHERE public_id = ?")) {
                   accountLookups += 1;
                   return { account_uuid: "target-account" };
                 }
