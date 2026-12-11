@@ -229,10 +229,13 @@ async function getAccount(db: D1Database, accountUuid: string): Promise<{
 } | null> {
   return db.prepare(`
     SELECT account.account_uuid, account.public_id,
-      COALESCE(principal.role, account.role) AS role, account.is_verified
+      account.role AS role, account.is_verified
     FROM accounts account
-    LEFT JOIN admin_principals principal ON principal.opaque_user_identifier = account.account_uuid
     WHERE account.account_uuid = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = account.account_uuid
+      )
   `).bind(accountUuid).first();
 }
 
@@ -246,159 +249,6 @@ async function updateUser(
   if (!UUID_PATTERN.test(accountUuid)) return fail(400, "invalid_account_id", "Некорректный ID аккаунта.");
   const body = await readJsonObject(request, 16 * 1024);
   if (!body) return fail(400, "invalid_request", "Проверь данные запроса.");
-  const target = await getAccount(db, accountUuid);
-  if (!target) return fail(404, "account_not_found", "Аккаунт не найден.");
-  if (target.role === "owner") {
-    return fail(403, "owner_protected", "Аккаунт владельца нельзя изменять из панели.");
-  }
-  const changed: string[] = [];
-  let previousSkyId: string | null = null;
-  const auditDetails: Record<string, unknown> = { targetSkyId: target.public_id };
-
-  if ("displayName" in body) {
-    if (!can(actor, "users:manage")) return fail(403, "permission_denied", "Нет прав для изменения профиля.");
-    const displayName = normalizeDisplayName(body.displayName);
-    if (!displayName) return fail(400, "invalid_display_name", "Имя должно содержать от 1 до 48 символов.");
-    await db.prepare("UPDATE accounts SET display_name = ? WHERE account_uuid = ?")
-      .bind(displayName, accountUuid).run();
-    if (target.role !== "user") {
-      await db.prepare("UPDATE admin_principals SET display_name = ? WHERE opaque_user_identifier = ?")
-        .bind(displayName, accountUuid).run();
-    }
-    changed.push("display_name");
-  }
-
-  if ("skyId" in body) {
-    if (target.role !== "user") return fail(403, "admin_has_no_sky_id", "У административной учётной записи нет SKY ID.");
-    if (!can(actor, "ids:manage")) return fail(403, "permission_denied", "Нет прав для смены SKY ID.");
-    const skyId = typeof body.skyId === "string" ? body.skyId.trim() : "";
-    if (!SKY_ID_PATTERN.test(skyId)) {
-      return fail(400, "invalid_sky_id", "SKY ID должен состоять из девяти цифр.");
-    }
-
-    const collision = await db.prepare(`
-      SELECT account_uuid FROM accounts WHERE public_id = ?
-      UNION ALL
-      SELECT account_uuid FROM account_public_id_aliases WHERE alias_public_id = ?
-      LIMIT 1
-    `).bind(skyId, skyId).first<{ account_uuid: string }>();
-    if (collision && collision.account_uuid !== accountUuid) {
-      return fail(409, "sky_id_taken", "Этот SKY ID уже занят или использовался ранее.");
-    }
-    if (skyId !== target.public_id) {
-      await db.prepare(`
-        INSERT OR IGNORE INTO account_public_id_aliases (alias_public_id, account_uuid, created_at)
-        VALUES (?, ?, ?)
-      `).bind(target.public_id, accountUuid, Date.now()).run();
-      await db.prepare("UPDATE accounts SET public_id = ? WHERE account_uuid = ? AND is_owner = 0")
-        .bind(skyId, accountUuid).run();
-      changed.push("sky_id");
-      previousSkyId = target.public_id;
-      auditDetails.previousSkyId = target.public_id;
-      auditDetails.newSkyId = skyId;
-    }
-  }
-
-  if ("verified" in body) {
-    if (target.role !== "user") return fail(403, "admin_verification_not_applicable", "Для административной учётной записи верификация не применяется.");
-    if (!can(actor, "verification:manage")) return fail(403, "permission_denied", "Нет прав для изменения верификации.");
-    if (typeof body.verified !== "boolean") return fail(400, "invalid_verification", "Поле verified должно быть логическим.");
-    await db.prepare("UPDATE accounts SET is_verified = ? WHERE account_uuid = ? AND is_owner = 0")
-      .bind(body.verified ? 1 : 0, accountUuid).run();
-    changed.push("verification");
-    auditDetails.verified = body.verified;
-  }
-
-  if ("status" in body) {
-    if (target.role !== "user") return fail(403, "admin_status_managed_by_roles", "Статус административной учётной записи меняется через её административную роль.");
-    if (!can(actor, "users:manage")) return fail(403, "permission_denied", "Нет прав для ограничения аккаунтов.");
-    const status = body.status;
-    if (status !== "active" && status !== "suspended" && status !== "banned") {
-      return fail(400, "invalid_status", "Неизвестный статус аккаунта.");
-    }
-    const reason = status === "active" ? null
-      : typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
-    if (status !== "active" && (!reason || reason.length < 3)) {
-      return fail(400, "moderation_reason_required", "Укажи причину ограничения (не менее 3 символов).");
-    }
-    let expiresAt: number | null = null;
-    if (status !== "active" && body.expiresAt !== undefined && body.expiresAt !== null) {
-      expiresAt = typeof body.expiresAt === "number" ? body.expiresAt : Number(body.expiresAt);
-      if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
-        return fail(400, "invalid_expiry", "Дата окончания ограничения должна быть в будущем.");
-      }
-    }
-    await db.prepare(`
-      INSERT INTO account_controls (
-        account_uuid, status, reason, expires_at, updated_by_account_uuid, updated_by_admin_id, updated_at
-      ) VALUES (?, ?, ?, ?, NULL, ?, ?)
-      ON CONFLICT(account_uuid) DO UPDATE SET
-        status = excluded.status,
-        reason = excluded.reason,
-        expires_at = excluded.expires_at,
-        updated_by_account_uuid = NULL,
-        updated_by_admin_id = excluded.updated_by_admin_id,
-        updated_at = excluded.updated_at
-    `).bind(accountUuid, status, reason, expiresAt, actor.adminId, Date.now()).run();
-    if (status !== "active") {
-      // Existing sessions are removed immediately; device keys stay on their owners' devices.
-      await db.prepare("DELETE FROM sessions WHERE account_uuid = ?").bind(accountUuid).run();
-    }
-    changed.push("account_status");
-    auditDetails.status = status;
-    auditDetails.reason = reason;
-    auditDetails.expiresAt = expiresAt;
-  }
-
-  if ("adminRole" in body) {
-    if (actor.role !== "owner" || !can(actor, "roles:manage")) {
-      return fail(403, "owner_required", "Назначать административные роли может только владелец SKY.");
-    }
-    if (target.role === "owner") return fail(400, "owner_role_immutable", "Роль владельца закреплена.");
-    const adminRole = body.adminRole;
-    if (adminRole !== null && adminRole !== "admin" &&
-        adminRole !== "moderator" && adminRole !== "support") {
-      return fail(400, "invalid_admin_role", "Допустимые роли: администратор, модератор, поддержка или без роли.");
-    }
-    await db.prepare("DELETE FROM account_admin_roles WHERE account_uuid = ?").bind(accountUuid).run();
-    if (adminRole === null) {
-      await db.prepare("DELETE FROM admin_principals WHERE admin_id = ?").bind(accountUuid).run();
-      await db.prepare(`
-        UPDATE account_controls
-        SET status = 'active', reason = NULL, expires_at = NULL,
-            updated_by_account_uuid = NULL, updated_by_admin_id = ?, updated_at = ?
-        WHERE account_uuid = ? AND reason = 'administrative_identity_migrated'
-      `).bind(actor.adminId, Date.now(), accountUuid).run();
-    } else {
-      await db.prepare(`
-        INSERT INTO admin_principals (
-          admin_id, opaque_user_identifier, login_digest, opaque_registration_record,
-          display_name, role, created_at
-        )
-        SELECT account_uuid, account_uuid, login_digest, opaque_registration_record,
-          display_name, ?, created_at
-        FROM accounts WHERE account_uuid = ?
-        ON CONFLICT(admin_id) DO UPDATE SET
-          role = excluded.role,
-          display_name = excluded.display_name
-      `).bind(adminRole, accountUuid).run();
-      await db.prepare(`
-        INSERT INTO account_controls (
-          account_uuid, status, reason, expires_at,
-          updated_by_account_uuid, updated_by_admin_id, updated_at
-        ) VALUES (?, 'banned', 'administrative_identity_migrated', NULL, NULL, ?, ?)
-        ON CONFLICT(account_uuid) DO UPDATE SET
-          status = 'banned', reason = 'administrative_identity_migrated',
-          expires_at = NULL, updated_by_account_uuid = NULL,
-          updated_by_admin_id = excluded.updated_by_admin_id,
-          updated_at = excluded.updated_at
-      `).bind(accountUuid, actor.adminId, Date.now()).run();
-      await db.prepare("DELETE FROM sessions WHERE account_uuid = ?").bind(accountUuid).run();
-    }
-    changed.push("admin_role");
-    auditDetails.adminRole = adminRole;
-  }
-
   if (changed.length === 0) return fail(400, "no_changes", "Не указаны изменения для сохранения.");
   await audit(db, actor, "user.updated", "account", accountUuid, {
     changed,
