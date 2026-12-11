@@ -3151,19 +3151,9 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
 
-    // Bring the invitee back online only after the new pending invitation exists.
-    // Its app must discover the exact invite and join the group automatically.
-    await contextC.setOffline(false);
-    const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
-    if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
-    await pageC.locator('[data-chat-category="groups"]').click();
-    const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
-
-    // Hold the invitee's first Welcome ACK briefly so the creator can verify
-    // the server's non-cancellable waiting_for_welcome_ack state before the
-    // automatic ACK advances the member row to joined and clears pendingInvite.
+    // Register the ACK barrier while the third browser is still offline.
+    // Its login/startup sync can accept Welcome immediately after reconnecting,
+    // so registering after login would miss the first ACK and see "joined".
     const groupWelcomeAckPattern =
       "**/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/*/ack";
     let groupWelcomeAckIntercepted = false;
@@ -3201,6 +3191,15 @@ async function runThreeUserPwaMessagingE2E(
       }
     }, { timeout: 30000 });
 
+    // Bring the invitee back online only after the new pending invitation exists.
+    // The ACK route is already installed before the login/startup sync begins.
+    await contextC.setOffline(false);
+    const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
+    if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
+    await pageC.locator('[data-chat-category="groups"]').click();
+    const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
+      .filter({ hasText: groupName });
+    await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
     await thirdInviteeGroup.click();
     assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-kind"), "group",
       "The third invitee's selected row must represent a group conversation");
