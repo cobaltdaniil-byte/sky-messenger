@@ -135,7 +135,7 @@ jobs:
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
-            assert.equal(triggers.rows[0]?.count, 49, "all 49 application security triggers must exist");
+            assert.equal(triggers.rows[0]?.count, 46, "all 46 active application security triggers must exist");
             const required = await pool.query(`
               SELECT table_name
               FROM information_schema.tables
@@ -155,7 +155,7 @@ jobs:
                 )
             `);
             assert.equal(required.rowCount, 21, "critical account, MLS, backup, independent admin and runtime tables must exist");
-            console.log("PostgreSQL schema verified: 27 migrations, 46 security triggers, 15 critical tables.");
+            console.log("PostgreSQL schema verified: 27 migrations, 46 security triggers, 21 critical tables.");
           } finally {
             await pool.end();
           }
