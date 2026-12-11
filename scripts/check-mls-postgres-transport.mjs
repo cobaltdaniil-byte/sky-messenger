@@ -54,6 +54,22 @@ try {
      VALUES ($1,$2,$3,$4,$5)`,
     [tokenHash, accountUuid, now, now + 60 * 60 * 1000, deviceId],
   );
+
+  // PostgreSQL cannot infer a type for a bind parameter used only by IS NULL.
+  // This is the same optional device-routing predicate used by MLS delivery.
+  const optionalRouting = await new PostgresD1Database(pool).prepare(`
+    SELECT device.device_uuid
+    FROM account_devices device
+    WHERE device.device_uuid <> ?
+      AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
+      AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
+  `).bind(
+    "00000000-0000-4000-8000-000000000000",
+    null, null, null, null,
+  ).all<{ device_uuid: string }>();
+  assert.equal(optionalRouting.results.length, 1,
+    "optional MLS recipient/exclusion routing must accept null values on PostgreSQL");
+  console.log("MLS PostgreSQL optional routing predicates verified: nullable TEXT parameters are explicitly typed.");
   await pool.query(
     `INSERT INTO conversations (conversation_uuid, kind, direct_key, created_by, created_at)
      VALUES ($1,'direct',$2,$3,$4)`,
