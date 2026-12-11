@@ -3154,8 +3154,9 @@ async function runThreeUserPwaMessagingE2E(
     // Register the ACK barrier while the third browser is still offline.
     // Its login/startup sync can accept Welcome immediately after reconnecting,
     // so registering after login would miss the first ACK and see "joined".
+    // Playwright applies RegExp matchers to the full request URL, including origin.
     const groupWelcomeAckPattern = new RegExp(
-      "/api/v1/conversations/" + firstGroupConversationId +
+      "https?://[^/]+/api/v1/conversations/" + firstGroupConversationId +
         "/mls/deliveries/[^/]+/ack$",
     );
     let groupWelcomeAckIntercepted = false;
