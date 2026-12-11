@@ -3168,6 +3168,10 @@ async function runThreeUserPwaMessagingE2E(
       "**/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries/*/ack";
     let groupWelcomeAckIntercepted = false;
     let releaseGroupWelcomeAck = null;
+    let resolveGroupWelcomeAckIntercepted = null;
+    const groupWelcomeAckInterceptedPromise = new Promise((resolve) => {
+      resolveGroupWelcomeAckIntercepted = resolve;
+    });
     const groupWelcomeAckGate = new Promise((resolve) => {
       releaseGroupWelcomeAck = resolve;
     });
@@ -3180,6 +3184,7 @@ async function runThreeUserPwaMessagingE2E(
       // the waiting_for_welcome_ack state. Releasing only the first request
       // would let a concurrent retry advance the invite prematurely.
       groupWelcomeAckIntercepted = true;
+      resolveGroupWelcomeAckIntercepted?.();
       await groupWelcomeAckGate;
       await route.continue();
     });
@@ -3283,6 +3288,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000, polling: 500 },
     );
 
+    e2eStage = "wait for third invitee Welcome ACK and verify cancellation gate";
     await pageB.waitForFunction(
       async ({ conversationId, memberPublicId }) => {
         const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
@@ -3295,10 +3301,11 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 20000 },
     );
 
-    // Wait until the targeted Welcome has been received and the client is
-    // about to ACK it. The route above holds that ACK while the creator checks
-    // the still-pending, already-advanced server invitation slot.
+    // Wait for both the browser request and the Playwright route callback.
+    // The request event fires just before the callback runs, so awaiting only
+    // page.waitForRequest() can race the callback's flag update.
     await groupWelcomeAckRequest;
+    await groupWelcomeAckInterceptedPromise;
     assert.equal(groupWelcomeAckIntercepted, true,
       "The third invitee must reach the targeted Welcome ACK before the cancellation gate is checked");
     const pendingAfterWelcomeCreation = await pageB.evaluate(async (conversationId) => {
