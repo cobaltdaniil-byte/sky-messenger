@@ -2521,12 +2521,43 @@ async function runThreeUserPwaMessagingE2E(
     await openConversation(pageA, "SKY Local User");
 
     const earlyDraft = "PWA draft typed before the peer opens the chat";
+    const earlyDraftDeliveryPostsBefore = groupMlsNetworkEvents.filter((event) =>
+      event.page === 0 &&
+      event.kind === "request" &&
+      event.method === "POST" &&
+      event.path.endsWith("/mls/deliveries"),
+    ).length;
     await pageA.locator("#mls-message-input").fill(earlyDraft);
     assert.equal(
       await pageA.locator("#mls-message-send").isEnabled(),
-      false,
-      "The user may type immediately, but the message must not send before MLS is ready",
+      true,
+      "A direct chat may accept an explicit local send intent while automatic MLS Welcome is pending",
     );
+    await pageA.locator("#mls-message-send").click();
+    await pageA.waitForFunction(
+      () => document.querySelector("#mls-message-status")?.textContent
+        ?.includes("Отправим сообщение автоматически после подключения.") === true,
+      null,
+      { timeout: 5000 },
+    );
+    assert.equal(
+      await pageA.locator("#mls-message-send").isEnabled(),
+      false,
+      "The queued send intent must disable duplicate submissions while MLS is pending",
+    );
+    await pageA.waitForTimeout(300);
+    const earlyDraftDeliveryPostsAfter = groupMlsNetworkEvents.filter((event) =>
+      event.page === 0 &&
+      event.kind === "request" &&
+      event.method === "POST" &&
+      event.path.endsWith("/mls/deliveries"),
+    ).length;
+    assert.equal(
+      earlyDraftDeliveryPostsAfter,
+      earlyDraftDeliveryPostsBefore,
+      "No encrypted application packet may leave the device before MLS Welcome completes",
+    );
+
     e2eStage = "open the same direct conversation on account B";
     await openConversation(pageB, "SKY Local Owner");
 
@@ -2540,9 +2571,6 @@ async function runThreeUserPwaMessagingE2E(
     // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
-    assert.equal(await pageA.locator("#mls-message-input").inputValue(), earlyDraft,
-      "A draft typed while automatic MLS setup was pending must remain in the composer");
-    await pageA.locator("#mls-message-send").click();
     await pageA.locator("#message-history article").filter({ hasText: earlyDraft })
       .waitFor({ state: "visible", timeout: 20000 });
     await pageB.locator("#message-history article").filter({ hasText: earlyDraft })
