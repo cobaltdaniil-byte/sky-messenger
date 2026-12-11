@@ -890,7 +890,12 @@ function applySkyTheme(theme: SkyTheme, persist = true): void {
     button.setAttribute("aria-pressed", String(selected));
   });
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (themeColor) themeColor.content = theme === "dark" ? "#081a31" : "#f4f8ff";
+  if (themeColor) themeColor.content = theme === "dark" ? "#081a31" : "#f4faff";
+  const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (colorScheme) colorScheme.content = theme;
+  document.documentElement.style.colorScheme = theme;
+  document.documentElement.style.backgroundColor = theme === "dark" ? "#081a31" : "#f4faff";
+  document.body.style.backgroundColor = theme === "dark" ? "#081a31" : "#f4faff";
   const appleStatus = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
   if (appleStatus) appleStatus.content = theme === "dark" ? "black-translucent" : "default";
   if (persist) {
