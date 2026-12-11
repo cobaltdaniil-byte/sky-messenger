@@ -22,6 +22,7 @@ on:
       - "scripts/check_migration.py"
       - "scripts/check_admin_migration.py"
       - "scripts/check-mls-postgres-transport.mjs"
+      - "scripts/test-mobile-layout.mjs"
       - "test/**"
       - "index.html"
       - "vite.config.ts"
