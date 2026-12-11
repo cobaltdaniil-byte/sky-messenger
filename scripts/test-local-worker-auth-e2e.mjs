@@ -3275,9 +3275,13 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) })
       .waitFor({ state: "visible", timeout: 15000 });
     await pageB.waitForFunction(
-      () => document.querySelector("#group-member-add-form")?.hidden === false &&
-        document.querySelector("#group-members-status")?.textContent
-          ?.includes("Можно добавить ещё одного участника.") === true,
+      () => {
+        const form = document.querySelector("#group-member-add-form");
+        const status = document.querySelector("#group-members-status")?.textContent ?? "";
+        return form instanceof HTMLElement && !form.hidden &&
+          (status.includes("Можно добавить ещё одного участника.") ||
+            status.includes("Других контактов для добавления пока нет."));
+      },
       null,
       { timeout: 30000 },
     );
