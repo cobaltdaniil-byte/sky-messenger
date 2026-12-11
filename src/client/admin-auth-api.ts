@@ -18,6 +18,7 @@ export interface AdminRegistrationStartResult {
 }
 export interface AdminRegistrationFinishInput {
   registrationTicket: string;
+  login: string;
   registrationRecord: string;
 }
 interface LoginStartInput {
