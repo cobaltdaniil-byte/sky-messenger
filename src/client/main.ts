@@ -5145,6 +5145,14 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
           : "Участник добавлен. SKY подключит его автоматически.";
     }
     await refreshMessenger();
+    if (result.status === "pending" &&
+        activeConversationId === conversation.conversation_uuid &&
+        activeConversation?.conversation_uuid === conversation.conversation_uuid) {
+      // The invited device may already have published a KeyPackage before
+      // this invite was created. Do not rely on a later publication event:
+      // immediately look up the existing package and start Commit/Welcome.
+      await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
+    }
   } catch (error) {
     if (groupMembersStatus) groupMembersStatus.textContent = publicError(error);
   } finally {
