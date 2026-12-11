@@ -23,6 +23,27 @@ const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /**
+ * A pending group invitee may press Send before Welcome is available. This
+ * only queues a local draft intent; it must never authorize MLS encryption or
+ * server delivery before this exact account has joined the current group.
+ */
+export function canQueuePendingMlsGroupMessage(input: {
+  conversationKind: "direct" | "group" | null;
+  invitationRole: "initiator" | "recipient" | null;
+  joined: boolean;
+  pendingInvitePublicId: string | null;
+  activeAccountPublicId: string | null;
+  archiveAllowsDraft: boolean;
+}): boolean {
+  return input.conversationKind === "group" &&
+    input.invitationRole === "recipient" &&
+    !input.joined &&
+    input.archiveAllowsDraft &&
+    input.activeAccountPublicId !== null &&
+    input.pendingInvitePublicId === input.activeAccountPublicId;
+}
+
+/**
  * A group creator discovers KeyPackages only while the exact pending invite
  * still waits for one. Once Welcome is issued or acknowledged, polling the
  * package endpoint is unnecessary and can exhaust the MLS delivery rate limit.

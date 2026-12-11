@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
   canInitializeCreatorOnlyMlsGroup,
+  canQueuePendingMlsGroupMessage,
   ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
@@ -23,6 +24,24 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+test("only the exact pending group invitee can queue a local Send intent before Welcome", () => {
+  const pendingInvitee = {
+    conversationKind: "group",
+    invitationRole: "recipient",
+    joined: false,
+    pendingInvitePublicId: recipientPublicId,
+    activeAccountPublicId: recipientPublicId,
+    archiveAllowsDraft: true,
+  };
+  assert.equal(canQueuePendingMlsGroupMessage(pendingInvitee), true);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, joined: true }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, invitationRole: "initiator" }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, activeAccountPublicId: "111111111" }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, pendingInvitePublicId: null }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, archiveAllowsDraft: false }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, conversationKind: "direct" }), false);
+});
 
 test("only the original creator can initialize a group before its first KeyPackage", () => {
   const members = [

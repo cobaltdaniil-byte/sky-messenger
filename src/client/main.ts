@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canInitializeCreatorOnlyMlsGroup, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -4522,6 +4522,20 @@ function canQueueDirectConversationMessage(): boolean {
   );
 }
 
+function canQueuePendingGroupMessage(): boolean {
+  return canQueuePendingMlsGroupMessage({
+    conversationKind: activeConversation?.kind ?? null,
+    invitationRole: activeInvitationRole,
+    joined: activeMlsJoined,
+    pendingInvitePublicId: activeGroupMembersResult?.pendingInvite?.publicId ?? null,
+    activeAccountPublicId,
+    archiveAllowsDraft: !(
+      activeConversationId &&
+      (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0
+    ) || recoveryProofAllowsLocalDrafts,
+  });
+}
+
 function flushPendingActiveMlsSync(): void {
   const pendingConversationId = pendingActiveMlsSyncConversationId;
   if (!pendingConversationId || mlsSendBusy || mlsInvitationBusy || mlsSyncBusy) return;
@@ -4541,8 +4555,9 @@ function setMlsInvitationBusy(busy: boolean): void {
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
   if (mlsMessageSend) {
     const canQueueDirectMessage = canQueueDirectConversationMessage();
+    const canQueueGroupMessage = canQueuePendingGroupMessage();
     mlsMessageSend.disabled =
-      busy || (!activeMlsJoined && !canQueueDirectMessage) ||
+      busy || (!activeMlsJoined && !canQueueDirectMessage && !canQueueGroupMessage) ||
       mlsSendBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
   }
@@ -4726,6 +4741,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     activeGroupPendingRejoin = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
     );
+    // The exact invitee can now queue a local draft; it becomes sendable over
+    // MLS only after the targeted Welcome updates activeMlsJoined.
+    updateMlsComposerAvailability(activeMlsJoined);
     // Keep an unclaimed rejoin KeyPackage cached if an invite is cancelled;
     // it remains valid until expiry and can be reused by the next invite.
     // Successful Welcome acceptance clears this marker in the MLS sync path.
@@ -5371,6 +5389,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
   );
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
   const canQueueDirectMessage = canQueueDirectConversationMessage();
+  const canQueueGroupMessage = canQueuePendingGroupMessage();
   const canTypeDraft = Boolean(
     mlsGroupManager && activeConversation &&
     (joined || activeInvitationRole !== null) &&
@@ -5382,10 +5401,11 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
   if (mlsMessageSend) {
-    // A personal chat can queue the user's explicit Send intent while Welcome
-    // is in flight. Group chats remain send-disabled until their own Welcome.
+    // Direct chats and the exact pending group invitee may queue one local
+    // Send intent while Welcome is in flight. Group ciphertext is still created
+    // only after this device has accepted its own targeted Welcome.
     mlsMessageSend.disabled =
-      (!joined && !canQueueDirectMessage) ||
+      (!joined && !canQueueDirectMessage && !canQueueGroupMessage) ||
       mlsSendBusy || mlsInvitationBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
   }
@@ -6181,11 +6201,17 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
       !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
       text.trim().length === 0) return;
   if (!activeMlsJoined) {
-    if (canQueueDirectConversationMessage()) {
+    const queueDirect = canQueueDirectConversationMessage();
+    const queueGroup = canQueuePendingGroupMessage();
+    if (queueDirect || queueGroup) {
+      // Keep exactly one local draft/intent. No MLS ciphertext is generated and
+      // no message request reaches the server until the Welcome is accepted.
       pendingMlsDraftSendConversationId = conversationId;
-      if (mlsMessageSend) mlsMessageSend.disabled = true;
+      updateMlsComposerAvailability(false);
       if (mlsMessageStatus) {
-        mlsMessageStatus.textContent = "Отправим сообщение автоматически после подключения.";
+        mlsMessageStatus.textContent = queueGroup
+          ? "Текст сохранён на устройстве. Отправим его после подключения к группе."
+          : "Отправим сообщение автоматически после подключения.";
       }
       return;
     }
