@@ -119,8 +119,9 @@ jobs:
             );
           SELECT 'GROUP_INVITE_TARGETS_VISIBLE_IN_CREATOR_KEYPACKAGE_QUERY=' || count(DISTINCT pending.account_uuid)
             FROM conversation_group_pending_invites pending
-            INNER JOIN conversation_groups group_info
-              ON group_info.conversation_uuid = pending.conversation_uuid
+            INNER JOIN conversations creator
+              ON creator.conversation_uuid = pending.conversation_uuid
+             AND creator.kind = 'group'
             INNER JOIN conversation_members owner
               ON owner.conversation_uuid = pending.conversation_uuid
              AND owner.account_uuid = pending.account_uuid
@@ -131,7 +132,7 @@ jobs:
               ON package.account_uuid = device.account_uuid
              AND package.device_uuid = device.device_uuid
             WHERE pending.device_uuid IS NULL
-              AND pending.account_uuid <> group_info.created_by
+              AND pending.account_uuid <> creator.created_by
               AND package.claimed_at IS NULL
               AND package.expires_at > (extract(epoch from now()) * 1000)::bigint;
           SELECT 'GROUP_INVITE_TARGETS_WITH_CONVERSATION_MEMBERSHIP=' || count(DISTINCT pending.account_uuid)
