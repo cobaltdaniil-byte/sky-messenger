@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canInitializeCreatorOnlyMlsGroup, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -853,6 +853,10 @@ contactProfileDialog.innerHTML = `
       <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
     </div>
     <div class="profile-primary-actions">
+      <button class="profile-secondary-button contact-add-button" id="contact-profile-add" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Добавить в контакты</span>
+      </button>
       <button class="profile-primary-button" id="contact-profile-message" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg>
         <span>Написать</span>
@@ -3114,6 +3118,7 @@ const contactProfileQr = document.querySelector<HTMLElement>("#contact-profile-q
 const contactProfileVerified = document.querySelector<HTMLElement>("#contact-profile-verified");
 const contactProfileAliasNote = document.querySelector<HTMLElement>("#contact-profile-alias-note");
 const contactProfileMessageButton = document.querySelector<HTMLButtonElement>("#contact-profile-message");
+const contactProfileAddButton = document.querySelector<HTMLButtonElement>("#contact-profile-add");
 const profileMenuTrigger = document.querySelector<HTMLButtonElement>("#profile-menu-trigger");
 const profileActionsMenu = document.querySelector<HTMLElement>("#profile-actions-menu");
 let activeContactProfile: ContactProfile | null = null;
@@ -3169,6 +3174,7 @@ const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#c
 let activeChatCategory: "all" | "groups" = "all";
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
+let loadedContacts: ContactEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
 let groupMemberAddBusy = false;
@@ -3188,6 +3194,7 @@ let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
+const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
 const groupMemberDisplayNames = new Map<string, Map<string, string>>();
@@ -3563,6 +3570,7 @@ async function refreshMessenger(): Promise<void> {
       messagingApi.conversations(),
     ]);
     if (refreshSequence !== messengerRefreshSequence || !accountMasterKey) return;
+    loadedContacts = contacts;
     acceptedContacts = contacts.filter((contact) => contact.status === "accepted");
     acceptedContactDirections = new Map(
       acceptedContacts.map((contact) => [contact.other_public_id, contact.direction]),
@@ -3665,6 +3673,27 @@ function renderContactProfile(profile: ContactProfile): void {
   if (blockAction) {
     blockAction.textContent = profile.blockedByMe ? "Разблокировать" : "Заблокировать";
   }
+  if (contactProfileAddButton) {
+    const relationship = loadedContacts.find((contact) =>
+      contact.other_public_id === profile.publicId);
+    const accepted = profile.isContact || relationship?.status === "accepted";
+    const pendingIncoming = relationship?.status === "pending" &&
+      relationship.direction === "incoming";
+    const pendingOutgoing = relationship?.status === "pending" &&
+      relationship.direction === "outgoing";
+    contactProfileAddButton.disabled = accepted || pendingOutgoing ||
+      profile.blockedByMe || profile.blockedByThem ||
+      activeAccountPublicId === profile.publicId;
+    const actionLabel = accepted
+      ? "В контактах"
+      : pendingOutgoing
+        ? "Запрос отправлен"
+        : pendingIncoming
+          ? "Принять запрос"
+          : "Добавить в контакты";
+    const actionText = contactProfileAddButton.querySelector("span");
+    if (actionText) actionText.textContent = actionLabel;
+  }
 }
 
 async function showContactProfile(publicId: string): Promise<void> {
@@ -3729,6 +3758,50 @@ async function openDirectConversationWithProfile(): Promise<void> {
   }
 }
 
+async function addContactFromProfile(): Promise<void> {
+  const profile = activeContactProfile;
+  const button = contactProfileAddButton;
+  if (!profile || !button || busy || profile.blockedByMe || profile.blockedByThem ||
+      activeAccountPublicId === profile.publicId) return;
+
+  const relationship = loadedContacts.find((contact) =>
+    contact.other_public_id === profile.publicId);
+  if (profile.isContact || relationship?.status === "accepted" ||
+      (relationship?.status === "pending" && relationship.direction === "outgoing")) return;
+
+  const acceptingIncoming = relationship?.status === "pending" &&
+    relationship.direction === "incoming";
+  busy = true;
+  button.disabled = true;
+  if (contactProfileStatus) {
+    contactProfileStatus.textContent = acceptingIncoming
+      ? "Принимаем запрос на добавление…"
+      : "Отправляем запрос на добавление…";
+  }
+
+  try {
+    if (acceptingIncoming) {
+      await messagingApi.acceptContact(profile.publicId);
+    } else {
+      await messagingApi.requestContact(profile.publicId);
+    }
+    await refreshMessenger();
+    const refreshedProfile = await messagingApi.profile(profile.publicId);
+    activeContactProfile = refreshedProfile;
+    renderContactProfile(refreshedProfile);
+    if (contactProfileStatus) {
+      contactProfileStatus.textContent = acceptingIncoming
+        ? "Контакт добавлен."
+        : "Запрос отправлен.";
+    }
+  } catch (error) {
+    if (contactProfileStatus) contactProfileStatus.textContent = publicError(error);
+    button.disabled = false;
+  } finally {
+    busy = false;
+  }
+}
+
 async function copyProfileText(value: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
@@ -3768,6 +3841,9 @@ contactSearchForm?.addEventListener("submit", async (event) => {
   } finally {
     if (contactSearchSubmit) contactSearchSubmit.disabled = false;
   }
+});
+contactProfileAddButton?.addEventListener("click", () => {
+  void addContactFromProfile();
 });
 contactProfileMessageButton?.addEventListener("click", () => {
   void openDirectConversationWithProfile();
@@ -5757,7 +5833,8 @@ function retryDueMlsConversationSyncs(): void {
 /** Runs the direct-chat MLS handshake and recovery entirely in the background. */
 async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {
   const conversation = activeConversation;
-  if (!conversation || activeConversationId !== conversationId ||
+  const manager = mlsGroupManager;
+  if (!manager || !conversation || activeConversationId !== conversationId ||
       !isActiveConversationViewVisible()) return;
 
   await syncActiveMlsConversation();
@@ -5765,13 +5842,73 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
       mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
       mlsKeyPackagePublishBusy) return;
 
+  // The original creator device owns the initial MLS epoch. Create that
+  // creator-only state immediately, instead of waiting for an invitee to open
+  // SKY and publish a KeyPackage. Otherwise an offline invitee leaves the
+  // freshly created group with no local group state and a permanently disabled
+  // composer. The exact server roster and creator-device check keep sibling
+  // devices from independently creating a competing MLS group.
+  const creatorGroupNeedsInitialState = conversation.kind === "group" &&
+    activeInvitationRole === "initiator" &&
+    activeGroupRosterVerified &&
+    !activeMlsJoined;
+  if (creatorGroupNeedsInitialState) {
+    const canInitialize = Boolean(
+      activeGroupMembersResult &&
+      canInitializeCreatorOnlyMlsGroup({
+        isCreatorDevice: activeGroupMembersResult.isCreatorDevice,
+        activeAccountPublicId,
+        pendingInviteStage: activeGroupMembersResult.pendingInvite?.stage ?? null,
+        members: activeGroupMembersResult.members,
+      }),
+    );
+    if (!canInitialize) {
+      // Do not let the later invitation helper create a fresh, incompatible
+      // MLS epoch when this creator has lost state for an already-advanced
+      // group. Only the exact creator-only, still-unadvanced group may recover.
+      if (mlsSetupStatus) {
+        mlsSetupStatus.textContent =
+          "Исходное защищённое состояние группы недоступно. Для безопасности отправка временно отключена.";
+      }
+      if (mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Не удалось безопасно восстановить MLS-ключи этой группы на данном устройстве.";
+      }
+      return;
+    }
+
+    if (automaticMlsGroupInitializationInFlight.has(conversationId)) return;
+    automaticMlsGroupInitializationInFlight.add(conversationId);
+    try {
+      await ensureMlsConversationGroup(manager, conversationId);
+    } catch (error) {
+      console.warn("[SKY] Background MLS group initialization failed:", publicError(error));
+      if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
+        scheduleMlsConversationSyncRetry(conversationId);
+      }
+      return;
+    } finally {
+      automaticMlsGroupInitializationInFlight.delete(conversationId);
+    }
+    if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+    await syncActiveMlsConversation();
+    if (activeConversationId !== conversationId || activeConversation !== conversation ||
+        !activeMlsJoined || mlsSyncBusy || mlsSendBusy || mlsInvitationBusy) return;
+  }
+
   if (activeMlsJoined) {
     clearMlsConversationSyncRetry(conversationId);
-    return;
   }
   if (activeInvitationRole === "recipient") {
-    await publishActiveMlsKeyPackage();
-  } else if (activeInvitationRole === "initiator") {
+    if (!activeMlsJoined) await publishActiveMlsKeyPackage();
+  } else if (shouldDiscoverMlsKeyPackages(
+    conversation.kind,
+    activeInvitationRole,
+    activeMlsJoined,
+  )) {
+    // Unlike direct initiators, joined group creators must keep looking for a
+    // KeyPackage while a member invite is pending; otherwise the group stays
+    // forever at waiting_for_key_package even though its creator can send.
     await refreshAvailableMlsKeyPackages();
   }
 }

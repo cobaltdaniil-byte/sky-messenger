@@ -4845,7 +4845,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 .profile-primary-actions {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .profile-primary-button,

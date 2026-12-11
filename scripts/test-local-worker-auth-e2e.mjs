@@ -1934,6 +1934,7 @@ async function runThreeUserPwaMessagingE2E(
   const groupBrowserWarnings = [];
   let firstGroupConversationId = null;
   let thirdGroupMemberAddOutcome = null;
+  let e2eStage = "initializing three independent PWA accounts";
   const forbiddenPlaintext = [
     accountAPassword,
     accountBPassword,
@@ -2203,6 +2204,30 @@ async function runThreeUserPwaMessagingE2E(
     );
   }
 
+  async function requestContactFromProfile(page, publicId) {
+    await page.locator("#contact-sky-id").fill(publicId);
+    await page.locator("#contact-add-form button[type='submit']").click();
+    const profileDialog = page.locator("#contact-profile-dialog");
+    await profileDialog.waitFor({ state: "visible", timeout: 10000 });
+    const addButton = page.locator("#contact-profile-add");
+    await addButton.waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await addButton.isEnabled(), true,
+      "A user who is not yet a contact must be addable from their profile");
+    assert.equal((await addButton.textContent())?.trim(), "Добавить в контакты");
+    await addButton.click();
+    await page.waitForFunction(
+      () => document.querySelector("#contact-profile-status")?.textContent
+        ?.includes("Запрос отправлен.") === true,
+      null,
+      { timeout: 15000 },
+    );
+    await profileDialog.locator("[data-close-profile]").click();
+    await waitForContactsLoaded(page);
+    const outgoingRequest = page.locator("#contact-list .messenger-item")
+      .filter({ has: page.getByText("SKY ID " + publicId, { exact: true }) });
+    await outgoingRequest.waitFor({ state: "visible", timeout: 10000 });
+  }
+
   async function waitForConversationsLoaded(page) {
     await page.waitForFunction(
       () => {
@@ -2303,31 +2328,27 @@ async function runThreeUserPwaMessagingE2E(
   }
 
   async function verifyMessengerSearch(page, peerPublicId) {
-    await page.locator('[data-main-nav="contacts"]').click();
-    await waitForContactsLoaded(page);
-    const contact = page.locator("#contact-list .messenger-item")
-      .filter({ has: page.getByText("SKY ID " + peerPublicId, { exact: true }) });
-    await contact.waitFor({ state: "visible", timeout: 15000 });
-
-    const search = page.locator("#main-search");
-    await search.fill(peerPublicId);
-    await contact.waitFor({ state: "visible", timeout: 10000 });
-    await search.fill("sky-no-match-" + peerPublicId);
-    await contact.waitFor({ state: "hidden", timeout: 10000 });
-    await search.fill("");
-    await contact.waitFor({ state: "visible", timeout: 10000 });
-
+    // The global search is available from the Chats view; it is collapsed in
+    // Contacts and while a conversation is open.
     await page.locator('[data-main-nav="chats"]').click();
     await waitForConversationsLoaded(page);
     const conversation = page.locator("#conversation-list button.conversation-button")
       .filter({ hasText: "SKY Local User" });
     await conversation.waitFor({ state: "visible", timeout: 15000 });
-    await search.fill("SKY Local User");
+
+    const search = page.locator("#main-search");
+    const searchToggle = page.locator("#main-search-toggle");
+    if (await searchToggle.getAttribute("aria-expanded") !== "true") {
+      await searchToggle.click();
+    }
+    await search.waitFor({ state: "visible", timeout: 5000 });
+    await search.fill(peerPublicId);
     await conversation.waitFor({ state: "visible", timeout: 10000 });
     await search.fill("sky-no-match-" + peerPublicId);
     await conversation.waitFor({ state: "hidden", timeout: 10000 });
     await search.fill("");
     await conversation.waitFor({ state: "visible", timeout: 10000 });
+    await searchToggle.click();
   }
 
   async function openConversation(page, peerName) {
@@ -2403,24 +2424,20 @@ async function runThreeUserPwaMessagingE2E(
     await verifyMainNavigation(pageB);
     await verifyMainNavigation(pageC);
 
+    e2eStage = "contact request / cancel / decline / accept UI flow";
     // Contact request is created by the first PWA UI, then surfaced and accepted
     // through the second independent PWA UI after it performs a fresh login.
     // The form is inside the Contacts view, while a successful login opens Chats.
     await pageA.locator('[data-main-nav="contacts"]').click();
-    await pageA.locator("#contact-sky-id").waitFor({ state: "visible", timeout: 10000 });
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send first contact request from the searched user's profile";
+    await requestContactFromProfile(pageA, accountBId);
 
     // The requester can cancel only their own pending outgoing request.
     const outgoingContact = pageA.locator("#contact-list .messenger-item")
       .filter({ has: pageA.getByText("SKY ID " + accountBId, { exact: true }) });
+    e2eStage = "cancel the first outgoing contact request";
     await outgoingContact.getByRole("button", { name: "Отменить запрос" }).click();
+    e2eStage = "wait for cancelled contact request";
     await pageA.waitForFunction(
       () => document.querySelector("#contact-message")?.textContent
         ?.includes("Запрос отменён.") === true,
@@ -2431,6 +2448,7 @@ async function runThreeUserPwaMessagingE2E(
 
     // Reload the independent recipient context: a cancelled request must not
     // appear in its contact list.
+    e2eStage = "reload recipient after cancelled contact request";
     const restoredBIdAfterCancel = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBIdAfterCancel !== accountBId) throw new Error("Second PWA context restored a different account after cancel");
     await pageB.locator('[data-main-nav="contacts"]').click();
@@ -2442,21 +2460,17 @@ async function runThreeUserPwaMessagingE2E(
     }
 
     // Create a fresh request and verify that the recipient can decline it.
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send contact request that will be declined from the user's profile";
+    await requestContactFromProfile(pageA, accountBId);
     const restoredBId = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
     await pageB.locator('[data-main-nav="contacts"]').click();
     const declinedContact = pageB.locator("#contact-list .messenger-item")
       .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await declinedContact.waitFor({ state: "visible", timeout: 15000 });
+    e2eStage = "decline the second contact request";
     await declinedContact.getByRole("button", { name: "Отклонить" }).click();
+    e2eStage = "wait for declined contact request";
     await pageB.waitForFunction(
       () => document.querySelector("#contact-message")?.textContent
         ?.includes("Запрос отклонён.") === true,
@@ -2467,6 +2481,7 @@ async function runThreeUserPwaMessagingE2E(
 
     // Reload the requester to verify that the rejected request was removed,
     // then create a final request for the accepted-contact MLS E2E scenario.
+    e2eStage = "reload requester after declined contact request";
     const restoredAIdAfterDecline = await login(pageA, accountALogin, accountAPassword);
     if (restoredAIdAfterDecline !== accountAId) throw new Error("First PWA context restored a different account after decline");
     await pageA.locator('[data-main-nav="contacts"]').click();
@@ -2476,21 +2491,18 @@ async function runThreeUserPwaMessagingE2E(
     if (await declinedContactOnRequester.count() !== 0) {
       throw new Error("Declined incoming request remained visible to its original requester");
     }
-    await pageA.locator("#contact-sky-id").fill(accountBId);
-    await pageA.locator("#contact-add-form button[type='submit']").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
+    e2eStage = "send final contact request to be accepted from the user's profile";
+    await requestContactFromProfile(pageA, accountBId);
+    e2eStage = "reload recipient before accepting final contact request";
     const restoredBIdForAccept = await login(pageB, accountBLogin, accountBPassword);
     if (restoredBIdForAccept !== accountBId) throw new Error("Second PWA context restored a different account before accept");
     await pageB.locator('[data-main-nav="contacts"]').click();
     const incomingContact = pageB.locator("#contact-list .messenger-item")
       .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
     await incomingContact.waitFor({ state: "visible", timeout: 15000 });
+    e2eStage = "accept final contact request";
     await incomingContact.getByRole("button", { name: "Принять" }).click();
+    e2eStage = "wait for accepted contact to refresh";
     await pageB.waitForFunction(
       () => document.querySelector("#contact-message")?.textContent
         ?.includes("Контакт добавлен.") === true,
@@ -2498,11 +2510,14 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 15000 },
     );
 
+    e2eStage = "refresh both accounts after accepting the contact";
+    e2eStage = "refresh the requester after contact acceptance";
     // Refresh the requester's own PWA state after acceptance; this verifies
     // the real UI reload/login path instead of seeding a conversation row.
     const restoredAId = await login(pageA, accountALogin, accountAPassword);
     if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
     await verifyMessengerSearch(pageA, accountBId);
+    e2eStage = "open the newly accepted direct conversation on account A";
     await openConversation(pageA, "SKY Local User");
 
     const earlyDraft = "PWA draft typed before the peer opens the chat";
@@ -2512,6 +2527,7 @@ async function runThreeUserPwaMessagingE2E(
       false,
       "The user may type immediately, but the message must not send before MLS is ready",
     );
+    e2eStage = "open the same direct conversation on account B";
     await openConversation(pageB, "SKY Local Owner");
 
     if (await pageA.locator(".mls-setup-actions").isVisible() ||
@@ -2520,6 +2536,7 @@ async function runThreeUserPwaMessagingE2E(
         await pageB.locator("#mls-key-package-list").isVisible()) {
       throw new Error("Direct chats must not expose technical MLS setup controls");
     }
+    e2eStage = "wait for automatic direct MLS Welcome on both accounts";
     // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
     await waitForComposer(pageB);
     await waitForComposer(pageA);
@@ -2531,6 +2548,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#message-history article").filter({ hasText: earlyDraft })
       .waitFor({ state: "visible", timeout: 25000 });
 
+    e2eStage = "send and receive normal direct messages";
     await sendAndReceive(
       pageA,
       pageB,
@@ -2542,6 +2560,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI reply B to A after MLS Welcome",
     );
 
+    e2eStage = "retry a direct message after a simulated offline delivery";
     // Simulate one failed application-packet POST. The encrypted outbox must
     // retry automatically; no manual retry button is part of the chat UI.
     let blockedApplicationDelivery = false;
@@ -2583,6 +2602,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000 },
     );
 
+    e2eStage = "reload account A and restore direct MLS history";
     // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
     // restore the same encrypted browser device + MLS state without a password.
     const afterReloadId = await login(pageA, accountALogin, accountAPassword);
@@ -2598,6 +2618,7 @@ async function runThreeUserPwaMessagingE2E(
       "PWA UI message after browser reload and MLS restore",
     );
 
+    e2eStage = "create group through the authenticated PWA form";
     // Create a real group through the authenticated PWA form, then join the
     // invitee's exact browser device through its targeted MLS Welcome.
     let groupName = "SKY PWA group E2E";
@@ -2638,6 +2659,9 @@ async function runThreeUserPwaMessagingE2E(
       }
       await route.fulfill({ response });
     });
+    assert.equal(await pageB.locator("#group-create-submit").isEnabled(), true,
+      "The group create button must be enabled after choosing an accepted contact");
+    e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-create-status")?.textContent
@@ -3502,10 +3526,34 @@ async function runThreeUserPwaMessagingE2E(
     );
   } catch (error) {
     const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
-      page.evaluate((pageIndex) => {
+      page.evaluate(({ pageIndex, stage }) => {
         const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
         return {
           page: pageIndex,
+          e2eStage: stage,
+          contactMessage: text("#contact-message"),
+          groupCreateStatus: text("#group-create-status"),
+          groupCreateToggle: document.querySelector("#group-create-toggle") instanceof HTMLButtonElement
+            ? {
+                hidden: document.querySelector("#group-create-toggle").hidden,
+                disabled: document.querySelector("#group-create-toggle").disabled,
+                text: document.querySelector("#group-create-toggle").textContent,
+              } : null,
+          groupCreateSubmit: document.querySelector("#group-create-submit") instanceof HTMLButtonElement
+            ? {
+                hidden: document.querySelector("#group-create-form") instanceof HTMLFormElement
+                  ? document.querySelector("#group-create-form").hidden : null,
+                disabled: document.querySelector("#group-create-submit").disabled,
+                text: document.querySelector("#group-create-submit").textContent,
+                name: document.querySelector("#group-create-name") instanceof HTMLInputElement
+                  ? document.querySelector("#group-create-name").value : null,
+                selectedContact: document.querySelector("#group-create-member") instanceof HTMLSelectElement
+                  ? document.querySelector("#group-create-member").value : null,
+                contactOptions: document.querySelector("#group-create-member") instanceof HTMLSelectElement
+                  ? [...document.querySelector("#group-create-member").options].map((option) => ({
+                      value: option.value, text: option.textContent,
+                    })) : [],
+              } : null,
           conversationTitle: text("#conversation-title"),
           mlsSetupStatus: text("#mls-setup-status"),
           mlsMessageStatus: text("#mls-message-status"),
@@ -3540,7 +3588,7 @@ async function runThreeUserPwaMessagingE2E(
           composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
             !document.querySelector("#mls-message-form").hidden,
         };
-      }, index).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
+      }, { pageIndex: index, stage: e2eStage }).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
     ));
     const groupSnapshot = await pageB.evaluate(async (conversationId) => {
       if (!conversationId) return null;
@@ -3549,6 +3597,7 @@ async function runThreeUserPwaMessagingE2E(
     }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
     const details = [
       error instanceof Error ? error.message : String(error),
+      "E2E stage: " + e2eStage,
       "Group conversation ID: " + String(firstGroupConversationId),
       "Group server snapshot: " + JSON.stringify(groupSnapshot),
       "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),

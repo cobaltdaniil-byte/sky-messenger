@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
+  canInitializeCreatorOnlyMlsGroup,
+  ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
   recoverMlsConversationInvitation,
@@ -9,6 +11,7 @@ import {
   listMlsInvitationOperations,
   queueMlsConversationMessage,
   sendMlsConversationMessage,
+  shouldDiscoverMlsKeyPackages,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
 import { mlsConversationGroupRecordId, MlsWelcomeKeyPackageNotFoundError } from "../.test-build/src/client/mls-group-manager.js";
@@ -19,6 +22,162 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+test("only the original creator can initialize a group before its first KeyPackage", () => {
+  const members = [
+    { public_id: "123456789", status: "joined" },
+    { public_id: "987654321", status: "pending" },
+  ];
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), true);
+});
+
+test("do not create a fresh MLS epoch when another group member has already joined", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "joined" },
+      { public_id: "555555555", status: "pending" },
+    ],
+  }), false);
+});
+
+test("allow creator-only epoch initialization after an unadvanced invite is cancelled", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: null,
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "not_joined" },
+    ],
+  }), true);
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: null,
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "pending" },
+    ],
+  }), false);
+});
+
+test("do not initialize a fresh MLS epoch after an invite has advanced to Welcome", () => {
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_welcome_ack",
+    members: [
+      { public_id: "123456789", status: "joined" },
+      { public_id: "987654321", status: "pending" },
+    ],
+  }), false);
+});
+
+test("do not initialize an MLS group on a sibling device or non-creator", () => {
+  const members = [
+    { public_id: "123456789", status: "joined" },
+    { public_id: "987654321", status: "pending" },
+  ];
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: false,
+    activeAccountPublicId: "123456789",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), false);
+  assert.equal(canInitializeCreatorOnlyMlsGroup({
+    isCreatorDevice: true,
+    activeAccountPublicId: "987654321",
+    pendingInviteStage: "waiting_for_key_package",
+    members,
+  }), false);
+});
+
+test("joined group creators continue discovering KeyPackages for pending invites", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "initiator", true), true);
+});
+
+test("joined direct-chat initiators stop discovering packages after the peer joins", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", true), false);
+  assert.equal(shouldDiscoverMlsKeyPackages("direct", "initiator", false), true);
+});
+
+test("recipients and devices without an invitation role do not discover invitations", () => {
+  assert.equal(shouldDiscoverMlsKeyPackages("group", "recipient", false), false);
+  assert.equal(shouldDiscoverMlsKeyPackages("group", null, true), false);
+});
+
+test("group creator initializes a sendable MLS group before the invitee publishes a KeyPackage", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  let groupCreated = false;
+  const manager = {
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return groupCreated ? group : null;
+    },
+    async createGroup(groupId, recordId) {
+      calls.push({
+        operation: "createGroup",
+        groupId: new TextDecoder().decode(groupId),
+        recordId,
+      });
+      groupCreated = true;
+      return group;
+    },
+  };
+
+  const initialized = await ensureMlsConversationGroup(manager, conversationId);
+  assert.equal(initialized, true);
+  assert.equal(groupCreated, true);
+
+  // The creator can queue an encrypted application message without claiming
+  // any invitee KeyPackage or waiting for the invitee to open SKY.
+  await queueMlsConversationMessage(
+    manager,
+    conversationId,
+    new Uint8Array([9, 8]),
+  );
+  const delivered = await flushMlsConversationOutbox(manager, conversationId);
+  assert.equal(delivered, 2);
+  assert.deepEqual(calls.map((item) => item.operation), [
+    "loadGroup", "createGroup", "close",
+    "loadGroup", "send", "close",
+    "loadGroup", "flushOutbox", "close",
+  ]);
+  assert.deepEqual(calls.find((item) => item.operation === "send"), {
+    operation: "send",
+    message: [9, 8],
+    authenticatedData: undefined,
+    conversationId,
+  });
+});
+
+test("group initialization reuses an existing MLS state instead of creating a competing epoch", async () => {
+  const calls = [];
+  const group = makeGroup(calls);
+  const manager = {
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return group;
+    },
+    async createGroup() {
+      throw new Error("must not create a second MLS group");
+    },
+  };
+
+  const initialized = await ensureMlsConversationGroup(manager, conversationId);
+  assert.equal(initialized, false);
+  assert.deepEqual(calls.map((item) => item.operation), ["loadGroup", "close"]);
+});
 
 function makeGroup(calls, overrides = {}) {
   return {

@@ -22,6 +22,81 @@ const SKY_ID_PATTERN = /^(?:1|[0-9]{9})$/u;
 const KEY_PACKAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
+/**
+ * A joined group creator must continue discovering packages for pending invites.
+ * A joined direct-chat initiator has no pending peer to invite.
+ */
+export function shouldDiscoverMlsKeyPackages(
+  conversationKind: "direct" | "group",
+  invitationRole: "initiator" | "recipient" | null,
+  joined: boolean,
+): boolean {
+  return invitationRole === "initiator" &&
+    (conversationKind === "group" || !joined);
+}
+
+/**
+ * An initial creator-only MLS epoch may be created only while the server says
+ * the original creator is the sole joined account and its first invite has not
+ * yet been bound to a KeyPackage. Never create a fresh epoch over an existing
+ * multi-member group whose local creator state is missing.
+ */
+export function canInitializeCreatorOnlyMlsGroup(input: {
+  isCreatorDevice: boolean;
+  activeAccountPublicId: string | null;
+  pendingInviteStage: "waiting_for_key_package" | "waiting_for_welcome_ack" | null;
+  members: readonly {
+    public_id: string;
+    status: "joined" | "pending" | "not_joined";
+  }[];
+}): boolean {
+  if (!input.isCreatorDevice || !input.activeAccountPublicId ||
+      input.pendingInviteStage === "waiting_for_welcome_ack") return false;
+  const joined = input.members.filter((member) => member.status === "joined");
+  if (joined.length !== 1 || joined[0]?.public_id !== input.activeAccountPublicId) return false;
+  // A cancelled, still-unadvanced invite leaves no pendingInvite row. That is
+  // also an empty epoch and is safe to initialize; an orphaned "pending" roster
+  // without a pendingInvite row is treated as inconsistent and fails closed.
+  if (input.pendingInviteStage === null &&
+      input.members.some((member) => member.status === "pending")) return false;
+  return true;
+}
+
+/**
+ * Creates the original creator device's MLS group as soon as the server group
+ * exists. The creator must be able to send while an invited member is offline
+ * or has not published a KeyPackage yet; invitation/Welcome delivery remains
+ * a separate operation and adds members to this existing epoch.
+ *
+ * Returns true only when this call created the initial local group state.
+ */
+export async function ensureMlsConversationGroup(
+  manager: Pick<MlsGroupManager, "loadGroup" | "createGroup">,
+  conversationId: string,
+): Promise<boolean> {
+  const existing = await loadMlsConversationGroup(manager, conversationId);
+  if (existing) {
+    await existing.close();
+    return false;
+  }
+
+  let created: Awaited<ReturnType<typeof createMlsConversationGroup>> | null = null;
+  try {
+    created = await createMlsConversationGroup(manager, conversationId);
+    return true;
+  } catch (error) {
+    // Another tab/device session for the same registered creator device may
+    // have won the Web Lock and persisted the group first. Re-read it rather
+    // than treating a harmless concurrent initialization as a send failure.
+    const recovered = await loadMlsConversationGroup(manager, conversationId);
+    if (!recovered) throw error;
+    await recovered.close();
+    return false;
+  } finally {
+    await created?.close();
+  }
+}
+
 export interface PreparedMlsConversationInvitation {
   operationId: string;
   conversationId: string;
