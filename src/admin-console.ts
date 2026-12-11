@@ -37,7 +37,7 @@ interface UserRow {
   account_uuid: string;
   public_id: string;
   display_name: string;
-  is_verified: number;
+  is_verified: number | string;
   role: string;
   admin_role: string | null;
   created_at: number;
@@ -119,7 +119,7 @@ function publicUser(row: UserRow, now: number) {
     id: row.account_uuid,
     skyId: row.public_id,
     displayName: row.display_name,
-    verified: row.is_verified === 1,
+    verified: Number(row.is_verified) === 1,
     role: row.role === "owner" ? "owner" : row.admin_role ?? "user",
     status,
     statusReason: status === "active" ? null : row.reason,
@@ -220,7 +220,7 @@ async function listUsers(db: D1Database, url: URL): Promise<Response> {
 }
 
 async function getAccount(db: D1Database, accountUuid: string): Promise<{
-  account_uuid: string; public_id: string; role: string; is_verified: number;
+  account_uuid: string; public_id: string; role: string; is_verified: number | string;
 } | null> {
   return db.prepare(`
     SELECT account.account_uuid, account.public_id,
