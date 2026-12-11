@@ -3345,7 +3345,9 @@ async function runThreeUserPwaMessagingE2E(
     // prevent the third device from joining the group.
     assert.equal(typeof releaseGroupWelcomeAck, "function");
     releaseGroupWelcomeAck();
-    await pageC.unroute(groupWelcomeAckPattern);
+    // Keep the route installed after opening the gate: ACK retries may still be
+    // in flight, and unroute() can race their pending route.continue() calls.
+    // The resolved gate now lets every subsequent ACK pass through normally.
 
     // Playwright's Chromium pages are normally emulated as active; bringToFront()
     // is not a reliable way to simulate real background-tab throttling. Dispatch
