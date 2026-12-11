@@ -75,7 +75,9 @@ jobs:
             root@"$VPS_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           echo "=== service health ==="
+          date -Is
           systemctl is-active sky-messenger || true
+          systemctl show sky-messenger --property=ActiveEnterTimestamp --value || true
           curl --silent --show-error --max-time 10 http://127.0.0.1:3000/health || true
           echo
           echo "=== aggregate group membership ==="
@@ -255,8 +257,8 @@ jobs:
             ORDER BY namespace.nspname, constraint_row.conname;
           RESET ROLE;
           SQL
-          echo "=== recent API request failures; identifiers redacted ==="
-          journalctl -u sky-messenger --since "120 minutes ago" --no-pager -o cat |
+          echo "=== API request failures from the last 10 minutes only; identifiers redacted ==="
+          journalctl -u sky-messenger --since "10 minutes ago" --no-pager -o short-iso |
             awk '
               /\[sky-api\] request failed \{/ { printing = 1; print; next }
               printing && /^[[:space:]]*(method|route|errorName|databaseCode|databaseConstraint|databaseTable|databaseColumn|message):/ { print; next }
