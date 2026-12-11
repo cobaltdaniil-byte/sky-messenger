@@ -75,7 +75,7 @@ export function bindQuestionPlaceholders(sql: string): string {
 
 function translateSqliteExpressions(sql: string): string {
   let translated = sql
-    .replace(/\\bstrftime\\s*\\(\\s*'%s'\\s*,\\s*'now'\\s*\\)/gi, "EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)")
+    .replace(/\bstrftime\s*\(\s*'%s'\s*,\s*'now'\s*\)/gi, "EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)")
     // Match SQLite's typeof(BLOB) check before replacing the BLOB type token;
     // otherwise the literal 'blob' inside the expression would be rewritten too.
     .replace(/\btypeof\s*\(\s*([A-Za-z_][\w.]*)\s*\)\s*=\s*'blob'/gi, "$1 IS NOT NULL")
