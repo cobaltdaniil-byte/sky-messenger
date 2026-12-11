@@ -1,5 +1,11 @@
 import { adminAuthApi, type AdminIdentity } from "./admin-auth-api.js";
-import { finishOpaqueLogin, isOpaqueClientConfigured, startOpaqueLogin } from "./opaque-client.js";
+import {
+  finishOpaqueLogin,
+  finishOpaqueRegistration,
+  isOpaqueClientConfigured,
+  startOpaqueLogin,
+  startOpaqueRegistration,
+} from "./opaque-client.js";
 
 export class AdminAuthError extends Error {
   readonly code: string;
@@ -11,6 +17,45 @@ export class AdminAuthError extends Error {
 }
 
 export const adminAuthFlow = {
+  getOwnerSetupStatus: () => adminAuthApi.getOwnerSetupStatus(),
+  async registerOwner(input: {
+    login: string;
+    displayName: string;
+    password: string;
+    ownerBootstrapToken: string;
+  }): Promise<AdminIdentity> {
+    if (!isOpaqueClientConfigured()) {
+      throw new AdminAuthError(
+        "opaque_server_key_not_pinned",
+        "Защищённая регистрация администратора пока не доступна в этой сборке.",
+      );
+    }
+    const login = input.login.trim();
+    const displayName = input.displayName.trim();
+    if (!login || !displayName || !input.password || !input.ownerBootstrapToken) {
+      throw new AdminAuthError("invalid_registration", "Заполни имя, логин и пароль администратора.");
+    }
+
+    const opaqueStart = await startOpaqueRegistration(input.password);
+    const serverStart = await adminAuthApi.startOwnerRegistration({
+      login,
+      displayName,
+      ownerBootstrapToken: input.ownerBootstrapToken,
+      registrationRequest: opaqueStart.registrationRequest,
+    });
+    const opaqueFinish = await finishOpaqueRegistration({
+      password: input.password,
+      clientRegistrationState: opaqueStart.clientRegistrationState,
+      registrationResponse: serverStart.registrationResponse,
+      responseServerStaticPublicKey: serverStart.serverStaticPublicKey,
+    });
+    // The administrative principal never receives a messenger master key,
+    // recovery phrase, profile envelope, device identity or MLS state.
+    return adminAuthApi.finishOwnerRegistration({
+      registrationTicket: serverStart.registrationTicket,
+      registrationRecord: opaqueFinish.registrationRecord,
+    });
+  },
   async login(input: { login: string; password: string }): Promise<AdminIdentity> {
     if (!isOpaqueClientConfigured()) {
       throw new AdminAuthError(
