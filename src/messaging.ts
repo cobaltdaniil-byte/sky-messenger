@@ -177,6 +177,40 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (!account) return json({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
 
   const path = url.pathname.slice(API.length);
+  if (path === "contacts/me") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const profile = await env.DB.prepare(`
+      SELECT account.public_id, account.display_name, account.is_verified,
+        avatar.updated_at AS avatar_updated_at
+      FROM accounts account
+      LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = account.account_uuid
+      WHERE account.account_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = account.account_uuid
+        )
+      LIMIT 1
+    `).bind(account.accountUuid).first<{
+      public_id: string;
+      display_name: string;
+      is_verified: number | string;
+      avatar_updated_at: number | string | null;
+    }>();
+    if (!profile) return json({ error: "account_not_found" }, 404);
+    return json({
+      profile: {
+        publicId: profile.public_id,
+        displayName: profile.display_name,
+        verified: Number(profile.is_verified) === 1,
+        avatarUpdatedAt: profile.avatar_updated_at === null ? null : Number(profile.avatar_updated_at),
+        isContact: false,
+        blockedByMe: false,
+        blockedByThem: false,
+        conversationId: null,
+      },
+    });
+  }
+
   if (path === "contacts/avatar") {
     if (request.method === "GET") {
       const publicId = (url.searchParams.get("publicId") ?? "").trim();
