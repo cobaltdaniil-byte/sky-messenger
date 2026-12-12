@@ -77,6 +77,8 @@ DROP TRIGGER IF EXISTS conversation_group_admins_require_joined_non_owner;
 DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_require_valid_claim;
 DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_commit_once;
 DROP TRIGGER IF EXISTS mls_device_revocation_coordinators_block_group_epoch_conflicts;
+DROP TRIGGER IF EXISTS conversation_group_admins_require_joined_non_owner;
+DROP TRIGGER IF EXISTS conversation_group_invite_links_require_creator_device;
 
 DROP TABLE conversation_group_pending_invites;
 ALTER TABLE conversation_group_pending_invites_new
@@ -580,6 +582,53 @@ OR EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'Another MLS group epoch change is already pending');
+END;
+
+-- Restore account-level group administration and invitation-link guards after
+-- the per-device group membership table has been rebuilt.
+CREATE TRIGGER IF NOT EXISTS conversation_group_admins_require_joined_non_owner
+BEFORE INSERT ON conversation_group_admins
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  INNER JOIN conversation_group_devices joined
+    ON joined.conversation_uuid = c.conversation_uuid
+   AND joined.account_uuid = NEW.account_uuid
+  INNER JOIN account_devices device
+    ON device.device_uuid = joined.device_uuid
+   AND device.account_uuid = joined.account_uuid
+   AND device.revoked_at IS NULL
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+    AND c.created_by = NEW.granted_by_account_uuid
+    AND c.created_by <> NEW.account_uuid
+)
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_admin_requires_joined_non_owner');
+END;
+
+CREATE TRIGGER IF NOT EXISTS conversation_group_invite_links_require_creator_device
+BEFORE INSERT ON conversation_group_invite_links
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  INNER JOIN conversation_groups group_info
+    ON group_info.conversation_uuid = c.conversation_uuid
+  INNER JOIN conversation_group_devices joined
+    ON joined.conversation_uuid = c.conversation_uuid
+   AND joined.account_uuid = c.created_by
+   AND joined.device_uuid = group_info.created_by_device_uuid
+  INNER JOIN account_devices device
+    ON device.device_uuid = NEW.created_by_device_uuid
+   AND device.account_uuid = c.created_by
+   AND device.revoked_at IS NULL
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+    AND c.created_by = NEW.created_by_account_uuid
+    AND group_info.created_by_device_uuid = NEW.created_by_device_uuid
+)
+BEGIN
+  SELECT RAISE(ABORT, 'group_invite_link_requires_original_creator_device');
 END;
 
 
