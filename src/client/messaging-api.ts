@@ -155,9 +155,41 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const error = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
     const message = typeof error.message === "string" ? error.message :
       response.status === 401 ? "Сессия завершена. Войди снова." : "Не удалось выполнить запрос.";
-    throw new Error(message);
+    const requestError = new Error(message) as Error & { status?: number; code?: string };
+    requestError.status = response.status;
+    if (typeof error.error === "string") requestError.code = error.error;
+    throw requestError;
   }
   return payload as T;
+}
+
+/**
+ * A newly re-invited group member can open a stale conversation-list entry
+ * just before the creator's invite transaction becomes visible. The first
+ * roster read then legitimately returns conversation_not_found. Retry only
+ * that exact 404 for a short bounded window; all other errors fail immediately.
+ */
+export async function retryGroupRosterLookup<T>(
+  load: () => Promise<T>,
+  wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  retryDelays: readonly number[] = [150, 300, 600, 1000],
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await load();
+    } catch (error) {
+      const details = error && typeof error === "object"
+        ? error as Error & { status?: number; code?: string }
+        : null;
+      if (details?.status !== 404 ||
+          details.code !== "conversation_not_found" ||
+          attempt >= retryDelays.length) {
+        throw error;
+      }
+      await wait(retryDelays[attempt]!);
+    }
+  }
 }
 
 export const messagingApi = {
