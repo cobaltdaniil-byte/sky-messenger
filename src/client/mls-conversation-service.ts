@@ -68,6 +68,36 @@ export function canEnableMlsMessageSend(input: {
 }
 
 /**
+ * Classifies why a group composer is blocked before the current device joins.
+ * A different member's serialized invite takes precedence over this account's
+ * same-account device rejoin, because only one Commit/Welcome transition may
+ * be outstanding for a group at a time.
+ */
+export type GroupMlsSendBlockCode =
+  | "GROUP_ROSTER_NOT_VERIFIED"
+  | "GROUP_INVITATION_IN_PROGRESS"
+  | "MLS_DEVICE_REJOIN_PENDING"
+  | "MLS_WELCOME_PENDING"
+  | "MLS_DEVICE_NOT_JOINED";
+
+export function getGroupMlsSendBlockCode(input: {
+  rosterVerified: boolean;
+  pendingInvitePublicId: string | null;
+  activeAccountPublicId: string | null;
+  pendingRejoin: boolean;
+}): GroupMlsSendBlockCode {
+  if (!input.rosterVerified) return "GROUP_ROSTER_NOT_VERIFIED";
+  if (input.pendingInvitePublicId !== null &&
+      input.activeAccountPublicId !== null &&
+      input.pendingInvitePublicId !== input.activeAccountPublicId) {
+    return "GROUP_INVITATION_IN_PROGRESS";
+  }
+  if (input.pendingRejoin) return "MLS_DEVICE_REJOIN_PENDING";
+  if (input.pendingInvitePublicId !== null) return "MLS_WELCOME_PENDING";
+  return "MLS_DEVICE_NOT_JOINED";
+}
+
+/**
  * A locally joined, device-scoped MLS epoch remains usable when the roster
  * metadata endpoint is temporarily unavailable. A known rejoin requirement
  * still wins: an old local epoch must not unlock a device waiting for Welcome.
