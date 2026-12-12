@@ -29,9 +29,21 @@ test("the WebRTC controller loads TURN settings and handles ICE state changes", 
 test("the call screen is full-screen and exposes reachable controls", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
+  const controller = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
   assert.match(source, /id="sky-call-avatar"/);
   assert.match(source, /id="sky-call-duration"/);
   assert.match(source, /id="sky-call-speaker"/);
+  assert.match(source, /id="sky-call-switch-camera"/);
+  assert.match(source, /id="sky-call-minimize"/);
+  assert.match(source, /id="sky-call-mini-open"/);
+  assert.match(source, /id="sky-call-mini-end"/);
+  assert.match(source, /id="sky-call-footer-note"/);
+  assert.match(controller, /Подключаем аудиосвязь/);
+  assert.match(controller, /call\.media === "audio"\s*\? "Подготавливаем микрофон/);
+  assert.match(controller, /private async switchCamera/);
+  assert.match(controller, /private minimize\(\)/);
+  assert.match(controller, /call\.iceCandidateTypes\.add/);
   assert.match(styles, /\.sky-call-dialog\s*\{[\s\S]*?inset: 0/);
   assert.match(styles, /\.sky-call-control-icon/);
+  assert.match(styles, /\.sky-call-mini\s*\{/);
 });
