@@ -44,9 +44,12 @@ export function canQueuePendingMlsGroupMessage(input: {
   // This is only a local intent: encryption and server delivery still require
   // this exact device to become MLS-joined.
   const isJoinedAccountRejoiningDevice = input.joinedAccount;
+  // This is a newly typed message, not part of the restored archive.
+  // It may be held locally even while archived history remains read-only.
+  // The pending intent is encrypted/delivered only after this device accepts
+  // its targeted Welcome and has a usable MLS group state.
   return input.conversationKind === "group" &&
     !input.joined &&
-    input.archiveAllowsDraft &&
     input.activeAccountPublicId !== null &&
     (isExactPendingInvitee || isJoinedAccountRejoiningDevice);
 }

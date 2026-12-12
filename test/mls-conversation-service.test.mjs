@@ -42,14 +42,18 @@ test("only the exact pending group invitee can queue a local Send intent before 
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, invitationRole: "initiator" }), false);
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, activeAccountPublicId: "111111111" }), false);
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, pendingInvitePublicId: null }), false);
-  assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, archiveAllowsDraft: false }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({
+    ...pendingInvitee,
+    archiveAllowsDraft: false,
+  }), true, "new local drafts are allowed while restored history remains read-only");
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, conversationKind: "direct" }), false);
   assert.equal(canQueuePendingMlsGroupMessage({
     ...pendingInvitee,
     invitationRole: null,
     pendingInvitePublicId: null,
     joinedAccount: true,
-  }), true, "an existing group member may queue locally while this device re-joins");
+    archiveAllowsDraft: false,
+  }), true, "a returning group member may queue a new local draft while old history is read-only");
   assert.equal(canQueuePendingMlsGroupMessage({
     ...pendingInvitee,
     activeAccountPublicId: null,
