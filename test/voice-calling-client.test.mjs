@@ -157,7 +157,8 @@ test("microphone denial returns a clear user-facing error and does not create a 
     },
   });
 
-  await assert.rejects(client.start(conversationId), /Разреши доступ к микрофону/);
-  assert.equal(createCallRequests, 0);
+  await assert.rejects(client.start(conversationId), denied);
   assert.equal(client.getState().phase, "error");
+  assert.match(client.getState().message, /Разреши доступ к микрофону/);
+  assert.equal(createCallRequests, 0);
 });
