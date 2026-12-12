@@ -1190,7 +1190,15 @@ class MemoryTransportDb {
               const alreadyJoined = db.groupDevices.has(conversation + ":" + accountUuid + ":" + deviceId);
               if (!pending && !alreadyJoined) return { success: true, meta: { changes: 0 } };
             }
+            const wasDelivered = receipt.deliveredAt !== null;
             receipt.deliveredAt ??= now;
+            if (!wasDelivered && !db.groupConversations.has(conversation)) {
+              // Mirror migration 0032: ACKing a direct MLS delivery records
+              // this exact registered device as an admitted MLS leaf.
+              db.directDeviceMemberships.add(
+                conversation + ":" + accountUuid + ":" + deviceId,
+              );
+            }
             return { success: true, meta: { changes: 1 } };
           }
           return { success: true, meta: { changes: 0 } };
@@ -2787,6 +2795,10 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
   });
   const deviceA = deviceFor(sessionA, ownerAccount);
   const deviceB = deviceFor(sessionB, recipientAccount);
+  // This integration test begins with an established direct MLS session on A.
+  db.directDeviceMemberships.add(
+    conversationId + ":" + ownerAccount.accountUuid + ":" + deviceA.deviceId,
+  );
 
   const authFetch = async (url, init) => {
     assert.equal(url, "/api/v1/mls/credentials/validate-batch");
