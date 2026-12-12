@@ -164,6 +164,8 @@ export interface MlsGroupManager {
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   /** Atomically claims one public KeyPackage; the returned object contains no private key material. */
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
+  /** Requests a targeted Welcome for this device from another joined device of the same account. */
+  requestGroupDeviceJoin(conversationId: string): Promise<{ status: "pending" | "joined"; duplicate: boolean }>;
   prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
   publishKeyPackage(packageId: string): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
@@ -176,7 +178,7 @@ export interface MlsGroupManager {
 }
 
 type MlsGroupTransport =
-  Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
+  Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery" | "requestGroupDeviceJoin"> &
   Partial<Pick<MlsTransportApi, "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
 
 export interface MlsGroupManagerOptions {
@@ -1607,6 +1609,13 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
 
     claimKeyPackage(conversationId, packageId) {
       return claimKeyPackageTransport(conversationId, packageId);
+    },
+
+    async requestGroupDeviceJoin(conversationId) {
+      if (!transport.requestGroupDeviceJoin) {
+        throw new Error("MLS same-account device join transport is unavailable");
+      }
+      return transport.requestGroupDeviceJoin(conversationId);
     },
 
     async prepareKeyPackage(recordId) {
