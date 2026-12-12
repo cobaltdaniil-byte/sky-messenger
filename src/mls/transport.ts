@@ -610,6 +610,45 @@ async function publishKeyPackage(
     // remains available to the creator device on its next reconciliation.
   }
 
+  // A direct-device rejoin also needs to wake the already-joined sibling
+  // that owns this account's current MLS epoch. The ordinary direct-peer event
+  // below targets the other account and cannot wake our own source device.
+  try {
+    const pendingDirectRejoins = await db.prepare(`
+      SELECT DISTINCT pending.account_uuid, source_membership.device_uuid, pending.conversation_uuid
+      FROM mls_direct_device_pending_invites pending
+      INNER JOIN mls_direct_device_memberships source_membership
+        ON source_membership.conversation_uuid = pending.conversation_uuid
+       AND source_membership.account_uuid = pending.account_uuid
+       AND source_membership.device_uuid <> pending.device_uuid
+      INNER JOIN account_devices source_device
+        ON source_device.device_uuid = source_membership.device_uuid
+       AND source_device.account_uuid = source_membership.account_uuid
+       AND source_device.revoked_at IS NULL
+      WHERE pending.account_uuid = ?
+        AND pending.source_device_uuid IS NULL
+        AND pending.commit_delivery_uuid IS NULL
+        AND pending.device_welcome_delivery_uuid IS NULL
+    `).bind(account.accountUuid).all<{
+      account_uuid: string;
+      device_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(pendingDirectRejoins.results.map((pending) =>
+      publishLiveEventToDevices(env, [{
+        accountUuid: pending.account_uuid,
+        deviceId: pending.device_uuid,
+      }], {
+        type: "conversation.changed",
+        conversationId: pending.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // The pending invitation remains durable; the source device reconciles it
+    // on its next startup even if this best-effort wake-up is unavailable.
+  }
+
   // A direct-chat initiator waits for the recipient's first KeyPackage before
   // creating the MLS Commit + Welcome. Notify the other members when that
   // package is published so their active chat can discover it immediately.
