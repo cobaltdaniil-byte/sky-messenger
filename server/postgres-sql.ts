@@ -328,6 +328,15 @@ export function translateD1Query(sql: string): string {
       .replace(/\bWHERE\s+table_type\s*=/i, "WHERE table_schema = current_schema() AND table_type =");
   }
 
+  // SQLite's json_group_array() is used by the group-member roster to
+  // serialize historical SKY ID aliases. PostgreSQL uses json_agg(); cast the
+  // result to text so the existing D1 handler receives the same JSON string
+  // and can keep parsing it with JSON.parse().
+  translated = translated.replace(
+    /\bjson_group_array\s*\(\s*([^()]*)\s*\)/gi,
+    "COALESCE(json_agg($1)::text, '[]')",
+  );
+
   if (ignoreInsert && !/\bON\s+CONFLICT\b/i.test(translated)) {
     translated = translated.replace(/;\s*$/, "") + " ON CONFLICT DO NOTHING";
   }
