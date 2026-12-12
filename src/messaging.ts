@@ -1767,12 +1767,63 @@ WHERE conversation_uuid = ?
     if (!account.deviceId) {
       return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
     }
-    // An invitee may need the roster before it is added to conversation_members
-    // so the client can process the targeted MLS Welcome. This grants read-only
-    // bootstrap access; the write branches below still require the creator device.
-    if (!(await member(env, conversationId, account.accountUuid)) &&
-        !(await pendingGroupInvite(env, conversationId, account.accountUuid))) {
+    // An invitee may need the roster before its account-level membership is
+    // reconciled. A targeted pending invite OR an active device already joined
+    // to this MLS group is sufficient for read-only roster access. Never infer
+    // access from a client-supplied conversation ID alone.
+    const accountIsMember = await member(env, conversationId, account.accountUuid);
+    const accountHasPendingInvite = await pendingGroupInvite(env, conversationId, account.accountUuid);
+    const joinedDevice = account.deviceId
+      ? await env.DB!.prepare(`
+          SELECT 1 AS ok
+          FROM conversation_group_devices joined
+          INNER JOIN account_devices device
+            ON device.device_uuid = joined.device_uuid
+           AND device.account_uuid = joined.account_uuid
+           AND device.revoked_at IS NULL
+          INNER JOIN conversations conversation
+            ON conversation.conversation_uuid = joined.conversation_uuid
+           AND conversation.kind = 'group'
+          WHERE joined.conversation_uuid = ?
+            AND joined.account_uuid = ?
+            AND joined.device_uuid = ?
+          LIMIT 1
+        `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
+      : null;
+    if (!accountIsMember && !accountHasPendingInvite && !joinedDevice) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
+    }
+
+    // Repair an account-level membership row only when the server already has
+    // proof of an explicit pending invite or an active device joined to this
+    // exact group. This keeps the group list and roster authorization in sync.
+    if (!accountIsMember) {
+      try {
+        await env.DB!.prepare(`
+          INSERT OR IGNORE INTO conversation_members
+            (conversation_uuid, account_uuid, joined_at)
+          SELECT ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM conversation_group_pending_invites pending
+            WHERE pending.conversation_uuid = ? AND pending.account_uuid = ?
+          )
+          OR EXISTS (
+            SELECT 1 FROM conversation_group_devices joined
+            INNER JOIN account_devices device
+              ON device.device_uuid = joined.device_uuid
+             AND device.account_uuid = joined.account_uuid
+             AND device.revoked_at IS NULL
+            WHERE joined.conversation_uuid = ?
+              AND joined.account_uuid = ?
+          )
+        `).bind(
+          conversationId, account.accountUuid, Date.now(),
+          conversationId, account.accountUuid,
+          conversationId, account.accountUuid,
+        ).run();
+      } catch {
+        return json({ error: "group_membership_reconciliation_unavailable", message: "Не удалось восстановить доступ к списку участников группы." }, 503);
+      }
     }
 
     type GroupMetadata = {
