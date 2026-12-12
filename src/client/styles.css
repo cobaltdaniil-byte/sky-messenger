@@ -6559,6 +6559,65 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   cursor: pointer;
 }
 .sky-call-control[hidden] { display: none !important; }
+.sky-call-route-control {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.sky-call-route-menu {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  display: grid;
+  gap: 5px;
+  min-width: 184px;
+  padding: 7px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 15px;
+  background: rgba(17, 35, 51, .97);
+  box-shadow: 0 12px 32px rgba(0,0,0,.32);
+  transform: translateX(-50%);
+  backdrop-filter: blur(18px);
+}
+.sky-call-route-menu[hidden] { display: none !important; }
+.sky-call-route-option {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 10px;
+  color: #f5f8fc;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: .82rem;
+  cursor: pointer;
+}
+.sky-call-route-option > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  color: #b7dfff;
+  font-size: 1rem;
+}
+.sky-call-route-option.is-selected,
+.sky-call-route-option[aria-checked="true"] {
+  color: #102b42;
+  background: #dcefff;
+}
+.sky-call-route-option.is-selected > span:first-child,
+.sky-call-route-option[aria-checked="true"] > span:first-child {
+  color: #102b42;
+}
+.sky-call-route-option:focus-visible {
+  outline: 2px solid #8bc8ff;
+  outline-offset: 2px;
+}
 .sky-call-control-icon {
   display: grid;
   place-items: center;
@@ -6667,6 +6726,13 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 :root[data-theme="light"] .sky-call-dialog { color-scheme: dark; }
 @media (max-width: 600px) {
+  .sky-call-control-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 8px;
+  }
+  .sky-call-control { min-width: 0; }
+  .sky-call-route-menu { bottom: calc(100% + 9px); }
   .sky-call-screen {
     padding-right: 20px;
     padding-left: 20px;
