@@ -6301,8 +6301,8 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 .voice-call-panel[hidden],
 .voice-call-control[hidden] { display: none !important; }
 .voice-call-panel {
-  position: absolute;
-  z-index: 25;
+  position: fixed;
+  z-index: 9999;
   top: 50%;
   left: 50%;
   display: flex;
