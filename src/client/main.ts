@@ -3175,7 +3175,16 @@ async function restoreRememberedSession(): Promise<void> {
 
   accountMasterKey = stored.masterKey;
   activeAccountPublicId = account.id;
-  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified);
+  let privateProfile: Record<string, unknown> = {};
+  if (account.privateProfileEnvelope) {
+    try {
+      privateProfile = await authFlow.readPrivateProfile(stored.masterKey, account.privateProfileEnvelope);
+    } catch (error) {
+      console.warn("[SKY] Could not decrypt the private profile for the owner settings:", publicError(error));
+    }
+  }
+  activePrivateProfile = privateProfile;
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified, privateProfile);
   setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
 
   try {
@@ -8397,6 +8406,9 @@ async function logoutFromCurrentAccount(): Promise<void> {
   mlsGroupManager = null;
   accountMasterKey = null;
   activeAccountPublicId = null;
+  activePrivateProfile = {};
+  if (settingsAccountPhone) settingsAccountPhone.textContent = "";
+  if (settingsAccountPhoneDetail) settingsAccountPhoneDetail.textContent = "";
   activeAccountRole = "user";
   if (adminNavButton) adminNavButton.hidden = true;
   recoveryProofAllowsLocalDrafts = false;
