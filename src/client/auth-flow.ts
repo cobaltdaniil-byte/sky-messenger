@@ -395,6 +395,13 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
     };
 
   return {
+    readPrivateProfile(masterKey: CryptoKey, serializedEnvelope: string): Promise<Record<string, unknown>> {
+      return dependencies.envelopes.decryptPrivateProfile(
+        masterKey,
+        parseStoredEnvelope(serializedEnvelope),
+      );
+    },
+
     beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
       return beginRegistration(input);
     },
