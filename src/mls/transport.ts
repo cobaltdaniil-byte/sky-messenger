@@ -1212,6 +1212,8 @@ async function claimGroupMemberRemoval(
      AND device.account_uuid = joined.account_uuid
      AND device.revoked_at IS NULL
     WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
+    ORDER BY joined.device_uuid ASC
+    LIMIT 1
   `).bind(conversationId, target.account_uuid).first<{ device_uuid: string }>();
   if (!targetDevice) return json({ error: "group_member_not_joined" }, 409);
 

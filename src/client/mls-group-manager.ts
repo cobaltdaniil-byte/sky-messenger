@@ -917,6 +917,7 @@ function createGroupSession(
         }
 
         const removedLeafIndices: number[] = [];
+        const targetDeviceIds = new Set<string>();
         let normalizedDeviceId: string | null = null;
         for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 1) {
           const node = state.ratchetTree[nodeIndex];
@@ -951,10 +952,11 @@ function createGroupSession(
           }
           if (identity.accountPublicId !== memberPublicId) continue;
           const candidateDeviceId = identity.deviceId.toLowerCase();
-          if (normalizedDeviceId !== null && normalizedDeviceId !== candidateDeviceId) {
-            throw new Error("The group contains multiple devices for this account; refusing partial removal");
-          }
-          normalizedDeviceId = candidateDeviceId;
+          targetDeviceIds.add(candidateDeviceId);
+          normalizedDeviceId ??= candidateDeviceId;
+          // Remove every MLS leaf owned by this account in one Commit. The
+          // server coordinator uses one deterministic active device as the
+          // durable account-removal anchor, but membership is retired for all.
           removedLeafIndices.push(nodeIndex / 2);
         }
 
@@ -966,8 +968,8 @@ function createGroupSession(
         }
 
         const coordinator = await transport.claimGroupMemberRemoval(conversationId, memberPublicId);
-        if (coordinator.targetDeviceId.toLowerCase() !== normalizedDeviceId) {
-          throw new Error("The selected group member device changed; refresh the member list and retry");
+        if (!targetDeviceIds.has(coordinator.targetDeviceId.toLowerCase())) {
+          throw new Error("The selected group member device set changed; refresh the member list and retry");
         }
         if (coordinator.status === "committed") {
           throw new Error("The server already committed this removal; refresh the group before retrying");
