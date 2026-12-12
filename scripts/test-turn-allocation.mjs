@@ -21,7 +21,7 @@ function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-function runClient(transport) {
+function runClient(transport, port) {
   return new Promise((resolve, reject) => {
     const args = [
       "-c",
@@ -30,7 +30,7 @@ function runClient(transport) {
       "-n", "2",
       "-W", secret,
       "-u", username,
-      "-p", "3478",
+      "-p", String(port),
       "-e", host,
       "-r", String(peerPort),
     ];
@@ -83,11 +83,14 @@ try {
     throw new Error("The temporary TURN relay echo peer did not start.");
   }
 
-  await runClient("udp");
-  console.log("[turn-check] TURN_UDP_ALLOCATION_AND_RELAY_OK");
+  await runClient("udp", 3478);
+  console.log("[turn-check] TURN_UDP_3478_ALLOCATION_AND_RELAY_OK");
 
-  await runClient("tcp");
-  console.log("[turn-check] TURN_TCP_ALLOCATION_AND_RELAY_OK");
+  await runClient("tcp", 3478);
+  console.log("[turn-check] TURN_TCP_3478_ALLOCATION_AND_RELAY_OK");
+
+  await runClient("udp", 443);
+  console.log("[turn-check] TURN_UDP_443_ALLOCATION_AND_RELAY_OK");
 } finally {
   if (peer.exitCode === null) {
     peer.kill("SIGTERM");
