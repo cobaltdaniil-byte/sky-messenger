@@ -218,17 +218,20 @@ class MemoryTransportDb {
         if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
           const [
             conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId,
-            now, excludedDeviceId, requesterAccountUuid, pendingConversation,
+            now, senderDeviceForExclusion, requesterAccountUuid, pendingConversation,
             groupConversation, pendingGroupConversation,
           ] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
           const pkg = db.packages.get(wantedPackageId);
           const pending = db.groupPendingInvites.get(pendingConversation) ??
             db.groupPendingInvites.get(requesterAccountUuid);
+          const pendingGroupInvite = db.groupPendingInvites.get(pendingGroupConversation);
           return pkg && recipientUuid &&
             (now === undefined || pkg.expiresAt > now) &&
             pkg.accountUuid === recipientUuid &&
-            pkg.deviceId === excludedDeviceId &&
+            // The SQL predicate is kp.device_uuid <> senderDeviceUuid: the
+            // claimed package must belong to a different device from the sender.
+            pkg.deviceId !== senderDeviceForExclusion &&
             pkg.claimedBy === sender &&
             pkg.claimedByDeviceId === senderDeviceId &&
             pkg.claimedAt !== null &&
@@ -236,6 +239,9 @@ class MemoryTransportDb {
             pkg.deviceId !== senderDeviceId &&
             (pkg.accountUuid !== requesterAccountUuid ||
               (pending?.accountUuid === requesterAccountUuid && pending.deviceId === null)) &&
+            (!db.groupConversations.has(groupConversation) ||
+              (pendingGroupInvite?.accountUuid === recipientUuid &&
+                pendingGroupInvite.deviceId === null)) &&
             db.members.has(conversation + ":" + recipientUuid)
             ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId }
             : null;
