@@ -1,5 +1,5 @@
 import "./styles.css";
-import { WebRtcCallController } from "./calls.js";
+import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark";
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
@@ -449,15 +449,19 @@ app.innerHTML = `
             </section>
 
             <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
-              <div class="feature-placeholder">
-                <span class="feature-placeholder-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
-                </span>
-                <h2>Звонки и конференции</h2>
-                <p>Личные аудио- и видеозвонки запускаются прямо из переписки. Открой личный чат и нажми на значок телефона или камеры.</p>
-                <p class="privacy-note">Групповые конференции будут добавлены отдельным этапом.</p>
-                <button class="install-button" id="call-open-chats" type="button">Открыть чаты</button>
+              <div class="main-view-heading">
+                <div>
+                  <h2>Звонки</h2>
+                  <p>История входящих и исходящих аудио- и видеозвонков.</p>
+                </div>
               </div>
+              <section class="calls-history-panel" aria-label="История звонков">
+                <div id="call-history-list" class="calls-history-list" aria-live="polite">
+                  <p class="empty-state">Здесь пока нет звонков.</p>
+                </div>
+                <p class="privacy-note calls-history-note">История сохраняется на этом устройстве.</p>
+                <button class="install-button" id="call-open-chats" type="button">Открыть чаты</button>
+              </section>
             </section>
 
             <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
@@ -1660,6 +1664,7 @@ function showMainView(name: MainViewName): void {
   }
   if (storiesPanel) storiesPanel.hidden = name !== "chats";
   if (chatCategoryTabs) chatCategoryTabs.hidden = name !== "chats";
+  if (name === "calls") renderCallHistory();
 }
 
 function updateUnreadChatBadge(count: number): void {
@@ -3468,6 +3473,7 @@ const conversationHeaderActions = document.querySelector<HTMLElement>(".conversa
 const audioCallButton = document.querySelector<HTMLButtonElement>("#conversation-audio-call");
 const videoCallButton = document.querySelector<HTMLButtonElement>("#conversation-video-call");
 const callOpenChatsButton = document.querySelector<HTMLButtonElement>("#call-open-chats");
+const callHistoryList = document.querySelector<HTMLElement>("#call-history-list");
 const callController = new WebRtcCallController({
   dialog: callDialog,
   isConnected() {
@@ -3502,7 +3508,106 @@ const callController = new WebRtcCallController({
     liveSocket.send(JSON.stringify(signal));
     return true;
   },
+  onCallHistory(entry) {
+    saveCallHistoryEntry(entry);
+  },
 });
+function callHistoryStorageKey(): string | null {
+  return activeAccountPublicId ? "sky.call-history.v1:" + activeAccountPublicId : null;
+}
+
+function readCallHistoryEntries(): CallHistoryEntry[] {
+  const key = callHistoryStorageKey();
+  if (!key) return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is CallHistoryEntry => {
+      if (!entry || typeof entry !== "object") return false;
+      const value = entry as Partial<CallHistoryEntry>;
+      return typeof value.id === "string" && typeof value.peerName === "string" &&
+        typeof value.conversationId === "string" &&
+        (value.direction === "incoming" || value.direction === "outgoing") &&
+        (value.media === "audio" || value.media === "video") &&
+        ["completed", "missed", "no-answer", "declined", "cancelled", "failed"].includes(String(value.status)) &&
+        typeof value.startedAt === "number" && Number.isFinite(value.startedAt) &&
+        typeof value.finishedAt === "number" && Number.isFinite(value.finishedAt) &&
+        typeof value.durationSeconds === "number" && Number.isFinite(value.durationSeconds);
+    }).slice(0, 100);
+  } catch {
+    return [];
+  }
+}
+
+function formatCallDuration(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(value / 60);
+  const remainder = value % 60;
+  return String(minutes).padStart(2, "0") + ":" + String(remainder).padStart(2, "0");
+}
+
+function callHistoryOutcome(entry: CallHistoryEntry): string {
+  switch (entry.status) {
+    case "completed":
+      return (entry.direction === "outgoing" ? "Исходящий" : "Входящий") + " · " + formatCallDuration(entry.durationSeconds);
+    case "missed": return "Пропущенный вызов";
+    case "no-answer": return "Нет ответа";
+    case "declined": return "Отклонён";
+    case "cancelled": return "Отменён";
+    case "failed": return "Не состоялся";
+  }
+}
+
+function renderCallHistory(): void {
+  if (!callHistoryList) return;
+  const entries = readCallHistoryEntries().sort((left, right) => right.startedAt - left.startedAt);
+  callHistoryList.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Здесь пока нет звонков. История появится после первого вызова.";
+    callHistoryList.append(empty);
+    return;
+  }
+  for (const entry of entries) {
+    const row = document.createElement("article");
+    const missed = entry.status === "missed" || entry.status === "no-answer";
+    row.className = "call-history-item" + (missed ? " is-missed" : "");
+    const icon = document.createElement("span");
+    icon.className = "call-history-icon";
+    icon.textContent = entry.direction === "outgoing" ? "↗" : "↙";
+    icon.setAttribute("aria-hidden", "true");
+    const details = document.createElement("div");
+    details.className = "call-history-details";
+    const name = document.createElement("strong");
+    name.className = "call-history-name";
+    name.textContent = entry.peerName || "Пользователь SKY";
+    const outcome = document.createElement("span");
+    outcome.className = "call-history-outcome";
+    outcome.textContent = callHistoryOutcome(entry) + " · " + (entry.media === "video" ? "Видео" : "Аудио");
+    const time = document.createElement("time");
+    time.className = "call-history-time";
+    time.dateTime = new Date(entry.startedAt).toISOString();
+    time.textContent = new Date(entry.startedAt).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    details.append(name, outcome);
+    row.append(icon, details, time);
+    callHistoryList.append(row);
+  }
+}
+
+function saveCallHistoryEntry(entry: CallHistoryEntry): void {
+  const key = callHistoryStorageKey();
+  if (!key) return;
+  const entries = readCallHistoryEntries().filter((item) => item.id !== entry.id);
+  entries.unshift(entry);
+  try {
+    localStorage.setItem(key, JSON.stringify(entries.slice(0, 100)));
+  } catch {
+    // History is best-effort if browser storage is disabled or full.
+  }
+  renderCallHistory();
+}
+
 function startConversationCall(media: "audio" | "video"): void {
   const conversation = activeConversation;
   if (!conversation || conversation.kind !== "direct") return;
