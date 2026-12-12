@@ -1,6 +1,7 @@
 name: Diagnose SKY VDS message delivery
 
 # Read-only live MLS queue and session diagnostics; no message bodies or private account data are queried.
+# Includes per-group same-account rejoin, active source-device and Welcome acknowledgement progress.
 
 on:
   push:
