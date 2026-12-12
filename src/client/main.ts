@@ -299,7 +299,7 @@ app.innerHTML = `
                       <p id="conversation-subtitle">Защищённый чат</p>
                     </div>
                     <div class="conversation-header-actions">
-                      <button class="chat-header-action" id="voice-call-start" type="button"
+                      <button class="chat-header-action" id="voice-call-start" type="button" disabled
                         aria-label="Позвонить" title="Начать голосовой звонок">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
                       </button>
@@ -3395,6 +3395,10 @@ const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-messag
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
+
+if (voiceCallPanel && voiceCallPanel.parentElement !== document.body) {
+  document.body.append(voiceCallPanel);
+}
 
 voiceCallingClient = createVoiceCallingClient({
   getRemoteAudio: () => voiceCallRemoteAudio,
