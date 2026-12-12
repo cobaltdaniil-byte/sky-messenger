@@ -112,6 +112,8 @@ test("failed WebRTC calls capture ICE candidate pairs and transport counters bef
   assert.match(controller, /ICE-пара/);
   assert.match(controller, /await this\.recordIceConnectionStats\(call, "failure"\)/);
   assert.match(controller, /await call\.iceFailurePromise/);
+  assert.ok(controller.includes("turnServerPort"));
+  assert.ok(controller.includes('historyStatus: CallHistoryStatus = call.connectedAt !== null ? "completed" : "failed"'));
   assert.doesNotMatch(controller, /candidate\.address/);
 });
 
