@@ -42,7 +42,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, shouldAttemptMlsOutboxRetry, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5049,6 +5049,7 @@ const pendingBackgroundMlsSync = new Set<string>();
 const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 const mlsOutboxRetryTimers = new Map<string, number>();
 const mlsOutboxRetryInFlight = new Set<string>();
+const mlsOutboxRetryNoLocalStateReported = new Set<string>();
 
 function clearMlsOutboxRetryTimer(conversationId: string): void {
   const timer = mlsOutboxRetryTimers.get(conversationId);
@@ -6695,12 +6696,42 @@ async function retryMlsConversationOutboxAutomatically(
   if (scheduled && Date.now() < scheduled.retryAt) return;
 
   mlsOutboxRetryInFlight.add(conversationId);
-  recordMessagingDiagnostic("info", "send.outbox_retry_started", "Автоматический повтор передачи ранее сохранённого MLS outbox.", {
-    conversationKind: activeConversation?.kind,
-    online: navigator.onLine,
-    mlsJoined: activeMlsJoined,
-  });
   try {
+    // Do not call flush when this device has no local epoch. This is the normal
+    // state while it is waiting for its own personal Welcome; message drafts
+    // remain in their separate encrypted/local draft store until membership.
+    const localGroup = await loadMlsConversationGroup(manager, conversationId);
+    if (!localGroup) {
+      mlsOutboxRetrySchedules.delete(conversationId);
+      clearMlsOutboxRetryTimer(conversationId);
+      if (!mlsOutboxRetryNoLocalStateReported.has(conversationId)) {
+        mlsOutboxRetryNoLocalStateReported.add(conversationId);
+        recordMessagingDiagnostic("info", "send.outbox_retry_skipped_no_local_state",
+          "Повтор не запускался: на этом устройстве ещё нет локального MLS-состояния. Черновик сохранён до получения Welcome.", {
+            online: navigator.onLine,
+            mlsJoined: activeConversationId === conversationId ? activeMlsJoined : false,
+          });
+      }
+      return;
+    }
+    await localGroup.close();
+    mlsOutboxRetryNoLocalStateReported.delete(conversationId);
+
+    const activeConversationBlocked =
+      activeConversationId === conversationId && Boolean(activeConversation) && !activeMlsJoined;
+    if (!shouldAttemptMlsOutboxRetry({
+      online: navigator.onLine,
+      localGroupAvailable: true,
+      activeConversationBlocked,
+      alreadyInFlight: false,
+    })) return;
+
+    recordMessagingDiagnostic("info", "send.outbox_retry_started", "Автоматический повтор передачи ранее сохранённого MLS outbox.", {
+      conversationKind: activeConversation?.conversation_uuid === conversationId
+        ? activeConversation.kind : undefined,
+      online: navigator.onLine,
+      mlsJoined: activeConversationId === conversationId ? activeMlsJoined : true,
+    });
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
     recordMessagingDiagnostic("info", "send.outbox_retry_completed", "Автоматический повтор завершён; передано пакетов: " + delivered + ".", {
       conversationKind: activeConversation?.kind,
@@ -6859,6 +6890,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         activeGroupPendingRejoin = false;
         activeGroupRosterVerified = true;
         pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+        mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
       }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
@@ -6868,6 +6900,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         localMlsJoined: synced.joined,
         groupPendingRejoin: activeGroupPendingRejoin,
       });
+      if (joined) mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
       recordMessagingDiagnostic("info", "sync.completed", "Синхронизация MLS завершена. joined=" + joined + ", обработано=" + synced.processed + ", подтверждено=" + synced.acknowledged + ", Welcome принято=" + synced.acceptedWelcomes.length + ", Welcome пропущено=" + synced.skippedWelcomes.length + ".", {
         conversationKind: conversation.kind,
         online: navigator.onLine,
