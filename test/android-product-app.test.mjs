@@ -16,8 +16,8 @@ const workflow = read("../.github/workflows/android-product-apk.yml");
 
 test("SKY Android is an installable launcher application with separate package identity", () => {
   assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest3"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER TEST"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest4"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER TEST 4"/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);

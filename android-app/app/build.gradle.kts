@@ -17,11 +17,11 @@ android {
 
     buildTypes {
         debug {
-            // Keep diagnostic APKs side-by-side with the regular SKY app.
-            // This avoids replacing an installed app or disturbing its local Keystore/data.
-            applicationIdSuffix = ".icetest3"
-            versionNameSuffix = "-ice-test"
-            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST"
+            // Each CI run uses a fresh debug signature. A fresh package suffix lets
+            // this APK install beside every previous test build without touching its data.
+            applicationIdSuffix = ".icetest4"
+            versionNameSuffix = "-ice-test-4"
+            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST 4"
         }
     }
 
