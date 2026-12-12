@@ -6793,3 +6793,96 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     width: auto;
   }
 }
+
+
+/* In-call diagnostics: show actionable ICE errors without exposing SDP,
+   candidate IPs, TURN credentials or private account identifiers. */
+.sky-call-diagnostics {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 10px 12px;
+  border: 1px solid rgba(185,218,244,.19);
+  border-radius: 14px;
+  color: #eaf5ff;
+  background: rgba(3,17,32,.48);
+  text-align: left;
+}
+.sky-call-diagnostics > summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.sky-call-diagnostics-title {
+  flex: 0 0 auto;
+  color: #f3f8ff;
+  font-size: .75rem;
+  font-weight: 750;
+}
+.sky-call-diagnostics-summary {
+  min-width: 0;
+  color: rgba(222,239,252,.72);
+  font-size: .7rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.sky-call-diagnostics[data-has-errors="true"] {
+  border-color: rgba(255,131,131,.58);
+  background: rgba(61,14,24,.5);
+}
+.sky-call-diagnostics[data-has-errors="true"] .sky-call-diagnostics-summary {
+  color: #ffb5b5;
+}
+.sky-call-diagnostics-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 9px;
+}
+.sky-call-diagnostics-log {
+  max-height: 112px;
+  margin: 0;
+  padding: 8px 9px;
+  border-radius: 8px;
+  color: rgba(233,245,255,.82);
+  background: rgba(0,0,0,.2);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .66rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  user-select: text;
+}
+.sky-call-diagnostics-copy {
+  align-self: flex-end;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid rgba(185,218,244,.27);
+  border-radius: 9px;
+  color: #edf7ff;
+  background: rgba(184,221,248,.12);
+  font-size: .7rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sky-call-diagnostics-copy:hover {
+  background: rgba(184,221,248,.2);
+}
+@media (max-width: 600px) {
+  .sky-call-diagnostics {
+    padding: 9px 10px;
+  }
+  .sky-call-diagnostics > summary {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sky-call-diagnostics-log {
+    max-height: 96px;
+    font-size: .62rem;
+  }
+}

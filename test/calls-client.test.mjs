@@ -38,6 +38,14 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(source, /id="sky-call-mini-open"/);
   assert.match(source, /id="sky-call-mini-end"/);
   assert.match(source, /id="sky-call-footer-note"/);
+  assert.match(source, /id="sky-call-diagnostics"/);
+  assert.match(source, /id="sky-call-diagnostics-log"/);
+  assert.match(source, /id="sky-call-diagnostics-copy"/);
+  assert.match(controller, /onicecandidateerror/);
+  assert.match(controller, /noteMissingRelayCandidate/);
+  assert.match(controller, /remoteIceCandidateTypes/);
+  assert.match(controller, /copyDiagnostics/);
+  assert.match(controller, /TURN не выдал relay-адрес браузеру/);
   assert.match(controller, /Подключаем аудиосвязь/);
   assert.match(controller, /call\.media === "audio"\s*\? "Подготавливаем микрофон/);
   assert.match(controller, /private async switchCamera/);

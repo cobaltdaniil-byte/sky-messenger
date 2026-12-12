@@ -42,6 +42,8 @@ interface ActiveCall {
   remoteAudioEnabled: boolean;
   cameraFacing: "user" | "environment";
   iceCandidateTypes: Set<string>;
+  remoteIceCandidateTypes: Set<string>;
+  relayCandidateMissingReported: boolean;
 }
 
 function errorText(error: unknown, media: SkyCallMedia = "video"): string {
@@ -111,6 +113,12 @@ export class WebRtcCallController {
   private readonly switchCameraButton: HTMLButtonElement;
   private readonly minimizeButton: HTMLButtonElement;
   private readonly footerNote: HTMLElement;
+  private readonly diagnosticsPanel: HTMLDetailsElement;
+  private readonly diagnosticsSummary: HTMLElement;
+  private readonly diagnosticsLog: HTMLElement;
+  private readonly diagnosticsCopyButton: HTMLButtonElement;
+  private diagnosticEntries: Array<{ at: string; level: "info" | "warning" | "error"; message: string }> = [];
+  private diagnosticMetadata = new Map<string, string>();
   private readonly miniPanel: HTMLElement;
   private readonly miniOpenButton: HTMLButtonElement;
   private readonly miniEndButton: HTMLButtonElement;
@@ -142,6 +150,10 @@ export class WebRtcCallController {
     this.switchCameraButton = this.required<HTMLButtonElement>("#sky-call-switch-camera");
     this.minimizeButton = this.required<HTMLButtonElement>("#sky-call-minimize");
     this.footerNote = this.required<HTMLElement>("#sky-call-footer-note");
+    this.diagnosticsPanel = this.required<HTMLDetailsElement>("#sky-call-diagnostics");
+    this.diagnosticsSummary = this.required<HTMLElement>("#sky-call-diagnostics-summary");
+    this.diagnosticsLog = this.required<HTMLElement>("#sky-call-diagnostics-log");
+    this.diagnosticsCopyButton = this.required<HTMLButtonElement>("#sky-call-diagnostics-copy");
     this.miniPanel = document.querySelector<HTMLElement>("#sky-call-mini") ??
       (() => { throw new Error("Missing call UI element: #sky-call-mini"); })();
     this.miniOpenButton = this.miniPanel.querySelector<HTMLButtonElement>("#sky-call-mini-open") ??
@@ -163,6 +175,7 @@ export class WebRtcCallController {
     this.minimizeButton.addEventListener("click", () => this.minimize());
     this.miniOpenButton.addEventListener("click", () => this.openDialog());
     this.miniEndButton.addEventListener("click", () => this.end());
+    this.diagnosticsCopyButton.addEventListener("click", () => { void this.copyDiagnostics(); });
     this.dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       this.end();
@@ -194,6 +207,7 @@ export class WebRtcCallController {
 
     const call = this.createCallState(conversationId, peerName, media, "caller");
     this.call = call;
+    this.resetDiagnostics(call);
     this.setIdentity(peerName);
     this.setCallMedia(media);
     this.setStatus("Подготавливаем защищённый звонок…");
@@ -205,6 +219,10 @@ export class WebRtcCallController {
       if (this.call !== call) return;
       call.iceServers = ice.iceServers;
       call.relayAvailable = ice.relayAvailable;
+      this.setDiagnosticMetadata("TURN", ice.relayAvailable
+        ? `настройки получены, ICE-серверов: ${ice.iceServers.length}`
+        : "сервер не подтвердил наличие ретрансляции");
+      this.recordDiagnostic("info", "Настройки TURN получены; проверяем доступность ретрансляции.");
       await this.acquireMedia(call);
       const pc = this.createPeerConnection(call);
       const offer = await pc.createOffer();
@@ -220,6 +238,8 @@ export class WebRtcCallController {
       }
       this.setStatus("Вызываем " + peerName + "…");
     } catch (error) {
+      const name = error instanceof Error ? error.name : "UnknownError";
+      this.recordDiagnostic("error", `${name}: ${errorText(error, call.media)}`);
       this.finish(errorText(error, call.media), true);
     }
   }
@@ -269,11 +289,15 @@ export class WebRtcCallController {
           typeof signal.sdp !== "string") return;
       try {
         await call.pc.setRemoteDescription({ type: "answer", sdp: signal.sdp });
+        this.recordDiagnostic("info", "Ответ собеседника принят браузером.");
+        this.setDiagnosticMetadata("Удалённое описание", "установлено");
         call.remoteDescriptionReady = true;
         await this.flushRemoteIce(call);
         this.beginConnectionTimeout(call);
         this.setStatus("Подбираем сетевой маршрут…");
-      } catch {
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "неизвестная ошибка";
+        this.recordDiagnostic("error", "Ошибка обработки ответа собеседника: " + detail);
         this.finish("Не удалось принять ответ собеседника.", true);
       }
       return;
@@ -284,12 +308,25 @@ export class WebRtcCallController {
       const candidate = signal.candidate;
       if (!call || !candidate || typeof candidate !== "object" || Array.isArray(candidate)) return;
       const ice = candidate as RTCIceCandidateInit;
+      const candidateParts = typeof ice.candidate === "string" ? ice.candidate.toLowerCase().split(" ") : [];
+      const markerIndex = candidateParts.indexOf("typ");
+      const possibleRemoteType = markerIndex >= 0 ? candidateParts[markerIndex + 1] : undefined;
+      const remoteType = possibleRemoteType &&
+        ["host", "srflx", "prflx", "relay"].includes(possibleRemoteType)
+        ? possibleRemoteType : undefined;
+      if (remoteType) {
+        call.remoteIceCandidateTypes.add(remoteType);
+        this.setDiagnosticMetadata("Удалённые кандидаты", this.candidateTypesText(call.remoteIceCandidateTypes));
+        this.recordDiagnostic("info", `Получен удалённый ${remoteType} ICE-адрес.`);
+      }
       if (!call.pc || !call.remoteDescriptionReady) {
         call.pendingRemoteIce.push(ice);
       } else {
         try {
           await call.pc.addIceCandidate(ice);
         } catch (error) {
+          const message = error instanceof Error ? error.message : "неизвестная ошибка";
+          this.recordDiagnostic("error", "Удалённый ICE-адрес отклонён браузером: " + message);
           console.warn("[SKY calls] Remote ICE candidate was rejected:", error);
         }
       }
@@ -312,11 +349,11 @@ export class WebRtcCallController {
     }
 
     if (type === "call.error") {
-      this.finish(
-        typeof signal.message === "string" && signal.message.trim()
-          ? signal.message : "Не удалось выполнить звонок.",
-        true,
-      );
+      const message = typeof signal.message === "string" && signal.message.trim()
+        ? signal.message : "Не удалось выполнить звонок.";
+      const code = typeof signal.code === "string" ? signal.code : "unknown";
+      this.recordDiagnostic("error", `Ошибка сервера звонков [${code}]: ${message}`);
+      this.finish(message, true);
     }
   }
 
@@ -377,6 +414,8 @@ export class WebRtcCallController {
       remoteAudioEnabled: true,
       cameraFacing: "user",
       iceCandidateTypes: new Set<string>(),
+      remoteIceCandidateTypes: new Set<string>(),
+      relayCandidateMissingReported: false,
     };
   }
 
@@ -400,6 +439,8 @@ export class WebRtcCallController {
     call.callId = callId;
     call.offerSdp = offerSdp;
     this.call = call;
+    this.resetDiagnostics(call);
+    this.recordDiagnostic("info", "Входящий вызов получен от сервера.");
     this.setIdentity(callerName);
     this.setCallMedia(media);
     this.setStatus(media === "video" ? "Входящий видеозвонок" : "Входящий аудиозвонок");
@@ -426,9 +467,15 @@ export class WebRtcCallController {
       if (this.call !== call) return;
       call.iceServers = ice.iceServers;
       call.relayAvailable = ice.relayAvailable;
+      this.setDiagnosticMetadata("TURN", ice.relayAvailable
+        ? `настройки получены, ICE-серверов: ${ice.iceServers.length}`
+        : "сервер не подтвердил наличие ретрансляции");
+      this.recordDiagnostic("info", "Настройки TURN получены; проверяем доступность ретрансляции.");
       await this.acquireMedia(call);
       const pc = this.createPeerConnection(call);
       await pc.setRemoteDescription({ type: "offer", sdp: call.offerSdp });
+      this.recordDiagnostic("info", "Предложение собеседника принято браузером.");
+      this.setDiagnosticMetadata("Удалённое описание", "установлено");
       call.remoteDescriptionReady = true;
       await this.flushRemoteIce(call);
       call.accepted = true;
@@ -445,6 +492,8 @@ export class WebRtcCallController {
       }
       this.beginConnectionTimeout(call);
     } catch (error) {
+      const name = error instanceof Error ? error.name : "UnknownError";
+      this.recordDiagnostic("error", `${name}: ${errorText(error, call.media)}`);
       if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
       this.finish(errorText(error, call.media), true);
     }
@@ -487,27 +536,58 @@ export class WebRtcCallController {
     });
     call.pc = pc;
     call.localStream?.getTracks().forEach((track) => pc.addTrack(track, call.localStream!));
+    this.setDiagnosticMetadata("Peer connection", pc.connectionState);
+    this.setDiagnosticMetadata("Сбор ICE", pc.iceGatheringState);
+    this.setDiagnosticMetadata("ICE connection", pc.iceConnectionState);
+    this.recordDiagnostic("info", "Защищённый медиаканал создан; начинаем поиск сетевых маршрутов.");
+
     pc.onicecandidate = (event) => {
-      if (!event.candidate || this.call !== call) return;
+      if (this.call !== call) return;
+      if (!event.candidate) {
+        this.setDiagnosticMetadata("Сбор ICE", pc.iceGatheringState);
+        this.recordDiagnostic("info", "Сбор локальных ICE-адресов завершён.");
+        this.noteMissingRelayCandidate(call);
+        return;
+      }
       const candidateType = event.candidate.type;
       if (candidateType) call.iceCandidateTypes.add(candidateType);
+      this.setDiagnosticMetadata("Локальные кандидаты", this.candidateTypesText(call.iceCandidateTypes));
+      this.recordDiagnostic("info", candidateType
+        ? `Найден локальный ${candidateType} ICE-адрес (${event.candidate.protocol ?? "?"}).`
+        : "Браузер сообщил ICE-адрес без типа.");
       console.info("[SKY calls] ICE candidate:", {
         type: candidateType ?? "unknown",
         protocol: event.candidate.protocol,
       });
       const candidate = event.candidate.toJSON();
       if (!call.callId) call.pendingLocalIce.push(candidate);
-      else this.sendSignal({ type: "call.ice", callId: call.callId, candidate });
+      else if (!this.sendSignal({ type: "call.ice", callId: call.callId, candidate })) {
+        this.recordDiagnostic("error", "Не удалось передать ICE-адрес собеседнику через сервер сигнализации.");
+      }
+    };
+    pc.onicegatheringstatechange = () => {
+      if (this.call !== call) return;
+      this.setDiagnosticMetadata("Сбор ICE", pc.iceGatheringState);
+      this.recordDiagnostic("info", "Состояние сбора ICE: " + pc.iceGatheringState + ".");
+      if (pc.iceGatheringState === "complete") this.noteMissingRelayCandidate(call);
     };
     pc.onicecandidateerror = (event) => {
+      if (this.call !== call) return;
+      const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
+      const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
+      const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
+      this.recordDiagnostic("error", `ICE ${errorCode}: ${errorMessage} [${serverAddress}]`);
       console.warn("[SKY calls] ICE candidate error:", {
-        url: event.url,
+        url: serverAddress,
         code: event.errorCode,
-        text: event.errorText,
+        text: errorMessage,
       });
     };
     pc.ontrack = (event) => {
       if (this.call !== call) return;
+      this.recordDiagnostic("info", event.track.kind === "audio"
+        ? "Получен аудиопоток собеседника."
+        : "Получен видеопоток собеседника.");
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.remoteVideo.srcObject = stream;
       this.remoteAudio.srcObject = stream;
@@ -520,12 +600,15 @@ export class WebRtcCallController {
         this.remoteVideo.hidden = true;
       }
       void this.remoteAudio.play().catch(() => {
+        this.recordDiagnostic("warning", "Браузер заблокировал воспроизведение звука. Нажми «Звук».");
         this.setStatus("Нажми «Звук», чтобы разрешить воспроизведение собеседника.");
       });
     };
     pc.oniceconnectionstatechange = () => {
       if (this.call !== call) return;
       const state = pc.iceConnectionState;
+      this.setDiagnosticMetadata("ICE connection", state);
+      this.recordDiagnostic(state === "failed" ? "error" : "info", "Состояние ICE: " + state + ".");
       console.info("[SKY calls] ICE state:", state);
       if (state === "checking") {
         this.setStatus(call.media === "audio"
@@ -542,16 +625,20 @@ export class WebRtcCallController {
     };
     pc.onconnectionstatechange = () => {
       if (this.call !== call) return;
+      this.setDiagnosticMetadata("Peer connection", pc.connectionState);
       if (pc.connectionState === "connected") {
         this.markConnected(call);
       } else if (pc.connectionState === "connecting") {
+        this.recordDiagnostic("info", "Медиаканал устанавливается.");
         this.setStatus(call.media === "audio"
           ? "Подключаем аудиосвязь…"
           : "Подключаем аудио и видео…");
       } else if (pc.connectionState === "failed") {
+        this.recordDiagnostic("error", "Браузер сообщил, что медиасоединение не удалось.");
         if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
         this.finish(this.connectionFailureText(call), true);
       } else if (pc.connectionState === "disconnected") {
+        this.recordDiagnostic("warning", "Медиасоединение потеряно; браузер пытается восстановить его.");
         this.setStatus("Восстанавливаем соединение…");
       }
     };
@@ -585,6 +672,9 @@ export class WebRtcCallController {
       this.sendSignal({ type: "call.connected", callId: call.callId });
     }
     this.dialog.dataset.callState = "active";
+    this.setDiagnosticMetadata("Результат", "соединение установлено");
+    this.recordDiagnostic("info", "Соединение установлено; аудио/видео можно передавать.");
+    this.diagnosticsPanel.open = false;
   }
 
   private flushLocalIce(call: ActiveCall): void {
@@ -704,6 +794,127 @@ export class WebRtcCallController {
     this.avatar.setAttribute("aria-label", "Аватар " + name);
   }
 
+  private resetStandaloneDiagnostics(message: string): void {
+    this.diagnosticEntries = [];
+    this.diagnosticMetadata = new Map<string, string>([
+      ["Тип звонка", "не начат"],
+      ["TURN", "настройки ещё не запрошены"],
+      ["Peer connection", "не создан"],
+    ]);
+    this.diagnosticsPanel.open = true;
+    this.renderDiagnosticEntries();
+    this.recordDiagnostic("error", message);
+  }
+
+  private resetDiagnostics(call: ActiveCall): void {
+    this.diagnosticEntries = [];
+    this.diagnosticMetadata = new Map<string, string>([
+      ["Тип звонка", call.media === "audio" ? "аудио" : "видео"],
+      ["Роль устройства", call.role === "caller" ? "инициатор" : "ответивший"],
+      ["TURN", "настройки ещё не получены"],
+      ["Peer connection", "ещё не создан"],
+      ["Сбор ICE", "new"],
+      ["ICE connection", "new"],
+      ["Локальные кандидаты", "пока нет"],
+      ["Удалённые кандидаты", "пока нет"],
+    ]);
+    this.diagnosticsPanel.open = true;
+    this.renderDiagnosticEntries();
+    this.recordDiagnostic("info", "Диагностика включена; ожидаем сетевые события.");
+  }
+
+  private setDiagnosticMetadata(key: string, value: string): void {
+    this.diagnosticMetadata.set(key, value);
+  }
+
+  private candidateTypesText(types: Set<string>): string {
+    return types.size ? [...types].sort().join(", ") : "не обнаружены";
+  }
+
+  private noteMissingRelayCandidate(call: ActiveCall): void {
+    if (this.call !== call || call.iceCandidateTypes.has("relay") ||
+        !call.relayAvailable || call.relayCandidateMissingReported ||
+        call.pc?.iceGatheringState !== "complete") return;
+    call.relayCandidateMissingReported = true;
+    this.recordDiagnostic(
+      "error",
+      "TURN не выдал relay-адрес браузеру. Ни одного локального relay-кандидата нет после завершения ICE-сбора.",
+    );
+  }
+
+  private safeIceServerAddress(value: string): string {
+    const separator = value.indexOf(":");
+    if (separator <= 0) return "адрес скрыт";
+    const protocol = value.slice(0, separator).toLowerCase();
+    if (!["stun", "stuns", "turn", "turns"].includes(protocol)) return "адрес скрыт";
+    let authority = value.slice(separator + 1);
+    if (authority.startsWith("//")) authority = authority.slice(2);
+    authority = authority.split("?")[0].split("#")[0];
+    const pathStart = authority.indexOf("/");
+    if (pathStart >= 0) authority = authority.slice(0, pathStart);
+    const userInfoEnd = authority.lastIndexOf("@");
+    if (userInfoEnd >= 0) authority = authority.slice(userInfoEnd + 1);
+    authority = authority.replace(/[\\s\\x00-\\x1f]/g, "");
+    return authority ? protocol + ":" + authority : "адрес скрыт";
+  }
+
+  private renderDiagnosticEntries(): void {
+    const last = this.diagnosticEntries[this.diagnosticEntries.length - 1];
+    this.diagnosticsSummary.textContent = last
+      ? (last.level === "error" ? "Ошибка: " : "Диагностика: ") + last.message
+      : "Диагностика подключения включена.";
+    this.diagnosticsLog.textContent = this.diagnosticEntries
+      .map((entry) => `${entry.at} [${entry.level.toUpperCase()}] ${entry.message}`)
+      .join("\\n");
+    this.diagnosticsPanel.dataset.hasErrors = String(this.diagnosticEntries.some((entry) => entry.level === "error"));
+  }
+
+  private recordDiagnostic(level: "info" | "warning" | "error", message: string): void {
+    const at = new Date().toLocaleTimeString("ru-RU", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    this.diagnosticEntries.push({ at, level, message });
+    if (this.diagnosticEntries.length > 40) this.diagnosticEntries.splice(0, this.diagnosticEntries.length - 40);
+    this.renderDiagnosticEntries();
+    if (level === "error") this.diagnosticsPanel.open = true;
+  }
+
+  private async copyDiagnostics(): Promise<void> {
+    const metadata = [...this.diagnosticMetadata.entries()].map(([key, value]) => `${key}: ${value}`);
+    const events = this.diagnosticEntries.map((entry) =>
+      `${entry.at} [${entry.level.toUpperCase()}] ${entry.message}`
+    );
+    const report = [
+      "SKY — отчёт диагностики звонка",
+      "Дата: " + new Date().toISOString(),
+      ...metadata,
+      "",
+      "События:",
+      ...(events.length ? events : ["Событий пока нет."]),
+    ].join("\\n");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(report);
+      } else {
+        const input = document.createElement("textarea");
+        input.value = report;
+        input.setAttribute("readonly", "");
+        input.style.position = "fixed";
+        input.style.opacity = "0";
+        document.body.append(input);
+        input.select();
+        const copied = document.execCommand("copy");
+        input.remove();
+        if (!copied) throw new Error("clipboard_unavailable");
+      }
+      this.diagnosticsSummary.textContent = "Отчёт скопирован. Можно вставить его сюда.";
+    } catch {
+      this.recordDiagnostic("warning", "Не удалось скопировать отчёт автоматически; выдели текст диагностики вручную.");
+    }
+  }
+
   private setCallMedia(media: SkyCallMedia): void {
     this.dialog.dataset.callMedia = media;
     this.footerNote.textContent = media === "audio"
@@ -744,6 +955,7 @@ export class WebRtcCallController {
 
   private showFailure(message: string): void {
     this.call = null;
+    this.resetStandaloneDiagnostics(message);
     this.setIdentity("Звонок");
     this.setStatus(message);
     this.duration.textContent = "";
@@ -766,6 +978,7 @@ export class WebRtcCallController {
         call.pc.onconnectionstatechange = null;
         call.pc.oniceconnectionstatechange = null;
         call.pc.onicecandidateerror = null;
+        call.pc.onicegatheringstatechange = null;
         call.pc.close();
       }
       for (const track of call.localStream?.getTracks() ?? []) track.stop();

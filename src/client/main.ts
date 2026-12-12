@@ -867,6 +867,18 @@ callDialog.innerHTML = `
           </span><span class="sky-call-control-label">Завершить</span>
         </button>
       </div>
+      <details class="sky-call-diagnostics" id="sky-call-diagnostics" open>
+        <summary><span class="sky-call-diagnostics-title">Диагностика звонка</span>
+          <span class="sky-call-diagnostics-summary" id="sky-call-diagnostics-summary">Собираем данные подключения…</span>
+        </summary>
+        <div class="sky-call-diagnostics-body">
+          <pre class="sky-call-diagnostics-log" id="sky-call-diagnostics-log" role="log"
+            aria-live="polite">Ожидаем сетевые события…</pre>
+          <button class="sky-call-diagnostics-copy" id="sky-call-diagnostics-copy" type="button">
+            Скопировать отчёт для ChatGPT
+          </button>
+        </div>
+      </details>
       <p class="sky-call-footer-note" id="sky-call-footer-note">Аудио и видео передаются по защищённому медиаканалу.</p>
     </footer>
   </section>`;
