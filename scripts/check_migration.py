@@ -3723,12 +3723,12 @@ connection.executemany(
     [
         (
             voice_caller_device, "owner-account", "V" * 43,
-            "X" * 43,
+            "voice-caller-0032-" + "0" * 25,
             backup_now + 200, backup_now + 200,
         ),
         (
             voice_callee_device, "regular-account", "W" * 43,
-            "Y" * 43,
+            "voice-callee-0032-" + "0" * 25,
             backup_now + 200, backup_now + 200,
         ),
     ],
