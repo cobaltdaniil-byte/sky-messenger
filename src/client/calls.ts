@@ -847,7 +847,7 @@ export class WebRtcCallController {
     call: ActiveCall,
     message: string,
     notifyPeer: boolean,
-    historyStatus: CallHistoryStatus = "failed",
+    historyStatus: CallHistoryStatus = call.connectedAt !== null ? "completed" : "failed",
   ): Promise<void> {
     if (this.call !== call) return;
     if (!call.iceFailurePromise) {
@@ -911,10 +911,15 @@ export class WebRtcCallController {
         const port = typeof candidate.port === "number"
           ? ":" + String(candidate.port) : "";
         const relayProtocol = typeof candidate.relayProtocol === "string"
-          ? " (TURN " + candidate.relayProtocol.toLowerCase() + ")" : "";
+          ? candidate.relayProtocol.toLowerCase() : "?";
+        const turnServerPort = typeof candidate.url === "string"
+          ? /:(\\d{1,5})(?:[?#]|$)/.exec(candidate.url)?.[1] : undefined;
+        const relayTransport = type === "relay"
+          ? " (TURN " + relayProtocol + (turnServerPort ? ":" + turnServerPort : "") + ")"
+          : "";
         const tcpType = typeof candidate.tcpType === "string"
           ? " tcpType=" + candidate.tcpType : "";
-        return type + "/" + protocol + port + relayProtocol + tcpType;
+        return type + "/" + protocol + port + relayTransport + tcpType;
       };
       const count = (value: unknown): string =>
         typeof value === "number" && Number.isFinite(value) ? String(Math.round(value)) : "?";
