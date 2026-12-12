@@ -59,7 +59,9 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(controller, /call\.relayProbeDetached && this\.detachedRelayProbeCall === call/);
   assert.match(controller, /диагностическая проверка UDP\/TCP продолжает работу/);
   assert.match(controller, /TURN\/TCP отклонён браузером/);
-  assert.match(controller, /UDP: " \+ udp \+ "; TCP: " \+ tcp/);
+  assert.ok(controller.includes("UDP (") && controller.includes("TCP ("));
+  assert.match(controller, /const transportLabel = transport\.toUpperCase\(\) \+ ":" \+ port/);
+  assert.match(controller, /TURN\/" \+ transportLabel/);
   assert.match(controller, /remoteIceCandidateTypes/);
   assert.match(controller, /copyDiagnostics/);
   assert.match(controller, /TURN не выдал relay-адрес браузеру/);
