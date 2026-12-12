@@ -3782,6 +3782,27 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("One account must not have two concurrent active voice calls")
 
+# The separate caller/callee unique indexes are not enough on their own:
+# the same two users must not be able to create a crossed pair of active calls.
+try:
+    connection.execute(
+        """
+        INSERT INTO voice_calls (
+            call_uuid, conversation_uuid, caller_account_uuid, caller_device_uuid,
+            callee_account_uuid, media_kind, status, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, 'audio', 'ringing', ?, ?)
+        """,
+        (
+            "70000000-0000-4000-8000-000000000110", "direct-conversation",
+            "regular-account", voice_callee_device, "owner-account",
+            voice_call_now + 2, voice_call_now + 45_002,
+        ),
+    )
+except sqlite3.IntegrityError as error:
+    assert "voice_call_participant_already_active" in str(error), str(error)
+else:
+    raise AssertionError("The same two users must not join two crossed active calls")
+
 try:
     connection.execute(
         """
