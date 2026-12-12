@@ -244,6 +244,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; the
   ufw allow 3478/udp >/dev/null
   ufw allow 3478/tcp >/dev/null
   ufw allow 49160:49200/udp >/dev/null
+  ufw allow 49160:49200/tcp >/dev/null
 fi
 if ! ss -lun | grep -qE '(^|:)3478[[:space:]]'; then
   journalctl -u coturn -n 40 --no-pager || true

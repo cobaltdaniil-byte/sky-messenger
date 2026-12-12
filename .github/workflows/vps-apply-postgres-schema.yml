@@ -9,6 +9,7 @@ on:
       - "src/**"
       - "public/**"
       - "scripts/deploy-vds-app.sh"
+      - "scripts/test-turn-public.mjs"
       - "scripts/diagnose-vds-group-list.mjs"
       - "scripts/provision-vds-auth.mjs"
       - "migrations/**"
@@ -248,3 +249,9 @@ jobs:
             -o ConnectTimeout=10 \
             -o LogLevel=ERROR \
             root@"$VPS_HOST" 'cd /opt/sky-messenger/vds-migration && bash scripts/deploy-vds-app.sh'
+
+      - name: Verify the public TURN relay from outside the VDS
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/test-turn-public.mjs 194.147.114.241
