@@ -64,6 +64,26 @@ test("only the exact pending group invitee can queue a local Send intent before 
   }), false, "local queuing still requires an authenticated account");
 });
 
+test("a joined group account may hold a local draft while another member's invitation is pending", () => {
+  const activeAccountPublicId = "123456789";
+  const pendingInvitePublicId = "987654321";
+  assert.equal(canQueuePendingMlsGroupMessage({
+    conversationKind: "group",
+    invitationRole: null,
+    joined: false,
+    joinedAccount: true,
+    pendingInvitePublicId,
+    activeAccountPublicId,
+    archiveAllowsDraft: true,
+  }), true, "the current member may keep a local draft while its device waits for the group to settle");
+  assert.equal(getGroupMlsSendBlockCode({
+    rosterVerified: true,
+    pendingInvitePublicId,
+    activeAccountPublicId,
+    pendingRejoin: true,
+  }), "GROUP_INVITATION_IN_PROGRESS", "the other member's invitation still blocks MLS encryption until it completes");
+});
+
 test("restored read-only history does not block Send after the device has joined MLS", () => {
   assert.equal(canEnableMlsMessageSend({
     joined: true,
