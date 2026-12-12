@@ -473,6 +473,43 @@ class MemoryTransportDb {
         return null;
       },
       async all() {
+        if (sql.includes("FROM conversation_group_pending_invites pending") &&
+            sql.includes("INNER JOIN conversation_group_devices source_membership") &&
+            sql.includes("UNION")) {
+          const [creatorPendingAccount, creatorExcludedAccount, sourcePendingAccount, publishingDeviceId] = values;
+          const results = [];
+          for (const [id, pending] of db.groupPendingInvites) {
+            if (pending.deviceId !== null) continue;
+            const creatorAccountUuid = db.groupCreators.get(id) ?? account.accountUuid;
+            const creatorDeviceId = db.groupCreatorDevices.get(id) ?? deviceId;
+            const creatorDevice = db.devices.get(creatorDeviceId);
+            if (pending.accountUuid === creatorPendingAccount &&
+                creatorAccountUuid !== creatorExcludedAccount &&
+                creatorDevice?.active) {
+              results.push({
+                account_uuid: creatorAccountUuid,
+                device_uuid: creatorDeviceId,
+                conversation_uuid: id,
+              });
+            }
+            if (pending.accountUuid === sourcePendingAccount) {
+              const prefix = id + ":" + pending.accountUuid + ":";
+              for (const entry of db.groupDevices) {
+                if (!entry.startsWith(prefix)) continue;
+                const sourceDeviceId = entry.slice(prefix.length);
+                const sourceDevice = db.devices.get(sourceDeviceId);
+                if (sourceDeviceId !== publishingDeviceId && sourceDevice?.active) {
+                  results.push({
+                    account_uuid: pending.accountUuid,
+                    device_uuid: sourceDeviceId,
+                    conversation_uuid: id,
+                  });
+                }
+              }
+            }
+          }
+          return { results };
+        }
         if (sql.includes("FROM conversations conversation") &&
             sql.includes("INNER JOIN conversation_members mine") &&
             sql.includes("INNER JOIN conversation_members peer") &&
@@ -1464,6 +1501,92 @@ test("publishing a direct-chat KeyPackage notifies the other active conversation
     // WebCrypto CryptoKey objects are non-exportable handles, not byte arrays;
     // they are released with the test scope and cannot be zero-filled directly.
     peerDevice.session.dispose();
+  }
+});
+
+test("publishing a same-account group rejoin KeyPackage wakes the already-joined sibling device", async () => {
+  const db = new MemoryTransportDb();
+  const creatorAccount = {
+    accountUuid: "group-creator-account",
+    publicId: "555444333",
+    displayName: "Group creator",
+  };
+  const siblingDeviceId = "623e4567-e89b-42d3-a456-426614174103";
+  const creatorDeviceId = "623e4567-e89b-42d3-a456-426614174104";
+  const sibling = await makeRegisteredTestDevice(account, siblingDeviceId);
+  const creator = await makeRegisteredTestDevice(creatorAccount, creatorDeviceId);
+  const signing = await makeDevice();
+  const notifications = [];
+  db.currentAccount = { ...account, deviceId };
+  db.device = {
+    deviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  db.devices.set(deviceId, db.device);
+  db.devices.set(siblingDeviceId, sibling.device);
+  db.devices.set(creatorDeviceId, creator.device);
+  db.liveSessions.set(siblingDeviceId, Date.now() + 60_000);
+  db.liveSessions.set(creatorDeviceId, Date.now() + 60_000);
+  db.groupSchemaAvailable = true;
+  db.groupConversations.add(conversationId);
+  db.members.add(conversationId + ":" + creatorAccount.accountUuid);
+  db.groupCreators.set(conversationId, creatorAccount.accountUuid);
+  db.groupCreatorDevices.set(conversationId, creatorDeviceId);
+  db.groupDevices.add(conversationId + ":" + account.accountUuid + ":" + siblingDeviceId);
+  db.groupPendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: account.accountUuid,
+    deviceId: null,
+  });
+
+  const env = {
+    DB: db,
+    LIVE_EVENTS: {
+      idFromName: (name) => name,
+      get: (name) => ({
+        async fetch(request) {
+          notifications.push({ room: name, event: await request.json() });
+          return Response.json({ ok: true, delivered: 1 });
+        },
+      }),
+    },
+  };
+  const payload = Uint8Array.from([1, 3, 5, 7, 9]);
+  const signed = await attestationFor(signing.privateKey, payload);
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": deviceId,
+      "X-SKY-Attestation": signed.signature,
+    },
+    body: payload,
+  });
+
+  try {
+    const response = await handleMlsTransportRequest(request, new URL(request.url), env);
+    assert.equal(response.status, 201);
+    assert.deepEqual(
+      notifications.map((item) => item.room).sort(),
+      [
+        creatorAccount.accountUuid + ":" + creatorDeviceId,
+        account.accountUuid + ":" + siblingDeviceId,
+      ].sort(),
+      "both the group creator and the already-joined sibling device must be woken",
+    );
+    for (const item of notifications) {
+      assert.deepEqual(
+        { ...item.event, createdAt: 0 },
+        { type: "conversation.changed", conversationId, createdAt: 0 },
+      );
+      assert.ok(item.event.createdAt > 0);
+    }
+  } finally {
+    sibling.session.dispose();
+    creator.session.dispose();
   }
 });
 
