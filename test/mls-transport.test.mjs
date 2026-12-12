@@ -2190,7 +2190,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
   const deviceA = deviceFor(sessionA, ownerAccount);
   const deviceB = deviceFor(sessionB, recipientAccount);
   const createHttpFetch = (accountData, device) => async (input, init = {}) => {
-    db.currentAccount = accountData;
+    db.currentAccount = { ...accountData, deviceId: device?.deviceId ?? null };
     db.device = device;
     if (device) db.devices.set(device.deviceId, device);
     const url = new URL(String(input), "https://sky.test");
@@ -2593,7 +2593,7 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
   const httpAttempts = [];
   let dropNextApplicationResponse = false;
   const makeHttpFetch = (accountData, device) => async (input, init = {}) => {
-    db.currentAccount = accountData;
+    db.currentAccount = { ...accountData, deviceId: device?.deviceId ?? null };
     db.device = device;
     if (device) db.devices.set(device.deviceId, device);
     const url = new URL(String(input), "https://sky.test");
