@@ -63,6 +63,7 @@ interface ActiveCall {
   historySuppressed: boolean;
   connectedSignalSent: boolean;
   selectedIceRouteReported: boolean;
+  iceFailurePromise: Promise<void> | null;
   remoteAudioEnabled: boolean;
   cameraFacing: "user" | "environment";
   iceCandidateTypes: Set<string>;
@@ -452,7 +453,11 @@ export class WebRtcCallController {
             ? "declined"
             : signal.reason === "unavailable" || connectionFailure
               ? "failed" : "cancelled";
-      this.finish(reason, connectionFailure, outcome);
+      if (connectionFailure) {
+        await this.finalizeIceFailure(call, reason, false, outcome);
+      } else {
+        this.finish(reason, false, outcome);
+      }
       return;
     }
 
@@ -461,7 +466,11 @@ export class WebRtcCallController {
         ? signal.message : "Не удалось выполнить звонок.";
       const code = typeof signal.code === "string" ? signal.code : "unknown";
       this.recordDiagnostic("error", `Ошибка сервера звонков [${code}]: ${message}`);
-      this.finish(message, true, "failed");
+      if (this.call?.pc && /connection|ice/i.test(code)) {
+        await this.finalizeIceFailure(this.call, message, false, "failed");
+      } else {
+        this.finish(message, true, "failed");
+      }
     }
   }
 
@@ -523,6 +532,7 @@ export class WebRtcCallController {
       historySuppressed: false,
       connectedSignalSent: false,
       selectedIceRouteReported: false,
+      iceFailurePromise: null,
       remoteAudioEnabled: true,
       cameraFacing: "user",
       iceCandidateTypes: new Set<string>(),
@@ -760,9 +770,9 @@ export class WebRtcCallController {
         this.markConnected(call);
       } else if (state === "disconnected") {
         this.setStatus("Связь прервалась. Пытаемся восстановить…");
+        void this.recordIceConnectionStats(call, "disconnected");
       } else if (state === "failed") {
-        if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-        this.finish(this.connectionFailureText(call), true);
+        void this.finalizeIceFailure(call, this.connectionFailureText(call), true);
       }
     };
     pc.onconnectionstatechange = () => {
@@ -777,8 +787,7 @@ export class WebRtcCallController {
           : "Подключаем аудио и видео…");
       } else if (pc.connectionState === "failed") {
         this.recordDiagnostic("error", "Браузер сообщил, что медиасоединение не удалось.");
-        if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-        this.finish(this.connectionFailureText(call), true);
+        void this.finalizeIceFailure(call, this.connectionFailureText(call), true);
       } else if (pc.connectionState === "disconnected") {
         this.recordDiagnostic("warning", "Медиасоединение потеряно; браузер пытается восстановить его.");
         this.setStatus("Восстанавливаем соединение…");
@@ -802,8 +811,7 @@ export class WebRtcCallController {
     if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
     call.connectionTimer = window.setTimeout(() => {
       if (this.call !== call || call.connectedAt !== null) return;
-      this.finish(this.connectionFailureText(call), true);
-      if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
+      void this.finalizeIceFailure(call, this.connectionFailureText(call), true);
     }, 35_000);
   }
 
@@ -832,6 +840,138 @@ export class WebRtcCallController {
     this.setDiagnosticMetadata("Результат", "соединение установлено");
     this.recordDiagnostic("info", "Соединение установлено; аудио/видео можно передавать.");
     this.diagnosticsPanel.open = false;
+  }
+
+  private async finalizeIceFailure(
+    call: ActiveCall,
+    message: string,
+    notifyPeer: boolean,
+    historyStatus: CallHistoryStatus = "failed",
+  ): Promise<void> {
+    if (this.call !== call) return;
+    if (!call.iceFailurePromise) {
+      call.iceFailurePromise = (async () => {
+        await this.recordIceConnectionStats(call, "failure");
+        if (this.call !== call) return;
+        if (notifyPeer && call.callId) {
+          this.sendSignal({ type: "call.end", callId: call.callId });
+        }
+        this.finish(message, true, historyStatus);
+      })();
+    }
+    await call.iceFailurePromise;
+  }
+
+  /**
+   * Capture the ICE candidate-pair state before closing a failed peer connection.
+   * Candidate IP addresses are intentionally omitted; ports and transport types
+   * are enough to compare the paths without copying private network addresses.
+   */
+  private async recordIceConnectionStats(
+    call: ActiveCall,
+    trigger: "disconnected" | "failure",
+  ): Promise<void> {
+    const pc = call.pc;
+    if (!pc) {
+      this.setDiagnosticMetadata("ICE getStats", "Peer connection недоступен");
+      return;
+    }
+    try {
+      const report = await pc.getStats();
+      if (this.call !== call) return;
+      const rows = Array.from(report.values()) as unknown as Array<Record<string, unknown>>;
+      const transports = rows.filter((entry) => entry.type === "transport");
+      const selectedPairId = transports
+        .map((entry) => entry.selectedCandidatePairId)
+        .find((value): value is string => typeof value === "string");
+      const pairs = rows.filter((entry) => entry.type === "candidate-pair");
+      const selectedPair = (selectedPairId
+        ? pairs.find((entry) => entry.id === selectedPairId)
+        : undefined) ?? pairs.find((entry) =>
+          entry.selected === true ||
+          (entry.state === "succeeded" && entry.nominated === true)
+        );
+      const candidateById = new Map(
+        rows
+          .filter((entry) =>
+            entry.type === "local-candidate" || entry.type === "remote-candidate"
+          )
+          .map((entry) => [String(entry.id), entry]),
+      );
+      const candidateLabel = (candidateId: unknown): string => {
+        const candidate = typeof candidateId === "string"
+          ? candidateById.get(candidateId)
+          : undefined;
+        if (!candidate) return "unknown";
+        const type = typeof candidate.candidateType === "string"
+          ? candidate.candidateType : "unknown";
+        const protocol = typeof candidate.protocol === "string"
+          ? candidate.protocol.toLowerCase() : "?";
+        const port = typeof candidate.port === "number"
+          ? ":" + String(candidate.port) : "";
+        const relayProtocol = typeof candidate.relayProtocol === "string"
+          ? " (TURN " + candidate.relayProtocol.toLowerCase() + ")" : "";
+        const tcpType = typeof candidate.tcpType === "string"
+          ? " tcpType=" + candidate.tcpType : "";
+        return type + "/" + protocol + port + relayProtocol + tcpType;
+      };
+      const count = (value: unknown): string =>
+        typeof value === "number" && Number.isFinite(value) ? String(Math.round(value)) : "?";
+      const routeLabel = (pair: Record<string, unknown>): string =>
+        candidateLabel(pair.localCandidateId) + " ↔ " +
+        candidateLabel(pair.remoteCandidateId);
+      const pairScore = (pair: Record<string, unknown>): number =>
+        (pair.id === selectedPairId || pair.selected === true ? 100 : 0) +
+        (pair.nominated === true ? 30 : 0) +
+        (pair.state === "succeeded" ? 20 : 0) +
+        (pair.state === "in-progress" ? 10 : 0);
+      const visiblePairs = [...pairs]
+        .sort((left, right) => pairScore(right) - pairScore(left))
+        .slice(0, 6);
+      this.setDiagnosticMetadata(
+        "Выбранный ICE-маршрут",
+        selectedPair ? routeLabel(selectedPair) : "не выбран (нет успешной nominated-пары)",
+      );
+      this.setDiagnosticMetadata(
+        "ICE getStats",
+        pairs.length + " candidate-pair; " +
+          (selectedPair ? "выбранная пара найдена" : "выбранная пара отсутствует"),
+      );
+      this.recordDiagnostic(
+        trigger === "failure" ? "error" : "warning",
+        "Снимок ICE getStats (" + trigger + "): " + pairs.length +
+          " candidate-pair; selectedCandidatePairId=" + (selectedPairId ?? "нет") + ".",
+      );
+      if (!visiblePairs.length) {
+        this.recordDiagnostic(
+          "warning",
+          "Браузер не вернул статистику candidate-pair; локальных/удалённых адресов для сравнения нет.",
+        );
+        return;
+      }
+      for (const [index, pair] of visiblePairs.entries()) {
+        const rtt = typeof pair.currentRoundTripTime === "number" &&
+          Number.isFinite(pair.currentRoundTripTime)
+          ? Math.round(pair.currentRoundTripTime * 1000) + "ms" : "?";
+        this.recordDiagnostic(
+          selectedPair === pair ? "info" : "warning",
+          "ICE-пара " + (index + 1) + ": state=" + String(pair.state ?? "?") +
+            "; selected=" + String(pair.id === selectedPairId || pair.selected === true) +
+            "; nominated=" + String(pair.nominated ?? "?") +
+            "; writable=" + String(pair.writable ?? "?") +
+            "; local=" + candidateLabel(pair.localCandidateId) +
+            "; remote=" + candidateLabel(pair.remoteCandidateId) +
+            "; requests=" + count(pair.requestsSent) + "/" + count(pair.requestsReceived) +
+            "; responses=" + count(pair.responsesSent) + "/" + count(pair.responsesReceived) +
+            "; RTT=" + rtt +
+            "; bytes=" + count(pair.bytesSent) + "/" + count(pair.bytesReceived) + ".",
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "статистика недоступна";
+      this.setDiagnosticMetadata("ICE getStats", "ошибка чтения статистики");
+      this.recordDiagnostic("warning", "Не удалось получить ICE getStats перед закрытием: " + message);
+    }
   }
 
   private async recordSelectedIceRoute(call: ActiveCall): Promise<void> {
