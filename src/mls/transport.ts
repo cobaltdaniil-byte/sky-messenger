@@ -1702,6 +1702,18 @@ async function sendDelivery(
           WHERE pending.conversation_uuid = ?
             AND pending.account_uuid = kp.account_uuid
             AND pending.device_uuid IS NULL
+        ) OR EXISTS (
+          SELECT 1 FROM mls_direct_device_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = kp.account_uuid
+            AND pending.device_uuid = kp.device_uuid
+            AND pending.source_device_uuid IS NULL
+            AND EXISTS (
+              SELECT 1 FROM mls_direct_device_memberships source
+              WHERE source.conversation_uuid = pending.conversation_uuid
+                AND source.account_uuid = pending.account_uuid
+                AND source.device_uuid = ?
+            )
         ))
         AND (NOT EXISTS (
           SELECT 1 FROM conversations group_conversation
@@ -1722,6 +1734,8 @@ async function sendDelivery(
       senderDeviceUuid,
       account.accountUuid,
       conversationId,
+      conversationId,
+      senderDeviceUuid,
       conversationId,
       conversationId,
     ).first<{ account_uuid: string; device_uuid: string }>();
@@ -1748,11 +1762,21 @@ async function sendDelivery(
             AND pending.account_uuid = ?
             AND pending.device_uuid IS NULL
         )
+        OR EXISTS (
+          SELECT 1 FROM mls_direct_device_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = ?
+            AND pending.device_uuid = ?
+            AND pending.key_package_uuid = ?
+            AND pending.source_device_uuid = ?
+            AND pending.commit_delivery_uuid IS NOT NULL
+        )
       `).bind(
         deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
         account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
         clientMessageId, body.bytes, digest, now, expiresAt,
         conversationId, account.accountUuid,
+        conversationId, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
       ).run();
       if (stored.meta.changes !== 1) {
         return json({ error: "group_device_join_not_pending" }, 409);
@@ -2036,44 +2060,38 @@ async function sendDelivery(
         }
       }
     } else {
-      statements.push(revocationTargetDeviceId === null
-        ? db.prepare(`
-            INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
-            SELECT ?, member.account_uuid, device.device_uuid
-            FROM conversation_members member
-            INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
-            WHERE member.conversation_uuid = ?
-              AND device.revoked_at IS NULL
-              AND device.device_uuid <> ?
-              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
-              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
-          `).bind(
-            deliveryId, conversationId, senderDeviceUuid,
-            recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
-          )
-        : db.prepare(`
-            INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
-            SELECT ?, member.account_uuid, device.device_uuid
-            FROM conversation_members member
-            INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
-            WHERE member.conversation_uuid = ?
-              AND device.revoked_at IS NULL
-              AND device.device_uuid <> ?
-              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid = ?)
-              AND (CAST(? AS TEXT) IS NULL OR device.device_uuid <> ?)
-              AND EXISTS (
-                SELECT 1 FROM mls_device_revocation_coordinators coordination
-                WHERE coordination.conversation_uuid = ?
-                  AND coordination.account_uuid = ?
-                  AND coordination.revoked_device_uuid = ?
-                  AND coordination.coordinator_device_uuid = ?
-                  AND coordination.delivery_uuid = ?
-              )
-          `).bind(
-            deliveryId, conversationId, senderDeviceUuid,
-            recipientDeviceUuid, recipientDeviceUuid, excludedDeviceUuid, excludedDeviceUuid,
-            conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
-          ));
+      if (packetType === "welcome") {
+        // A normal direct Welcome is delivered only to the exact device whose
+        // claimed KeyPackage it contains. Sibling devices do not share its private key.
+        statements.push(db.prepare(`
+          INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+          SELECT ?, member.account_uuid, device.device_uuid
+          FROM conversation_members member
+          INNER JOIN account_devices device ON device.account_uuid = member.account_uuid
+          WHERE member.conversation_uuid = ?
+            AND device.revoked_at IS NULL
+            AND device.device_uuid <> ?
+            AND device.device_uuid = ?
+        `).bind(deliveryId, conversationId, senderDeviceUuid, recipientDeviceUuid));
+      } else {
+        // Application and Commit packets go only to devices which have already
+        // joined this direct MLS epoch. Newly installed devices wait for Welcome.
+        statements.push(db.prepare(`
+          INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+          SELECT ?, member.account_uuid, member.device_uuid
+          FROM mls_direct_device_memberships member
+          INNER JOIN account_devices device
+            ON device.device_uuid = member.device_uuid
+           AND device.account_uuid = member.account_uuid
+          WHERE member.conversation_uuid = ?
+            AND device.revoked_at IS NULL
+            AND member.device_uuid <> ?
+            AND (CAST(? AS TEXT) IS NULL OR member.device_uuid <> ?)
+        `).bind(
+          deliveryId, conversationId, senderDeviceUuid,
+          excludedDeviceUuid, excludedDeviceUuid,
+        ));
+      }
     }
     if (groupMemberRemovalTargetPublicId !== null) {
       statements.push(db.prepare(`
@@ -2641,18 +2659,25 @@ async function pollDeliveries(
       welcome.created_at, welcome.expires_at, welcome.key_package_uuid,
       sender.public_id AS sender_public_id
     FROM mls_device_welcome_deliveries welcome
-    INNER JOIN conversation_group_pending_invites pending
-      ON pending.device_welcome_delivery_uuid = welcome.delivery_uuid
-     AND pending.conversation_uuid = welcome.conversation_uuid
-     AND pending.account_uuid = welcome.recipient_uuid
-     AND pending.device_uuid = welcome.recipient_device_uuid
-     AND pending.key_package_uuid = welcome.key_package_uuid
+    LEFT JOIN conversation_group_pending_invites group_pending
+      ON group_pending.device_welcome_delivery_uuid = welcome.delivery_uuid
+     AND group_pending.conversation_uuid = welcome.conversation_uuid
+     AND group_pending.account_uuid = welcome.recipient_uuid
+     AND group_pending.device_uuid = welcome.recipient_device_uuid
+     AND group_pending.key_package_uuid = welcome.key_package_uuid
+    LEFT JOIN mls_direct_device_pending_invites direct_pending
+      ON direct_pending.device_welcome_delivery_uuid = welcome.delivery_uuid
+     AND direct_pending.conversation_uuid = welcome.conversation_uuid
+     AND direct_pending.account_uuid = welcome.recipient_uuid
+     AND direct_pending.device_uuid = welcome.recipient_device_uuid
+     AND direct_pending.key_package_uuid = welcome.key_package_uuid
     INNER JOIN accounts sender ON sender.account_uuid = welcome.sender_uuid
     WHERE welcome.conversation_uuid = ?
       AND welcome.recipient_uuid = ?
       AND welcome.recipient_device_uuid = ?
       AND welcome.delivered_at IS NULL
       AND welcome.expires_at > ?
+      AND (group_pending.conversation_uuid IS NOT NULL OR direct_pending.conversation_uuid IS NOT NULL)
       AND (
         welcome.created_at > ?
         OR (welcome.created_at = ? AND welcome.delivery_uuid > ?)
