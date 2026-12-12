@@ -466,8 +466,9 @@ export class WebRtcCallController {
         ? signal.message : "Не удалось выполнить звонок.";
       const code = typeof signal.code === "string" ? signal.code : "unknown";
       this.recordDiagnostic("error", `Ошибка сервера звонков [${code}]: ${message}`);
-      if (this.call?.pc && /connection|ice/i.test(code)) {
-        await this.finalizeIceFailure(this.call, message, false, "failed");
+      const call = this.call;
+      if (call?.pc && /connection|ice/i.test(code)) {
+        await this.finalizeIceFailure(call, message, false, "failed");
       } else {
         this.finish(message, true, "failed");
       }
@@ -896,7 +897,7 @@ export class WebRtcCallController {
           .filter((entry) =>
             entry.type === "local-candidate" || entry.type === "remote-candidate"
           )
-          .map((entry) => [String(entry.id), entry]),
+          .map((entry) => [String(entry.id), entry] as const),
       );
       const candidateLabel = (candidateId: unknown): string => {
         const candidate = typeof candidateId === "string"
