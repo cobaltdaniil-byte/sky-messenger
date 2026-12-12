@@ -88,7 +88,7 @@ jobs:
           }
 
           REMOTE_INFO="$(ssh_to_vds "set -eu
-            for attempt in $(seq 1 120); do
+            for attempt in \$(seq 1 120); do
               if systemctl is-active --quiet sky-turn-udp443.service; then
                 echo '[turn-check] UDP/443 TURN listener is ready.' >&2
                 break
