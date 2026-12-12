@@ -31,16 +31,37 @@ export function canQueuePendingMlsGroupMessage(input: {
   conversationKind: "direct" | "group" | null;
   invitationRole: "initiator" | "recipient" | null;
   joined: boolean;
+  joinedAccount: boolean;
   pendingInvitePublicId: string | null;
   activeAccountPublicId: string | null;
   archiveAllowsDraft: boolean;
 }): boolean {
-  return input.conversationKind === "group" &&
+  const isExactPendingInvitee =
     input.invitationRole === "recipient" &&
+    input.pendingInvitePublicId === input.activeAccountPublicId;
+  // An account already present in the server-confirmed group roster may queue
+  // a local draft while this additional device receives its targeted Welcome.
+  // This is only a local intent: encryption and server delivery still require
+  // this exact device to become MLS-joined.
+  const isJoinedAccountRejoiningDevice = input.joinedAccount;
+  return input.conversationKind === "group" &&
     !input.joined &&
     input.archiveAllowsDraft &&
     input.activeAccountPublicId !== null &&
-    input.pendingInvitePublicId === input.activeAccountPublicId;
+    (isExactPendingInvitee || isJoinedAccountRejoiningDevice);
+}
+
+/**
+ * The read-only restored archive must not block new messages once the current
+ * device has a valid MLS group state. Before joining, only an explicitly
+ * permitted local draft can enable Send; no packet is delivered at this stage.
+ */
+export function canEnableMlsMessageSend(input: {
+  joined: boolean;
+  canQueueDraft: boolean;
+  busy: boolean;
+}): boolean {
+  return !input.busy && (input.joined || input.canQueueDraft);
 }
 
 /**

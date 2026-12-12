@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -4540,6 +4540,7 @@ function canQueuePendingGroupMessage(): boolean {
     joined: activeMlsJoined,
     pendingInvitePublicId: activeGroupMembersResult?.pendingInvite?.publicId ?? null,
     activeAccountPublicId,
+    joinedAccount: activeGroupMembersResult?.isJoinedAccount ?? false,
     archiveAllowsDraft: !(
       activeConversationId &&
       (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0
@@ -5552,11 +5553,11 @@ function updateMlsComposerAvailability(joined: boolean): void {
     // Direct chats and the exact pending group invitee may queue one local
     // Send intent while Welcome is in flight. Group ciphertext is still created
     // only after this device has accepted its own targeted Welcome.
-    mlsMessageSend.disabled =
-      !archiveAllowsDraft ||
-      (!joined && !canQueueDirectMessage && !canQueueGroupMessage) ||
-      mlsSendBusy || mlsInvitationBusy ||
-      pendingMlsDraftSendConversationId === activeConversationId;
+    mlsMessageSend.disabled = !canEnableMlsMessageSend({
+      joined,
+      canQueueDraft: canQueueDirectMessage || canQueueGroupMessage,
+      busy: mlsSendBusy || mlsInvitationBusy,
+    }) || pendingMlsDraftSendConversationId === activeConversationId;
   }
 }
 
