@@ -11,6 +11,7 @@ const MAX_PROFILE_BYTES = 64 * 1024;
 const MAX_MLS_STATE_BYTES = 4 * 1024 * 1024;
 const MAX_MLS_HISTORY_BACKUP_BYTES = 8 * 1024 * 1024 - 16;
 const MAX_MLS_QUEUE_BYTES = 256 * 1024;
+const MAX_MLS_PENDING_DRAFT_BYTES = 48 * 1024;
 const MAX_MLS_ENVELOPE_CIPHERTEXT_CHARS = 11_200_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -26,9 +27,10 @@ type EnvelopePurpose =
   | "mls-transport-queue"
   | "mls-invitation-operation"
   | "mls-history-backup"
+  | "mls-pending-message-draft"
   | "account-key-store-verifier";
 
-export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation" | "mls-history-backup";
+export type MlsEnvelopePurpose = "mls-private-key-package" | "mls-public-key-package" | "mls-client-state" | "mls-transport-queue" | "mls-invitation-operation" | "mls-history-backup" | "mls-pending-message-draft";
 
 export interface MlsEnvelopeBinding {
   accountPublicId: string;
@@ -739,6 +741,37 @@ export async function decryptMlsQueueBytes(
   return plaintext;
 }
 
+
+/** Stores only AES-GCM ciphertext for a composer message waiting for MLS Welcome. */
+export async function encryptMlsPendingMessageDraftBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  serialized: Uint8Array,
+): Promise<EncryptedEnvelope> {
+  validateMlsBinding(binding);
+  if (!(serialized instanceof Uint8Array) || serialized.byteLength === 0 ||
+      serialized.byteLength > MAX_MLS_PENDING_DRAFT_BYTES) {
+    throw new Error("MLS pending message draft exceeds the allowed size");
+  }
+  return encryptWithMasterKey(masterKey, serialized, "mls-pending-message-draft", binding);
+}
+
+/** Decrypts one local draft; the caller must wipe the returned plaintext bytes. */
+export async function decryptMlsPendingMessageDraftBytes(
+  masterKey: CryptoKey,
+  binding: MlsEnvelopeBinding,
+  envelope: EncryptedEnvelope,
+): Promise<Uint8Array> {
+  validateMlsBinding(binding);
+  const plaintext = await decryptWithMasterKey(
+    masterKey, envelope, "mls-pending-message-draft", binding,
+  );
+  if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_MLS_PENDING_DRAFT_BYTES) {
+    plaintext.fill(0);
+    throw new Error("Decrypted MLS pending message draft exceeds the allowed size");
+  }
+  return plaintext;
+}
 
 const MAX_MLS_INVITATION_OPERATION_BYTES = 16 * 1024;
 

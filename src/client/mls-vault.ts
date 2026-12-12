@@ -1,8 +1,10 @@
 import type { ClientState, KeyPackage, PrivateKeyPackage } from "ts-mls";
 import {
   decryptMlsInvitationOperationBytes,
+  decryptMlsPendingMessageDraftBytes,
   decryptMlsQueueBytes,
   encryptMlsInvitationOperationBytes,
+  encryptMlsPendingMessageDraftBytes,
   encryptMlsQueueBytes,
 } from "./key-envelopes.js";
 import type { DecryptedMlsState } from "./mls-private-state.js";
@@ -18,6 +20,16 @@ import {
   createIndexedDbMlsStateStore,
   type MlsStateStore,
 } from "./mls-state-store.js";
+
+const PENDING_DRAFT_CONVERSATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function pendingMessageDraftRecordId(conversationId: string): string {
+  if (!PENDING_DRAFT_CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid MLS pending message draft conversation ID");
+  }
+  return "pending-message-draft:" + conversationId.toLowerCase();
+}
 
 export interface MlsQueueRecordInput {
   recordId: string;
@@ -110,6 +122,18 @@ export interface MlsStateVault {
   saveInvitationOperation(masterKey: CryptoKey, accountPublicId: string, recordId: string, payload: Uint8Array): Promise<void>;
   loadInvitationOperation(masterKey: CryptoKey, accountPublicId: string, recordId: string): Promise<Uint8Array | null>;
   listInvitationOperations(masterKey: CryptoKey, accountPublicId: string): Promise<Array<{ recordId: string; payload: Uint8Array }>>;
+  savePendingMessageDraft(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    conversationId: string,
+    payload: Uint8Array,
+  ): Promise<void>;
+  loadPendingMessageDraft(
+    masterKey: CryptoKey,
+    accountPublicId: string,
+    conversationId: string,
+  ): Promise<Uint8Array | null>;
+  removePendingMessageDraft(accountPublicId: string, conversationId: string): Promise<void>;
   remove(accountPublicId: string, recordId: string): Promise<void>;
 }
 
@@ -291,6 +315,35 @@ export function createMlsStateVault(
     },
     async saveClientStateWithQueueRecordsAndInvitationOperation(masterKey, accountPublicId, groupRecordId, state, queueRecords, invitation) {
       await saveStateWithQueueRecordsAndInvitationOperation(masterKey, accountPublicId, groupRecordId, state, queueRecords, invitation);
+    },
+
+    async savePendingMessageDraft(masterKey, accountPublicId, conversationId, payload) {
+      const recordId = pendingMessageDraftRecordId(conversationId);
+      const envelope = await encryptMlsPendingMessageDraftBytes(
+        masterKey, { accountPublicId, recordId }, payload,
+      );
+      await store.put({
+        accountPublicId,
+        recordId,
+        kind: "pending-message-draft",
+        envelope,
+      });
+    },
+
+    async loadPendingMessageDraft(masterKey, accountPublicId, conversationId) {
+      const recordId = pendingMessageDraftRecordId(conversationId);
+      const record = await store.get(accountPublicId, recordId);
+      if (!record) return null;
+      if (record.kind !== "pending-message-draft") {
+        throw new Error("MLS state record has the wrong pending-draft kind");
+      }
+      return decryptMlsPendingMessageDraftBytes(
+        masterKey, { accountPublicId, recordId }, record.envelope,
+      );
+    },
+
+    removePendingMessageDraft(accountPublicId, conversationId) {
+      return store.remove(accountPublicId, pendingMessageDraftRecordId(conversationId));
     },
 
     async saveInvitationOperation(masterKey, accountPublicId, recordId, payload) {

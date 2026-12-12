@@ -331,6 +331,48 @@ test("MLS vault stores only encrypted KeyPackage bytes and restores after a fres
 });
 
 
+test("pending composer drafts are encrypted, account-bound and restorable from the MLS vault", async () => {
+  const fake = fakeIndexedDb();
+  const store = createIndexedDbMlsStateStore(fake.factory);
+  const vault = createMlsStateVault(store);
+  const keyMaterial = await createAccountKeyMaterial(
+    Buffer.alloc(64, 0x47).toString("base64url"),
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    {},
+  );
+  const conversationId = "523e4567-e89b-42d3-a456-426614174104";
+  const plaintext = new TextEncoder().encode("Сообщение дождётся защищённого подключения.");
+  const recordId = "pending-message-draft:" + conversationId;
+
+  await vault.savePendingMessageDraft(keyMaterial.masterKey, "123456789", conversationId, plaintext);
+  const stored = await store.get("123456789", recordId);
+  assert.equal(stored.kind, "pending-message-draft");
+  assert.equal(
+    JSON.stringify(stored).includes(Buffer.from(plaintext).toString("base64url")),
+    false,
+    "IndexedDB must contain only an encrypted pending draft",
+  );
+
+  const restored = await vault.loadPendingMessageDraft(
+    keyMaterial.masterKey, "123456789", conversationId,
+  );
+  assert.deepEqual(restored, plaintext);
+  restored.fill(0);
+  assert.equal(
+    await vault.loadPendingMessageDraft(keyMaterial.masterKey, "987654321", conversationId),
+    null,
+    "a draft must be isolated to its account",
+  );
+
+  await vault.removePendingMessageDraft("123456789", conversationId);
+  assert.equal(
+    await vault.loadPendingMessageDraft(keyMaterial.masterKey, "123456789", conversationId),
+    null,
+  );
+  plaintext.fill(0);
+});
+
+
 test("MLS vault stores, lists and restores invitation operations only as purpose-separated ciphertext", async () => {
   const fake = fakeIndexedDb();
   const store = createIndexedDbMlsStateStore(fake.factory);

@@ -23,6 +23,19 @@ test("SKY Android is an installable launcher application with separate package i
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
 });
 
+test("direct and group chat MLS failures are visible and pending drafts are encrypted on-device", () => {
+  assert.match(main, /MLS_DIRECT_SYNC_FAILED/);
+  assert.match(main, /MLS_GROUP_SYNC_FAILED/);
+  assert.match(main, /MLS_DIRECT_DEVICE_JOIN/);
+  assert.match(main, /MLS_GROUP_DEVICE_JOIN/);
+  assert.match(main, /MLS_DIRECT_LOCAL_STATE_MISSING/);
+  assert.match(main, /savePendingMessageDraft/);
+  assert.match(main, /loadPendingMessageDraft/);
+  assert.match(main, /ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ/);
+  assert.match(main, /mlsMessageForm\?\.requestSubmit\(\)/);
+});
+
+
 test("APK carries local client assets and keeps same-origin SKY API without remote server.url", () => {
   assert.equal(config.appId, "com.sky.messenger.app");
   assert.equal(config.server.hostname, "msg.cobaltinc.ru");

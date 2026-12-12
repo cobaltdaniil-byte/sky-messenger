@@ -4901,6 +4901,7 @@ const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
 let pendingMlsDraftSendConversationId: string | null = null;
+let pendingMlsDraftWrite: Promise<void> = Promise.resolve();
 
 function isActiveConversationViewVisible(): boolean {
   const chatsPanel = mainViewPanels.find((panel) => panel.dataset.mainView === "chats");
@@ -4917,11 +4918,9 @@ function canQueueDirectConversationMessage(): boolean {
     (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
   );
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
-  return Boolean(
-    activeConversation?.kind === "direct" &&
-    activeInvitationRole !== null &&
-    archiveAllowsDraft,
-  );
+  // A local draft is harmless even while the direct-chat device role is being
+  // resolved. MLS encryption and delivery still require a joined ClientState.
+  return Boolean(activeConversation?.kind === "direct" && archiveAllowsDraft);
 }
 
 function canQueuePendingGroupMessage(): boolean {
@@ -4937,6 +4936,97 @@ function canQueuePendingGroupMessage(): boolean {
       (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0
     ) || recoveryProofAllowsLocalDrafts,
   });
+}
+
+async function persistPendingMlsDraft(conversationId: string, text: string): Promise<void> {
+  const write = pendingMlsDraftWrite.catch(() => undefined).then(async () => {
+    const masterKey = accountMasterKey;
+    const accountPublicId = activeAccountPublicId;
+    if (!masterKey || !accountPublicId) {
+      throw new Error("Аккаунт не разблокирован: нельзя безопасно сохранить черновик.");
+    }
+    const payload = new TextEncoder().encode(text);
+    try {
+      await mlsStateVault.savePendingMessageDraft(
+        masterKey, accountPublicId, conversationId, payload,
+      );
+    } finally {
+      payload.fill(0);
+    }
+  });
+  pendingMlsDraftWrite = write;
+  return write;
+}
+
+async function loadPendingMlsDraft(conversationId: string): Promise<string | null> {
+  const masterKey = accountMasterKey;
+  const accountPublicId = activeAccountPublicId;
+  if (!masterKey || !accountPublicId) return null;
+  const payload = await mlsStateVault.loadPendingMessageDraft(
+    masterKey, accountPublicId, conversationId,
+  );
+  if (!payload) return null;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    if (text.length > 12_000 || text.trim().length === 0) {
+      throw new Error("Сохранённый черновик пуст или превышает допустимую длину.");
+    }
+    return text;
+  } finally {
+    payload.fill(0);
+  }
+}
+
+async function removePendingMlsDraft(conversationId: string): Promise<void> {
+  await pendingMlsDraftWrite.catch(() => undefined);
+  const accountPublicId = activeAccountPublicId;
+  if (!accountPublicId) return;
+  await mlsStateVault.removePendingMessageDraft(accountPublicId, conversationId);
+}
+
+function pendingMlsDraftStatus(conversation: ConversationEntry): string {
+  let waitingReason: string;
+  if (conversation.kind === "group") {
+    const code = getGroupMlsSendBlockCode({
+      rosterVerified: activeGroupRosterVerified,
+      pendingInvitePublicId: activeGroupMembersResult?.pendingInvite?.publicId ?? null,
+      activeAccountPublicId,
+      pendingRejoin: activeGroupPendingRejoin,
+    });
+    const reasonByCode: Record<typeof code, string> = {
+      GROUP_ROSTER_NOT_VERIFIED: "сервер ещё не подтвердил состав участников группы",
+      GROUP_INVITATION_IN_PROGRESS: "сейчас в группе завершается подключение другого участника",
+      MLS_DEVICE_REJOIN_PENDING: "это устройство ждёт нового персонального Welcome от уже подключённого устройства аккаунта",
+      MLS_WELCOME_PENDING: "персональное приглашение Welcome ещё не принято этим устройством",
+      MLS_DEVICE_NOT_JOINED: "это устройство ещё не вступило в защищённую MLS-группу",
+    };
+    waitingReason = "ОЖИДАНИЕ " + code + ": " + reasonByCode[code];
+  } else if (activeInvitationRole === "recipient") {
+    waitingReason =
+      "ОЖИДАНИЕ MLS_DIRECT_WELCOME: это устройство ожидает персональное защищённое приглашение Welcome от другого устройства аккаунта";
+  } else if (activeInvitationRole === "initiator") {
+    waitingReason =
+      "ОЖИДАНИЕ MLS_DIRECT_PEER_JOIN: ждём завершения защищённого подключения собеседника";
+  } else {
+    waitingReason =
+      "ОШИБКА MLS_DIRECT_ROLE_UNKNOWN: серверные данные не позволили определить роль устройств в этой личной переписке";
+  }
+  return "ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ. " +
+    waitingReason + ". После завершения защищённого подключения SKY автоматически отправит сообщение.";
+}
+
+function formatMlsDiagnosticError(error: unknown): string {
+  if (!(error instanceof Error)) return publicError(error);
+  const diagnostic = error as Error & { code?: unknown; status?: unknown };
+  const parts: string[] = [];
+  if (typeof diagnostic.code === "string" && diagnostic.code.trim()) {
+    parts.push("code=" + diagnostic.code);
+  }
+  if (typeof diagnostic.status === "number" && Number.isFinite(diagnostic.status)) {
+    parts.push("HTTP=" + String(diagnostic.status));
+  }
+  parts.push((error.name && error.name !== "Error" ? error.name + ": " : "") + error.message);
+  return parts.join(" | ");
 }
 
 function isMlsSendBusy(conversationId: string | null | undefined): boolean {
@@ -6094,9 +6184,14 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     }
   } catch (error) {
     console.warn("[SKY] Background MLS KeyPackage lookup failed:", publicError(error));
-    if (activeConversationId === conversation.conversation_uuid &&
-        isRetryableMlsOutboxError(error)) {
-      scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+    if (activeConversationId === conversation.conversation_uuid) {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_KEY_PACKAGE_LOOKUP: " + formatMlsDiagnosticError(error),
+        "error",
+      );
+      if (isRetryableMlsOutboxError(error)) {
+        scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+      }
     }
   } finally {
     mlsPackageListBusy = false;
@@ -6132,8 +6227,12 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
     }
   } catch (error) {
     console.warn("[SKY] Background MLS KeyPackage publication failed:", publicError(error));
-    if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
-      scheduleMlsConversationSyncRetry(conversationId);
+    if (activeConversationId === conversationId) {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_KEY_PACKAGE_PUBLISH: " + formatMlsDiagnosticError(error),
+        "error",
+      );
+      if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
     mlsKeyPackagePublishBusy = false;
@@ -6500,6 +6599,9 @@ async function syncActiveMlsConversation(): Promise<void> {
         groupPendingRejoin: activeGroupPendingRejoin,
       });
       updateMlsComposerAvailability(joined);
+      if (!joined && pendingMlsDraftSendConversationId === conversation.conversation_uuid) {
+        setMlsMessageStatus(pendingMlsDraftStatus(conversation));
+      }
   
       const outboundMessageIds = synced.messages
         .filter((message) => message.direction === "outbound")
@@ -6607,10 +6709,14 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
-        const detail = publicError(error);
+        const detail = formatMlsDiagnosticError(error);
         console.warn("[SKY] Background MLS synchronization failed:", detail);
-        if (conversation.kind === "group") {
-          setMlsMessageStatus("ОШИБКА MLS_GROUP_SYNC: " + detail, "error");
+        const syncCode = conversation.kind === "group"
+          ? "MLS_GROUP_SYNC_FAILED"
+          : "MLS_DIRECT_SYNC_FAILED";
+        setMlsMessageStatus("ОШИБКА " + syncCode + ": " + detail, "error");
+        if (mlsSetupStatus) {
+          mlsSetupStatus.textContent = "Защищённая синхронизация остановилась: " + detail;
         }
         if (isRetryableMlsOutboxError(error)) {
           scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
@@ -6729,14 +6835,17 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         // Server membership without a local ClientState means this device lost
         // its MLS epoch. Never create a competing direct-chat group silently.
         existingDeviceStateMissing = true;
+        const detail =
+          "сервер считает устройство подключённым, но локальный MLS ClientState на нём отсутствует";
         if (mlsSetupStatus) {
           mlsSetupStatus.textContent =
-            "Устройство числится подключённым, но его локальный защищённый ключ не найден. Отправка закрыта для безопасности.";
+            "ОШИБКА MLS_DIRECT_LOCAL_STATE_MISSING: " + detail + ". Нужен персональный Welcome с другого сохранённого устройства аккаунта.";
         }
-        if (mlsMessageStatus) {
-          mlsMessageStatus.textContent =
-            "Нужно восстановить защищённое состояние этого устройства перед отправкой.";
-        }
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DIRECT_LOCAL_STATE_MISSING: " + detail +
+          ". Отправка закрыта для безопасности; новая MLS-группа автоматически создаваться не будет.",
+          "error",
+        );
       }
       // source_required means this is the first device for this account in
       // this direct conversation; continue the normal peer Welcome flow.
@@ -6745,14 +6854,23 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
       if (/direct_device_invitation_pending/u.test(message)) {
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
+        setMlsMessageStatus(
+          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это устройство ждёт Welcome от другого устройства аккаунта. Подробность сервера: " +
+          formatMlsDiagnosticError(error),
+        );
         await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;
         console.warn("[SKY] Direct-chat device join request failed:", message);
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DIRECT_DEVICE_JOIN: " + formatMlsDiagnosticError(error),
+          "error",
+        );
         scheduleMlsConversationSyncRetry(conversationId);
         if (mlsSetupStatus) mlsSetupStatus.textContent =
-          "Не удалось безопасно проверить подключение этого устройства. Отправка остаётся закрытой.";
+          "Не удалось безопасно проверить подключение этого устройства: " +
+          formatMlsDiagnosticError(error);
       }
     } finally {
       directDeviceJoinInFlight.delete(conversationId);
@@ -6786,9 +6904,16 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
             if (/group_invitation_pending/u.test(message)) {
               // The serialized invite may have appeared after the roster read.
               // Retry after its ACK rather than stranding this same-account join.
+              setMlsMessageStatus(
+                "ОЖИДАНИЕ MLS_GROUP_INVITATION_SLOT: группа сейчас подключает другого участника; после его Welcome повторим подключение этого устройства.",
+              );
               scheduleMlsConversationSyncRetry(conversationId);
             } else {
               console.warn("[SKY] Background group device join request failed:", message);
+              setMlsMessageStatus(
+                "ОШИБКА MLS_GROUP_DEVICE_JOIN: " + formatMlsDiagnosticError(error),
+                "error",
+              );
               if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
             }
           } finally {
@@ -7097,11 +7222,27 @@ mlsRefreshPackagesButton?.addEventListener("click", () => void refreshAvailableM
 mlsSyncButton?.addEventListener("click", () => void syncActiveMlsConversation());
 
 mlsMessageInput?.addEventListener("input", () => {
-  if (pendingMlsDraftSendConversationId !== activeConversationId ||
-      mlsMessageInput.value.trim().length > 0) return;
-  pendingMlsDraftSendConversationId = null;
-  if (mlsMessageStatus) mlsMessageStatus.textContent = "";
-  updateMlsComposerAvailability(activeMlsJoined);
+  const conversationId = activeConversationId;
+  if (!conversationId || pendingMlsDraftSendConversationId !== conversationId) return;
+  const text = mlsMessageInput.value;
+  if (text.trim().length === 0) {
+    pendingMlsDraftSendConversationId = null;
+    void removePendingMlsDraft(conversationId).catch((error) => {
+      console.warn("[SKY] Could not remove cleared pending message draft:", publicError(error));
+    });
+    if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+    updateMlsComposerAvailability(activeMlsJoined);
+    return;
+  }
+  void persistPendingMlsDraft(conversationId, text).catch((error) => {
+    if (activeConversationId === conversationId) {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_DRAFT_SAVE_FAILED: изменение черновика не удалось сохранить. " +
+        formatMlsDiagnosticError(error),
+        "error",
+      );
+    }
+  });
 });
 
 let mlsMessageActionInFlight = false;
@@ -7162,9 +7303,18 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     return;
   }
   if (pendingMlsDraftSendConversationId === conversationId) {
-    setMlsMessageStatus(
-      "Текст уже сохранён на устройстве. SKY отправит его после завершения защищённого подключения.",
-    );
+    try {
+      await persistPendingMlsDraft(conversationId, text);
+      if (activeConversationId === conversationId && activeConversation) {
+        setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
+      }
+    } catch (error) {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
+        formatMlsDiagnosticError(error),
+        "error",
+      );
+    }
     return;
   }
 
@@ -7175,11 +7325,20 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // Direct chats and eligible group members may keep one local send intent
       // while the exact device is waiting for its Welcome. Group drafts are
       // never encrypted or delivered until sync confirms this device has joined.
+      try {
+        await persistPendingMlsDraft(conversationId, text);
+      } catch (error) {
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
+          formatMlsDiagnosticError(error),
+          "error",
+        );
+        return;
+      }
+      if (activeConversationId !== conversationId || !activeConversation) return;
       pendingMlsDraftSendConversationId = conversationId;
       updateMlsComposerAvailability(false);
-      setMlsMessageStatus(
-        "Сообщение отправится автоматически, когда защищённое подключение будет готово.",
-      );
+      setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
       return;
     }
 
@@ -7244,6 +7403,14 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       : "Шифруем сообщение для участников группы…");
     await queueMlsConversationMessage(manager, conversationId, plaintext);
     queued = true;
+    pendingMlsDraftSendConversationId = null;
+    try {
+      await removePendingMlsDraft(conversationId);
+    } catch (cleanupError) {
+      // The MLS outbox already contains the encrypted message; report cleanup
+      // separately rather than presenting a successful local queue as a send failure.
+      console.warn("[SKY] Could not remove the consumed pending message draft:", publicError(cleanupError));
+    }
     mlsMessageInput.value = "";
     setMlsMessageStatus(directConversation
       ? "Сообщение отправляется…"
@@ -7427,6 +7594,24 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   await Promise.all([
     conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
   ]);
+  if (activeConversationId !== conversation.conversation_uuid) return;
+  try {
+    const savedDraft = await loadPendingMlsDraft(conversation.conversation_uuid);
+    if (savedDraft && activeConversationId === conversation.conversation_uuid &&
+        mlsMessageInput && mlsMessageInput.value.trim().length === 0) {
+      mlsMessageInput.value = savedDraft;
+      pendingMlsDraftSendConversationId = conversation.conversation_uuid;
+      setMlsMessageStatus(pendingMlsDraftStatus(conversation));
+    }
+  } catch (error) {
+    if (activeConversationId === conversation.conversation_uuid) {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_DRAFT_RESTORE_FAILED: сохранённый текст не удалось прочитать. " +
+        formatMlsDiagnosticError(error),
+        "error",
+      );
+    }
+  }
   // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
   await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
 
