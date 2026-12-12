@@ -1855,7 +1855,7 @@ async function sendDelivery(
             WHERE EXISTS (
               SELECT 1 FROM mls_direct_device_pending_invites pending
               INNER JOIN mls_key_packages package
-                ON package.package_uuid = pending.key_package_uuid
+                ON package.package_uuid = excludedKeyPackageUuid
                AND package.account_uuid = pending.account_uuid
                AND package.device_uuid = pending.device_uuid
                AND package.claimed_by_account_uuid = ?
@@ -1875,33 +1875,42 @@ async function sendDelivery(
           )
         : revocationTargetDeviceId === null
           ? db.prepare(`
-            INSERT INTO mls_deliveries (
-              delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
-              packet_type, payload, payload_sha256, created_at, expires_at
+              INSERT INTO mls_deliveries (
+                delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
+                packet_type, payload, payload_sha256, created_at, expires_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+              deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
+              clientMessageId, packetType, body.bytes, digest, now, expiresAt,
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            WHERE EXISTS (
-              SELECT 1
-              FROM mls_device_revocation_coordinators coordination
-              INNER JOIN account_devices coordinator
-                ON coordinator.device_uuid = coordination.coordinator_device_uuid
-              INNER JOIN account_devices revoked
-                ON revoked.device_uuid = coordination.revoked_device_uuid
-              WHERE coordination.conversation_uuid = ?
-                AND coordination.account_uuid = ?
-                AND coordination.revoked_device_uuid = ?
-                AND coordination.coordinator_device_uuid = ?
-                AND coordination.delivery_uuid IS NULL
-                AND coordinator.account_uuid = coordination.account_uuid
-                AND coordinator.revoked_at IS NULL
-                AND revoked.account_uuid = coordination.account_uuid
-                AND revoked.revoked_at IS NOT NULL
-            )
-          `).bind(
-            deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
-            clientMessageId, packetType, body.bytes, digest, now, expiresAt,
-            conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid,
-          );
+          : db.prepare(`
+              INSERT INTO mls_deliveries (
+                delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
+                packet_type, payload, payload_sha256, created_at, expires_at
+              )
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+              WHERE EXISTS (
+                SELECT 1
+                FROM mls_device_revocation_coordinators coordination
+                INNER JOIN account_devices coordinator
+                  ON coordinator.device_uuid = coordination.coordinator_device_uuid
+                INNER JOIN account_devices revoked
+                  ON revoked.device_uuid = coordination.revoked_device_uuid
+                WHERE coordination.conversation_uuid = ?
+                  AND coordination.account_uuid = ?
+                  AND coordination.revoked_device_uuid = ?
+                  AND coordination.coordinator_device_uuid = ?
+                  AND coordination.delivery_uuid IS NULL
+                  AND coordinator.account_uuid = coordination.account_uuid
+                  AND coordinator.revoked_at IS NULL
+                  AND revoked.account_uuid = coordination.account_uuid
+                  AND revoked.revoked_at IS NOT NULL
+              )
+            `).bind(
+              deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
+              clientMessageId, packetType, body.bytes, digest, now, expiresAt,
+              conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid,
+            );
     const statements = [deliveryInsert];
     if (revocationTargetDeviceId !== null) {
       statements.push(db.prepare(`
