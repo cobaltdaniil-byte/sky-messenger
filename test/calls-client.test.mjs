@@ -53,7 +53,7 @@ test("native Android calls can isolate TURN relay routing without changing brows
   assert.match(controller, /iceTransportPolicy\?: RTCIceTransportPolicy/);
   assert.match(controller, /iceTransportPolicy: this\.iceTransportPolicy/);
   assert.match(controller, /ICE server URLs/);
-  assert.match(main, /Capacitor\?\.getPlatform\?\(\)/);
+  assert.match(main, /Capacitor\?\.getPlatform\?\.\(\)/);
   assert.match(main, /iceTransportPolicy: isSkyNativeAndroidApp \? "relay" : "all"/);
 });
 
