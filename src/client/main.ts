@@ -32,7 +32,7 @@ import { deviceRegistration, type ActiveDeviceSession } from "./device-registrat
 import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
-import { messagingApi, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
+import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
@@ -4731,7 +4731,12 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
   if (groupMembersRefresh) groupMembersRefresh.disabled = true;
   groupMembersStatus.textContent = "Обновляем список участников…";
   try {
-    const result = await messagingApi.groupMembers(conversationId);
+    // A re-invited account may open its stale group-list entry a moment
+    // before the creator's pending-invite transaction becomes visible.
+    // Retry that exact transient 404 instead of leaving MLS composer locked.
+    const result = await retryGroupRosterLookup(
+      () => messagingApi.groupMembers(conversationId),
+    );
     if (requestId !== groupMembersRequestSequence ||
         activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
