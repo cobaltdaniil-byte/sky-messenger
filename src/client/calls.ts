@@ -153,7 +153,7 @@ export class WebRtcCallController {
   private readonly isConnected: () => boolean;
   private readonly getIceConfiguration: () => Promise<CallIceConfiguration>;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
-  private readonly onCallHistory?: (entry: CallHistoryEntry) => void;
+  private readonly onCallHistory: ((entry: CallHistoryEntry) => void) | undefined;
   private call: ActiveCall | null = null;
 
   constructor(options: WebRtcCallControllerOptions) {
