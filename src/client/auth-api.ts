@@ -81,6 +81,11 @@ export interface LoginFinishResult {
   recoveryConfigured: boolean;
 }
 
+export interface CurrentAccount extends PublicAccount {
+  /** Optional encrypted private profile returned only with the authenticated session. */
+  privateProfileEnvelope?: string;
+}
+
 export interface RecoveryStartInput {
   login: string;
 }
@@ -414,10 +419,15 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
       });
     },
 
-    getCurrentAccount(): Promise<PublicAccount> {
+    getCurrentAccount(): Promise<CurrentAccount> {
       return get("/api/v1/auth/me", (value) => {
         const body = asRecord(value);
-        return parseAccount(body.account);
+        return {
+          ...parseAccount(body.account),
+          ...(typeof body.privateProfileEnvelope === "string"
+            ? { privateProfileEnvelope: body.privateProfileEnvelope }
+            : {}),
+        };
       });
     },
 
