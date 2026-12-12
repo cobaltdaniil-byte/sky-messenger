@@ -1,7 +1,7 @@
 name: Diagnose SKY VDS group message sending
 
 # Read-only live VDS snapshot after the current group-send fix; no accounts, chats, or delivery rows are changed.
-# Re-run after background creator-side group invitation reconciliation rollout.
+# Re-run after commit 6188799 active-group MLS invitation retry rollout.
 
 on:
   workflow_dispatch:
