@@ -4508,6 +4508,7 @@ groupCreateCancel?.addEventListener("click", () => {
 });
 
 groupCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
   const manager = mlsGroupManager;
   const session = activeDeviceSession;
   if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
