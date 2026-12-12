@@ -838,10 +838,25 @@ callDialog.innerHTML = `
             <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M9 21.5h6"/></svg>
           </span><span class="sky-call-control-label">Микрофон</span>
         </button>
-        <button class="sky-call-control" id="sky-call-speaker" type="button" hidden aria-pressed="false">
+        <div class="sky-call-route-control">
+          <button class="sky-call-control" id="sky-call-speaker" type="button" hidden aria-pressed="false" aria-haspopup="menu" aria-expanded="false">
+            <span class="sky-call-control-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+            </span><span class="sky-call-control-label">Громкая связь</span>
+          </button>
+          <div class="sky-call-route-menu" id="sky-call-audio-route-menu" role="menu" aria-label="Режим вывода звука" hidden>
+            <button class="sky-call-route-option" id="sky-call-route-earpiece" type="button" role="menuitemradio" aria-checked="false">
+              <span aria-hidden="true">▯</span><span>Телефон у уха</span>
+            </button>
+            <button class="sky-call-route-option" id="sky-call-route-speaker" type="button" role="menuitemradio" aria-checked="true">
+              <span aria-hidden="true">◖))</span><span>Громкая связь</span>
+            </button>
+          </div>
+        </div>
+        <button class="sky-call-control" id="sky-call-audio-mute" type="button" hidden aria-pressed="false">
           <span class="sky-call-control-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-          </span><span class="sky-call-control-label">Громкая связь</span>
+            <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path d="m16 9 5 6m0-6-5 6"/></svg>
+          </span><span class="sky-call-control-label">Звук</span>
         </button>
         <button class="sky-call-control" id="sky-call-camera" type="button" hidden aria-pressed="false">
           <span class="sky-call-control-icon" aria-hidden="true">
