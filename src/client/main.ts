@@ -1087,6 +1087,80 @@ contactProfileDialog.innerHTML = `
 app.append(contactSearchDialog, contactProfileDialog);
 
 const themeChoiceButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")];
+const settingsTabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]")];
+const settingsTabPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-panel]")];
+const settingsNotificationButton = document.querySelector<HTMLButtonElement>("#settings-notification-enable");
+const settingsNotificationPermission = document.querySelector<HTMLElement>("#settings-notification-permission");
+const settingsNotificationStatus = document.querySelector<HTMLElement>("#settings-notification-status");
+const settingsNotificationDot = document.querySelector<HTMLElement>("#settings-notification-dot");
+
+function refreshSettingsNotificationPermission(): void {
+  if (!settingsNotificationPermission || !settingsNotificationStatus ||
+      !settingsNotificationButton || !settingsNotificationDot) return;
+  if (!("Notification" in window)) {
+    settingsNotificationPermission.textContent = "Системное разрешение недоступно";
+    settingsNotificationStatus.textContent = "Эта среда не предоставляет SKY доступ к системным уведомлениям.";
+    settingsNotificationDot.dataset.state = "unsupported";
+    settingsNotificationButton.disabled = true;
+    return;
+  }
+  const permission = Notification.permission;
+  settingsNotificationDot.dataset.state = permission;
+  if (permission === "granted") {
+    settingsNotificationPermission.textContent = "Уведомления разрешены";
+    settingsNotificationStatus.textContent = "Android разрешил приложению показывать системные уведомления.";
+    settingsNotificationButton.textContent = "Разрешение включено";
+    settingsNotificationButton.disabled = true;
+  } else if (permission === "denied") {
+    settingsNotificationPermission.textContent = "Уведомления запрещены";
+    settingsNotificationStatus.textContent = "Разрешение отключено в Android. Измени его в системных настройках приложения SKY.";
+    settingsNotificationButton.textContent = "Открой настройки Android";
+    settingsNotificationButton.disabled = true;
+  } else {
+    settingsNotificationPermission.textContent = "Разрешение ещё не запрошено";
+    settingsNotificationStatus.textContent = "Нажми кнопку, чтобы разрешить SKY показывать системные уведомления.";
+    settingsNotificationButton.textContent = "Разрешить системные уведомления";
+    settingsNotificationButton.disabled = false;
+  }
+}
+
+settingsNotificationButton?.addEventListener("click", async () => {
+  if (!("Notification" in window)) {
+    refreshSettingsNotificationPermission();
+    return;
+  }
+  settingsNotificationButton.disabled = true;
+  if (settingsNotificationStatus) settingsNotificationStatus.textContent = "Запрашиваем разрешение Android…";
+  try {
+    await Notification.requestPermission();
+  } catch (error) {
+    if (settingsNotificationStatus) settingsNotificationStatus.textContent =
+      "Android не вернул результат запроса: " + publicError(error);
+  } finally {
+    refreshSettingsNotificationPermission();
+  }
+});
+
+function showSettingsTab(name: string): void {
+  const selected = settingsTabPanels.some((panel) => panel.dataset.settingsPanel === name)
+    ? name : "account";
+  for (const button of settingsTabButtons) {
+    const active = button.dataset.settingsTab === selected;
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  }
+  for (const panel of settingsTabPanels) {
+    panel.hidden = panel.dataset.settingsPanel !== selected;
+  }
+  if (selected === "notifications") refreshSettingsNotificationPermission();
+}
+
+settingsTabButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    showSettingsTab(button.dataset.settingsTab ?? "account");
+  });
+});
+showSettingsTab("account");
 const themeStatus = document.querySelector<HTMLElement>("#settings-theme-status");
 function applySkyTheme(theme: SkyTheme, persist = true): void {
   document.documentElement.dataset.theme = theme;
@@ -1255,6 +1329,9 @@ const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
 const settingsAccountName = document.querySelector<HTMLElement>("#settings-account-name");
 const settingsAccountId = document.querySelector<HTMLElement>("#settings-account-id");
+const settingsProfileId = document.querySelector<HTMLElement>("#settings-profile-id");
+const settingsAccountPhone = document.querySelector<HTMLElement>("#settings-account-phone");
+const settingsAccountPhoneDetail = document.querySelector<HTMLElement>("#settings-account-phone-detail");
 const settingsCopySkyIdButton = document.querySelector<HTMLButtonElement>("#settings-copy-sky-id");
 const settingsCopyStatus = document.querySelector<HTMLElement>("#settings-copy-status");
 const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
@@ -1328,6 +1405,7 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
+let activePrivateProfile: Record<string, unknown> = {};
 let activeAccountRole: "owner" | "admin" | "moderator" | "support" | "user" = "user";
 let adminRefreshBusy = false;
 let adminConsoleBusy = false;
@@ -1830,16 +1908,31 @@ function showAdminAccount(name: string, role: "owner" | "admin" | "moderator" | 
   void refreshAdminPanel();
 }
 
-function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user", verified = false): void {
+function formatPrivatePhoneNumber(profile: Record<string, unknown>): string {
+  const value = profile.phoneNumber;
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 64
+    ? value.trim()
+    : "Войдите снова, чтобы расшифровать номер";
+}
+
+function showAccount(
+  name: string,
+  id: string,
+  message: string,
+  role: "owner" | "admin" | "moderator" | "support" | "user" = "user",
+  verified = false,
+  privateProfile: Record<string, unknown> = activePrivateProfile,
+): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (adminSetupPanel) adminSetupPanel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
 
   if (accountPanel) accountPanel.hidden = false;
-  if (accountHeading) accountHeading.textContent = "Настройки";
+  activePrivateProfile = privateProfile;
+  if (accountHeading) accountHeading.textContent = name;
   if (accountCopy) {
-    accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`));
+    accountCopy.textContent = "Личные данные и параметры SKY.";
     if (verified) accountCopy.append(createVerifiedBadge());
   }
   if (settingsAccountName) {
@@ -1847,6 +1940,10 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
     if (verified) settingsAccountName.append(createVerifiedBadge());
   }
   if (settingsAccountId) settingsAccountId.textContent = id;
+  if (settingsProfileId) settingsProfileId.textContent = "SKY ID · " + id;
+  const privatePhone = formatPrivatePhoneNumber(activePrivateProfile);
+  if (settingsAccountPhone) settingsAccountPhone.textContent = privatePhone;
+  if (settingsAccountPhoneDetail) settingsAccountPhoneDetail.textContent = privatePhone;
   if (settingsCopySkyIdButton) settingsCopySkyIdButton.disabled = !id;
   if (settingsCopyStatus) settingsCopyStatus.textContent = "";
   if (topAccountName) {
@@ -1866,6 +1963,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (profileAvatarPanel) profileAvatarPanel.hidden = role !== "user";
   if (adminNavButton) adminNavButton.hidden = role === "user";
   if (role === "user") void refreshOwnAvatarDisplay();
+  showSettingsTab("account");
 
   if (adminPortalMode === "login") {
     showMainView("admin");
@@ -7986,6 +8084,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
 
   try {
     const recovered = await authFlow.recover({ login, recoveryPhrase });
+    activePrivateProfile = recovered.privateProfile;
     // The full recovery phrase has just been verified locally and used to sign
     // the server challenge. It allows a fresh device to prepare a local draft;
     // actual MLS sending remains blocked until this device accepts its Welcome.
@@ -8042,6 +8141,7 @@ loginForm?.addEventListener("submit", async (event) => {
     }
     recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
+    activePrivateProfile = result.privateProfile;
     const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
@@ -8126,6 +8226,7 @@ registerForm?.addEventListener("submit", async (event) => {
       container: recoveryRoot,
       onComplete: async (phrase) => {
         const completed = await pending.complete(phrase);
+        activePrivateProfile = completed.privateProfile;
         const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
         accountMasterKey = completed.masterKey;
         activeAccountPublicId = completed.account.id;
