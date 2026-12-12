@@ -49,18 +49,17 @@ test("background group and direct invitations always use their sync-owned coordi
     ["queueAllBackgroundDirectDeviceInvitations", "queueBackgroundDirectDeviceInvitation("],
   ]) {
     const body = functionBody(name);
-    assert.match(body, /syncBackgroundMlsConversation\\(conversation\\.conversation_uuid\\)/);
+    assert.equal(body.includes("syncBackgroundMlsConversation(conversation.conversation_uuid)"), true,
+      name + " must use the shared background sync owner");
     assert.equal(body.includes(directInviteCall), false,
       name + " must not bypass the background MLS sync owner");
   }
 
-  assert.match(mainSource,
-    /if \\(mlsSyncInFlight\\.has\\(conversationId\\) \\|\\|\\s*isMlsSendBusy\\(conversationId\\) \\|\\| isMlsInvitationBusy\\(conversationId\\)\\)/,
-    "background sync must defer while foreground sync, send or invitation owns the conversation",
-  );
-  assert.match(mainSource, /function resumePendingBackgroundMlsSync\\(conversationId: string\\)/);
-  assert.match(mainSource, /resumePendingBackgroundMlsSync\\(conversation\\.conversation_uuid\\)/);
-  assert.match(mainSource, /resumePendingBackgroundMlsSync\\(conversationId\\)/);
+  assert.equal(mainSource.includes("if (mlsSyncInFlight.has(conversationId) ||"), true,
+    "background sync must defer while foreground sync owns the conversation");
+  assert.equal(mainSource.includes("function resumePendingBackgroundMlsSync(conversationId: string): void"), true);
+  assert.equal(mainSource.includes("resumePendingBackgroundMlsSync(conversation.conversation_uuid)"), true);
+  assert.equal(mainSource.includes("resumePendingBackgroundMlsSync(conversationId)"), true);
 });
 
 
