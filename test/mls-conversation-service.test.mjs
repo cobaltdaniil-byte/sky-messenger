@@ -16,6 +16,7 @@ import {
   queueMlsConversationMessage,
   sendMlsConversationMessage,
   shouldDiscoverMlsKeyPackages,
+  shouldReconcileMlsGroupsAfterAccountWideChange,
   shouldRetryMlsGroupKeyPackageDiscovery,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
@@ -811,4 +812,12 @@ test("prepared invitation recovery resumes the same operation and then flushes i
   assert.equal(calls.filter((item) => item.operation === "flushOutbox").length, 1);
   assert.equal(calls.filter((item) => item.operation === "close").length, 2);
   payload.fill(0);
+});
+
+
+test("account-wide KeyPackage invalidations reconcile pending MLS group invitations", () => {
+  assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("conversation.changed", null), true);
+  assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("conversation.changed", conversationId), false);
+  assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("message.created", null), false);
+  assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("receipt.updated", null), false);
 });
