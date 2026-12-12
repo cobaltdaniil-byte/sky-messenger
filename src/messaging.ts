@@ -1873,6 +1873,7 @@ WHERE conversation_uuid = ?
         const memberRowsPromise = adminRolesAvailable
           ? env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                avatar.updated_at AS avatar_updated_at,
                 COALESCE((
                   SELECT json_group_array(alias.alias_public_id)
                   FROM account_public_id_aliases alias
@@ -1894,6 +1895,7 @@ WHERE conversation_uuid = ?
                 END AS status
               FROM conversation_members member
               INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+              LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = account.account_uuid
               LEFT JOIN conversation_group_admins admin
                 ON admin.conversation_uuid = member.conversation_uuid
                AND admin.account_uuid = member.account_uuid
@@ -1905,12 +1907,14 @@ WHERE conversation_uuid = ?
             `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
+              avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "admin" | "member";
               status: "joined" | "pending" | "not_joined";
             }>()
           : env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                avatar.updated_at AS avatar_updated_at,
                 COALESCE((
                   SELECT json_group_array(alias.alias_public_id)
                   FROM account_public_id_aliases alias
@@ -1928,6 +1932,7 @@ WHERE conversation_uuid = ?
                 END AS status
               FROM conversation_members member
               INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+              LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = account.account_uuid
               LEFT JOIN conversation_group_pending_invites pending
                 ON pending.conversation_uuid = member.conversation_uuid
                AND pending.account_uuid = member.account_uuid
@@ -1936,6 +1941,7 @@ WHERE conversation_uuid = ?
             `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
+              avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "member";
               status: "joined" | "pending" | "not_joined";
