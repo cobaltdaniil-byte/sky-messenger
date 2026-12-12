@@ -12,6 +12,8 @@ let bridge;
 try {
   diagnostics.setStage("Capacitor registerPlugin");
   nativePlugin = registerPlugin("SkyNativeMlsKey");
+  const nativeAudioRoute = registerPlugin("SkyAudioRoute");
+  window.SkyNativeAudioRoute = nativeAudioRoute;
   diagnostics.attachNativePlugin(nativePlugin);
 
   diagnostics.setStage("Create JavaScript-to-native bridge adapter");
