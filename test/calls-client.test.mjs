@@ -43,6 +43,9 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(source, /id="sky-call-diagnostics-copy"/);
   assert.match(controller, /onicecandidateerror/);
   assert.match(controller, /noteMissingRelayCandidate/);
+  assert.match(controller, /private probeTurnRelay/);
+  assert.match(controller, /iceTransportPolicy:\s*"relay"/);
+  assert.match(controller, /Отдельная TURN-проверка/);
   assert.match(controller, /remoteIceCandidateTypes/);
   assert.match(controller, /copyDiagnostics/);
   assert.match(controller, /TURN не выдал relay-адрес браузеру/);
