@@ -5023,7 +5023,15 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       activeGroupPendingRejoin = false;
       groupMembersList.replaceChildren();
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
-      groupMembersStatus.textContent = "Не удалось загрузить участников: " + publicError(error);
+      groupMembersStatus.textContent = "Не удалось обновить список участников: " + publicError(error);
+      // Do not remove the message field because roster lookup failed. It stays
+      // available for a draft, but updateMlsComposerAvailability keeps send
+      // disabled until the current device has a valid MLS join.
+      updateMlsComposerAvailability(activeMlsJoined);
+      if (!activeMlsJoined && mlsMessageStatus) {
+        mlsMessageStatus.textContent =
+          "Сообщение можно набрать. Отправка включится после подтверждения защищённого подключения к группе.";
+      }
     }
   } finally {
     if (requestId === groupMembersRequestSequence && groupMembersRefresh) {
@@ -5526,9 +5534,14 @@ function updateMlsComposerAvailability(joined: boolean): void {
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
   const canQueueDirectMessage = canQueueDirectConversationMessage();
   const canQueueGroupMessage = canQueuePendingGroupMessage();
+  // Keep the composer visible in an open group even while a roster refresh
+  // or device Welcome is pending. This only permits typing a local draft:
+  // the send button below still requires joined MLS state or the exact
+  // server-confirmed pending-invite flow.
+  const canTypeGroupDraft = activeConversation?.kind === "group";
   const canTypeDraft = Boolean(
-    mlsGroupManager && activeConversation &&
-    (joined || activeInvitationRole !== null) &&
+    activeConversation &&
+    (joined || activeInvitationRole !== null || canTypeGroupDraft) &&
     archiveAllowsDraft,
   );
   if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
