@@ -6297,7 +6297,6 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 
 
 /* SKY one-to-one voice call overlay. Video and group calls remain disabled. */
-.conversation-preview { position: relative; }
 .voice-call-panel[hidden],
 .voice-call-control[hidden] { display: none !important; }
 .voice-call-panel {
