@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { retryGroupRosterLookup } from "../.test-build/src/client/messaging-api.js";
 
-function groupNotFound(): Error & { status: number; code: string } {
+function groupNotFound() {
   return Object.assign(new Error("Группа не найдена."), {
     status: 404,
     code: "conversation_not_found",
