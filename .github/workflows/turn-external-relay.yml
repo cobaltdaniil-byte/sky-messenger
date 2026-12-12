@@ -86,7 +86,7 @@ jobs:
           REMOTE_INFO="$(ssh_to_vds "set -eu
             . /etc/sky-messenger/turn.env
             LOCAL_IP=\$(ip -4 route get 1.1.1.1 | awk '{for (i=1; i<=NF; i++) if (\$i == \"src\") {print \$(i+1); exit}}')
-            printf '%s\\n%s\\n%s\\n' \"\$TURN_SHARED_SECRET\" \"\$TURN_PUBLIC_IP\" \"\$LOCAL_IP\"
+            printf '%s\n%s\n%s\n' \"\$TURN_SHARED_SECRET\" \"\$TURN_PUBLIC_IP\" \"\$LOCAL_IP\"
           ")"
           mapfile -t TURN_INFO <<< "$REMOTE_INFO"
           TURN_SHARED_SECRET="${TURN_INFO[0]:-}"
@@ -113,12 +113,12 @@ jobs:
           PEER_LOG_FILE="/tmp/${PEER_TOKEN}.log"
 
           {
-            printf 'TURN_SHARED_SECRET=%s\\n' "$TURN_SHARED_SECRET"
-            printf 'TURN_TEST_HOST=%s\\n' "$TURN_TEST_HOST"
-            printf 'TURN_PEER_HOST=%s\\n' "$TURN_PEER_HOST"
-            printf 'TURN_PEER_PORT=%s\\n' "$PEER_PORT"
-            printf 'TURN_PEER_PID_FILE=%s\\n' "$PEER_PID_FILE"
-            printf 'TURN_PEER_LOG_FILE=%s\\n' "$PEER_LOG_FILE"
+            printf 'TURN_SHARED_SECRET=%s\n' "$TURN_SHARED_SECRET"
+            printf 'TURN_TEST_HOST=%s\n' "$TURN_TEST_HOST"
+            printf 'TURN_PEER_HOST=%s\n' "$TURN_PEER_HOST"
+            printf 'TURN_PEER_PORT=%s\n' "$PEER_PORT"
+            printf 'TURN_PEER_PID_FILE=%s\n' "$PEER_PID_FILE"
+            printf 'TURN_PEER_LOG_FILE=%s\n' "$PEER_LOG_FILE"
           } >> "$GITHUB_ENV"
 
           ssh_to_vds "set -eu
