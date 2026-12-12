@@ -948,8 +948,6 @@ export class WebRtcCallController {
       if (this.call !== call &&
           !(call.relayProbeDetached && this.detachedRelayProbeCall === call)) return;
       if (index >= transports.length) {
-        const udp = results.get("udp") ?? (hasUdp ? "не проверен" : "нет в настройках");
-        const tcp = results.get("tcp") ?? (hasTcp ? "не проверен" : "нет в настройках");
         const anyRelay = [...results.values()].includes("relay получен");
         call.relayProbeSucceeded = anyRelay;
         this.setDiagnosticMetadata(
@@ -987,7 +985,7 @@ export class WebRtcCallController {
         const detail = error instanceof Error ? error.message : "неизвестная ошибка";
         results.set(transport, "ошибка запуска");
         this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
-        this.recordDiagnostic("error", "TURN/" + transport.toUpperCase() + ": проверка не запустилась: " + detail);
+        this.recordDiagnostic("error", "TURN/" + transportLabel + ": проверка не запустилась: " + detail);
         runTransport(index + 1);
         return;
       }
