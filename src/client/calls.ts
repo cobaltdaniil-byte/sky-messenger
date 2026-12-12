@@ -945,10 +945,12 @@ export class WebRtcCallController {
   }
 
   private getNativeAudioRoutePlugin(): NativeSkyAudioRoutePlugin | null {
-    const capacitorWindow = window as Window & {
+    const nativeWindow = window as Window & {
+      SkyNativeAudioRoute?: NativeSkyAudioRoutePlugin;
       Capacitor?: { Plugins?: { SkyAudioRoute?: NativeSkyAudioRoutePlugin } };
     };
-    return capacitorWindow.Capacitor?.Plugins?.SkyAudioRoute ?? null;
+    return nativeWindow.SkyNativeAudioRoute ??
+      nativeWindow.Capacitor?.Plugins?.SkyAudioRoute ?? null;
   }
 
   private updateAudioRouteUi(): void {
