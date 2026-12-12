@@ -26,6 +26,24 @@ test("TURN credentials are short lived and account scoped", () => {
   );
 });
 
+test("UDP 443 fallback is advertised only when explicitly verified", () => {
+  const common = {
+    accountPublicId: "123456789",
+    sharedSecret: "a".repeat(64),
+    publicIp: "194.147.114.241",
+    nowSeconds: 1_800_000_000,
+  };
+  const disabled = createCallIceServerConfiguration(common);
+  assert.equal(disabled.iceServers[1].urls.includes("turn:194.147.114.241:443?transport=udp"), false);
+
+  const enabled = createCallIceServerConfiguration({ ...common, udp443Enabled: true });
+  assert.deepEqual(enabled.iceServers[1].urls, [
+    "turn:194.147.114.241:443?transport=udp",
+    "turn:194.147.114.241:3478?transport=udp",
+    "turn:194.147.114.241:3478?transport=tcp",
+  ]);
+});
+
 test("TURN credentials differ between account identifiers", () => {
   const common = {
     sharedSecret: "b".repeat(64),
