@@ -3509,8 +3509,34 @@ async function runThreeUserPwaMessagingE2E(
     );
     assert.equal(
       await pageC.locator("#mls-message-send").isDisabled(),
-      true,
-      "A stale local MLS ClientState must not unlock Send while this device is waiting for its fresh Welcome",
+      false,
+      "Send must remain clickable while a group device is waiting for its fresh Welcome",
+    );
+    const messageDeliveriesBeforeBlockedSend = groupMlsNetworkEvents.filter((item) =>
+      item.page === 2 && item.kind === "request" && item.method === "POST" &&
+      item.path.endsWith("/mls/deliveries"),
+    ).length;
+    await pageC.locator("#mls-message-input").fill("PWA message must wait for device Welcome");
+    await pageC.locator("#mls-message-send").click();
+    await pageC.waitForFunction(
+      () => document.querySelector("#mls-message-status")?.textContent
+        ?.includes("ОШИБКА MLS_DEVICE_REJOIN_PENDING") === true,
+      null,
+      { timeout: 5000 },
+    );
+    assert.equal(
+      await pageC.locator("#mls-message-input").inputValue(),
+      "PWA message must wait for device Welcome",
+      "A blocked group message must remain in the composer for debugging instead of disappearing",
+    );
+    const messageDeliveriesAfterBlockedSend = groupMlsNetworkEvents.filter((item) =>
+      item.page === 2 && item.kind === "request" && item.method === "POST" &&
+      item.path.endsWith("/mls/deliveries"),
+    ).length;
+    assert.equal(
+      messageDeliveriesAfterBlockedSend,
+      messageDeliveriesBeforeBlockedSend,
+      "The clickable debug button must not send plaintext or create an MLS delivery before this device joins",
     );
     // Allow one five-second fallback poll to run. It must not publish the same
     // pending-rejoin KeyPackage again while the first one is still valid.
