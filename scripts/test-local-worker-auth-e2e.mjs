@@ -2362,6 +2362,25 @@ async function runThreeUserPwaMessagingE2E(
     await page.locator("#conversation-preview").waitFor({ state: "visible", timeout: 10000 });
   }
 
+  async function openDirectConversationFromProfile(page, peerPublicId, peerName) {
+    await page.locator('[data-main-nav="contacts"]').click();
+    await page.locator("#main-view-contacts").waitFor({ state: "visible", timeout: 10000 });
+    await page.locator("#contact-sky-id").fill(peerPublicId);
+    await page.locator("#contact-add-form button[type='submit']").click();
+    await page.locator("#contact-profile-dialog").waitFor({ state: "visible", timeout: 10000 });
+    const messageButton = page.locator("#contact-profile-message");
+    await messageButton.waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await messageButton.isEnabled(), true,
+      "An accepted contact must be able to open a direct conversation from their profile");
+    await messageButton.click();
+    await page.waitForFunction(
+      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
+        document.querySelector("#conversation-preview")?.hidden === false,
+      peerName,
+      { timeout: 20000 },
+    );
+  }
+
   async function waitForGroupRoster(page, conversationId, predicate, label, timeoutMs = 30000) {
     const deadline = Date.now() + timeoutMs;
     let lastResponse = null;
@@ -3428,9 +3447,11 @@ async function runThreeUserPwaMessagingE2E(
     );
 
     // Removing a user from one group must not affect their independent direct
-    // conversation with the same creator account.
-    await openConversation(pageC, "SKY Local User");
-    await openConversation(pageB, "SKY Browser User");
+    // conversation with the same creator account. The group invite established
+    // the contact relationship, but the direct conversation row is created only
+    // when each side opens the profile's "Написать" action.
+    await openDirectConversationFromProfile(pageC, accountBId, "SKY Local User");
+    await openDirectConversationFromProfile(pageB, accountCId, "SKY Browser User");
     await waitForComposer(pageC);
     await waitForComposer(pageB);
     await sendAndReceive(
