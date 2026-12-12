@@ -74,7 +74,7 @@ async function makeRegisteredTestDevice(accountData, id) {
 }
 
 function activateTestDevice(db, accountData, record) {
-  db.currentAccount = accountData;
+  db.currentAccount = { ...accountData, deviceId: record.device.deviceId };
   db.device = record.device;
   db.devices.set(record.device.deviceId, record.device);
 }
@@ -531,11 +531,12 @@ class MemoryTransportDb {
         }
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
+          const groupQuery = db.groupSchemaAvailable;
           const conversation = values[0];
-          const now = values[1];
-          const currentDeviceId = values[2];
-          const requester = values[3];
-          const isGroupConversation = db.groupConversations.has(conversation);
+          const requester = groupQuery ? values[3] : values[1];
+          const now = groupQuery ? values[1] : values[2];
+          const currentDeviceId = groupQuery ? values[2] : null;
+          const isGroupConversation = groupQuery && db.groupConversations.has(conversation);
           const pending = db.groupPendingInvites.get(conversation) ??
             db.groupPendingInvites.get(requester) ?? null;
           const sourceDeviceJoined = db.groupDevices.has(
@@ -808,7 +809,7 @@ class MemoryTransportDb {
           const canClaim = item &&
             item.claimedAt === null &&
             item.expiresAt > now &&
-            item.deviceId === excludedDeviceId &&
+            item.deviceId !== excludedDeviceId &&
             item.deviceId !== claimerDeviceId &&
             (item.accountUuid !== requesterAccountUuid ||
               (pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
@@ -1817,6 +1818,7 @@ test("MLS invitation Commit excludes only the target device while still reaching
     createdAt: now - 1000,
     expiresAt: now + 60_000,
     claimedBy: account.accountUuid,
+    claimedByDeviceId: sender.device.deviceId,
     claimedAt: now - 500,
     activeDevice: true,
     ownerPublicId: recipientAccount.publicId,
@@ -1956,9 +1958,16 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   const bytes = Uint8Array.from([5, 6, 7]);
   const now = Date.now();
   db.members.add(conversationId + ":owner-account");
+  const targetDevice = {
+    deviceId: "123e4567-e89b-42d3-a456-426614174099",
+    accountUuid: "owner-account",
+    active: true,
+  };
+  db.devices.set(targetDevice.deviceId, targetDevice);
   db.packages.set(packageId, {
     packageId,
     accountUuid: "owner-account",
+    deviceId: targetDevice.deviceId,
     payload: bytes,
     digest: "a".repeat(43),
     createdAt: now - 1000,

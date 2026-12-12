@@ -1339,7 +1339,7 @@ async function sendDelivery(
       recipientPublicId,
       keyPackageId,
       account.accountUuid,
-      account.deviceId,
+      senderDeviceUuid,
     ).first<{ account_uuid: string; device_uuid: string; claimed_by_device_uuid: string }>();
     if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
     recipientUuid = recipient.account_uuid;
