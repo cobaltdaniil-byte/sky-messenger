@@ -46,7 +46,20 @@ function fakePeerConnection() {
     async createOffer() { return offer; },
     async createAnswer() { return answer; },
     async setLocalDescription(description) { this.localDescription = description; },
-    async setRemoteDescription(description) { this.remoteDescription = description; },
+    async setRemoteDescription(description) {
+      this.remoteDescription = description;
+      this.listeners.get("icecandidate")?.({
+        candidate: {
+          toJSON() {
+            return {
+              candidate: "candidate:1 1 UDP 1 127.0.0.1 50000 typ host",
+              sdpMid: "0",
+              sdpMLineIndex: 0,
+            };
+          },
+        },
+      });
+    },
     async addIceCandidate() {},
     close() { this.connectionState = "closed"; },
   };
@@ -117,6 +130,7 @@ test("incoming call is surfaced, accepted and closed with the exact call id", as
         return jsonResponse({ iceServers: [{ urls: "stun:stun.example.test:3478" }], relayAvailable: false });
       }
       if (String(url).endsWith("/accept")) return jsonResponse({ ok: true });
+      if (String(url).endsWith("/signals")) return jsonResponse({ ok: true });
       if (String(url).endsWith("/end")) return jsonResponse({ ok: true, status: "ended" });
       return jsonResponse({ error: "unexpected_request" }, 404);
     },
@@ -132,6 +146,13 @@ test("incoming call is surfaced, accepted and closed with the exact call id", as
   const acceptRequest = requests.find((entry) => entry.url.endsWith("/accept"));
   assert.ok(acceptRequest);
   assert.deepEqual(JSON.parse(acceptRequest.body).answer, answer);
+  const iceRequest = requests.find((entry) => entry.url.endsWith("/signals"));
+  assert.ok(iceRequest, "early callee ICE candidate must be sent after acceptance");
+  assert.ok(
+    requests.findIndex((entry) => entry.url.endsWith("/accept")) <
+      requests.findIndex((entry) => entry.url.endsWith("/signals")),
+    "the server must accept the callee device before it can publish ICE",
+  );
 
   await client.end();
   assert.equal(media.track.stopped, true);
