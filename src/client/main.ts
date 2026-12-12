@@ -5471,13 +5471,23 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       pendingInvite.publicId + ":" + inviteePackage.packageId;
     if (automaticGroupInvitationInFlight.has(attemptKey)) return;
     const retryAt = automaticGroupInvitationRetryAt.get(attemptKey) ?? 0;
-    if (Date.now() < retryAt) return;
+    if (Date.now() < retryAt) {
+      // A different group's invitation may have briefly owned the global MLS
+      // invitation lock. Never let that transient busy result strand this
+      // active group's pending invite without another attempt.
+      scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+      return;
+    }
 
     automaticGroupInvitationInFlight.add(attemptKey);
     try {
       const invited = await inviteMlsKeyPackage(inviteePackage, conversation.conversation_uuid);
-      if (invited) automaticGroupInvitationRetryAt.delete(attemptKey);
-      else automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
+      if (invited) {
+        automaticGroupInvitationRetryAt.delete(attemptKey);
+      } else {
+        automaticGroupInvitationRetryAt.set(attemptKey, Date.now() + 10_000);
+        scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+      }
     } finally {
       automaticGroupInvitationInFlight.delete(attemptKey);
     }
