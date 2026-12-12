@@ -809,6 +809,10 @@ callDialog.innerHTML = `
     <header class="sky-call-topbar">
       <span class="sky-call-brand">SKY</span>
       <span class="sky-call-security"><span class="sky-call-security-dot"></span> Защищённый звонок</span>
+      <button class="sky-call-minimize" id="sky-call-minimize" type="button"
+        aria-label="Свернуть звонок" title="Свернуть звонок" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
     </header>
     <div class="sky-call-main">
       <div class="sky-call-identity">
@@ -840,6 +844,11 @@ callDialog.innerHTML = `
             <svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
           </span><span class="sky-call-control-label">Камера</span>
         </button>
+        <button class="sky-call-control" id="sky-call-switch-camera" type="button" hidden>
+          <span class="sky-call-control-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 17 6l3 6M4 12l3 6a7 7 0 0 0 11.5-3"/></svg>
+          </span><span class="sky-call-control-label">Сменить камеру</span>
+        </button>
       </div>
       <div class="sky-call-primary-actions">
         <button class="sky-call-answer" id="sky-call-answer" type="button" hidden>
@@ -858,10 +867,29 @@ callDialog.innerHTML = `
           </span><span class="sky-call-control-label">Завершить</span>
         </button>
       </div>
-      <p class="sky-call-footer-note">Звук и видео передаются по защищённому медиаканалу.</p>
+      <p class="sky-call-footer-note" id="sky-call-footer-note">Аудио и видео передаются по защищённому медиаканалу.</p>
     </footer>
   </section>`;
 app.append(callDialog);
+
+const callMiniPanel = document.createElement("aside");
+callMiniPanel.id = "sky-call-mini";
+callMiniPanel.className = "sky-call-mini";
+callMiniPanel.hidden = true;
+callMiniPanel.innerHTML = `
+  <button class="sky-call-mini-open" id="sky-call-mini-open" type="button"
+    aria-label="Вернуться к звонку">
+    <span class="sky-call-mini-pulse" aria-hidden="true"></span>
+    <span class="sky-call-mini-copy">
+      <strong id="sky-call-mini-title">Звонок</strong>
+      <span id="sky-call-mini-status">Соединяемся…</span>
+    </span>
+  </button>
+  <button class="sky-call-mini-end" id="sky-call-mini-end" type="button"
+    aria-label="Завершить звонок" title="Завершить звонок">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10c3.7-3.6 10.3-3.6 14 0l1.5 1.5a1.8 1.8 0 0 1-2.5 2.5l-2-2-2.1 2.1a2.7 2.7 0 0 1-3.8 0L8 12l-2 2a1.8 1.8 0 0 1-2.5-2.5Z"/></svg>
+  </button>`;
+app.append(callMiniPanel);
 
 // Place the global header inside the chat list so the desktop workspace follows
 // the familiar messenger layout: navigation rail, searchable chat list, conversation.
