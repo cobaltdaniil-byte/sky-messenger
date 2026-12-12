@@ -1344,8 +1344,14 @@ function openLiveEventsSocket(): void {
       if (activeConversationId === value.conversationId && activeConversation &&
           isActiveConversationViewVisible()) {
         void (async () => {
-          if (activeConversation?.kind === "group" && value.type === "conversation.changed") {
-            await messengerRefresh;
+          if (activeConversation?.kind === "group") {
+            if (value.type === "conversation.changed") await messengerRefresh;
+            const rosterNeedsReconciliation = value.type === "conversation.changed" ||
+              activeGroupMembersResult?.pendingInvite !== null ||
+              Boolean(activeGroupMembersResult?.isJoinedAccount && !activeGroupMembersResult.isJoinedDevice);
+            if (rosterNeedsReconciliation) {
+              await refreshGroupMembers(value.conversationId as string);
+            }
           }
           await runAutomaticMlsConversationSetup(value.conversationId as string);
         })();
@@ -3194,6 +3200,7 @@ let activeGroupRosterVerified = false;
 let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
+const groupDeviceJoinInFlight = new Set<string>();
 const backgroundGroupInvitationRetryTimers = new Map<string, number>();
 let backgroundGroupInvitationQueue: Promise<void> = Promise.resolve();
 const automaticMlsGroupInitializationInFlight = new Set<string>();
@@ -4740,9 +4747,25 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     }
     groupMemberDisplayNames.set(conversationId, knownDisplayNames);
     activeGroupRosterVerified = true;
-    activeGroupPendingRejoin = Boolean(
+    const pendingInviteIsThisAccount = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
     );
+    activeGroupPendingRejoin = Boolean(
+      (pendingInviteIsThisAccount && !result.isJoinedDevice) ||
+      (result.isJoinedAccount && !result.isJoinedDevice),
+    );
+    if (result.isCreatorDevice) {
+      activeInvitationRole = "initiator";
+    } else if (pendingInviteIsThisAccount && result.isJoinedDevice) {
+      // An already-joined sibling device coordinates the new device's MLS leaf.
+      activeInvitationRole = "initiator";
+    } else if (pendingInviteIsThisAccount || (result.isJoinedAccount && !result.isJoinedDevice)) {
+      // An invited account or a sibling device must publish its own KeyPackage
+      // and remain unable to send until its own targeted Welcome is accepted.
+      activeInvitationRole = "recipient";
+    } else {
+      activeInvitationRole = null;
+    }
     // The exact invitee can now queue a local draft; it becomes sendable over
     // MLS only after the targeted Welcome updates activeMlsJoined.
     updateMlsComposerAvailability(activeMlsJoined);
@@ -5299,7 +5322,12 @@ function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
 
     try {
       const roster = await messagingApi.groupMembers(conversationId);
-      if (!roster.isCreatorDevice || !roster.pendingInvite ||
+      const isSelfDeviceJoin = Boolean(
+        roster.pendingInvite &&
+        roster.pendingInvite.publicId === activeAccountPublicId &&
+        roster.isJoinedDevice,
+      );
+      if ((!roster.isCreatorDevice && !isSelfDeviceJoin) || !roster.pendingInvite ||
           roster.pendingInvite.stage !== "waiting_for_key_package") {
         return;
       }
@@ -5999,6 +6027,37 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (!manager || !conversation || activeConversationId !== conversationId ||
       !isActiveConversationViewVisible()) return;
 
+  if (conversation.kind === "group" && activeGroupRosterVerified && activeGroupMembersResult) {
+    const roster = activeGroupMembersResult;
+    if (roster.isJoinedAccount && !roster.isJoinedDevice) {
+      activeGroupPendingRejoin = true;
+      activeInvitationRole = "recipient";
+      if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
+        groupDeviceJoinInFlight.add(conversationId);
+        try {
+          await manager.requestGroupDeviceJoin(conversationId);
+          if (activeConversationId === conversationId) {
+            await refreshGroupMembers(conversationId);
+          }
+        } catch (error) {
+          const message = publicError(error);
+          // Another serialized member invitation may be finishing. Its ACK or
+          // structural event will retry this device join; do not spin or weaken MLS.
+          if (!/group_invitation_pending/u.test(message)) {
+            console.warn("[SKY] Background group device join request failed:", message);
+            if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
+          }
+        } finally {
+          groupDeviceJoinInFlight.delete(conversationId);
+        }
+      }
+    } else if (roster.pendingInvite?.publicId === activeAccountPublicId &&
+        roster.isJoinedDevice) {
+      activeInvitationRole = "initiator";
+      activeGroupPendingRejoin = false;
+    }
+  }
+
   await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
       mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
@@ -6449,11 +6508,12 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     ? acceptedContactDirections.get(conversation.other_public_id) : undefined;
   if (conversation.kind === "group") {
     const currentDeviceId = activeDeviceSession?.deviceId;
+    // The exact initial-epoch device remains the group coordinator. All other
+    // group roles are resolved from the device-specific roster immediately
+    // after opening, before any KeyPackage is published.
     activeInvitationRole = conversation.created_by_device_uuid === currentDeviceId
       ? "initiator"
-      : conversation.created_by_public_id === activeAccountPublicId
-        ? null
-        : "recipient";
+      : null;
   } else {
     // The account that accepted the contact request created the direct conversation.
     // Use this durable conversation owner as the shared initiator decision so both
@@ -6542,29 +6602,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
   await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
 
-  // The cryptographic setup panel is intentionally hidden in the chat UI.
-  // Surface the exact device-membership reason beside the disabled composer so
-  // a user is not left guessing whether this browser is the original creator.
-  if (conversation.kind === "group" && !activeMlsJoined && mlsMessageStatus) {
-    const roster = activeGroupMembersResult as Awaited<ReturnType<typeof messagingApi.groupMembers>> | null;
-    const setupDetail = mlsSetupStatus?.textContent?.trim();
-    if (roster?.isCreatorDevice) {
-      mlsMessageStatus.textContent =
-        "Подключение группы: исходное устройство создателя подтверждено. " +
-        (setupDetail || "Подготавливаем локальное MLS-состояние.") +
-        " Отправка включится после готовности защищённой группы.";
-    } else if (conversation.created_by_public_id === activeAccountPublicId) {
-      mlsMessageStatus.textContent =
-        "Подключение группы: это дополнительное устройство аккаунта создателя. " +
-        "Оно пока не получило адресованный MLS Welcome от исходного устройства, поэтому отправка закрыта.";
-    } else if (roster?.pendingInvite?.publicId === activeAccountPublicId) {
-      mlsMessageStatus.textContent =
-        "Подключение группы: ожидаем адресованный MLS Welcome. " +
-        "Отправка включится после его принятия этим устройством.";
-    } else if (setupDetail) {
-      mlsMessageStatus.textContent = "Подключение группы: " + setupDetail;
-    }
-  }
+
 }
 
 document.addEventListener("visibilitychange", () => {
