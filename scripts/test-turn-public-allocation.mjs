@@ -44,8 +44,13 @@ function runClient(transport, port) {
       if (settled) return;
       settled = true;
       child.kill("SIGKILL");
+      const safeOutput = output.split(secret).join("[redacted]").split("\\r").join("");
+      const useful = safeOutput.split("\\n").filter((line) =>
+        /error|fail|denied|timed out|received|allocation|relay|success/i.test(line)
+      ).slice(-10).join("\\n");
       reject(new Error("External TURN " + transport.toUpperCase() +
-        " authenticated allocation/relay test timed out."));
+        " authenticated allocation/relay test timed out." +
+        (useful ? "\\n" + useful : "")));
     }, 20_000);
 
     const collect = (chunk) => {
