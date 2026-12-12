@@ -1,5 +1,11 @@
 import "./styles.css";
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
+import {
+  copyMessagingDiagnosticReport,
+  hasMessagingDiagnostics,
+  recordMessagingDiagnostic,
+  saveMessagingDiagnosticReport,
+} from "./messaging-diagnostics.js";
 
 type SkyTheme = "light" | "dark";
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
@@ -396,6 +402,11 @@ app.innerHTML = `
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
                 <p class="form-message" id="mls-message-status" role="alert" aria-live="assertive"></p>
+                <div class="mls-diagnostics-actions" id="mls-diagnostics-actions" hidden>
+                  <button class="small-action" id="mls-diagnostics-save" type="button">Сохранить отчёт</button>
+                  <button class="small-action" id="mls-diagnostics-copy" type="button">Скопировать отчёт</button>
+                  <span id="mls-diagnostics-feedback" role="status" aria-live="polite"></span>
+                </div>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
@@ -3732,6 +3743,36 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+const mlsDiagnosticsActions = document.querySelector<HTMLElement>("#mls-diagnostics-actions");
+const mlsDiagnosticsSaveButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-save");
+const mlsDiagnosticsCopyButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-copy");
+const mlsDiagnosticsFeedback = document.querySelector<HTMLElement>("#mls-diagnostics-feedback");
+
+function refreshMlsDiagnosticsControls(): void {
+  if (mlsDiagnosticsActions) mlsDiagnosticsActions.hidden = !hasMessagingDiagnostics();
+}
+
+window.addEventListener("sky:messaging-diagnostics-updated", refreshMlsDiagnosticsControls);
+refreshMlsDiagnosticsControls();
+
+mlsDiagnosticsSaveButton?.addEventListener("click", () => {
+  try {
+    saveMessagingDiagnosticReport();
+    if (mlsDiagnosticsFeedback) {
+      mlsDiagnosticsFeedback.textContent = "Подготовлен TXT-отчёт. Если загрузка не началась, скопируй отчёт кнопкой рядом.";
+    }
+  } catch (error) {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Не удалось сохранить файл: " + publicError(error);
+  }
+});
+
+mlsDiagnosticsCopyButton?.addEventListener("click", () => {
+  void copyMessagingDiagnosticReport().then(() => {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Отчёт скопирован. Вставь его сюда в чат.";
+  }).catch((error) => {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Не удалось скопировать отчёт: " + publicError(error);
+  });
+});
 
 function setMlsMessageStatus(
   message: string,
@@ -3740,6 +3781,21 @@ function setMlsMessageStatus(
   if (!mlsMessageStatus) return;
   mlsMessageStatus.textContent = message;
   mlsMessageStatus.classList.toggle("is-error", tone === "error");
+  if (tone === "error" || /ОШИБКА|ОЖИДАНИЕ MLS|ОЖИДАНИЕ GROUP/u.test(message)) {
+    recordMessagingDiagnostic(
+      tone === "error" ? "error" : "warning",
+      tone === "error" ? "ui.message_error" : "ui.message_waiting",
+      message,
+      {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      },
+    );
+  }
+  refreshMlsDiagnosticsControls();
   if (tone === "error") mlsMessageStatus.title = message;
   else mlsMessageStatus.removeAttribute("title");
 }
@@ -6736,6 +6792,13 @@ async function syncActiveMlsConversation(): Promise<void> {
       if (activeMlsJoined &&
           pendingMlsDraftSendConversationId === activeConversationId &&
           mlsMessageInput?.value.trim()) {
+        recordMessagingDiagnostic("info", "send.pending_draft_auto_resume", "MLS-синхронизация подтвердила членство устройства; запускаем автоматическую отправку ранее сохранённого черновика.", {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: true,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
         pendingMlsDraftSendConversationId = null;
         queueMicrotask(() => mlsMessageForm?.requestSubmit());
       }
@@ -7249,8 +7312,22 @@ let mlsMessageActionInFlight = false;
 
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
-  if (mlsMessageActionInFlight) return;
+  if (mlsMessageActionInFlight) {
+    recordMessagingDiagnostic("warning", "send.duplicate_tap", "Повторное нажатие проигнорировано: предыдущая отправка ещё выполняется.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
+    return;
+  }
   mlsMessageActionInFlight = true;
+  recordMessagingDiagnostic("info", "send.button_pressed", "Нажата кнопка отправки сообщения.", {
+    conversationKind: activeConversation?.kind,
+    online: navigator.onLine,
+    mlsJoined: activeMlsJoined,
+    groupRejoinPending: activeGroupPendingRejoin,
+    rosterVerified: activeGroupRosterVerified,
+  });
   setMlsMessageStatus("Нажатие принято. Проверяем защищённое подключение…");
   void sendMlsMessageFromComposer()
     .catch((error) => {
@@ -7275,6 +7352,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   const conversationId = activeConversationId;
   if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
 
+  recordMessagingDiagnostic("info", "send.attempt_started", "Начата проверка возможности отправить сообщение; содержимое текста не записывается.", {
+    conversationKind: activeConversation?.kind,
+    online: navigator.onLine,
+    mlsJoined: activeMlsJoined,
+    groupRejoinPending: activeGroupPendingRejoin,
+    rosterVerified: activeGroupRosterVerified,
+  });
   const text = mlsMessageInput.value;
   if (text.trim().length === 0) {
     setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
@@ -7305,6 +7389,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   if (pendingMlsDraftSendConversationId === conversationId) {
     try {
       await persistPendingMlsDraft(conversationId, text);
+      recordMessagingDiagnostic("info", "send.draft_saved_waiting_for_welcome", "Черновик обновлён в зашифрованном локальном хранилище; текущая отправка ожидает готового MLS-подключения.", {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
       if (activeConversationId === conversationId && activeConversation) {
         setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
       }
@@ -7327,6 +7418,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // never encrypted or delivered until sync confirms this device has joined.
       try {
         await persistPendingMlsDraft(conversationId, text);
+        recordMessagingDiagnostic("info", "send.draft_queued_before_membership", "Текст сохранён локально; MLS-шифрование и отправка на сервер ещё не выполнялись.", {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
       } catch (error) {
         setMlsMessageStatus(
           "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
@@ -7378,8 +7476,19 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   updateMlsComposerAvailability(activeMlsJoined);
   let queued = false;
   try {
+    recordMessagingDiagnostic("info", "send.wait_for_conversation_sync", "Ожидаем завершения синхронизации MLS этой переписки перед изменением состояния группы.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     // Serialize only this conversation against its own inbox sync.
     await waitForMlsConversationSyncIdle(conversationId);
+    recordMessagingDiagnostic("info", "send.conversation_sync_idle", "Синхронизация MLS завершена; проверяем членство устройства.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      groupRejoinPending: activeGroupPendingRejoin,
+    });
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
@@ -7398,11 +7507,22 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       return;
     }
     plaintext = new TextEncoder().encode(submissionText);
+    recordMessagingDiagnostic("info", "send.mls_encrypt_start", "Устройство подтверждено участником MLS; начинаем шифрование и запись пакета в локальный outbox.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      groupRejoinPending: activeGroupPendingRejoin,
+    });
     setMlsMessageStatus(directConversation
       ? "Отправляем сообщение…"
       : "Шифруем сообщение для участников группы…");
     await queueMlsConversationMessage(manager, conversationId, plaintext);
     queued = true;
+    recordMessagingDiagnostic("info", "send.mls_packet_persisted", "MLS-пакет создан и сохранён в зашифрованном локальном outbox.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     pendingMlsDraftSendConversationId = null;
     try {
       await removePendingMlsDraft(conversationId);
@@ -7415,8 +7535,19 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     setMlsMessageStatus(directConversation
       ? "Сообщение отправляется…"
       : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
+    recordMessagingDiagnostic("info", "send.server_delivery_started", "Началась передача уже зашифрованного пакета серверу.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     try {
       const delivered = await flushMlsConversationOutbox(manager, conversationId);
+      recordMessagingDiagnostic("info", "send.server_delivery_completed", "Передача outbox завершилась без ошибки; число переданных пакетов: " + delivered + ".", {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        packetCount: delivered,
+      });
       if (activeConversationId === conversationId) {
         setMlsMessageStatus(directConversation
           ? "Сообщение отправлено. Ждём подтверждения собеседника."
@@ -7425,6 +7556,17 @@ async function sendMlsMessageFromComposer(): Promise<void> {
         await syncActiveMlsConversation();
       }
     } catch (deliveryError) {
+      recordMessagingDiagnostic(
+        isRetryableMlsOutboxError(deliveryError) ? "warning" : "error",
+        "send.server_delivery_failed",
+        formatMlsDiagnosticError(deliveryError),
+        {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          packetCount: 0,
+        },
+      );
       if (activeConversationId === conversationId) {
         const detail = publicError(deliveryError);
         if (isRetryableMlsOutboxError(deliveryError)) {
@@ -7442,6 +7584,11 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       }
     }
   } catch (error) {
+    recordMessagingDiagnostic(queued ? "error" : "warning", "send.mls_prepare_failed", formatMlsDiagnosticError(error), {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     if (activeConversationId === conversationId) {
       const detail = publicError(error);
       setMlsMessageStatus(
