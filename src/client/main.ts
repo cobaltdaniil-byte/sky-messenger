@@ -1411,6 +1411,7 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptSummaryCache.clear();
   backgroundMlsInboxCursors.clear();
   backgroundMlsSyncInFlight.clear();
+  pendingBackgroundMlsSync.clear();
 
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
@@ -4430,6 +4431,7 @@ let activeMlsOutboundMessageIds: string[] = [];
 const activeMlsReceiptSummaryCache = new Map<string, MlsMessageReceiptSummary>();
 const backgroundMlsInboxCursors = new Map<string, string>();
 const backgroundMlsSyncInFlight = new Set<string>();
+const pendingBackgroundMlsSync = new Set<string>();
 const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 const mlsOutboxRetryTimers = new Map<string, number>();
 const mlsOutboxRetryInFlight = new Set<string>();
@@ -5738,7 +5740,13 @@ async function retryMlsConversationOutboxAutomatically(
 async function syncBackgroundMlsConversation(conversationId: string): Promise<void> {
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
-      !navigator.onLine || backgroundMlsSyncInFlight.has(conversationId)) return;
+      !navigator.onLine) return;
+  if (backgroundMlsSyncInFlight.has(conversationId)) {
+    // Do not lose a newer group/member event just because an older sync is
+    // still draining this conversation. Replay one fresh pass when it unlocks.
+    pendingBackgroundMlsSync.add(conversationId);
+    return;
+  }
   if (activeConversationId === conversationId && activeConversation &&
       isActiveConversationViewVisible()) {
     void syncActiveMlsConversation();
@@ -5772,6 +5780,9 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   } finally {
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
+    if (pendingBackgroundMlsSync.delete(conversationId)) {
+      queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
+    }
   }
 }
 
@@ -7031,6 +7042,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   activeMlsReceiptSummaryCache.clear();
   backgroundMlsInboxCursors.clear();
   backgroundMlsSyncInFlight.clear();
+  pendingBackgroundMlsSync.clear();
 
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
