@@ -96,3 +96,17 @@ test("secondary TURN probe timeouts after connection are reported as non-fatal w
   assert.match(source, /Запасной TURN\/["] \+ transportLabel \+ " не ответил/);
   assert.match(source, /Основной звонок уже подключён и продолжает работать/);
 });
+
+test("calls request mobile communication audio mode and verify microphone noise processing", async () => {
+  const source = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  assert.match(source, /audioSession\.type = active \? "play-and-record" : "auto"/);
+  assert.match(source, /this\.configureAudioSession\(true\)/);
+  assert.match(source, /this\.configureAudioSession\(false\)/);
+  assert.match(source, /getSupportedConstraints\(\)/);
+  assert.match(source, /audio\.echoCancellation = \{ ideal: true \}/);
+  assert.match(source, /audio\.noiseSuppression = \{ ideal: true \}/);
+  assert.match(source, /audio\.autoGainControl = \{ ideal: true \}/);
+  assert.match(source, /settings\.noiseSuppression/);
+  assert.match(source, /settings\.echoCancellation/);
+  assert.match(source, /settings\.autoGainControl/);
+});
