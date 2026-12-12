@@ -2397,3 +2397,17 @@
 - A follow-up deployment workflow initially failed only because the GitHub-hosted runner's optional Microsoft apt feed returned HTTP 403. Commit `53c83f53365bb9e0668fdc126a63b0f43bc18561` disables that optional feed on the ephemeral runner only.
 - VDS deployment run `48863064317` completed successfully for `53c83f53`: SSH host identity verified, all 30 PostgreSQL migrations verified, and latest app build/launch succeeded. No user database rows, conversations or messages were reset.
 - Next: user hard-refreshes and reads the visible status below the conversation composer. Use that result to distinguish original creator device from sibling creator device or pending invitee. Sending remains locked until the exact device has safe MLS membership.
+
+
+## 2026-12-12 — checkpoint: Telegram group model vs SKY end-to-end MLS
+
+- Reference checked: Telegram documents server-client/server-server encryption for ordinary Cloud Chats, including groups. Its end-to-end encrypted Secret Chats are separate and device-specific. Copying that group model literally would let the SKY server process plaintext after decryption; this is not being silently substituted for SKY's MLS protection.
+- Current branch head before this checkpoint: `0ba73fa20f4adc122bb077bcc9af37cbbec7f3a9`. Latest validation run `48935888515` failed in the later direct-chat-after-group-removal check. Earlier in the same run, a normal three-account group invitation completed the targeted Welcome/ACK flow and clients exchanged encrypted group messages in both directions. The failure is not proof that the ordinary cross-account group MLS handshake failed.
+- Confirmed architectural blocker for same-account multi-device groups:
+  - `migrations/0015_group_mls_device_membership.sql` defines `conversation_group_devices` with `PRIMARY KEY (conversation_uuid, account_uuid)`, so one account cannot hold two separate MLS device leaves in one group.
+  - The same migration rejects a pending group invite for an account already represented in `conversation_group_devices`.
+  - `migrations/0004_mls_transport.sql` has `CHECK (recipient_uuid IS NULL OR recipient_uuid <> sender_uuid)`, which prevents a creator device from issuing a targeted Welcome to a sibling device under the same account. The claim path and package listing also exclude the requester's own account.
+- This must be solved as a device-scoped MLS membership flow: distinct active device KeyPackage, one-time claim bound to the sender device, Commit to the existing epoch, Welcome addressed to the exact sibling device, ACK, and a separate joined device record. Send must remain locked until that device accepts its Welcome.
+- A safe implementation requires coordinated schema + transport + roster/client changes and regression coverage. Merely enabling the composer, sharing one MLS leaf/ratchet across devices, or switching to Telegram's server-readable group model would either bypass MLS membership or change SKY's security promise.
+- Runtime/VDS status is unchanged by this investigation: VDS remains on application commit `c2008a2f7ba5bd141833b4487582648037a3d976`; the last confirmed deployment run was `48869161065` (success). No production data was modified, no group was reset, and `main` was not changed.
+- Next implementation milestone: design and add a backward-compatible PostgreSQL/SQLite migration for per-device group membership and self-device Welcome delivery, then adapt invitation claiming/finalization and E2E tests before deploying.
