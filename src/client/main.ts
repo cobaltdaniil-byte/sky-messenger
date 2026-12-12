@@ -7295,7 +7295,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     );
     return;
   }
-  if (isMlsInvitationBusy(conversationId)) {
+  if (isMlsInvitationBusy(conversationId) && activeMlsJoined) {
     setMlsMessageStatus(
       "ОШИБКА MLS_INVITATION_BUSY: эта группа сейчас подключает участника. Сообщение пока не отправлено.",
       "error",
