@@ -19,9 +19,9 @@ android {
         debug {
             // Keep diagnostic APKs side-by-side with the regular SKY app.
             // This avoids replacing an installed app or disturbing its local Keystore/data.
-            applicationIdSuffix = ".icetest2"
+            applicationIdSuffix = ".icetest3"
             versionNameSuffix = "-ice-test"
-            manifestPlaceholders["appLabel"] = "SKY AUDIO TEST"
+            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST"
         }
     }
 

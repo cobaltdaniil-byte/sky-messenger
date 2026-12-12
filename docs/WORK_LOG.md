@@ -2505,3 +2505,11 @@
 - TypeScript сразу поймал неверный источник типа нового helper; импорт исправлен на экспортирующий `mls-transport-api.ts`. Android APK не считается успешным до повторного typecheck и полной сборки.
 
 - По результату run `49012587723`: сценарий личного чата прошёл начальное создание защищённой переписки и успешный обмен, затем остановился на тесте имитации потери сети. Клиент показывал `ОШИБКА MLS_DELIVERY_RETRY`, а E2E ожидал другую формулировку. Обнаружен также настоящий дефект статуса: после успешного outbox retry код не снимал временную ошибку, потому что искал только статус `Сообщение сохранено`. Добавлен общий проверяемый предикат, который после положительной повторной доставки очищает и `MLS_DELIVERY_RETRY`, но не маскирует постоянный отказ сервера.
+
+
+## 12 декабря 2026 — APK build verified; isolate the next installable test package
+
+- APK workflow run `49013330899` completed successfully on commit `cf502f9`: client typecheck/tests, VDS OPAQUE public-key pin retrieval, production Vite build, local Capacitor asset packaging, Gradle `assembleDebug`, checksum and artifact upload all passed.
+- Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
+- Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
+- The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
