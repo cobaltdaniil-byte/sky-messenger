@@ -345,13 +345,23 @@ else
   echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=skipped; coturn test utilities are not installed." >&2
 fi
 
-# Keep the new public route disabled until the external relay/echo workflow
-# verifies it from outside this VDS.
-TURN_UDP443_ENABLED=0
-if grep -q '^TURN_UDP443_ENABLED=' "$TURN_ENV"; then
-  sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=0/' "$TURN_ENV"
+# Preserve a previously externally verified route on ordinary app deploys,
+# but disable it whenever the listener or local authenticated relay test fails.
+if [[ "$UDP443_TURN_READY" != "1" ]]; then
+  TURN_UDP443_ENABLED=0
+fi
+if [[ "$TURN_UDP443_ENABLED" == "1" ]]; then
+  if grep -q '^TURN_UDP443_ENABLED=' "$TURN_ENV"; then
+    sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=1/' "$TURN_ENV"
+  else
+    printf '\nTURN_UDP443_ENABLED=1\n' >> "$TURN_ENV"
+  fi
 else
-  printf '\nTURN_UDP443_ENABLED=0\n' >> "$TURN_ENV"
+  if grep -q '^TURN_UDP443_ENABLED=' "$TURN_ENV"; then
+    sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=0/' "$TURN_ENV"
+  else
+    printf '\nTURN_UDP443_ENABLED=0\n' >> "$TURN_ENV"
+  fi
 fi
 chown root:skyapp "$TURN_ENV"
 chmod 0640 "$TURN_ENV"
