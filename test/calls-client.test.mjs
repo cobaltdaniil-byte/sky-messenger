@@ -41,6 +41,15 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(source, /id="sky-call-diagnostics"/);
   assert.match(source, /id="sky-call-diagnostics-log"/);
   assert.match(source, /id="sky-call-diagnostics-copy"/);
+  assert.match(source, /id="call-history-list"/);
+  assert.match(source, /saveCallHistoryEntry/);
+  assert.match(controller, /export interface CallHistoryEntry/);
+  assert.match(controller, /onCallHistory\?: \(entry: CallHistoryEntry\) => void/);
+  assert.match(controller, /call\.historySuppressed/);
+  assert.match(controller, /private async chooseAudioOutput/);
+  assert.match(controller, /selectAudioOutput/);
+  assert.match(controller, /setSinkId/);
+  assert.match(styles, /\.call-history-item\.is-missed/);
   assert.match(controller, /onicecandidateerror/);
   assert.match(controller, /private async recordSelectedIceRoute/);
   assert.match(controller, /selectedCandidatePairId/);
