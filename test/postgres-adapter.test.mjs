@@ -25,6 +25,20 @@ test("D1 INSERT OR IGNORE becomes PostgreSQL ON CONFLICT DO NOTHING", () => {
   );
 });
 
+test("SQLite json_group_array roster expressions become PostgreSQL JSON text", () => {
+  const sql = translateD1Query(`
+    SELECT COALESCE((
+      SELECT json_group_array(alias.alias_public_id)
+      FROM account_public_id_aliases alias
+      WHERE alias.account_uuid = ?
+    ), '[]') AS identity_public_ids_json
+  `);
+  assert.match(sql, /COALESCE\(json_agg\(alias\.alias_public_id\)::text, '\[\]'\)/);
+  assert.match(sql, /identity_public_ids_json/);
+  assert.doesNotMatch(sql, /json_group_array/i);
+  assert.match(sql, /alias\.account_uuid = \$1/);
+});
+
 test("sqlite_master table checks use PostgreSQL information_schema", () => {
   const sql = translateD1Query(
     "SELECT COUNT(*) AS installed FROM sqlite_master WHERE type = 'table' AND name IN ('conversation_groups', 'conversation_group_pending_invites')",
