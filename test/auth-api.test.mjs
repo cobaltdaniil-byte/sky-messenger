@@ -176,6 +176,25 @@ test("login finish returns the serialized password envelope for local unwrap", a
   assert.equal(result.recoveryConfigured, true);
 });
 
+test("remembered session reads only the owner's encrypted private profile envelope", async () => {
+  const serializedEnvelope = JSON.stringify({
+    version: 1,
+    salt: "s".repeat(22),
+    nonce: "n".repeat(16),
+    ciphertext: "c".repeat(48),
+  });
+  let requestUrl = "";
+  const api = createAuthApi(async (url) => {
+    requestUrl = url;
+    return jsonResponse({ account, privateProfileEnvelope: serializedEnvelope });
+  });
+
+  const result = await api.getCurrentAccount();
+  assert.equal(requestUrl, "/api/v1/auth/me");
+  assert.equal(result.id, account.id);
+  assert.equal(result.privateProfileEnvelope, serializedEnvelope);
+});
+
 test("logout uses same-origin cookie credentials and no-store", async () => {
   let request;
   const api = createAuthApi(async (url, init) => {
