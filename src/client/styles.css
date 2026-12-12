@@ -7154,3 +7154,227 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     margin-left: 12px;
   }
 }
+
+
+/* Compact Telegram-like account settings for both the Android APK and web client. */
+.settings-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.settings-profile-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid #dcecf7;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #f3faff 0%, #ffffff 76%);
+  box-shadow: 0 8px 26px rgba(37, 110, 153, .06);
+}
+.settings-profile-avatar {
+  position: relative;
+  display: grid;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #35b8f1, #087fc5);
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+.settings-profile-avatar .sky-avatar-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.settings-profile-copy { min-width: 0; flex: 1 1 auto; }
+.settings-profile-copy .eyebrow { margin: 0 0 5px; font-size: .64rem; letter-spacing: .11em; }
+.settings-profile-copy h2 { margin: 0; color: #244e68; font-size: 1.22rem; line-height: 1.25; overflow-wrap: anywhere; }
+.settings-profile-id,
+.settings-profile-phone {
+  margin: 4px 0 0;
+  color: #55778d;
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+.settings-profile-phone { color: #315d78; font-weight: 650; }
+.settings-profile-copy .section-copy { margin: 5px 0 0; font-size: .76rem; }
+.settings-more-menu { position: relative; flex: 0 0 auto; align-self: flex-start; }
+.settings-more-menu > summary {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid #deedf7;
+  border-radius: 50%;
+  color: #41647a;
+  background: rgba(255,255,255,.92);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-more-menu > summary::-webkit-details-marker { display: none; }
+.settings-more-menu > summary svg { width: 21px; height: 21px; fill: currentColor; }
+.settings-more-menu[open] > summary { background: #eaf6fd; }
+.settings-more-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 204px;
+  padding: 6px;
+  border: 1px solid #dceaf4;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(31, 74, 101, .16);
+}
+.settings-logout-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 9px;
+  color: #b43e48;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-weight: 650;
+}
+.settings-logout-button:hover { background: #fff1f2; }
+.settings-logout-button svg {
+  flex: 0 0 19px;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings-tabs {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 1px 9px;
+  border-bottom: 1px solid #e4eff6;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.settings-tabs [role="tab"] {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 9px 14px;
+  border: 1px solid #e1edf5;
+  border-radius: 999px;
+  color: #59788b;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.settings-tabs [role="tab"][aria-selected="true"] {
+  border-color: #b8def4;
+  color: #087fc5;
+  background: #eaf6fd;
+  box-shadow: inset 0 0 0 1px rgba(8,127,197,.04);
+}
+.settings-tabs [role="tab"]:focus-visible,
+.settings-more-menu > summary:focus-visible,
+.settings-logout-button:focus-visible {
+  outline: 2px solid #168fd4;
+  outline-offset: 3px;
+}
+.settings-tab-panel { min-width: 0; }
+.settings-tab-panel[hidden] { display: none !important; }
+.settings-view .settings-identity-panel,
+.settings-view .settings-theme-panel,
+.settings-view .settings-privacy-panel,
+.settings-view .profile-avatar-panel,
+.settings-view .device-management-panel,
+.settings-view .history-backup-panel,
+.settings-view .settings-session-panel,
+.settings-view .settings-notifications-panel,
+.settings-view .settings-language-panel {
+  margin: 0 0 14px;
+  padding: 18px;
+  border: 1px solid #e0edf5;
+  border-radius: 17px;
+  background: #fff;
+}
+.settings-view .settings-identity-panel:last-child,
+.settings-view .profile-avatar-panel:last-child,
+.settings-view .settings-session-panel:last-child { margin-bottom: 0; }
+.settings-view .settings-identity-grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.settings-view .settings-identity-field strong { overflow-wrap: anywhere; }
+.settings-view .profile-avatar-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.settings-notification-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 8px 0 15px;
+}
+.settings-notification-dot {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #c4a24d;
+}
+.settings-notification-dot[data-state="granted"] { background: #2eaa77; }
+.settings-notification-dot[data-state="denied"] { background: #d65b65; }
+.settings-notification-state strong { color: #31566d; }
+.settings-notification-state p { margin: 4px 0 0; }
+.settings-language-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #bfe0f4;
+  border-radius: 12px;
+  color: #31566d;
+  background: #f1f9fe;
+}
+.settings-language-option strong { color: #07875d; font-size: .82rem; }
+@media (max-width: 760px) {
+  .settings-view { gap: 13px; }
+  .settings-profile-hero { gap: 12px; padding: 14px; border-radius: 16px; }
+  .settings-profile-avatar { flex-basis: 64px; width: 64px; height: 64px; font-size: 1.25rem; }
+  .settings-profile-copy h2 { font-size: 1.08rem; }
+  .settings-profile-copy .section-copy { display: none; }
+  .settings-profile-id, .settings-profile-phone { font-size: .75rem; }
+  .settings-more-menu > summary { width: 36px; height: 36px; }
+  .settings-tabs { gap: 5px; padding-bottom: 8px; }
+  .settings-tabs [role="tab"] { min-height: 38px; padding: 8px 12px; font-size: .78rem; }
+  .settings-view .settings-identity-panel,
+  .settings-view .settings-theme-panel,
+  .settings-view .settings-privacy-panel,
+  .settings-view .profile-avatar-panel,
+  .settings-view .device-management-panel,
+  .settings-view .history-backup-panel,
+  .settings-view .settings-session-panel,
+  .settings-view .settings-notifications-panel,
+  .settings-view .settings-language-panel { padding: 15px; border-radius: 15px; }
+  .settings-view .settings-identity-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 360px) {
+  .settings-profile-hero { gap: 9px; padding: 12px; }
+  .settings-profile-avatar { flex-basis: 56px; width: 56px; height: 56px; }
+  .settings-profile-copy h2 { font-size: 1rem; }
+}
