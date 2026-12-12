@@ -44,13 +44,13 @@ function runClient(transport, port) {
       if (settled) return;
       settled = true;
       child.kill("SIGKILL");
-      const safeOutput = output.split(secret).join("[redacted]").split("\\r").join("");
-      const useful = safeOutput.split("\\n").filter((line) =>
+      const safeOutput = output.split(secret).join("[redacted]").split("\r").join("");
+      const useful = safeOutput.split("\n").filter((line) =>
         /error|fail|denied|timed out|received|allocation|relay|success/i.test(line)
-      ).slice(-10).join("\\n");
+      ).slice(-10).join("\n");
       reject(new Error("External TURN " + transport.toUpperCase() +
         " authenticated allocation/relay test timed out." +
-        (useful ? "\\n" + useful : "")));
+        (useful ? "\n" + useful : "")));
     }, 20_000);
 
     const collect = (chunk) => {
@@ -69,16 +69,16 @@ function runClient(transport, port) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      const safeOutput = output
+      const safeOutput = output.split(secret).join("[redacted]").split("\r").join("");
         .split(secret).join("[redacted]")
         .split("\r").join("");
       if (code !== 0) {
-        const useful = safeOutput.split("\n").filter((line) =>
+      const useful = safeOutput.split("\n").filter((line) =>
           /error|fail|denied|timed out|received|allocation|relay|success/i.test(line)
-        ).slice(-10).join("\n");
+      ).slice(-10).join("\n");
         reject(new Error("External TURN " + transport.toUpperCase() +
           " authenticated allocation/relay test exited with code " + code +
-          (useful ? ":\n" + useful : ".")));
+        (useful ? "\n" + useful : "")));
         return;
       }
       const useful = safeOutput.split("\n").filter((line) =>
