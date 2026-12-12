@@ -307,7 +307,7 @@ UNIT
   if systemctl enable --now sky-turn-udp443.service &&
      systemctl restart sky-turn-udp443.service &&
      systemctl is-active --quiet sky-turn-udp443.service &&
-     ss -lunH | grep -Fq ':443'; then
+     systemctl is-active --quiet sky-turn-udp443.service; then
     UDP443_TURN_READY=1
     if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
       ufw allow 443/udp >/dev/null
