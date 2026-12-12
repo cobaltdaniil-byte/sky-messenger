@@ -149,6 +149,10 @@ test("browser MLS transport verifies claimed KeyPackage digest, credential and d
     const api = createMlsTransportApi(async (url, init) => {
       assert.equal(url, `/api/v1/conversations/${conversationId}/mls/key-packages/${packageId}/claim`);
       assert.equal(init.method, "POST");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-SKY-Device-ID"), deviceId);
+      assert.ok(headers.get("X-SKY-Device-Signature"));
+      assert.ok(headers.get("X-SKY-Device-Nonce"));
       return new Response(JSON.stringify({
         keyPackage: {
           packageId,
@@ -162,7 +166,7 @@ test("browser MLS transport verifies claimed KeyPackage digest, credential and d
           expiresAt: 200,
         },
       }), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
+    }, session);
 
     const claimed = await api.claimKeyPackage(conversationId, packageId);
     assert.equal(claimed.packageId, packageId);
@@ -181,7 +185,11 @@ test("browser MLS transport rejects a claimed KeyPackage with a mismatched diges
       wireformat: wireformats.mls_key_package,
       keyPackage: generated.publicPackage,
     });
-    const api = createMlsTransportApi(async () => new Response(JSON.stringify({
+    const api = createMlsTransportApi(async (_url, init) => {
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-SKY-Device-ID"), deviceId);
+      assert.ok(headers.get("X-SKY-Device-Signature"));
+      return new Response(JSON.stringify({
       keyPackage: {
         packageId,
         ownerPublicId: session.accountPublicId,
@@ -193,7 +201,8 @@ test("browser MLS transport rejects a claimed KeyPackage with a mismatched diges
         createdAt: 100,
         expiresAt: 200,
       },
-    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }, session);
 
     await assert.rejects(() => api.claimKeyPackage(conversationId, packageId), /digest mismatch/u);
   } finally {

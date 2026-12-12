@@ -76,11 +76,11 @@ test("SQLite trigger drops are translated to PostgreSQL table-qualified drops", 
   assert.match(sql, /DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_delete ON account_admin_roles;/);
 });
 
-test("all 30 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
+test("all 31 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 30);
+  assert.equal(names.length, 31);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);

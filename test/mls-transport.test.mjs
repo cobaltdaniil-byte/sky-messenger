@@ -197,20 +197,45 @@ class MemoryTransportDb {
             device_uuid: db.currentAccount.deviceId ?? null,
           } : null;
         }
-        if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
-          const hasExpiryCheck = sql.includes("kp.expires_at > ?");
-          const [conversation, recipientPublicId, wantedPackageId, sender, timeOrExcluded, maybeExcluded] = values;
-          const now = hasExpiryCheck ? timeOrExcluded : null;
-          const excludedSender = hasExpiryCheck ? maybeExcluded : timeOrExcluded;
+        if (sql.includes("SELECT kp.account_uuid, kp.device_uuid, kp.claimed_by_device_uuid FROM mls_key_packages kp")) {
+          const [conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
           const pkg = db.packages.get(wantedPackageId);
-          return pkg && recipientUuid && recipientUuid !== sender &&
-            excludedSender === sender &&
-            (now === null || pkg.expiresAt > now) &&
+          return pkg && recipientUuid &&
             pkg.accountUuid === recipientUuid &&
             pkg.claimedBy === sender &&
+            pkg.claimedByDeviceId === senderDeviceId &&
             pkg.claimedAt !== null &&
             pkg.activeDevice &&
+            db.members.has(conversation + ":" + recipientUuid)
+            ? {
+                account_uuid: recipientUuid,
+                device_uuid: pkg.deviceId,
+                claimed_by_device_uuid: pkg.claimedByDeviceId,
+              }
+            : null;
+        }
+        if (sql.includes("SELECT kp.account_uuid, kp.device_uuid FROM mls_key_packages kp")) {
+          const [
+            conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId,
+            now, excludedDeviceId, requesterAccountUuid, pendingConversation,
+            groupConversation, pendingGroupConversation,
+          ] = values;
+          const recipientUuid = db.publicIds.get(recipientPublicId);
+          const pkg = db.packages.get(wantedPackageId);
+          const pending = db.groupPendingInvites.get(pendingConversation) ??
+            db.groupPendingInvites.get(requesterAccountUuid);
+          return pkg && recipientUuid &&
+            (now === undefined || pkg.expiresAt > now) &&
+            pkg.accountUuid === recipientUuid &&
+            pkg.deviceId === excludedDeviceId &&
+            pkg.claimedBy === sender &&
+            pkg.claimedByDeviceId === senderDeviceId &&
+            pkg.claimedAt !== null &&
+            pkg.activeDevice &&
+            pkg.deviceId !== senderDeviceId &&
+            (pkg.accountUuid !== requesterAccountUuid ||
+              (pending?.accountUuid === requesterAccountUuid && pending.deviceId === null)) &&
             db.members.has(conversation + ":" + recipientUuid)
             ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId }
             : null;
@@ -367,6 +392,7 @@ class MemoryTransportDb {
             : null;
           return found ? {
             delivery_uuid: found.deliveryId,
+            sender_device_uuid: found.senderDeviceId ?? null,
             payload_sha256: found.digest,
             created_at: found.createdAt,
             conversation_uuid: found.conversationId,
@@ -382,9 +408,11 @@ class MemoryTransportDb {
           } : null;
         }
         if (sql.includes("SELECT kp.payload, kp.payload_sha256, kp.created_at, kp.expires_at")) {
-          const [conversation, wantedPackage, claimer, now] = values;
+          const [conversation, wantedPackage, claimer, claimerDeviceId, now] = values;
           const item = db.packages.get(wantedPackage);
-          if (!item || item.claimedBy !== claimer || item.expiresAt <= now ||
+          if (!item || item.claimedBy !== claimer ||
+              item.claimedByDeviceId !== claimerDeviceId ||
+              item.expiresAt <= now ||
               !db.members.has(conversation + ":" + claimer) ||
               !db.members.has(conversation + ":" + item.accountUuid) ||
               !item.activeDevice) return null;
@@ -503,16 +531,27 @@ class MemoryTransportDb {
         }
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
-          const groupQuery = sql.includes("FROM conversation_group_pending_invites pending");
-          const [conversation, requester, now] = values;
-          const isGroupConversation = groupQuery && db.groupConversations.has(values[3]);
-          const pending = groupQuery ? db.groupPendingInvites.get(values[4]) ?? null : null;
-          const limit = values[groupQuery ? 5 : 3];
+          const conversation = values[0];
+          const now = values[1];
+          const currentDeviceId = values[2];
+          const requester = values[3];
+          const isGroupConversation = db.groupConversations.has(conversation);
+          const pending = db.groupPendingInvites.get(conversation) ??
+            db.groupPendingInvites.get(requester) ?? null;
+          const sourceDeviceJoined = db.groupDevices.has(
+            conversation + ":" + requester + ":" + currentDeviceId,
+          );
+          const limit = values[values.length - 1];
           return {
             results: [...db.packages.values()]
-              .filter((item) => item.accountUuid !== requester &&
+              .filter((item) =>
                 item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
+                item.deviceId !== currentDeviceId &&
                 db.members.has(conversation + ":" + item.accountUuid) &&
+                (!isGroupConversation || sourceDeviceJoined) &&
+                (item.accountUuid !== requester ||
+                  (pending?.accountUuid === requester && pending.deviceId === null &&
+                    !db.groupDevices.has(conversation + ":" + requester + ":" + item.deviceId))) &&
                 (!isGroupConversation ||
                   (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
               .sort((a, b) => sql.includes("ORDER BY kp.created_at DESC")
@@ -752,37 +791,55 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
-          const [claimer, claimedAt, id, now, excludedAccount, conversation, requester, ownerConversation] = values;
+          const [
+            claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
+            requesterAccountUuid, pendingConversation, pendingAccountUuid,
+            requesterConversation, requesterAccountForMembership,
+            groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
+            ownerConversation,
+          ] = values;
           const item = db.packages.get(id);
+          const pending = db.groupPendingInvites.get(pendingConversation) ??
+            db.groupPendingInvites.get(pendingAccountUuid);
+          const groupRequiresJoinedSource = db.groupConversations.has(groupConversation);
+          const sourceDeviceJoined = db.groupDevices.has(
+            requesterJoinedConversation + ":" + requesterJoinedAccount + ":" + requesterJoinedDevice,
+          );
           const canClaim = item &&
             item.claimedAt === null &&
             item.expiresAt > now &&
-            item.accountUuid !== excludedAccount &&
-            requester === claimer &&
-            ownerConversation === conversation &&
-            db.members.has(conversation + ":" + requester) &&
-            db.members.has(conversation + ":" + item.accountUuid) &&
+            item.deviceId === excludedDeviceId &&
+            item.deviceId !== claimerDeviceId &&
+            (item.accountUuid !== requesterAccountUuid ||
+              (pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
+                !db.groupDevices.has(pendingConversation + ":" + pendingAccountUuid + ":" + item.deviceId))) &&
+            requesterAccountForMembership === claimer &&
+            ownerConversation === requesterConversation &&
+            db.members.has(requesterConversation + ":" + requesterAccountForMembership) &&
+            db.members.has(ownerConversation + ":" + item.accountUuid) &&
+            (!groupRequiresJoinedSource || sourceDeviceJoined) &&
             item.activeDevice;
           if (!canClaim) return { success: true, meta: { changes: 0 } };
           item.claimedBy = claimer;
+          item.claimedByDeviceId = claimerDeviceId;
           item.claimedAt = claimedAt;
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_deliveries")) {
-          const [deliveryId, conversation, sender, recipientUuid, keyPackageUuid, clientMessageId,
-            packetType, payload, digest, createdAt, expiresAt] = values;
+          const [deliveryId, conversation, sender, senderDeviceId, recipientUuid, keyPackageUuid,
+            clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
           if ([...db.deliveries.values()].some((item) =>
             item.senderUuid === sender && item.clientMessageId === clientMessageId
           )) throw new Error("duplicate idempotency key");
-          if (sql.includes("WHERE EXISTS")) {
-            const [, , ,] = [];
-            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId] = values.slice(11);
+          if (sql.includes("FROM mls_device_revocation_coordinators coordination")) {
+            const [claimConversation, claimAccount, targetDeviceId, coordinatorDeviceId] = values.slice(12);
             const item = db.coordinators.get(claimConversation + ":" + targetDeviceId);
             const coordinator = db.devices.get(coordinatorDeviceId);
             const target = db.devices.get(targetDeviceId);
             if (!item || item.accountUuid !== claimAccount ||
                 item.coordinatorDeviceId !== coordinatorDeviceId || item.deliveryId !== null ||
                 claimConversation !== conversation || claimAccount !== sender ||
+                coordinatorDeviceId !== senderDeviceId ||
                 !coordinator || !coordinator.active || coordinator.accountUuid !== sender ||
                 !target || target.active || target.accountUuid !== sender) {
               return { success: true, meta: { changes: 0 } };
@@ -792,6 +849,7 @@ class MemoryTransportDb {
             deliveryId,
             conversationId: conversation,
             senderUuid: sender,
+            senderDeviceId,
             recipientUuid,
             keyPackageUuid,
             clientMessageId,
@@ -811,7 +869,8 @@ class MemoryTransportDb {
           if (!delivery || delivery.packetType !== "commit" ||
               delivery.recipientUuid !== null || delivery.keyPackageUuid !== null ||
               !pkg || pkg.accountUuid !== excludedAccountUuid || pkg.deviceId !== excludedDeviceUuid ||
-              pkg.claimedBy !== delivery.senderUuid || pkg.claimedAt === null ||
+              pkg.claimedBy !== delivery.senderUuid ||
+              pkg.claimedByDeviceId !== delivery.senderDeviceId || pkg.claimedAt === null ||
               pkg.expiresAt <= createdAt || !pkg.activeDevice ||
               !targetDevice || !targetDevice.active || targetDevice.accountUuid !== excludedAccountUuid ||
               !db.members.has(delivery.conversationId + ":" + excludedAccountUuid)) {
@@ -1677,6 +1736,7 @@ test("MLS Welcome deliveries require and fan out only to the intended conversati
     createdAt: now - 1000,
     expiresAt: now + 60_000,
     claimedBy: account.accountUuid,
+    claimedByDeviceId: sender.device.deviceId,
     claimedAt: now - 500,
     activeDevice: true,
     ownerPublicId: recipientAccount.publicId,
@@ -1909,15 +1969,20 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
     ownerPublicId: "987654321",
   });
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/key-packages/${packageId}/claim`;
-  const claim = () => makeRequest(path, { method: "POST", body: "{}" });
-  const first = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  const requester = await makeRegisteredTestDevice(account, deviceId);
+  activateTestDevice(db, account, requester);
+  const claim = () => makeSignedDeviceRequest(path, requester.session, { method: "POST" });
+  const firstRequest = await claim();
+  const first = await handleMlsTransportRequest(firstRequest, new URL(firstRequest.url), { DB: db });
   assert.equal(first.status, 200);
   const payload = await first.json();
   assert.equal(payload.keyPackage.ownerPublicId, "987654321");
   assert.deepEqual(Buffer.from(payload.keyPackage.payload, "base64url"), Buffer.from(bytes));
 
-  const repeated = await handleMlsTransportRequest(claim(), new URL("https://sky.test" + path), { DB: db });
+  const repeatedRequest = await claim();
+  const repeated = await handleMlsTransportRequest(repeatedRequest, new URL(repeatedRequest.url), { DB: db });
   assert.equal(repeated.status, 200);
+  requester.session.dispose();
 });
 
 
@@ -2177,6 +2242,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     const joinedGroupMemberUuid = "joined-group-member-uuid";
     const joinedGroupPackageId = "523e4567-e89b-42d3-a456-426614174103";
     db.groupSchemaAvailable = true;
+    db.groupDevices.add(conversationId + ":" + ownerAccount.accountUuid + ":" + sessionA.deviceId);
     const directWithGroupSchema = await apiA.listKeyPackages(conversationId, 20);
     assert.equal(directWithGroupSchema.length, 20,
       "direct-message KeyPackage discovery must remain available after group migrations");
