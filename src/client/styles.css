@@ -3422,6 +3422,36 @@ input::placeholder { color: #a4b5c1; }
   color: #6c8499;
   line-height: 1.1;
 }
+.message-author-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.message-author-profile.is-static { cursor: default; }
+.message-author-profile:not(.is-static):focus-visible {
+  outline: 2px solid #65b5e8;
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.message-author-avatar { position: relative; overflow: hidden; }
+.message-author-avatar-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
 .message-author-row {
   display: flex;
   grid-column: 1 / -1;
