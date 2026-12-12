@@ -1,7 +1,7 @@
 export type MessagingDiagnosticLevel = "info" | "warning" | "error";
 
 export interface MessagingDiagnosticContext {
-  conversationKind?: "direct" | "group";
+  conversationKind?: "direct" | "group" | undefined;
   online?: boolean;
   mlsJoined?: boolean;
   groupRejoinPending?: boolean;
