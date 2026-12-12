@@ -115,6 +115,76 @@ try {
 
   if (groupsAvailable) {
     await probe("GROUP_LIST_QUERY", groupConversationQuery, [diagnosticAccountUuid]);
+
+    // Exercise the same JSON alias-aggregation and creator metadata used by
+    // GET /api/v1/conversations/:id/members. Use one real group internally,
+    // but never print its conversation/account identifiers or member details.
+    const groupContext = await pool.query(`
+      SELECT c.conversation_uuid, c.created_by
+      FROM conversations c
+      INNER JOIN conversation_groups group_info
+        ON group_info.conversation_uuid = c.conversation_uuid
+      WHERE c.kind = 'group'
+      ORDER BY c.created_at
+      LIMIT 1
+    `);
+    const sampleGroup = groupContext.rows[0];
+    if (sampleGroup) {
+      const groupMembersRosterQuery = `
+        SELECT account.public_id, account.display_name,
+          COALESCE((
+            SELECT json_group_array(alias.alias_public_id)
+            FROM account_public_id_aliases alias
+            WHERE alias.account_uuid = account.account_uuid
+          ), '[]') AS identity_public_ids_json,
+          CASE WHEN account.account_uuid = ? THEN 'owner' ELSE 'member' END AS role,
+          CASE
+            WHEN EXISTS (
+              SELECT 1 FROM conversation_group_devices joined
+              WHERE joined.conversation_uuid = member.conversation_uuid
+                AND joined.account_uuid = member.account_uuid
+            ) THEN 'joined'
+            WHEN pending.account_uuid IS NOT NULL THEN 'pending'
+            ELSE 'not_joined'
+          END AS status
+        FROM conversation_members member
+        INNER JOIN accounts account ON account.account_uuid = member.account_uuid
+        LEFT JOIN conversation_group_pending_invites pending
+          ON pending.conversation_uuid = member.conversation_uuid
+         AND pending.account_uuid = member.account_uuid
+        WHERE member.conversation_uuid = ?
+        ORDER BY member.joined_at, account.public_id
+      `;
+      await probe("GROUP_MEMBERS_ROSTER_QUERY", groupMembersRosterQuery, [
+        sampleGroup.created_by,
+        sampleGroup.conversation_uuid,
+      ]);
+
+      const groupMembersMetadataQuery = `
+        SELECT c.created_by, group_info.created_by_device_uuid,
+          EXISTS (
+            SELECT 1 FROM account_devices device
+            WHERE device.device_uuid = group_info.created_by_device_uuid
+              AND device.account_uuid = c.created_by
+              AND device.revoked_at IS NULL
+          ) AS creator_device_active,
+          EXISTS (
+            SELECT 1 FROM conversation_group_devices joined
+            WHERE joined.conversation_uuid = c.conversation_uuid
+              AND joined.account_uuid = c.created_by
+              AND joined.device_uuid = group_info.created_by_device_uuid
+          ) AS creator_device_joined
+        FROM conversations c
+        INNER JOIN conversation_groups group_info
+          ON group_info.conversation_uuid = c.conversation_uuid
+        WHERE c.conversation_uuid = ? AND c.kind = 'group'
+      `;
+      await probe("GROUP_MEMBERS_METADATA_QUERY", groupMembersMetadataQuery, [
+        sampleGroup.conversation_uuid,
+      ]);
+    } else {
+      console.log("[vds] GROUP_MEMBERS_ROSTER_QUERY=SKIPPED; no group row exists");
+    }
   } else {
     console.log("[vds] GROUP_LIST_QUERY=SKIPPED; group schema flag is false");
   }
