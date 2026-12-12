@@ -89,7 +89,7 @@ jobs:
 
           REMOTE_INFO="$(ssh_to_vds "set -eu
             for attempt in $(seq 1 120); do
-              if ss -lunH | grep -qE '(^|[.:])443[[:space:]]'; then
+              if ss -lunH | grep -Fq ':443'; then
                 echo '[turn-check] UDP/443 TURN listener is ready.' >&2
                 break
               fi
