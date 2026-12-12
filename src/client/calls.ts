@@ -10,12 +10,26 @@ export interface CallIceConfiguration {
   relayAvailable: boolean;
   expiresAt: number;
 }
+export type CallHistoryStatus = "completed" | "missed" | "no-answer" | "declined" | "cancelled" | "failed";
+
+export interface CallHistoryEntry {
+  id: string;
+  conversationId: string;
+  peerName: string;
+  direction: "incoming" | "outgoing";
+  media: SkyCallMedia;
+  status: CallHistoryStatus;
+  startedAt: number;
+  finishedAt: number;
+  durationSeconds: number;
+}
 
 export interface WebRtcCallControllerOptions {
   dialog: HTMLDialogElement;
   isConnected: () => boolean;
   getIceConfiguration: () => Promise<CallIceConfiguration>;
   sendSignal: (signal: SkyCallSignal) => boolean;
+  onCallHistory?: (entry: CallHistoryEntry) => void;
 }
 
 interface ActiveCall {
@@ -38,6 +52,9 @@ interface ActiveCall {
   connectionTimer: number | null;
   durationTimer: number | null;
   connectedAt: number | null;
+  startedAt: number;
+  historySaved: boolean;
+  historySuppressed: boolean;
   connectedSignalSent: boolean;
   selectedIceRouteReported: boolean;
   remoteAudioEnabled: boolean;
@@ -136,6 +153,7 @@ export class WebRtcCallController {
   private readonly isConnected: () => boolean;
   private readonly getIceConfiguration: () => Promise<CallIceConfiguration>;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
+  private readonly onCallHistory?: (entry: CallHistoryEntry) => void;
   private call: ActiveCall | null = null;
 
   constructor(options: WebRtcCallControllerOptions) {
@@ -143,6 +161,7 @@ export class WebRtcCallController {
     this.isConnected = options.isConnected;
     this.getIceConfiguration = options.getIceConfiguration;
     this.sendSignal = options.sendSignal;
+    this.onCallHistory = options.onCallHistory;
     this.title = this.required<HTMLElement>("#sky-call-title");
     this.status = this.required<HTMLElement>("#sky-call-status");
     this.avatar = this.required<HTMLElement>("#sky-call-avatar");
@@ -249,7 +268,7 @@ export class WebRtcCallController {
     } catch (error) {
       const name = error instanceof Error ? error.name : "UnknownError";
       this.recordDiagnostic("error", `${name}: ${errorText(error, call.media)}`);
-      this.finish(errorText(error, call.media), true);
+      this.finish(errorText(error, call.media), true, "failed");
     }
   }
 
@@ -268,7 +287,7 @@ export class WebRtcCallController {
       call.callId = signal.callId;
       if (call.cancelWhenIdArrives) {
         this.sendSignal({ type: "call.cancel", callId: call.callId });
-        this.finish();
+        this.finish(undefined, false, "cancelled");
         return;
       }
       this.flushLocalIce(call);
@@ -287,6 +306,7 @@ export class WebRtcCallController {
     if (type === "call.taken") {
       const call = this.call;
       if (call?.role === "callee" && !call.accepted) {
+        call.historySuppressed = true;
         this.finish("На звонок ответили с другого устройства.");
       }
       return;
@@ -350,10 +370,19 @@ export class WebRtcCallController {
 
     if (type === "call.ended") {
       if (!this.call) return;
+      const call = this.call;
       const reason = endedReason(signal.reason);
       const connectionFailure = signal.reason === "connection_timeout" ||
         signal.reason === "connection_lost" || signal.reason === "connection_error";
-      this.finish(reason, connectionFailure);
+      const outcome: CallHistoryStatus = call?.connectedAt !== null && call?.connectedAt !== undefined
+        ? "completed"
+        : signal.reason === "timeout"
+          ? call?.role === "callee" ? "missed" : "no-answer"
+          : signal.reason === "rejected"
+            ? "declined"
+            : signal.reason === "unavailable" || connectionFailure
+              ? "failed" : "cancelled";
+      this.finish(reason, connectionFailure, outcome);
       return;
     }
 
@@ -362,7 +391,7 @@ export class WebRtcCallController {
         ? signal.message : "Не удалось выполнить звонок.";
       const code = typeof signal.code === "string" ? signal.code : "unknown";
       this.recordDiagnostic("error", `Ошибка сервера звонков [${code}]: ${message}`);
-      this.finish(message, true);
+      this.finish(message, true, "failed");
     }
   }
 
@@ -387,7 +416,7 @@ export class WebRtcCallController {
           ? "call.cancel" : "call.end";
       this.sendSignal({ type, callId: call.callId });
     }
-    this.finish();
+    this.finish(undefined, false, call.connectedAt !== null ? "completed" : "cancelled");
   }
 
   stop(): void {
@@ -419,6 +448,9 @@ export class WebRtcCallController {
       connectionTimer: null,
       durationTimer: null,
       connectedAt: null,
+      startedAt: Date.now(),
+      historySaved: false,
+      historySuppressed: false,
       connectedSignalSent: false,
       selectedIceRouteReported: false,
       remoteAudioEnabled: true,
@@ -512,7 +544,7 @@ export class WebRtcCallController {
       const name = error instanceof Error ? error.name : "UnknownError";
       this.recordDiagnostic("error", `${name}: ${errorText(error, call.media)}`);
       if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-      this.finish(errorText(error, call.media), true);
+      this.finish(errorText(error, call.media), true, "failed");
     }
   }
 
@@ -520,7 +552,7 @@ export class WebRtcCallController {
     const call = this.call;
     if (call?.role !== "callee" || !call.callId) return;
     this.sendSignal({ type: "call.reject", callId: call.callId });
-    this.finish();
+    this.finish(undefined, false, "declined");
   }
 
   private async acquireMedia(call: ActiveCall): Promise<void> {
@@ -1260,8 +1292,30 @@ export class WebRtcCallController {
     this.openDialog();
   }
 
-  private finish(message?: string, keepDialog = false): void {
+  private finish(message?: string, keepDialog = false, historyStatus?: CallHistoryStatus): void {
     const call = this.call;
+    if (call && !call.historySaved && !call.historySuppressed) {
+      call.historySaved = true;
+      const finishedAt = Date.now();
+      const status = historyStatus ?? (call.connectedAt !== null ? "completed" : "cancelled");
+      const durationSeconds = call.connectedAt === null
+        ? 0 : Math.max(0, Math.floor((finishedAt - call.connectedAt) / 1000));
+      try {
+        this.onCallHistory?.({
+          id: call.callId ?? crypto.randomUUID(),
+          conversationId: call.conversationId,
+          peerName: call.peerName,
+          direction: call.role === "caller" ? "outgoing" : "incoming",
+          media: call.media,
+          status,
+          startedAt: call.startedAt,
+          finishedAt,
+          durationSeconds,
+        });
+      } catch (error) {
+        console.warn("[SKY calls] Could not save call history:", error);
+      }
+    }
     const preserveRelayProbe = Boolean(call?.relayProbeStarted && call.relayProbeConnection);
     if (call && preserveRelayProbe) {
       // The diagnostic probe outlives the media call so UDP/TCP results remain available.
