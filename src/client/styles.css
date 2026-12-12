@@ -6075,11 +6075,16 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 #mls-message-send.install-button.mls-send-button::before { display: none; }
 #mls-message-send .mls-send-dove {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   display: block;
   width: 31px;
   height: 31px;
   max-width: none;
+  margin: 0;
   object-fit: contain;
+  transform: translate(-50%, -50%);
   filter: drop-shadow(0 1px 1px rgba(0,52,100,.22));
 }
 #mls-message-send.install-button.mls-send-button:disabled {
