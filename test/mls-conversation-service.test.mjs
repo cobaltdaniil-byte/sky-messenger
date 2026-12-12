@@ -8,6 +8,7 @@ import {
   canQueuePendingMlsGroupMessage,
   canUseLocalMlsGroupState,
   ensureMlsConversationGroup,
+  findPendingDirectDeviceKeyPackage,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
   recoverMlsConversationInvitation,
@@ -868,4 +869,63 @@ test("background group invitation does not wait on its own background MLS sync",
     backgroundSyncInFlight: true,
     sendInFlight: false,
   }), true, "unrelated background sync must continue to block invitation work");
+});
+
+
+test("background direct-device rejoin selects only another device package after closing the local MLS state", async () => {
+  const calls = [];
+  const siblingPackage = {
+    packageId: "823e4567-e89b-42d3-a456-426614174107",
+    ownerPublicId: recipientPublicId,
+    deviceId: "923e4567-e89b-42d3-a456-426614174108",
+  };
+  const manager = {
+    async loadGroup(recordId) {
+      calls.push("loadGroup");
+      assert.equal(recordId, mlsConversationGroupRecordId(conversationId));
+      return { async close() { calls.push("close"); } };
+    },
+    async listKeyPackages(id, limit) {
+      calls.push("listKeyPackages");
+      assert.equal(id, conversationId);
+      assert.equal(limit, 20);
+      return [
+        { ...siblingPackage, deviceId },
+        { ...siblingPackage, ownerPublicId: "123456789", packageId: "a23e4567-e89b-42d3-a456-426614174109" },
+        siblingPackage,
+      ];
+    },
+  };
+
+  const result = await findPendingDirectDeviceKeyPackage(
+    manager,
+    conversationId,
+    recipientPublicId,
+    deviceId,
+  );
+  assert.equal(result, siblingPackage);
+  assert.deepEqual(calls, ["loadGroup", "close", "listKeyPackages"]);
+});
+
+test("background direct-device rejoin fails closed when this device has no local MLS state", async () => {
+  let listCalled = false;
+  const manager = {
+    async loadGroup(recordId) {
+      assert.equal(recordId, mlsConversationGroupRecordId(conversationId));
+      return null;
+    },
+    async listKeyPackages() {
+      listCalled = true;
+      throw new Error("must not query or invite without local MLS state");
+    },
+  };
+
+  const result = await findPendingDirectDeviceKeyPackage(
+    manager,
+    conversationId,
+    recipientPublicId,
+    deviceId,
+  );
+  assert.equal(result, null);
+  assert.equal(listCalled, false);
 });

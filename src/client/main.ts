@@ -36,7 +36,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -3356,6 +3356,7 @@ const groupDeviceJoinInFlight = new Set<string>();
 const directDeviceJoinInFlight = new Set<string>();
 const backgroundGroupInvitationRetryTimers = new Map<string, number>();
 const backgroundGroupInvitationTasks = new Map<string, Promise<void>>();
+const backgroundDirectDeviceInvitationTasks = new Map<string, Promise<void>>();
 const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
@@ -5847,6 +5848,85 @@ function queueBackgroundGroupInvitation(
   );
   return operation;
 }
+function queueBackgroundDirectDeviceInvitation(
+  conversationId: string,
+  backgroundSyncOwnsIdleSlot = false,
+): Promise<void> {
+  const existingTask = backgroundDirectDeviceInvitationTasks.get(conversationId);
+  if (existingTask) return existingTask;
+
+  const operation = (async () => {
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId && item.kind === "direct");
+    const manager = mlsGroupManager;
+    const session = activeDeviceSession;
+    const accountPublicId = activeAccountPublicId;
+    if (!conversation || !manager || !session || !accountPublicId ||
+        !navigator.onLine || document.visibilityState !== "visible" ||
+        activeConversationId === conversationId || isMlsInvitationBusy(conversationId)) return;
+
+    try {
+      const siblingPackage = await findPendingDirectDeviceKeyPackage(
+        manager,
+        conversationId,
+        accountPublicId,
+        session.deviceId,
+      );
+      if (!siblingPackage) return;
+
+      // A direct rejoin targets another device of this account only. The
+      // invitation ledger, MLS lock and durable outbox remain the same as the
+      // foreground path; no second epoch is created.
+      const invitationKey = conversationId + ":device:" + siblingPackage.packageId;
+      if (directMlsInvitationsStarted.has(invitationKey)) return;
+      directMlsInvitationsStarted.add(invitationKey);
+
+      const invited = await inviteMlsKeyPackage(
+        siblingPackage,
+        conversationId,
+        backgroundSyncOwnsIdleSlot,
+      );
+      if (invited) {
+        const timer = backgroundGroupInvitationRetryTimers.get(conversationId);
+        if (timer !== undefined) window.clearTimeout(timer);
+        backgroundGroupInvitationRetryTimers.delete(conversationId);
+      } else {
+        directMlsInvitationsStarted.delete(invitationKey);
+        scheduleBackgroundGroupInvitationRetry(conversationId, 10_000);
+      }
+    } catch (error) {
+      console.warn("[SKY] Background direct-device rejoin failed:", publicError(error));
+      if (isRetryableMlsOutboxError(error)) {
+        scheduleBackgroundGroupInvitationRetry(conversationId, 15_000);
+      }
+    }
+  })();
+
+  backgroundDirectDeviceInvitationTasks.set(conversationId, operation);
+  void operation.then(
+    () => {
+      if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
+        backgroundDirectDeviceInvitationTasks.delete(conversationId);
+      }
+    },
+    () => {
+      if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
+        backgroundDirectDeviceInvitationTasks.delete(conversationId);
+      }
+    },
+  );
+  return operation;
+}
+
+function queueAllBackgroundDirectDeviceInvitations(): void {
+  for (const conversation of loadedConversations) {
+    if (conversation.kind === "direct" &&
+        conversation.conversation_uuid !== activeConversationId) {
+      void queueBackgroundDirectDeviceInvitation(conversation.conversation_uuid);
+    }
+  }
+}
+
 function queueAllBackgroundGroupInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "group" &&
@@ -5882,6 +5962,7 @@ function scheduleAccountWideMlsGroupReconciliation(): void {
         // Background groups are coordinated by their already-joined device;
         // the currently open group needs an explicit roster refresh instead.
         queueAllBackgroundGroupInvitations();
+        queueAllBackgroundDirectDeviceInvitations();
         const activeGroupId = activeConversation?.kind === "group"
           ? activeConversationId
           : null;
@@ -6337,9 +6418,12 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
       }
       if (result.acknowledged < 25 || result.nextCursor === null) break;
     }
-    if (loadedConversations.some((item) =>
-      item.conversation_uuid === conversationId && item.kind === "group")) {
+    const backgroundConversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId);
+    if (backgroundConversation?.kind === "group") {
       await queueBackgroundGroupInvitation(conversationId, true);
+    } else if (backgroundConversation?.kind === "direct") {
+      await queueBackgroundDirectDeviceInvitation(conversationId, true);
     }
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.

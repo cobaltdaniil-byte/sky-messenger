@@ -5,6 +5,7 @@ import {
   MlsWelcomeKeyPackageNotFoundError,
 } from "./mls-group-manager.js";
 import type {
+  AvailableMlsKeyPackage,
   MlsGroupManager,
   MlsStoredApplicationMessage,
   PendingMlsWelcome,
@@ -671,4 +672,27 @@ export async function syncMlsConversation(
   } finally {
     await group.close();
   }
+}
+
+
+/**
+ * Finds a pending same-account device KeyPackage for an existing direct MLS
+ * conversation. A local ClientState is required: a newly-created epoch is
+ * never used to repair an established direct conversation.
+ */
+export async function findPendingDirectDeviceKeyPackage(
+  manager: Pick<MlsGroupManager, "loadGroup" | "listKeyPackages">,
+  conversationId: string,
+  activeAccountPublicId: string,
+  activeDeviceId: string,
+): Promise<AvailableMlsKeyPackage | null> {
+  const localGroup = await loadMlsConversationGroup(manager, conversationId);
+  if (!localGroup) return null;
+
+  // Release the state lock before the authenticated server KeyPackage query.
+  await localGroup.close();
+  const packages = await manager.listKeyPackages(conversationId, 20);
+  return packages.find((item) =>
+    item.ownerPublicId === activeAccountPublicId &&
+    item.deviceId !== activeDeviceId) ?? null;
 }
