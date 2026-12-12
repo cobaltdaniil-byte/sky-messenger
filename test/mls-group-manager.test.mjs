@@ -311,7 +311,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
         group: true,
         finalized: true,
         duplicate: true,
-        targetDeviceId: sessionB.deviceId,
+        targetDeviceId: publishedKeyPackages.get(input.keyPackageId)?.metadata.deviceId ?? sessionB.deviceId,
       };
     },
   };
@@ -1203,6 +1203,192 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       rejoinIncoming.authenticatedData.fill(0);
     }
     rejoinWelcomeFrame.fill(0);
+
+    // A second registered device of the same SKY account must get its own
+    // KeyPackage, targeted Welcome and independently accepted MLS leaf.
+    const sessionB2 = await createSession(
+      accountB,
+      "323e4567-e89b-42d3-a456-426614174108",
+      cipherSuite,
+    );
+    registry.set(`${accountB}:${sessionB2.deviceId}`, {
+      fingerprint: sessionB2.fingerprint,
+      publicKey: toBase64Url(sessionB2.signatureKeyPair.publicKey),
+    });
+    const storeB2 = createMemoryStore();
+    const vaultB2 = createMlsStateVault(storeB2);
+    const managerB2 = createMlsGroupManager({
+      session: sessionB2,
+      masterKey: masterB.masterKey,
+      vault: vaultB2,
+      locks: createTestLockManager(),
+      fetcher: createRegistryFetch(registry),
+      transport: testTransport,
+    });
+    let groupB2;
+    try {
+      const siblingPackageId = "723e4567-e89b-42d3-a456-426614174107";
+      const siblingPublication = await managerB2.publishKeyPackage(siblingPackageId);
+      assert.equal(siblingPublication.packageId, siblingPackageId);
+      assert.equal(siblingPublication.deviceId, sessionB2.deviceId);
+
+      // Releasing device B's local group lease lets it create the same-account
+      // Commit/Welcome pair from its already-joined MLS epoch.
+      await reloadedB.close();
+      reloadedB = null;
+      const siblingTransportStart = transportAttempts.length;
+      const siblingInvitation = await prepareMlsConversationInvitation(
+        managerB, conversationId, accountB, siblingPackageId,
+      );
+      assert.equal(siblingInvitation.recipientPublicId, accountB);
+      assert.equal(siblingInvitation.deviceId, sessionB2.deviceId);
+      assert.ok(siblingInvitation.epoch > rejoinInvitation.epoch);
+      assert.equal(await flushMlsConversationOutbox(managerB, conversationId), 2);
+
+      const siblingPackets = transportAttempts.slice(siblingTransportStart);
+      const siblingCommit = siblingPackets.find((item) =>
+        item.type === "commit" && item.keyPackageId === siblingPackageId
+      );
+      const siblingWelcome = siblingPackets.find((item) =>
+        item.type === "welcome" && item.keyPackageId === siblingPackageId
+      );
+      assert.ok(siblingCommit, "the joined sibling device must send a Commit to the existing group");
+      assert.ok(siblingWelcome, "the Welcome must be addressed to the exact second device");
+      assert.equal(
+        publishedKeyPackages.get(siblingPackageId).metadata.deviceId,
+        sessionB2.deviceId,
+      );
+
+      const siblingCommitCreatedAt = Date.now();
+      const siblingCommitBytes = siblingCommit.bytes.slice();
+      const siblingCommitMessage = decodeMlsWireMessage(siblingCommitBytes);
+      const siblingCommitDeliveryId = "923e4567-e89b-42d3-a456-426614174105";
+      polledDelivery = {
+        deliveryId: siblingCommitDeliveryId,
+        clientMessageId: siblingCommit.clientMessageId,
+        type: "commit",
+        senderPublicId: accountB,
+        keyPackageId: null,
+        digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", siblingCommitBytes))),
+        bytes: siblingCommitBytes.slice(),
+        message: siblingCommitMessage,
+        createdAt: siblingCommitCreatedAt,
+        expiresAt: siblingCommitCreatedAt + 60_000,
+      };
+      deliveryAcknowledged = false;
+      ackAttempt = 1;
+      const commitSync = await reloadedA.syncInbox(conversationId);
+      assert.equal(commitSync.processed, 1,
+        "an existing group member must process the second device's Commit before that device joins");
+      assert.equal(deliveryAcknowledged, true);
+      siblingCommitBytes.fill(0);
+
+      const siblingWelcomeBytes = siblingWelcome.bytes.slice();
+      const siblingWelcomeMessage = decodeMlsWireMessage(siblingWelcomeBytes);
+      assert.equal(siblingWelcomeMessage.wireformat, wireformats.mls_welcome);
+      const siblingWelcomeCreatedAt = Date.now();
+      const siblingWelcomeDeliveryId = "923e4567-e89b-42d3-a456-426614174106";
+      polledDelivery = {
+        deliveryId: siblingWelcomeDeliveryId,
+        clientMessageId: siblingWelcome.clientMessageId,
+        type: "welcome",
+        senderPublicId: accountB,
+        keyPackageId: siblingPackageId,
+        digest: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", siblingWelcomeBytes))),
+        bytes: siblingWelcomeBytes.slice(),
+        message: siblingWelcomeMessage,
+        createdAt: siblingWelcomeCreatedAt,
+        expiresAt: siblingWelcomeCreatedAt + 60_000,
+      };
+      deliveryAcknowledged = false;
+      ackAttempt = 1;
+      const siblingWelcomeCursor =
+        `${String(siblingWelcomeCreatedAt - 1)}:323e4567-e89b-42d3-a456-426614174107`;
+      const siblingPendingWelcomes = await managerB2.listPendingWelcomes(
+        conversationId, 50, siblingWelcomeCursor,
+      );
+      assert.deepEqual(siblingPendingWelcomes, [{
+        deliveryId: siblingWelcomeDeliveryId,
+        senderPublicId: accountB,
+        keyPackageId: siblingPackageId,
+        createdAt: siblingWelcomeCreatedAt,
+        expiresAt: siblingWelcomeCreatedAt + 60_000,
+      }]);
+      const siblingJoinedRecordId = await managerB2.acceptWelcomeDelivery(
+        conversationId, siblingWelcomeDeliveryId, siblingWelcomeCursor,
+      );
+      groupB2 = await loadMlsConversationGroup(managerB2, conversationId);
+      assert.ok(groupB2, "the second device must persist its own accepted MLS group state");
+      assert.equal(siblingJoinedRecordId, groupB2.recordId);
+      assert.equal(groupB2.epoch, reloadedA.epoch);
+      assert.equal(groupB2.epoch, siblingInvitation.epoch);
+      assert.equal(deliveryAcknowledged, true,
+        "the exact target device's Welcome ACK must complete before its leaf is usable");
+
+      reloadedB = await managerB.loadGroup(groupRecordId);
+      assert.ok(reloadedB);
+      assert.equal(reloadedB.epoch, groupB2.epoch,
+        "the original account device and its sibling must hold the same committed group epoch");
+
+      const secondDeviceMessage = await groupB2.send(
+        encoder.encode("message from the second device of one account"),
+        undefined,
+        conversationId,
+      );
+      const secondDeviceWire = encodeMlsWireMessage(secondDeviceMessage);
+      const receivedByCreator = await reloadedA.processIncoming(decodeMlsWireMessage(secondDeviceWire));
+      const receivedByFirstDevice = await reloadedB.processIncoming(decodeMlsWireMessage(secondDeviceWire));
+      assert.equal(receivedByCreator.kind, "applicationMessage");
+      assert.equal(receivedByFirstDevice.kind, "applicationMessage");
+      if (receivedByCreator.kind === "applicationMessage") {
+        assert.equal(decoder.decode(receivedByCreator.message), "message from the second device of one account");
+        receivedByCreator.message.fill(0);
+        receivedByCreator.authenticatedData.fill(0);
+      }
+      if (receivedByFirstDevice.kind === "applicationMessage") {
+        assert.equal(decoder.decode(receivedByFirstDevice.message), "message from the second device of one account");
+        receivedByFirstDevice.message.fill(0);
+        receivedByFirstDevice.authenticatedData.fill(0);
+      }
+      siblingWelcomeBytes.fill(0);
+
+      // Account-level removal must remove every device leaf in one MLS Commit.
+      memberRemovalStatus = "claimed";
+      memberRemovalDeliveryId = "923e4567-e89b-42d3-a456-426614174110";
+      const multiDeviceRemoval = await reloadedA.removeMember(accountB, conversationId);
+      assert.equal(multiDeviceRemoval.removedLeafIndices.length, 2,
+        "removing one account must remove both independently joined device leaves");
+      assert.equal(multiDeviceRemoval.epoch, siblingInvitation.epoch + 1n);
+      const multiDeviceRemovalRecords = await vault.listQueueRecords(
+        masterA.masterKey, accountA, "transport-outbox",
+      );
+      let multiDeviceRemovalPayload = null;
+      try {
+        for (const record of multiDeviceRemovalRecords) {
+          if (!record.recordId.startsWith("outbox:" + reloadedA.recordId + ":")) continue;
+          const queued = JSON.parse(decoder.decode(record.payload));
+          if (queued.groupMemberRemovalTargetPublicId === accountB) {
+            multiDeviceRemovalPayload = queued;
+            break;
+          }
+        }
+      } finally {
+        for (const record of multiDeviceRemovalRecords) record.payload.fill(0);
+      }
+      assert.ok(multiDeviceRemovalPayload);
+      assert.equal(multiDeviceRemovalPayload.groupMemberRemovalTargetDeviceId, sessionB.deviceId,
+        "the client and server must use the same deterministic device-removal anchor");
+      const secondDeviceRemovalMessage = await reloadedA.send(
+        encoder.encode("message after removing both devices"),
+        undefined,
+        conversationId,
+      );
+      await assert.rejects(() => reloadedB.processIncoming(secondDeviceRemovalMessage));
+      await assert.rejects(() => groupB2.processIncoming(secondDeviceRemovalMessage));
+    } finally {
+      await groupB2?.close();
+      sessionB2.dispose();
+    }
 
     await assert.rejects(
       () => managerBWithWrongMasterKey.loadGroup(mlsRecordId(groupId)),
