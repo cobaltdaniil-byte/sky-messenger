@@ -1214,6 +1214,10 @@ export class WebRtcCallController {
       this.detachedRelayProbeCall = call;
       keepDialog = true;
       message = message ?? "Звонок завершён. Дожидаемся результатов проверки TURN…";
+      this.recordDiagnostic(
+        "warning",
+        "Медиазвонок завершён; диагностическая проверка UDP/TCP продолжает работу и сохранит оба результата в этом отчёте.",
+      );
     }
     this.call = null;
     this.miniPanel.hidden = true;
