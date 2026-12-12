@@ -6,6 +6,10 @@ on:
       - feature/vds-node-migration
     paths:
       - scripts/test-turn-public-allocation.mjs
+      - scripts/deploy-vds-app.sh
+      - server/call-ice.ts
+      - server/index.ts
+      - src/client/calls.ts
       - .github/workflows/turn-external-relay.yml
 
 permissions:
@@ -19,7 +23,7 @@ jobs:
   verify-public-turn:
     name: Verify authenticated TURN allocation from outside VDS
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
@@ -84,6 +88,17 @@ jobs:
           }
 
           REMOTE_INFO="$(ssh_to_vds "set -eu
+            for attempt in $(seq 1 120); do
+              if ss -lunH | grep -qE '(^|[.:])443[[:space:]]'; then
+                echo '[turn-check] UDP/443 TURN listener is ready.'
+                break
+              fi
+              sleep 2
+            done
+            ss -lunH | grep -qE '(^|[.:])443[[:space:]]' || {
+              echo '[turn-check] UDP/443 TURN listener did not become ready.' >&2
+              exit 1
+            }
             . /etc/sky-messenger/turn.env
             LOCAL_IP=\$(ip -4 route get 1.1.1.1 | awk '{for (i=1; i<=NF; i++) if (\$i == \"src\") {print \$(i+1); exit}}')
             printf '%s\n%s\n%s\n' \"\$TURN_SHARED_SECRET\" \"\$TURN_PUBLIC_IP\" \"\$LOCAL_IP\"
@@ -139,6 +154,58 @@ jobs:
 
       - name: Verify authenticated TURN allocations and relayed echo from outside VDS
         run: node scripts/test-turn-public-allocation.mjs
+
+      - name: Enable UDP/443 only after the external relay test succeeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" \
+            2>/dev/null > "$RUNNER_TEMP/sky-vds-known-hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/sky-vds-known-hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing to enable TURN/UDP 443."
+            exit 1
+          }
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/sky-vds-known-hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          ENV_FILE=/etc/sky-messenger/turn.env
+          test -s "$ENV_FILE"
+          if grep -q '^TURN_UDP443_ENABLED=' "$ENV_FILE"; then
+            sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=1/' "$ENV_FILE"
+          else
+            printf '\\nTURN_UDP443_ENABLED=1\\n' >> "$ENV_FILE"
+          fi
+          chown root:skyapp "$ENV_FILE"
+          chmod 0640 "$ENV_FILE"
+          systemctl is-active --quiet sky-turn-udp443.service
+          systemctl restart sky-messenger
+          for attempt in $(seq 1 20); do
+            if curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --show-error --fail http://127.0.0.1:3000/health |
+            node --input-type=module -e '
+              let input = "";
+              for await (const chunk of process.stdin) input += chunk;
+              const health = JSON.parse(input);
+              if (health.turnUdp443Configured !== true) {
+                throw new Error("SKY did not activate its externally verified TURN/UDP 443 URL.");
+              }
+              console.log("[turn-check] TURN_UDP_443_ADVERTISING_ENABLED");
+            '
+          REMOTE
 
       - name: Stop the temporary VDS echo peer
         if: always()
