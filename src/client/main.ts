@@ -1497,6 +1497,10 @@ function openLiveEventsSocket(): void {
             if (rosterNeedsReconciliation) {
               await refreshGroupMembers(value.conversationId as string);
             }
+          } else if (activeConversation?.kind === "direct" &&
+              value.type === "conversation.changed" && activeMlsJoined) {
+            await messengerRefresh;
+            await refreshAvailableMlsKeyPackages();
           }
           await runAutomaticMlsConversationSetup(value.conversationId as string);
         })();
@@ -3349,6 +3353,7 @@ let groupDetailsExpanded = false;
 const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
 const groupDeviceJoinInFlight = new Set<string>();
+const directDeviceJoinInFlight = new Set<string>();
 const backgroundGroupInvitationRetryTimers = new Map<string, number>();
 const backgroundGroupInvitationTasks = new Map<string, Promise<void>>();
 const automaticMlsGroupInitializationInFlight = new Set<string>();
@@ -5886,6 +5891,12 @@ function scheduleAccountWideMlsGroupReconciliation(): void {
             await runAutomaticMlsConversationSetup(activeGroupId);
           }
         }
+        const activeDirectId = activeConversation?.kind === "direct" && activeMlsJoined
+          ? activeConversationId
+          : null;
+        if (activeDirectId && activeConversationId === activeDirectId) {
+          await refreshAvailableMlsKeyPackages();
+        }
       }
     } finally {
       accountWideMlsGroupReconciliationRunning = false;
@@ -5899,10 +5910,12 @@ function scheduleAccountWideMlsGroupReconciliation(): void {
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || activeInvitationRole !== "initiator" ||
+  const canCoordinateDirectDeviceJoin =
+    conversation?.kind === "direct" && activeMlsJoined;
+  if (!manager || !conversation ||
+      (activeInvitationRole !== "initiator" && !canCoordinateDirectDeviceJoin) ||
       !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy ||
-      isMlsInvitationBusy(conversation.conversation_uuid) ||
-      (conversation.kind !== "group" && activeMlsJoined)) return;
+      isMlsInvitationBusy(conversation.conversation_uuid)) return;
   mlsPackageListBusy = true;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
   mlsKeyPackageList.replaceChildren();
@@ -5916,16 +5929,36 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     if (activeConversationId !== conversation.conversation_uuid) return;
 
     if (conversation.kind !== "group") {
+      // A pending KeyPackage owned by this same account belongs to a new
+      // sibling device. The already-joined device adds it to the current epoch
+      // and sends a device-addressed Welcome; it never creates a second group.
+      const siblingDevicePackage = packages.find((item) =>
+        item.ownerPublicId === activeAccountPublicId &&
+        item.deviceId !== activeDeviceSession?.deviceId);
+      if (siblingDevicePackage) {
+        const invitationKey = conversation.conversation_uuid + ":device:" +
+          siblingDevicePackage.packageId;
+        if (directMlsInvitationsStarted.has(invitationKey)) return;
+        directMlsInvitationsStarted.add(invitationKey);
+        const invited = await inviteMlsKeyPackage(siblingDevicePackage);
+        if (!invited) directMlsInvitationsStarted.delete(invitationKey);
+        return;
+      }
+
+      // Existing direct-chat setup is still used when this is the first device
+      // for this account in the conversation.
+      if (activeMlsJoined || activeInvitationRole !== "initiator") return;
       const peerPackage = packages.find((item) =>
         item.ownerPublicId === conversation.other_public_id);
       if (!peerPackage) {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
         return;
       }
-      if (directMlsInvitationsStarted.has(conversation.conversation_uuid)) return;
-      directMlsInvitationsStarted.add(conversation.conversation_uuid);
+      const invitationKey = conversation.conversation_uuid + ":peer:" + peerPackage.packageId;
+      if (directMlsInvitationsStarted.has(invitationKey)) return;
+      directMlsInvitationsStarted.add(invitationKey);
       const invited = await inviteMlsKeyPackage(peerPackage);
-      if (!invited) directMlsInvitationsStarted.delete(conversation.conversation_uuid);
+      if (!invited) directMlsInvitationsStarted.delete(invitationKey);
       return;
     }
 
@@ -6584,6 +6617,53 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (!manager || !conversation || activeConversationId !== conversationId ||
       !isActiveConversationViewVisible()) return;
 
+  if (conversation.kind === "direct" && !activeMlsJoined &&
+      !directDeviceJoinInFlight.has(conversationId)) {
+    directDeviceJoinInFlight.add(conversationId);
+    let sameAccountJoinPending = false;
+    let existingDeviceStateMissing = false;
+    try {
+      const join = await manager.requestDirectDeviceJoin(conversationId);
+      if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+      if (join.status === "pending") {
+        activeInvitationRole = "recipient";
+        sameAccountJoinPending = true;
+        await publishActiveMlsKeyPackage();
+        scheduleMlsConversationSyncRetry(conversationId);
+      } else if (join.status === "joined") {
+        // Server membership without a local ClientState means this device lost
+        // its MLS epoch. Never create a competing direct-chat group silently.
+        existingDeviceStateMissing = true;
+        if (mlsSetupStatus) {
+          mlsSetupStatus.textContent =
+            "Устройство числится подключённым, но его локальный защищённый ключ не найден. Отправка закрыта для безопасности.";
+        }
+        if (mlsMessageStatus) {
+          mlsMessageStatus.textContent =
+            "Нужно восстановить защищённое состояние этого устройства перед отправкой.";
+        }
+      }
+      // source_required means this is the first device for this account in
+      // this direct conversation; continue the normal peer Welcome flow.
+    } catch (error) {
+      const message = publicError(error);
+      if (/direct_device_invitation_pending/u.test(message)) {
+        activeInvitationRole = "recipient";
+        sameAccountJoinPending = true;
+        await publishActiveMlsKeyPackage();
+        scheduleMlsConversationSyncRetry(conversationId);
+      } else {
+        console.warn("[SKY] Direct-chat device join request failed:", message);
+        if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
+        else if (mlsSetupStatus) mlsSetupStatus.textContent =
+          "Не удалось безопасно подключить это устройство к личной переписке.";
+      }
+    } finally {
+      directDeviceJoinInFlight.delete(conversationId);
+    }
+    if (sameAccountJoinPending || existingDeviceStateMissing) return;
+  }
+
   if (conversation.kind === "group" && activeGroupRosterVerified && activeGroupMembersResult) {
     const roster = activeGroupMembersResult;
     if (roster.isJoinedAccount && !roster.isJoinedDevice) {
@@ -6697,7 +6777,9 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (activeMlsJoined && !pendingGroupKeyPackage) {
     clearMlsConversationSyncRetry(conversationId);
   }
-  if (activeInvitationRole === "recipient") {
+  if (conversation.kind === "direct" && activeMlsJoined) {
+    await refreshAvailableMlsKeyPackages();
+  } else if (activeInvitationRole === "recipient") {
     if (!activeMlsJoined) await publishActiveMlsKeyPackage();
   } else if (shouldDiscoverMlsKeyPackages(
     conversation.kind,
