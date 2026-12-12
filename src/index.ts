@@ -8,6 +8,7 @@ import { handleAdminRequest } from "./admin.js";
 import { handleAdminConsoleRequest } from "./admin-console.js";
 import { handleAdminAuthRequest } from "./admin-auth.js";
 import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
+import { handleVoiceCallRequest } from "./voice-calls.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -128,6 +129,9 @@ export default {
 
     const deviceResponse = await handleDeviceRequest(request, url, env);
     if (deviceResponse) return deviceResponse;
+
+    const voiceCallResponse = await handleVoiceCallRequest(request, url, env);
+    if (voiceCallResponse) return voiceCallResponse;
 
     const mlsHistoryBackupResponse = await handleMlsHistoryBackupRequest(request, url, env);
     if (mlsHistoryBackupResponse) return mlsHistoryBackupResponse;
