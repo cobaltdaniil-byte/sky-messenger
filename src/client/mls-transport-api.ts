@@ -86,6 +86,10 @@ export interface MlsTransportApi {
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
   requestGroupDeviceJoin(conversationId: string): Promise<{ status: "pending" | "joined"; duplicate: boolean }>;
+  requestDirectDeviceJoin(conversationId: string): Promise<{
+    status: "pending" | "joined" | "source_required";
+    duplicate: boolean;
+  }>;
   claimDeviceRevocation(
     conversationId: string,
     targetDeviceId: string,
@@ -446,6 +450,23 @@ export function createMlsTransportApi(
       if ((payload.status !== "pending" && payload.status !== "joined") ||
           typeof payload.duplicate !== "boolean") {
         throw new Error("MLS same-account device join response is malformed");
+      }
+      return { status: payload.status, duplicate: payload.duplicate };
+    },
+
+    async requestDirectDeviceJoin(conversationId) {
+      const joinPath = conversationPath(conversationId, "direct-device-join");
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", joinPath, emptyBodyDigest);
+      const response = await fetcher(joinPath, {
+        method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if ((payload.status !== "pending" && payload.status !== "joined" &&
+           payload.status !== "source_required") ||
+          typeof payload.duplicate !== "boolean") {
+        throw new Error("MLS direct-chat device join response is malformed");
       }
       return { status: payload.status, duplicate: payload.duplicate };
     },
