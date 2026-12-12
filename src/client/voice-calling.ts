@@ -331,9 +331,14 @@ export class VoiceCallingClient {
 
   async end(): Promise<void> {
     const call = this.snapshot.activeCall;
+    const incoming = this.snapshot.incomingCall;
     this.clearPolling();
     if (call) {
       await this.request("/api/v1/calls/" + encodeURIComponent(call.id) + "/end", {
+        method: "POST",
+      }).catch(() => undefined);
+    } else if (incoming) {
+      await this.request("/api/v1/calls/" + encodeURIComponent(incoming.id) + "/decline", {
         method: "POST",
       }).catch(() => undefined);
     }
