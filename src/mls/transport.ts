@@ -1982,6 +1982,24 @@ async function sendDelivery(
         account.accountUuid, senderDeviceUuid, deliveryId,
       ));
     }
+    if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
+      // Persist the exact claimed KeyPackage exclusion before recording a
+      // direct sibling's Commit. The Welcome/epoch transition below must be
+      // bound to this durable target-device proof, never to an account-only ID.
+      statements.push(db.prepare(`
+        INSERT INTO mls_delivery_exclusions (
+          delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+        )
+        SELECT ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM mls_deliveries
+          WHERE delivery_uuid = ? AND conversation_uuid = ? AND sender_uuid = ?
+        )
+      `).bind(
+        deliveryId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid, now,
+        deliveryId, conversationId, account.accountUuid,
+      ));
+    }
     let directDeviceJoinUpdateIndex: number | null = null;
     if (packetType === "commit" && !isNamedGroup &&
         excludedRecipientUuid === account.accountUuid &&
@@ -2144,9 +2162,36 @@ async function sendDelivery(
             AND device.device_uuid <> ?
             AND device.device_uuid = ?
         `).bind(deliveryId, conversationId, senderDeviceUuid, recipientDeviceUuid));
+      } else if (revocationTargetDeviceId !== null) {
+        // A direct-chat Remove Commit is delivered only when this exact source
+        // device owns the pending revocation coordinator for the target device.
+        statements.push(db.prepare(`
+          INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
+          SELECT ?, member.account_uuid, member.device_uuid
+          FROM mls_direct_device_memberships member
+          INNER JOIN account_devices device
+            ON device.device_uuid = member.device_uuid
+           AND device.account_uuid = member.account_uuid
+          WHERE member.conversation_uuid = ?
+            AND device.revoked_at IS NULL
+            AND member.device_uuid <> ?
+            AND (CAST(? AS TEXT) IS NULL OR member.device_uuid <> ?)
+            AND EXISTS (
+              SELECT 1 FROM mls_device_revocation_coordinators coordination
+              WHERE coordination.conversation_uuid = ?
+                AND coordination.account_uuid = ?
+                AND coordination.revoked_device_uuid = ?
+                AND coordination.coordinator_device_uuid = ?
+                AND coordination.delivery_uuid = ?
+            )
+        `).bind(
+          deliveryId, conversationId, senderDeviceUuid,
+          excludedDeviceUuid, excludedDeviceUuid,
+          conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+        ));
       } else {
-        // Application and Commit packets go only to devices which have already
-        // joined this direct MLS epoch. Newly installed devices wait for Welcome.
+        // Application and ordinary Commit packets go only to devices which
+        // have already joined this direct MLS epoch. New devices wait for Welcome.
         statements.push(db.prepare(`
           INSERT INTO mls_device_delivery_receipts (delivery_uuid, account_uuid, device_uuid)
           SELECT ?, member.account_uuid, member.device_uuid
