@@ -1,0 +1,289 @@
+-- Give every registered device its own MLS group leaf.
+-- Existing account memberships are retained verbatim; new device leaves require
+-- a targeted Welcome and an ACK from that exact device before the composer opens.
+
+ALTER TABLE mls_key_packages
+  ADD COLUMN claimed_by_device_uuid TEXT REFERENCES account_devices(device_uuid) ON DELETE SET NULL;
+
+ALTER TABLE mls_deliveries
+  ADD COLUMN sender_device_uuid TEXT REFERENCES account_devices(device_uuid) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS mls_device_welcome_deliveries (
+  delivery_uuid TEXT PRIMARY KEY,
+  conversation_uuid TEXT NOT NULL REFERENCES conversations(conversation_uuid) ON DELETE CASCADE,
+  sender_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  sender_device_uuid TEXT NOT NULL REFERENCES account_devices(device_uuid) ON DELETE CASCADE,
+  recipient_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  recipient_device_uuid TEXT NOT NULL REFERENCES account_devices(device_uuid) ON DELETE CASCADE,
+  key_package_uuid TEXT NOT NULL REFERENCES mls_key_packages(package_uuid) ON DELETE CASCADE,
+  client_message_id TEXT NOT NULL
+    CHECK (
+      length(client_message_id) BETWEEN 16 AND 80
+      AND client_message_id NOT GLOB '*[^A-Za-z0-9_-]*'
+    ),
+  payload BLOB NOT NULL
+    CHECK (typeof(payload) = 'blob' AND length(payload) BETWEEN 1 AND 262144),
+  payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 43),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  delivered_at INTEGER,
+  UNIQUE(sender_uuid, client_message_id),
+  CHECK (sender_uuid = recipient_uuid),
+  CHECK (sender_device_uuid <> recipient_device_uuid),
+  CHECK (expires_at > created_at AND expires_at <= created_at + 2592000000)
+);
+
+CREATE INDEX IF NOT EXISTS mls_device_welcome_deliveries_recipient
+  ON mls_device_welcome_deliveries(conversation_uuid, recipient_device_uuid, created_at, delivery_uuid);
+
+-- The pending invitation supports either a normal account Welcome stored in
+-- mls_deliveries or a same-account, device-addressed Welcome in the new table.
+CREATE TABLE conversation_group_pending_invites_new (
+  conversation_uuid TEXT PRIMARY KEY
+    REFERENCES conversation_groups(conversation_uuid) ON DELETE CASCADE,
+  account_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  device_uuid TEXT REFERENCES account_devices(device_uuid) ON DELETE SET NULL,
+  key_package_uuid TEXT REFERENCES mls_key_packages(package_uuid) ON DELETE SET NULL,
+  commit_delivery_uuid TEXT REFERENCES mls_deliveries(delivery_uuid) ON DELETE SET NULL,
+  welcome_delivery_uuid TEXT REFERENCES mls_deliveries(delivery_uuid) ON DELETE SET NULL,
+  device_welcome_delivery_uuid TEXT REFERENCES mls_device_welcome_deliveries(delivery_uuid) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  CHECK (
+    (device_uuid IS NULL AND key_package_uuid IS NULL AND
+     commit_delivery_uuid IS NULL AND welcome_delivery_uuid IS NULL AND
+     device_welcome_delivery_uuid IS NULL)
+    OR
+    (device_uuid IS NOT NULL AND key_package_uuid IS NOT NULL AND
+     commit_delivery_uuid IS NOT NULL AND
+     ((welcome_delivery_uuid IS NOT NULL AND device_welcome_delivery_uuid IS NULL)
+      OR (welcome_delivery_uuid IS NULL AND device_welcome_delivery_uuid IS NOT NULL)))
+  )
+);
+
+INSERT INTO conversation_group_pending_invites_new (
+  conversation_uuid, account_uuid, device_uuid, key_package_uuid,
+  commit_delivery_uuid, welcome_delivery_uuid, created_at
+)
+SELECT
+  conversation_uuid, account_uuid, device_uuid, key_package_uuid,
+  commit_delivery_uuid, welcome_delivery_uuid, created_at
+FROM conversation_group_pending_invites;
+
+DROP TABLE conversation_group_pending_invites;
+ALTER TABLE conversation_group_pending_invites_new
+  RENAME TO conversation_group_pending_invites;
+
+CREATE TRIGGER conversation_group_pending_invites_require_unjoined_member
+BEFORE INSERT ON conversation_group_pending_invites
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  JOIN conversation_members m
+    ON m.conversation_uuid = c.conversation_uuid
+   AND m.account_uuid = NEW.account_uuid
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_pending_invite_requires_group_member');
+END;
+
+CREATE TRIGGER conversation_group_pending_invites_require_matching_commit_and_welcome
+BEFORE UPDATE OF device_uuid, key_package_uuid, commit_delivery_uuid,
+  welcome_delivery_uuid, device_welcome_delivery_uuid
+ON conversation_group_pending_invites
+WHEN NEW.device_uuid IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM mls_key_packages kp
+    JOIN conversations c ON c.conversation_uuid = NEW.conversation_uuid
+    JOIN conversation_groups group_info ON group_info.conversation_uuid = NEW.conversation_uuid
+    JOIN account_devices target_device
+      ON target_device.device_uuid = kp.device_uuid
+     AND target_device.account_uuid = kp.account_uuid
+     AND target_device.revoked_at IS NULL
+    JOIN mls_deliveries commit_delivery
+      ON commit_delivery.delivery_uuid = NEW.commit_delivery_uuid
+     AND commit_delivery.conversation_uuid = NEW.conversation_uuid
+     AND commit_delivery.packet_type = 'commit'
+     AND commit_delivery.sender_device_uuid IS NOT NULL
+    JOIN conversation_group_devices sender_membership
+      ON sender_membership.conversation_uuid = NEW.conversation_uuid
+     AND sender_membership.account_uuid = commit_delivery.sender_uuid
+     AND sender_membership.device_uuid = commit_delivery.sender_device_uuid
+    WHERE kp.package_uuid = NEW.key_package_uuid
+      AND kp.account_uuid = NEW.account_uuid
+      AND kp.device_uuid = NEW.device_uuid
+      AND kp.claimed_by_account_uuid = commit_delivery.sender_uuid
+      AND kp.claimed_by_device_uuid = commit_delivery.sender_device_uuid
+      AND kp.claimed_at IS NOT NULL
+      AND (
+        (commit_delivery.sender_uuid = c.created_by
+          AND commit_delivery.sender_device_uuid = group_info.created_by_device_uuid)
+        OR commit_delivery.sender_uuid = NEW.account_uuid
+      )
+      AND (
+        (NEW.welcome_delivery_uuid IS NOT NULL
+          AND NEW.device_welcome_delivery_uuid IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM mls_deliveries welcome_delivery
+            WHERE welcome_delivery.delivery_uuid = NEW.welcome_delivery_uuid
+              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
+              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
+              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
+              AND welcome_delivery.packet_type = 'welcome'
+              AND welcome_delivery.recipient_uuid = NEW.account_uuid
+              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
+          ))
+        OR
+        (NEW.welcome_delivery_uuid IS NULL
+          AND NEW.device_welcome_delivery_uuid IS NOT NULL
+          AND EXISTS (
+            SELECT 1
+            FROM mls_device_welcome_deliveries welcome_delivery
+            WHERE welcome_delivery.delivery_uuid = NEW.device_welcome_delivery_uuid
+              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
+              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
+              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
+              AND welcome_delivery.recipient_uuid = NEW.account_uuid
+              AND welcome_delivery.recipient_device_uuid = NEW.device_uuid
+              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
+          ))
+      )
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_pending_invite_requires_matching_device_commit_and_welcome');
+END;
+
+-- The target device is proven independently from every other device on the
+-- account. The same account can therefore have multiple authenticated MLS leaves.
+CREATE TABLE conversation_group_devices_new (
+  conversation_uuid TEXT NOT NULL
+    REFERENCES conversation_groups(conversation_uuid) ON DELETE CASCADE,
+  account_uuid TEXT NOT NULL REFERENCES accounts(account_uuid) ON DELETE CASCADE,
+  device_uuid TEXT NOT NULL REFERENCES account_devices(device_uuid) ON DELETE CASCADE,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (conversation_uuid, account_uuid, device_uuid),
+  UNIQUE (conversation_uuid, device_uuid)
+);
+
+INSERT INTO conversation_group_devices_new (
+  conversation_uuid, account_uuid, device_uuid, joined_at
+)
+SELECT conversation_uuid, account_uuid, device_uuid, joined_at
+FROM conversation_group_devices;
+
+DROP TABLE conversation_group_devices;
+ALTER TABLE conversation_group_devices_new RENAME TO conversation_group_devices;
+
+CREATE INDEX IF NOT EXISTS conversation_group_devices_account
+  ON conversation_group_devices(account_uuid, device_uuid, conversation_uuid);
+
+CREATE TRIGGER conversation_group_devices_require_active_member_device
+BEFORE INSERT ON conversation_group_devices
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  JOIN conversation_members m
+    ON m.conversation_uuid = c.conversation_uuid
+   AND m.account_uuid = NEW.account_uuid
+  JOIN account_devices d
+    ON d.device_uuid = NEW.device_uuid
+   AND d.account_uuid = NEW.account_uuid
+   AND d.revoked_at IS NULL
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_device_must_be_active_member_device');
+END;
+
+CREATE TRIGGER conversation_group_devices_require_creator_or_accepted_welcome
+BEFORE INSERT ON conversation_group_devices
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversation_groups g
+  JOIN conversations c ON c.conversation_uuid = g.conversation_uuid
+  WHERE g.conversation_uuid = NEW.conversation_uuid
+    AND c.created_by = NEW.account_uuid
+    AND g.created_by_device_uuid = NEW.device_uuid
+)
+AND NOT EXISTS (
+  SELECT 1
+  FROM conversation_group_pending_invites pending
+  JOIN mls_device_delivery_receipts receipt
+    ON receipt.delivery_uuid = pending.welcome_delivery_uuid
+   AND receipt.account_uuid = pending.account_uuid
+   AND receipt.device_uuid = pending.device_uuid
+   AND receipt.delivered_at IS NOT NULL
+  WHERE pending.conversation_uuid = NEW.conversation_uuid
+    AND pending.account_uuid = NEW.account_uuid
+    AND pending.device_uuid = NEW.device_uuid
+    AND pending.key_package_uuid IS NOT NULL
+    AND pending.commit_delivery_uuid IS NOT NULL
+    AND pending.welcome_delivery_uuid IS NOT NULL
+)
+AND NOT EXISTS (
+  SELECT 1
+  FROM conversation_group_pending_invites pending
+  JOIN mls_device_welcome_deliveries welcome
+    ON welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+   AND welcome.conversation_uuid = pending.conversation_uuid
+   AND welcome.recipient_uuid = pending.account_uuid
+   AND welcome.recipient_device_uuid = pending.device_uuid
+   AND welcome.delivered_at IS NOT NULL
+  WHERE pending.conversation_uuid = NEW.conversation_uuid
+    AND pending.account_uuid = NEW.account_uuid
+    AND pending.device_uuid = NEW.device_uuid
+    AND pending.key_package_uuid = welcome.key_package_uuid
+    AND pending.commit_delivery_uuid IS NOT NULL
+    AND pending.device_welcome_delivery_uuid IS NOT NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_device_requires_creator_or_accepted_welcome');
+END;
+
+-- A device Welcome is created only by an already-joined device of that account,
+-- and is delivered only to the exact active sibling device that owns the package.
+CREATE TRIGGER mls_device_welcome_deliveries_require_targeted_claim
+BEFORE INSERT ON mls_device_welcome_deliveries
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  JOIN conversation_members member
+    ON member.conversation_uuid = c.conversation_uuid
+   AND member.account_uuid = NEW.sender_uuid
+  JOIN conversation_group_devices joined_sender
+    ON joined_sender.conversation_uuid = c.conversation_uuid
+   AND joined_sender.account_uuid = NEW.sender_uuid
+   AND joined_sender.device_uuid = NEW.sender_device_uuid
+  JOIN account_devices sender_device
+    ON sender_device.device_uuid = NEW.sender_device_uuid
+   AND sender_device.account_uuid = NEW.sender_uuid
+   AND sender_device.revoked_at IS NULL
+  JOIN account_devices target_device
+    ON target_device.device_uuid = NEW.recipient_device_uuid
+   AND target_device.account_uuid = NEW.recipient_uuid
+   AND target_device.revoked_at IS NULL
+  JOIN mls_key_packages kp
+    ON kp.package_uuid = NEW.key_package_uuid
+   AND kp.account_uuid = NEW.recipient_uuid
+   AND kp.device_uuid = NEW.recipient_device_uuid
+   AND kp.claimed_by_account_uuid = NEW.sender_uuid
+   AND kp.claimed_by_device_uuid = NEW.sender_device_uuid
+   AND kp.claimed_at IS NOT NULL
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+    AND NEW.sender_uuid = NEW.recipient_uuid
+    AND NEW.sender_device_uuid <> NEW.recipient_device_uuid
+    AND NOT EXISTS (
+      SELECT 1 FROM conversation_group_devices already_joined
+      WHERE already_joined.conversation_uuid = NEW.conversation_uuid
+        AND already_joined.account_uuid = NEW.recipient_uuid
+        AND already_joined.device_uuid = NEW.recipient_device_uuid
+    )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'MLS device Welcome must target an active, claimed sibling device');
+END;
