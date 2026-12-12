@@ -3203,7 +3203,7 @@ const automaticGroupInvitationInFlight = new Set<string>();
 const automaticGroupInvitationRetryAt = new Map<string, number>();
 const groupDeviceJoinInFlight = new Set<string>();
 const backgroundGroupInvitationRetryTimers = new Map<string, number>();
-let backgroundGroupInvitationQueue: Promise<void> = Promise.resolve();
+const backgroundGroupInvitationTasks = new Map<string, Promise<void>>();
 const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
@@ -4507,11 +4507,12 @@ function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): stri
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let activeMlsInboxCursor: string | undefined;
 let mlsSyncBusy = false;
+const mlsSyncInFlight = new Set<string>();
 const mlsSyncRetryTimers = new Map<string, number>();
 const mlsSyncRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 let mlsPackageListBusy = false;
-let mlsSendBusy = false;
-let mlsInvitationBusy = false;
+const mlsSendInFlight = new Set<string>();
+const mlsInvitationInFlight = new Set<string>();
 let pendingActiveMlsSyncConversationId: string | null = null;
 let mlsKeyPackagePublishBusy = false;
 let activeMlsJoined = false;
@@ -4557,49 +4558,65 @@ function canQueuePendingGroupMessage(): boolean {
   });
 }
 
+function isMlsSendBusy(conversationId: string | null | undefined): boolean {
+  return Boolean(conversationId && mlsSendInFlight.has(conversationId));
+}
+
+function isMlsInvitationBusy(conversationId: string | null | undefined): boolean {
+  return Boolean(conversationId && mlsInvitationInFlight.has(conversationId));
+}
+
 function flushPendingActiveMlsSync(): void {
   const pendingConversationId = pendingActiveMlsSyncConversationId;
-  if (!pendingConversationId || mlsSendBusy || mlsInvitationBusy || mlsSyncBusy) return;
+  if (!pendingConversationId ||
+      isMlsSendBusy(pendingConversationId) ||
+      isMlsInvitationBusy(pendingConversationId) ||
+      mlsSyncInFlight.has(pendingConversationId)) return;
   pendingActiveMlsSyncConversationId = null;
   if (activeConversationId !== pendingConversationId || !activeConversation) return;
   queueMicrotask(() => {
-    if (activeConversationId === pendingConversationId && !mlsSendBusy && !mlsInvitationBusy) {
+    if (activeConversationId === pendingConversationId &&
+        !isMlsSendBusy(pendingConversationId) &&
+        !isMlsInvitationBusy(pendingConversationId)) {
       void runAutomaticMlsConversationSetup(pendingConversationId);
     }
   });
 }
 
-function setMlsInvitationBusy(busy: boolean): void {
-  mlsInvitationBusy = busy;
+function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
+  if (busy) mlsInvitationInFlight.add(conversationId);
+  else mlsInvitationInFlight.delete(conversationId);
+  if (activeConversationId !== conversationId) return;
   if (!busy) flushPendingActiveMlsSync();
-  if (mlsSyncButton) mlsSyncButton.disabled = busy || mlsSyncBusy;
-  if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
-  if (mlsMessageSend) {
-    const canQueueDirectMessage = canQueueDirectConversationMessage();
-    const canQueueGroupMessage = canQueuePendingGroupMessage();
-    mlsMessageSend.disabled =
-      busy || (!activeMlsJoined && !canQueueDirectMessage && !canQueueGroupMessage) ||
-      mlsSendBusy ||
-      pendingMlsDraftSendConversationId === activeConversationId;
+  if (mlsSyncButton) {
+    mlsSyncButton.disabled = busy || mlsSyncBusy;
   }
+  if (mlsRefreshPackagesButton) {
+    mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
+  }
+  updateMlsComposerAvailability(activeMlsJoined);
 }
 
-async function waitForMlsGroupOperationIdle(timeoutMs = 15_000): Promise<void> {
+async function waitForMlsGroupOperationIdle(
+  conversationId: string,
+  timeoutMs = 15_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (mlsSyncBusy || mlsSendBusy) {
+  while (mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId)) {
     if (Date.now() >= deadline) {
       throw new Error(
-        "Фоновая MLS-операция не завершилась вовремя " +
-        "(sync=" + String(mlsSyncBusy) + ", send=" + String(mlsSendBusy) + "). " +
-        "Повтори приглашение после обновления переписки.",
+        "MLS-операция этой группы не завершилась вовремя " +
+        "(sync=" + String(mlsSyncInFlight.has(conversationId)) +
+        ", send=" + String(isMlsSendBusy(conversationId)) + "). " +
+        "Повтори действие после обновления переписки.",
       );
     }
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
 
-async function waitForMlsSyncIdle(): Promise<void> {
-  while (mlsSyncBusy) {
+async function waitForMlsConversationSyncIdle(conversationId: string): Promise<void> {
+  while (mlsSyncInFlight.has(conversationId)) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
@@ -5250,7 +5267,7 @@ async function inviteMlsKeyPackage(
   const currentManager = mlsGroupManager;
   const requireActiveContext = requestedConversationId === undefined;
   const conversationId = requestedConversationId ?? activeConversation?.conversation_uuid;
-  if (!currentManager || !conversationId || mlsInvitationBusy) return false;
+  if (!currentManager || !conversationId || isMlsInvitationBusy(conversationId)) return false;
   const isTargetActive = () =>
     activeConversationId === conversationId &&
     activeConversation?.conversation_uuid === conversationId;
@@ -5262,13 +5279,13 @@ async function inviteMlsKeyPackage(
     if (isTargetActive() && mlsSetupStatus) mlsSetupStatus.textContent = message;
   };
 
-  setMlsInvitationBusy(true);
+  setMlsInvitationBusy(conversationId, true);
   let invitationFlushed = false;
   try {
-    // A background sync may hold the group's exclusive Web Lock. Reserve the
-    // invitation first so no new sync/send starts, then wait for the lease.
+    // Reserve only this conversation. The manager's Web Lock remains exclusive
+    // per MLS group, while unrelated groups can prepare their invitations concurrently.
     setTargetStatus("Ожидаем завершения фоновой синхронизации…");
-    await waitForMlsGroupOperationIdle();
+    await waitForMlsGroupOperationIdle(conversationId);
     if (requireActiveContext && !isTargetActive()) {
       throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
     }
@@ -5314,9 +5331,9 @@ async function inviteMlsKeyPackage(
       scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
-    setMlsInvitationBusy(false);
-    // A creator may have several independent pending groups. Once this
-    // invitation releases the account-level MLS operation lock, resume them.
+    setMlsInvitationBusy(conversationId, false);
+    // Reconcile all pending groups; each conversation now owns an independent
+    // invitation task and MLS state lock.
     queueAllBackgroundGroupInvitations();
   }
 
@@ -5340,13 +5357,16 @@ function scheduleBackgroundGroupInvitationRetry(conversationId: string, delayMs 
 }
 
 function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
-  const operation = backgroundGroupInvitationQueue.then(async () => {
+  const existingTask = backgroundGroupInvitationTasks.get(conversationId);
+  if (existingTask) return existingTask;
+
+  const operation = (async () => {
     const conversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId && item.kind === "group");
     const manager = mlsGroupManager;
     if (!conversation || !manager || !activeDeviceSession ||
         !navigator.onLine || document.visibilityState !== "visible" ||
-        activeConversationId === conversationId || mlsInvitationBusy) return;
+        activeConversationId === conversationId || isMlsInvitationBusy(conversationId)) return;
 
     try {
       const roster = await messagingApi.groupMembers(conversationId);
@@ -5396,11 +5416,23 @@ function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
       console.warn("[SKY] Background group invitation reconciliation failed:", publicError(error));
       scheduleBackgroundGroupInvitationRetry(conversationId, 15_000);
     }
-  });
-  backgroundGroupInvitationQueue = operation.then(() => undefined, () => undefined);
+  })();
+
+  backgroundGroupInvitationTasks.set(conversationId, operation);
+  void operation.then(
+    () => {
+      if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
+        backgroundGroupInvitationTasks.delete(conversationId);
+      }
+    },
+    () => {
+      if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
+        backgroundGroupInvitationTasks.delete(conversationId);
+      }
+    },
+  );
   return operation;
 }
-
 function queueAllBackgroundGroupInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "group" &&
@@ -5414,7 +5446,8 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   if (!manager || !conversation || activeInvitationRole !== "initiator" ||
-      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy || mlsInvitationBusy ||
+      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy ||
+      isMlsInvitationBusy(conversation.conversation_uuid) ||
       (conversation.kind !== "group" && activeMlsJoined)) return;
   mlsPackageListBusy = true;
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
@@ -5577,7 +5610,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageSend.disabled = !canEnableMlsMessageSend({
       joined,
       canQueueDraft: canQueueDirectMessage || canQueueGroupMessage,
-      busy: mlsSendBusy || mlsInvitationBusy,
+      busy: isMlsSendBusy(activeConversationId) || isMlsInvitationBusy(activeConversationId),
     }) || pendingMlsDraftSendConversationId === activeConversationId;
   }
 }
@@ -5842,13 +5875,15 @@ async function syncActiveMlsConversation(): Promise<void> {
       pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
       return;
     }
-    if (mlsSendBusy || mlsInvitationBusy) {
-      // The event has been received; retry exactly once when the send/invite
-      // transaction releases the MLS state lock instead of polling the inbox.
+    if (isMlsSendBusy(conversation.conversation_uuid) ||
+        isMlsInvitationBusy(conversation.conversation_uuid)) {
+      // The event has been received; retry once this conversation's own
+      // send/invitation transaction releases its MLS state lock.
       pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
       return;
     }
     mlsSyncBusy = true;
+    mlsSyncInFlight.add(conversation.conversation_uuid);
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
@@ -6000,8 +6035,11 @@ async function syncActiveMlsConversation(): Promise<void> {
         message.message.fill(0);
         message.authenticatedData.fill(0);
       }
-      mlsSyncBusy = false;
-      if (mlsSyncButton) mlsSyncButton.disabled = mlsInvitationBusy;
+      mlsSyncInFlight.delete(conversation.conversation_uuid);
+      mlsSyncBusy = mlsSyncInFlight.size > 0;
+      if (mlsSyncButton) {
+        mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) || mlsSyncBusy;
+      }
       updateMlsComposerAvailability(activeMlsJoined);
       if (activeMlsJoined &&
           pendingMlsDraftSendConversationId === activeConversationId &&
@@ -6116,7 +6154,8 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
 
   await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
-      mlsSyncBusy || mlsSendBusy || mlsInvitationBusy || mlsPackageListBusy ||
+      mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
+      isMlsInvitationBusy(conversationId) || mlsPackageListBusy ||
       mlsKeyPackagePublishBusy) return;
 
   // The original creator device owns the initial MLS epoch. Create that
@@ -6170,7 +6209,8 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     if (activeConversationId !== conversationId || activeConversation !== conversation) return;
     await syncActiveMlsConversation();
     if (activeConversationId !== conversationId || activeConversation !== conversation ||
-        !activeMlsJoined || mlsSyncBusy || mlsSendBusy || mlsInvitationBusy) return;
+        !activeMlsJoined || mlsSyncInFlight.has(conversationId) ||
+        isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) return;
   }
 
   const pendingGroupKeyPackage = shouldRetryMlsGroupKeyPackageDiscovery(
@@ -6417,8 +6457,8 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   const conversationId = activeConversationId;
   const text = mlsMessageInput?.value ?? "";
   if (!manager || !conversationId || !mlsMessageInput ||
-      !mlsMessageSend || mlsSendBusy || mlsInvitationBusy ||
-      text.trim().length === 0) return;
+      !mlsMessageSend || isMlsSendBusy(conversationId) ||
+      isMlsInvitationBusy(conversationId) || text.trim().length === 0) return;
   if (!activeMlsJoined) {
     const queueDirect = canQueueDirectConversationMessage();
     const queueGroup = canQueuePendingGroupMessage();
@@ -6442,13 +6482,13 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
   }
   const directConversation = activeConversation?.kind === "direct";
   let plaintext = new Uint8Array(0);
-  mlsSendBusy = true;
+  mlsSendInFlight.add(conversationId);
   updateMlsComposerAvailability(activeMlsJoined);
   let queued = false;
   try {
     // Background inbox sync temporarily owns the MLS state lock. Wait only
     // after an explicit Send click; the composer stays available during sync.
-    if (mlsSyncBusy) await waitForMlsSyncIdle();
+    await waitForMlsConversationSyncIdle(conversationId);
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
@@ -6484,7 +6524,6 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
         if (mlsMessageStatus) mlsMessageStatus.textContent = directConversation
           ? "Сообщение отправлено. Ждём подтверждения собеседника."
           : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение собеседника.";
-        mlsSendBusy = false;
         updateMlsComposerAvailability(activeMlsJoined);
         await syncActiveMlsConversation();
       }
@@ -6516,7 +6555,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     }
   } finally {
     plaintext.fill(0);
-    mlsSendBusy = false;
+    mlsSendInFlight.delete(conversationId);
     updateMlsComposerAvailability(activeMlsJoined);
     flushPendingActiveMlsSync();
   }
