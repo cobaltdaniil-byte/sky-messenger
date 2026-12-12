@@ -7083,9 +7083,9 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // never encrypted or delivered until sync confirms this device has joined.
       pendingMlsDraftSendConversationId = conversationId;
       updateMlsComposerAvailability(false);
-      setMlsMessageStatus(queueGroup
-        ? "Текст оставлен в поле. После завершения защищённого подключения участника SKY автоматически отправит сообщение."
-        : "Отправим сообщение автоматически после защищённого подключения.");
+      setMlsMessageStatus(
+        "Сообщение отправится автоматически, когда защищённое подключение будет готово.",
+      );
       return;
     }
 
