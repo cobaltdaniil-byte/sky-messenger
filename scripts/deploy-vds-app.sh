@@ -6,6 +6,8 @@ set -Eeuo pipefail
 APP_DIR="/opt/sky-messenger/vds-migration"
 DB_ENV="/etc/sky-messenger/database.env"
 AUTH_ENV="/etc/sky-messenger/auth.env"
+VOICE_ENV="/etc/sky-messenger/voice.env"
+VOICE_SECRET_FILE="/etc/sky-messenger/voice-turn.secret"
 DOMAIN="msg.cobaltinc.ru"
 EXPECTED_IPV4="194.147.114.241"
 SERVICE_FILE="/etc/systemd/system/sky-messenger.service"
@@ -65,6 +67,24 @@ node "$APP_DIR/scripts/provision-vds-auth.mjs"
 [[ -s "$AUTH_ENV" ]] || fail "VDS authentication file was not created."
 [[ "$(stat -c '%a' "$AUTH_ENV")" == "640" ]] || fail "auth.env must have mode 0640."
 [[ "$(stat -c '%U:%G' "$AUTH_ENV")" == "root:skyapp" ]] || fail "auth.env must be owned by root:skyapp."
+
+# TURN REST uses one persistent host-only secret shared by coturn and the API.
+# Generate it once; later deployments reuse it without changing active call credentials.
+if [[ ! -s "$VOICE_SECRET_FILE" ]]; then
+  openssl rand -hex 32 > "$VOICE_SECRET_FILE"
+  chown root:root "$VOICE_SECRET_FILE"
+  chmod 0600 "$VOICE_SECRET_FILE"
+fi
+VOICE_TURN_SECRET="$(cat "$VOICE_SECRET_FILE")"
+[[ "$VOICE_TURN_SECRET" =~ ^[0-9a-f]{64}$ ]] || fail "The protected TURN secret is invalid."
+VOICE_TURN_SECRET_B64="$(printf '%s' "$VOICE_TURN_SECRET" | base64 -w0)"
+cat > "$VOICE_ENV" <<VOICEENV
+VOICE_STUN_URLS=stun:$DOMAIN:3478
+VOICE_TURN_URLS=turn:$DOMAIN:3478?transport=udp,turn:$DOMAIN:3478?transport=tcp,turns:$DOMAIN:5349?transport=tcp
+VOICE_TURN_SECRET_B64=$VOICE_TURN_SECRET_B64
+VOICEENV
+chown root:skyapp "$VOICE_ENV"
+chmod 0640 "$VOICE_ENV"
 
 # Apply migrations idempotently and compile the client with the public key for this exact OPAQUE server identity.
 sudo -u skyapp -H -- bash -lc '
@@ -129,6 +149,7 @@ Environment=PORT=3000
 Environment=AUTH_ENABLED=true
 EnvironmentFile=/etc/sky-messenger/database.env
 EnvironmentFile=/etc/sky-messenger/auth.env
+EnvironmentFile=/etc/sky-messenger/voice.env
 ExecStart=/usr/bin/node --import tsx ./server/index.ts
 Restart=on-failure
 RestartSec=3
@@ -178,7 +199,7 @@ printf '%s' "$STATUS_JSON" | node --input-type=module -e '
 # may map the server's own hostname to 127.0.1.1 and override getent's answer.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils
+apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils coturn
 DNS_IPV4="$( { dig +time=3 +tries=1 @1.1.1.1 +short "$DOMAIN" A; dig +time=3 +tries=1 @8.8.8.8 +short "$DOMAIN" A; } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u || true)"
 if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
   printf '[vds] Node app is running locally, but public DNS does not point %s to %s.\n' "$DOMAIN" "$EXPECTED_IPV4" >&2
@@ -221,6 +242,61 @@ else
 fi
 [[ -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]] || fail "Let's Encrypt fullchain certificate is missing."
 [[ -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem" ]] || fail "Let's Encrypt private key is missing."
+
+# Configure coturn with the same host-only secret used by the API. The TURN
+# username/credential returned to each browser is short-lived (15 minutes).
+TURN_LOCAL_IPV4="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \\([^ ]*\\).*/\\1/p' | head -n 1)"
+if [[ -n "$TURN_LOCAL_IPV4" && "$TURN_LOCAL_IPV4" != "$EXPECTED_IPV4" ]]; then
+  TURN_EXTERNAL_IP="$EXPECTED_IPV4/$TURN_LOCAL_IPV4"
+else
+  TURN_EXTERNAL_IP="$EXPECTED_IPV4"
+fi
+install -d -o root -g root -m 0755 /etc/turnserver
+cat > /etc/turnserver.conf <<TURNCONF
+listening-port=3478
+tls-listening-port=5349
+realm=$DOMAIN
+server-name=$DOMAIN
+fingerprint
+use-auth-secret
+static-auth-secret=$VOICE_TURN_SECRET
+external-ip=$TURN_EXTERNAL_IP
+min-port=49152
+max-port=49252
+cert=/etc/letsencrypt/live/$DOMAIN/fullchain.pem
+pkey=/etc/letsencrypt/live/$DOMAIN/privkey.pem
+no-cli
+no-loopback-peers
+no-multicast-peers
+TURNCONF
+chown root:turnserver /etc/turnserver.conf
+chmod 0640 /etc/turnserver.conf
+id turnserver >/dev/null 2>&1 || fail "coturn did not create its service account."
+adduser turnserver ssl-cert >/dev/null 2>&1 || true
+if [[ -f /etc/default/coturn ]]; then
+  if grep -q '^TURNSERVER_ENABLED=' /etc/default/coturn; then
+    sed -i 's/^TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
+  else
+    printf '\\nTURNSERVER_ENABLED=1\\n' >> /etc/default/coturn
+  fi
+else
+  printf 'TURNSERVER_ENABLED=1\\n' > /etc/default/coturn
+fi
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw allow 3478/udp >/dev/null
+  ufw allow 3478/tcp >/dev/null
+  ufw allow 5349/tcp >/dev/null
+  ufw allow 49152:49252/udp >/dev/null
+fi
+systemctl enable --now coturn
+systemctl restart coturn
+systemctl is-active --quiet coturn || fail "coturn did not become active."
+ss -H -luntp | grep -Eq ':(3478|5349)([[:space:]]|$)' || fail "coturn listener ports are not open."
+TURN_TLS_SUBJECT="$(printf '\\n' | timeout 10 openssl s_client -connect 127.0.0.1:5349 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
+[[ -n "$TURN_TLS_SUBJECT" ]] || fail "coturn TLS listener did not present its certificate."
+printf '[vds] TURN_RELAY_READY domain=%s udp=3478 tcp=3478 tls=5349 relay=49152-49252/udp\\n' "$DOMAIN"
+systemctl restart sky-messenger
+curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null || fail "Node API health failed after TURN configuration."
 
 # Always restore the complete HTTPS vhost after certbot renew. Do not rely on
 # certbot renew to recreate Nginx SSL listeners after this file is replaced.
@@ -268,6 +344,7 @@ cat > /etc/letsencrypt/renewal-hooks/deploy/reload-sky-nginx.sh <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
 systemctl reload nginx
+systemctl try-restart coturn
 HOOK
 chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/reload-sky-nginx.sh
 
