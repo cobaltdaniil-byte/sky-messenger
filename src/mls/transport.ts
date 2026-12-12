@@ -518,6 +518,7 @@ async function publishKeyPackage(
 
   try {
     const pendingGroups = await db.prepare(`
+      -- Ordinary member invitations wake the group creator's registered device.
       SELECT DISTINCT conversation.created_by AS account_uuid,
         group_info.created_by_device_uuid AS device_uuid, pending.conversation_uuid
       FROM conversation_group_pending_invites pending
@@ -532,7 +533,31 @@ async function publishKeyPackage(
       WHERE pending.account_uuid = ?
         AND pending.device_uuid IS NULL
         AND conversation.created_by <> ?
-    `).bind(account.accountUuid, account.accountUuid).all<{
+
+      UNION
+
+      -- Same-account device re-joins must wake an already-joined sibling
+      -- device, not only the group creator. That sibling owns the current
+      -- MLS epoch and is the only one allowed to issue the targeted Welcome.
+      SELECT DISTINCT pending.account_uuid AS account_uuid,
+        source_membership.device_uuid AS device_uuid, pending.conversation_uuid
+      FROM conversation_group_pending_invites pending
+      INNER JOIN conversation_group_devices source_membership
+        ON source_membership.conversation_uuid = pending.conversation_uuid
+       AND source_membership.account_uuid = pending.account_uuid
+      INNER JOIN account_devices source_device
+        ON source_device.device_uuid = source_membership.device_uuid
+       AND source_device.account_uuid = source_membership.account_uuid
+       AND source_device.revoked_at IS NULL
+      WHERE pending.account_uuid = ?
+        AND pending.device_uuid IS NULL
+        AND source_membership.device_uuid <> ?
+    `).bind(
+      account.accountUuid,
+      account.accountUuid,
+      account.accountUuid,
+      deviceId,
+    ).all<{
       account_uuid: string;
       device_uuid: string;
       conversation_uuid: string;
