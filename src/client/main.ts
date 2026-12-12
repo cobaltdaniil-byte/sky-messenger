@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -6165,8 +6165,10 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
       activeGroupPendingRejoin = true;
       if (roster.pendingInvite && roster.pendingInvite.publicId !== activeAccountPublicId) {
         // Keep this device idle while a different member uses the single
-        // serialized Commit/Welcome slot.
+        // serialized Commit/Welcome slot. Retry with bounded backoff even if
+        // its completion event is missed while this browser is suspended.
         activeInvitationRole = null;
+        scheduleMlsConversationSyncRetry(conversationId);
       } else {
         activeInvitationRole = "recipient";
         if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
@@ -6180,7 +6182,11 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
             const message = publicError(error);
             // Another serialized member invitation may be finishing. Its ACK or
             // structural event will retry this device join; do not spin or weaken MLS.
-            if (!/group_invitation_pending/u.test(message)) {
+            if (/group_invitation_pending/u.test(message)) {
+              // The serialized invite may have appeared after the roster read.
+              // Retry after its ACK rather than stranding this same-account join.
+              scheduleMlsConversationSyncRetry(conversationId);
+            } else {
               console.warn("[SKY] Background group device join request failed:", message);
               if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
             }
@@ -6571,24 +6577,20 @@ async function sendMlsMessageFromComposer(): Promise<void> {
 
     if (activeConversation?.kind === "group") {
       const pendingInvite = activeGroupMembersResult?.pendingInvite;
-      let reason: string;
-      let code: string;
-      if (!activeGroupRosterVerified) {
-        code = "GROUP_ROSTER_NOT_VERIFIED";
-        reason = "сервер ещё не подтвердил состав участников этой группы";
-      } else if (activeGroupPendingRejoin) {
-        code = "MLS_DEVICE_REJOIN_PENDING";
-        reason = "это устройство ожидает нового персонального приглашения Welcome";
-      } else if (pendingInvite && pendingInvite.publicId !== activeAccountPublicId) {
-        code = "GROUP_INVITATION_IN_PROGRESS";
-        reason = "сейчас в группе подключается другой участник";
-      } else if (pendingInvite) {
-        code = "MLS_WELCOME_PENDING";
-        reason = "защищённое приглашение ещё не принято этим устройством";
-      } else {
-        code = "MLS_DEVICE_NOT_JOINED";
-        reason = "это устройство ещё не вступило в защищённую MLS-группу";
-      }
+      const code = getGroupMlsSendBlockCode({
+        rosterVerified: activeGroupRosterVerified,
+        pendingInvitePublicId: pendingInvite?.publicId ?? null,
+        activeAccountPublicId,
+        pendingRejoin: activeGroupPendingRejoin,
+      });
+      const reasonByCode: Record<typeof code, string> = {
+        GROUP_ROSTER_NOT_VERIFIED: "сервер ещё не подтвердил состав участников этой группы",
+        GROUP_INVITATION_IN_PROGRESS: "сейчас в группе подключается другой участник; после его защищённого подключения этот запрос на Welcome будет повторён автоматически",
+        MLS_DEVICE_REJOIN_PENDING: "это устройство ожидает нового персонального приглашения Welcome от другого устройства этого аккаунта",
+        MLS_WELCOME_PENDING: "защищённое приглашение ещё не принято этим устройством",
+        MLS_DEVICE_NOT_JOINED: "это устройство ещё не вступило в защищённую MLS-группу",
+      };
+      const reason = reasonByCode[code];
       setMlsMessageStatus(
         "ОШИБКА " + code + ": сообщение не отправлено, потому что " + reason +
         ". Текст оставлен в поле. Дождись подключения или обнови группу.",
