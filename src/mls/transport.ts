@@ -2032,137 +2032,197 @@ async function finalizeGroupInvitation(
   const conversation = await db.prepare(
     "SELECT kind, created_by FROM conversations WHERE conversation_uuid = ?",
   ).bind(conversationId).first<{ kind: string; created_by: string }>();
-  // Legacy direct-message transports may not materialize the conversation
-  // index row. Membership was already authenticated above; only a known
-  // named group enters the stronger group-specific finalization path.
   if (!conversation || conversation.kind !== "group") {
-    // Direct conversations already use account-level Welcome receipts. This
-    // signed acknowledgement confirms the sender may retire its durable pair.
     return json({ ok: true, group: false, finalized: true, duplicate: false });
-  }
-  if (conversation.created_by !== account.accountUuid) {
-    return json({ error: "group_creator_required" }, 403);
   }
 
   try {
-    const creator = await db.prepare(
-      "SELECT created_by_device_uuid FROM conversation_groups WHERE conversation_uuid = ?",
-    ).bind(conversationId).first<{ created_by_device_uuid: string }>();
-    if (!creator) return json({ error: "group_not_found" }, 404);
-    if (creator.created_by_device_uuid !== senderDevice.deviceId) {
-      return json({ error: "group_creator_device_required" }, 403);
-    }
+    const senderMembership = await db.prepare(`
+      SELECT 1 AS ok
+      FROM conversation_group_devices joined
+      INNER JOIN account_devices device
+        ON device.device_uuid = joined.device_uuid
+       AND device.account_uuid = joined.account_uuid
+       AND device.revoked_at IS NULL
+      WHERE joined.conversation_uuid = ?
+        AND joined.account_uuid = ?
+        AND joined.device_uuid = ?
+    `).bind(conversationId, account.accountUuid, senderDevice.deviceId).first<{ ok: number }>();
+    if (!senderMembership) return json({ error: "group_device_not_joined" }, 403);
 
     interface InvitationMatch {
       account_uuid: string;
+      public_id: string;
       device_uuid: string;
       key_package_uuid: string;
       commit_delivery_uuid: string;
-      welcome_delivery_uuid: string;
+      welcome_delivery_uuid: string | null;
+      device_welcome_delivery_uuid: string | null;
       pending_device_uuid: string | null;
     }
-    const match = await db.prepare([
-      "SELECT pending.account_uuid, package.device_uuid, package.package_uuid AS key_package_uuid,",
-      " commit_delivery.delivery_uuid AS commit_delivery_uuid,",
-      " welcome_delivery.delivery_uuid AS welcome_delivery_uuid,",
-      " pending.device_uuid AS pending_device_uuid",
-      "FROM conversation_group_pending_invites pending",
-      "INNER JOIN conversations conversation",
-      " ON conversation.conversation_uuid = pending.conversation_uuid",
-      "INNER JOIN conversation_groups group_info",
-      " ON group_info.conversation_uuid = pending.conversation_uuid",
-      "INNER JOIN mls_key_packages package",
-      " ON package.package_uuid = ?",
-      " AND package.account_uuid = pending.account_uuid",
-      " AND package.claimed_by_account_uuid = conversation.created_by",
-      " AND package.claimed_at IS NOT NULL",
-      "INNER JOIN account_devices target_device",
-      " ON target_device.device_uuid = package.device_uuid",
-      " AND target_device.account_uuid = package.account_uuid",
-      " AND target_device.revoked_at IS NULL",
-      "INNER JOIN mls_deliveries commit_delivery",
-      " ON commit_delivery.conversation_uuid = pending.conversation_uuid",
-      " AND commit_delivery.sender_uuid = conversation.created_by",
-      " AND commit_delivery.packet_type = 'commit'",
-      " AND commit_delivery.client_message_id = ?",
-      " AND commit_delivery.expires_at > ?",
-      "INNER JOIN mls_delivery_exclusions exclusion",
-      " ON exclusion.delivery_uuid = commit_delivery.delivery_uuid",
-      " AND exclusion.excluded_account_uuid = pending.account_uuid",
-      " AND exclusion.excluded_device_uuid = package.device_uuid",
-      " AND exclusion.key_package_uuid = package.package_uuid",
-      "INNER JOIN mls_deliveries welcome_delivery",
-      " ON welcome_delivery.conversation_uuid = pending.conversation_uuid",
-      " AND welcome_delivery.sender_uuid = conversation.created_by",
-      " AND welcome_delivery.packet_type = 'welcome'",
-      " AND welcome_delivery.client_message_id = ?",
-      " AND welcome_delivery.recipient_uuid = pending.account_uuid",
-      " AND welcome_delivery.key_package_uuid = package.package_uuid",
-      " AND welcome_delivery.expires_at > ?",
-      "WHERE pending.conversation_uuid = ?",
-      " AND conversation.kind = 'group'",
-      " AND conversation.created_by = ?",
-      " AND group_info.created_by_device_uuid = ?",
-      " AND (pending.device_uuid IS NULL OR (",
-      "   pending.device_uuid = package.device_uuid",
-      "   AND pending.key_package_uuid = package.package_uuid",
-      "   AND pending.commit_delivery_uuid = commit_delivery.delivery_uuid",
-      "   AND pending.welcome_delivery_uuid = welcome_delivery.delivery_uuid",
-      " ))",
-    ].join("\n")).bind(
+    const match = await db.prepare(`
+      SELECT
+        pending.account_uuid,
+        target_account.public_id,
+        package.device_uuid,
+        package.package_uuid AS key_package_uuid,
+        commit_delivery.delivery_uuid AS commit_delivery_uuid,
+        welcome_delivery.delivery_uuid AS welcome_delivery_uuid,
+        device_welcome.delivery_uuid AS device_welcome_delivery_uuid,
+        pending.device_uuid AS pending_device_uuid
+      FROM conversation_group_pending_invites pending
+      INNER JOIN conversations conversation
+        ON conversation.conversation_uuid = pending.conversation_uuid
+      INNER JOIN conversation_groups group_info
+        ON group_info.conversation_uuid = pending.conversation_uuid
+      INNER JOIN accounts target_account
+        ON target_account.account_uuid = pending.account_uuid
+      INNER JOIN mls_key_packages package
+        ON package.package_uuid = ?
+       AND package.account_uuid = pending.account_uuid
+       AND package.claimed_by_account_uuid = ?
+       AND package.claimed_by_device_uuid = ?
+       AND package.claimed_at IS NOT NULL
+      INNER JOIN account_devices target_device
+        ON target_device.device_uuid = package.device_uuid
+       AND target_device.account_uuid = package.account_uuid
+       AND target_device.revoked_at IS NULL
+      INNER JOIN mls_deliveries commit_delivery
+        ON commit_delivery.conversation_uuid = pending.conversation_uuid
+       AND commit_delivery.sender_uuid = ?
+       AND commit_delivery.sender_device_uuid = ?
+       AND commit_delivery.packet_type = 'commit'
+       AND commit_delivery.client_message_id = ?
+       AND commit_delivery.expires_at > ?
+      INNER JOIN mls_delivery_exclusions exclusion
+        ON exclusion.delivery_uuid = commit_delivery.delivery_uuid
+       AND exclusion.excluded_account_uuid = pending.account_uuid
+       AND exclusion.excluded_device_uuid = package.device_uuid
+       AND exclusion.key_package_uuid = package.package_uuid
+      LEFT JOIN mls_deliveries welcome_delivery
+        ON welcome_delivery.conversation_uuid = pending.conversation_uuid
+       AND welcome_delivery.sender_uuid = ?
+       AND welcome_delivery.sender_device_uuid = ?
+       AND welcome_delivery.packet_type = 'welcome'
+       AND welcome_delivery.client_message_id = ?
+       AND welcome_delivery.recipient_uuid = pending.account_uuid
+       AND welcome_delivery.key_package_uuid = package.package_uuid
+       AND welcome_delivery.expires_at > ?
+      LEFT JOIN mls_device_welcome_deliveries device_welcome
+        ON device_welcome.conversation_uuid = pending.conversation_uuid
+       AND device_welcome.sender_uuid = ?
+       AND device_welcome.sender_device_uuid = ?
+       AND device_welcome.client_message_id = ?
+       AND device_welcome.recipient_uuid = pending.account_uuid
+       AND device_welcome.recipient_device_uuid = package.device_uuid
+       AND device_welcome.key_package_uuid = package.package_uuid
+       AND device_welcome.expires_at > ?
+      WHERE pending.conversation_uuid = ?
+        AND conversation.kind = 'group'
+        AND (
+          (pending.account_uuid = ? AND package.device_uuid <> ?)
+          OR (
+            pending.account_uuid <> ?
+            AND conversation.created_by = ?
+            AND group_info.created_by_device_uuid = ?
+          )
+        )
+        AND (welcome_delivery.delivery_uuid IS NOT NULL OR device_welcome.delivery_uuid IS NOT NULL)
+        AND (
+          pending.device_uuid IS NULL
+          OR (
+            pending.device_uuid = package.device_uuid
+            AND pending.key_package_uuid = package.package_uuid
+            AND pending.commit_delivery_uuid = commit_delivery.delivery_uuid
+            AND (
+              pending.welcome_delivery_uuid = welcome_delivery.delivery_uuid
+              OR pending.device_welcome_delivery_uuid = device_welcome.delivery_uuid
+            )
+          )
+        )
+    `).bind(
       input.keyPackageId,
+      account.accountUuid,
+      senderDevice.deviceId,
+      account.accountUuid,
+      senderDevice.deviceId,
       input.commitClientMessageId,
       now,
+      account.accountUuid,
+      senderDevice.deviceId,
+      input.welcomeClientMessageId,
+      now,
+      account.accountUuid,
+      senderDevice.deviceId,
       input.welcomeClientMessageId,
       now,
       conversationId,
       account.accountUuid,
       senderDevice.deviceId,
+      account.accountUuid,
+      account.accountUuid,
+      senderDevice.deviceId,
     ).first<InvitationMatch>();
 
     if (!match) {
-      // Recover safely if the first finalize response was lost and the invitee
-      // already ACKed Welcome and the pending row was retired.
-      const accepted = await db.prepare([
-        "SELECT joined.account_uuid, joined.device_uuid",
-        "FROM conversation_group_devices joined",
-        "INNER JOIN conversations conversation",
-        " ON conversation.conversation_uuid = joined.conversation_uuid",
-        "INNER JOIN conversation_groups group_info",
-        " ON group_info.conversation_uuid = joined.conversation_uuid",
-        "INNER JOIN mls_key_packages package",
-        " ON package.package_uuid = ?",
-        " AND package.account_uuid = joined.account_uuid",
-        " AND package.device_uuid = joined.device_uuid",
-        " AND package.claimed_by_account_uuid = conversation.created_by",
-        " AND package.claimed_at IS NOT NULL",
-        "INNER JOIN mls_deliveries commit_delivery",
-        " ON commit_delivery.conversation_uuid = joined.conversation_uuid",
-        " AND commit_delivery.sender_uuid = conversation.created_by",
-        " AND commit_delivery.packet_type = 'commit'",
-        " AND commit_delivery.client_message_id = ?",
-        "INNER JOIN mls_delivery_exclusions exclusion",
-        " ON exclusion.delivery_uuid = commit_delivery.delivery_uuid",
-        " AND exclusion.excluded_account_uuid = joined.account_uuid",
-        " AND exclusion.excluded_device_uuid = joined.device_uuid",
-        " AND exclusion.key_package_uuid = package.package_uuid",
-        "INNER JOIN mls_deliveries welcome_delivery",
-        " ON welcome_delivery.conversation_uuid = joined.conversation_uuid",
-        " AND welcome_delivery.sender_uuid = conversation.created_by",
-        " AND welcome_delivery.packet_type = 'welcome'",
-        " AND welcome_delivery.client_message_id = ?",
-        " AND welcome_delivery.recipient_uuid = joined.account_uuid",
-        " AND welcome_delivery.key_package_uuid = package.package_uuid",
-        "WHERE joined.conversation_uuid = ?",
-        " AND conversation.created_by = ?",
-        " AND group_info.created_by_device_uuid = ?",
-      ].join("\n")).bind(
+      const accepted = await db.prepare(`
+        SELECT joined.account_uuid, joined.device_uuid
+        FROM conversation_group_devices joined
+        INNER JOIN mls_key_packages package
+          ON package.package_uuid = ?
+         AND package.account_uuid = joined.account_uuid
+         AND package.device_uuid = joined.device_uuid
+         AND package.claimed_by_account_uuid = ?
+         AND package.claimed_by_device_uuid = ?
+         AND package.claimed_at IS NOT NULL
+        INNER JOIN mls_deliveries commit_delivery
+          ON commit_delivery.conversation_uuid = joined.conversation_uuid
+         AND commit_delivery.sender_uuid = ?
+         AND commit_delivery.sender_device_uuid = ?
+         AND commit_delivery.packet_type = 'commit'
+         AND commit_delivery.client_message_id = ?
+        INNER JOIN mls_delivery_exclusions exclusion
+          ON exclusion.delivery_uuid = commit_delivery.delivery_uuid
+         AND exclusion.excluded_account_uuid = joined.account_uuid
+         AND exclusion.excluded_device_uuid = joined.device_uuid
+         AND exclusion.key_package_uuid = package.package_uuid
+        WHERE joined.conversation_uuid = ?
+          AND (
+            EXISTS (
+              SELECT 1 FROM mls_deliveries welcome
+              WHERE welcome.conversation_uuid = joined.conversation_uuid
+                AND welcome.sender_uuid = ?
+                AND welcome.sender_device_uuid = ?
+                AND welcome.packet_type = 'welcome'
+                AND welcome.client_message_id = ?
+                AND welcome.recipient_uuid = joined.account_uuid
+                AND welcome.key_package_uuid = package.package_uuid
+            )
+            OR EXISTS (
+              SELECT 1 FROM mls_device_welcome_deliveries welcome
+              WHERE welcome.conversation_uuid = joined.conversation_uuid
+                AND welcome.sender_uuid = ?
+                AND welcome.sender_device_uuid = ?
+                AND welcome.client_message_id = ?
+                AND welcome.recipient_uuid = joined.account_uuid
+                AND welcome.recipient_device_uuid = joined.device_uuid
+                AND welcome.key_package_uuid = package.package_uuid
+            )
+          )
+      `).bind(
         input.keyPackageId,
+        account.accountUuid,
+        senderDevice.deviceId,
+        account.accountUuid,
+        senderDevice.deviceId,
         input.commitClientMessageId,
-        input.welcomeClientMessageId,
         conversationId,
         account.accountUuid,
         senderDevice.deviceId,
+        input.welcomeClientMessageId,
+        account.accountUuid,
+        senderDevice.deviceId,
+        input.welcomeClientMessageId,
       ).first<{ account_uuid: string; device_uuid: string }>();
       if (accepted) {
         await publishLiveEventToDevices(env, [{
@@ -2174,7 +2234,11 @@ async function finalizeGroupInvitation(
           createdAt: now,
         });
         return json({
-          ok: true, group: true, finalized: true, duplicate: true, targetDeviceId: accepted.device_uuid,
+          ok: true,
+          group: true,
+          finalized: true,
+          duplicate: true,
+          targetDeviceId: accepted.device_uuid,
         });
       }
       return json({ error: "group_invitation_delivery_mismatch" }, 409);
@@ -2182,71 +2246,99 @@ async function finalizeGroupInvitation(
 
     const duplicate = match.pending_device_uuid !== null;
     await db.batch([
-      db.prepare([
-        "UPDATE conversation_group_pending_invites",
-        "SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?, welcome_delivery_uuid = ?",
-        "WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid IS NULL",
-      ].join("\n")).bind(
-        match.device_uuid, match.key_package_uuid, match.commit_delivery_uuid, match.welcome_delivery_uuid,
-        conversationId, match.account_uuid,
+      db.prepare(`
+        UPDATE conversation_group_pending_invites
+        SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?,
+            welcome_delivery_uuid = ?, device_welcome_delivery_uuid = ?
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid IS NULL
+      `).bind(
+        match.device_uuid,
+        match.key_package_uuid,
+        match.commit_delivery_uuid,
+        match.welcome_delivery_uuid,
+        match.device_welcome_delivery_uuid,
+        conversationId,
+        match.account_uuid,
       ),
-      db.prepare([
-        "INSERT OR IGNORE INTO mls_device_delivery_receipts",
-        "(delivery_uuid, account_uuid, device_uuid)",
-        "SELECT pending.welcome_delivery_uuid, pending.account_uuid, pending.device_uuid",
-        "FROM conversation_group_pending_invites pending",
-        "INNER JOIN account_devices device",
-        " ON device.device_uuid = pending.device_uuid",
-        " AND device.account_uuid = pending.account_uuid",
-        " AND device.revoked_at IS NULL",
-        "WHERE pending.conversation_uuid = ?",
-        " AND pending.account_uuid = ?",
-        " AND pending.device_uuid = ?",
-        " AND pending.key_package_uuid = ?",
-        " AND pending.commit_delivery_uuid = ?",
-        " AND pending.welcome_delivery_uuid = ?",
-      ].join("\n")).bind(
+      db.prepare(`
+        INSERT OR IGNORE INTO mls_device_delivery_receipts
+          (delivery_uuid, account_uuid, device_uuid)
+        SELECT pending.welcome_delivery_uuid, pending.account_uuid, pending.device_uuid
+        FROM conversation_group_pending_invites pending
+        INNER JOIN account_devices device
+          ON device.device_uuid = pending.device_uuid
+         AND device.account_uuid = pending.account_uuid
+         AND device.revoked_at IS NULL
+        WHERE pending.conversation_uuid = ?
+          AND pending.account_uuid = ?
+          AND pending.device_uuid = ?
+          AND pending.key_package_uuid = ?
+          AND pending.commit_delivery_uuid = ?
+          AND pending.welcome_delivery_uuid = ?
+          AND pending.welcome_delivery_uuid IS NOT NULL
+      `).bind(
         conversationId, match.account_uuid, match.device_uuid, match.key_package_uuid,
         match.commit_delivery_uuid, match.welcome_delivery_uuid,
       ),
-      // If the creator queued a new-epoch application packet before the
-      // invitee ACKed Welcome, backfill its receipt for this exact target.
-      db.prepare([
-        "INSERT OR IGNORE INTO mls_device_delivery_receipts",
-        "(delivery_uuid, account_uuid, device_uuid)",
-        "SELECT application.delivery_uuid, pending.account_uuid, pending.device_uuid",
-        "FROM conversation_group_pending_invites pending",
-        "INNER JOIN mls_deliveries commit_delivery",
-        " ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid",
-        " AND commit_delivery.packet_type = 'commit'",
-        "INNER JOIN mls_device_delivery_receipts welcome_receipt",
-        " ON welcome_receipt.delivery_uuid = pending.welcome_delivery_uuid",
-        " AND welcome_receipt.account_uuid = pending.account_uuid",
-        " AND welcome_receipt.device_uuid = pending.device_uuid",
-        "INNER JOIN mls_deliveries application",
-        " ON application.conversation_uuid = pending.conversation_uuid",
-        " AND application.packet_type = 'application'",
-        " AND application.created_at >= commit_delivery.created_at",
-        " AND application.expires_at > ?",
-        "INNER JOIN account_devices device",
-        " ON device.device_uuid = pending.device_uuid",
-        " AND device.account_uuid = pending.account_uuid",
-        " AND device.revoked_at IS NULL",
-        "WHERE pending.conversation_uuid = ?",
-        " AND pending.account_uuid = ?",
-        " AND pending.device_uuid = ?",
-        " AND pending.key_package_uuid = ?",
-        " AND pending.commit_delivery_uuid = ?",
-        " AND pending.welcome_delivery_uuid = ?",
-      ].join("\n")).bind(
+      db.prepare(`
+        INSERT OR IGNORE INTO mls_device_delivery_receipts
+          (delivery_uuid, account_uuid, device_uuid)
+        SELECT application.delivery_uuid, pending.account_uuid, pending.device_uuid
+        FROM conversation_group_pending_invites pending
+        INNER JOIN mls_deliveries commit_delivery
+          ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid
+         AND commit_delivery.packet_type = 'commit'
+        INNER JOIN mls_device_delivery_receipts welcome_receipt
+          ON welcome_receipt.delivery_uuid = pending.welcome_delivery_uuid
+         AND welcome_receipt.account_uuid = pending.account_uuid
+         AND welcome_receipt.device_uuid = pending.device_uuid
+        INNER JOIN mls_deliveries application
+          ON application.conversation_uuid = pending.conversation_uuid
+         AND application.packet_type = 'application'
+         AND application.created_at >= commit_delivery.created_at
+         AND application.expires_at > ?
+        INNER JOIN account_devices device
+          ON device.device_uuid = pending.device_uuid
+         AND device.account_uuid = pending.account_uuid
+         AND device.revoked_at IS NULL
+        WHERE pending.conversation_uuid = ?
+          AND pending.account_uuid = ?
+          AND pending.device_uuid = ?
+          AND pending.key_package_uuid = ?
+          AND pending.commit_delivery_uuid = ?
+          AND pending.welcome_delivery_uuid = ?
+      `).bind(
         now, conversationId, match.account_uuid, match.device_uuid, match.key_package_uuid,
         match.commit_delivery_uuid, match.welcome_delivery_uuid,
       ),
     ]);
-    const receipt = await db.prepare(
-      "SELECT 1 AS ok FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?",
-    ).bind(match.welcome_delivery_uuid, match.account_uuid, match.device_uuid).first<{ ok: number }>();
-    if (!receipt) return json({ error: "group_invitation_finalize_incomplete" }, 503);
+
+    const pending = await db.prepare(`
+      SELECT device_uuid, key_package_uuid, commit_delivery_uuid,
+        welcome_delivery_uuid, device_welcome_delivery_uuid
+      FROM conversation_group_pending_invites
+      WHERE conversation_uuid = ? AND account_uuid = ?
+    `).bind(conversationId, match.account_uuid).first<{
+      device_uuid: string | null;
+      key_package_uuid: string | null;
+      commit_delivery_uuid: string | null;
+      welcome_delivery_uuid: string | null;
+      device_welcome_delivery_uuid: string | null;
+    }>();
+    if (!pending ||
+        pending.device_uuid !== match.device_uuid ||
+        pending.key_package_uuid !== match.key_package_uuid ||
+        pending.commit_delivery_uuid !== match.commit_delivery_uuid ||
+        pending.welcome_delivery_uuid !== match.welcome_delivery_uuid ||
+        pending.device_welcome_delivery_uuid !== match.device_welcome_delivery_uuid) {
+      return json({ error: "group_invitation_finalize_incomplete" }, 503);
+    }
+    if (match.welcome_delivery_uuid) {
+      const receipt = await db.prepare(
+        "SELECT 1 AS ok FROM mls_device_delivery_receipts WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?",
+      ).bind(match.welcome_delivery_uuid, match.account_uuid, match.device_uuid).first<{ ok: number }>();
+      if (!receipt) return json({ error: "group_invitation_finalize_incomplete" }, 503);
+    }
     await publishLiveEventToDevices(env, [{
       accountUuid: match.account_uuid,
       deviceId: match.device_uuid,
@@ -2261,13 +2353,12 @@ async function finalizeGroupInvitation(
       finalized: true,
       duplicate,
       targetDeviceId: match.device_uuid,
-      welcomeDeliveryId: match.welcome_delivery_uuid,
+      welcomeDeliveryId: match.welcome_delivery_uuid ?? match.device_welcome_delivery_uuid,
     }, duplicate ? 200 : 201);
   } catch {
     return json({ error: "group_schema_or_finalize_unavailable" }, 503);
   }
 }
-
 async function pollDeliveries(
   request: Request,
   conversationId: string,
