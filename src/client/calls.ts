@@ -147,6 +147,7 @@ export class WebRtcCallController {
   private readonly speakerRouteButton: HTMLButtonElement;
   private readonly switchCameraButton: HTMLButtonElement;
   private audioRoute: SkyAudioRoute;
+  private audioRouteApplied = false;
   private remoteAudioMuted = false;
   private readonly minimizeButton: HTMLButtonElement;
   private readonly footerNote: HTMLElement;
@@ -955,14 +956,15 @@ export class WebRtcCallController {
 
   private updateAudioRouteUi(): void {
     const earpiece = this.audioRoute === "earpiece";
-    this.speakerButton.classList.toggle("is-selected", !earpiece);
-    this.speakerButton.setAttribute("aria-pressed", String(!earpiece));
+    const routeConfirmed = this.audioRouteApplied;
+    this.speakerButton.classList.toggle("is-selected", routeConfirmed && !earpiece);
+    this.speakerButton.setAttribute("aria-pressed", String(routeConfirmed && !earpiece));
     this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
-      earpiece ? "Телефон у уха" : "Громкая связь";
-    this.earpieceRouteButton.setAttribute("aria-checked", String(earpiece));
-    this.speakerRouteButton.setAttribute("aria-checked", String(!earpiece));
-    this.earpieceRouteButton.classList.toggle("is-selected", earpiece);
-    this.speakerRouteButton.classList.toggle("is-selected", !earpiece);
+      routeConfirmed ? (earpiece ? "Телефон у уха" : "Громкая связь") : "Системный звук";
+    this.earpieceRouteButton.setAttribute("aria-checked", String(routeConfirmed && earpiece));
+    this.speakerRouteButton.setAttribute("aria-checked", String(routeConfirmed && !earpiece));
+    this.earpieceRouteButton.classList.toggle("is-selected", routeConfirmed && earpiece);
+    this.speakerRouteButton.classList.toggle("is-selected", routeConfirmed && !earpiece);
   }
 
   private toggleAudioRouteMenu(): void {
@@ -1011,6 +1013,7 @@ export class WebRtcCallController {
     try {
       const result = await nativeRoute.setRoute({ route: this.audioRoute });
       if (this.call !== call) return;
+      this.audioRouteApplied = true;
       this.updateAudioRouteUi();
       const routeName = this.audioRoute === "earpiece" ? "Телефон у уха" : "Громкая связь";
       this.setDiagnosticMetadata("Вывод звука", result.deviceName || routeName);
@@ -1031,6 +1034,7 @@ export class WebRtcCallController {
         const result = await nativeRoute.setRoute({ route });
         if (this.call !== call) return;
         this.audioRoute = route;
+        this.audioRouteApplied = true;
         this.updateAudioRouteUi();
         this.closeAudioRouteMenu();
         const routeName = route === "earpiece" ? "Телефон у уха" : "Громкая связь";
@@ -1081,6 +1085,7 @@ export class WebRtcCallController {
       await audio.setSinkId(selected.deviceId);
       if (this.call !== call) return;
       this.audioRoute = route;
+      this.audioRouteApplied = true;
       this.updateAudioRouteUi();
       this.closeAudioRouteMenu();
       this.setStatus("Вывод звука: " + (selected.label || (route === "earpiece" ? "телефон" : "динамик")) + ".");
