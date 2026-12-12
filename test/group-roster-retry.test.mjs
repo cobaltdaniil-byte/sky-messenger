@@ -11,7 +11,7 @@ function groupNotFound() {
 
 test("group roster lookup retries a transient 404 while a re-invite is being committed", async () => {
   let attempts = 0;
-  const waits: number[] = [];
+  const waits = [];
   const result = await retryGroupRosterLookup(
     async () => {
       attempts += 1;
@@ -48,7 +48,7 @@ test("group roster lookup does not retry unrelated authorization or server error
 
 test("group roster lookup stops after its bounded transient-404 retry window", async () => {
   let attempts = 0;
-  const waits: number[] = [];
+  const waits = [];
 
   await assert.rejects(
     retryGroupRosterLookup(
@@ -59,9 +59,9 @@ test("group roster lookup stops after its bounded transient-404 retry window", a
       async (milliseconds) => { waits.push(milliseconds); },
       [100, 200],
     ),
-    (error: unknown) =>
+    (error) =>
       error instanceof Error &&
-      (error as Error & { code?: string }).code === "conversation_not_found",
+      error.code === "conversation_not_found",
   );
 
   assert.equal(attempts, 3);
