@@ -176,9 +176,11 @@ assert connection.execute(
 ).fetchone() == (0,)
 
 # Legacy admin device credentials are revoked, but rows and user history remain.
+# Use distinct device UUIDs: the earlier migration pass deliberately preserved
+# the first pair of legacy device rows.
 for device_uuid, account_uuid in (
-    ("40000000-0000-4000-8000-000000000011", "owner-account"),
-    ("40000000-0000-4000-8000-000000000012", "user-account"),
+    ("40000000-0000-4000-8000-000000000013", "owner-account"),
+    ("40000000-0000-4000-8000-000000000014", "user-account"),
 ):
     device_bytes = device_uuid.replace("-", "")
     device_public_key = "A" + (device_bytes * 2)[:42]
