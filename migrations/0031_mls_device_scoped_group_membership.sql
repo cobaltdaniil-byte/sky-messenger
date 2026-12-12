@@ -333,8 +333,7 @@ BEGIN
   SELECT RAISE(ABORT, 'MLS group delivery must be bound to the joined sender device and claimed KeyPackage');
 END;
 
-DROP TRIGGER mls_delivery_exclusions_require_claimed_commit_package;
-CREATE TRIGGER mls_delivery_exclusions_require_claimed_commit_package
+CREATE TRIGGER mls_delivery_exclusions_require_claimed_commit_package_device_bound
 BEFORE INSERT ON mls_delivery_exclusions
 WHEN NOT EXISTS (
   SELECT 1

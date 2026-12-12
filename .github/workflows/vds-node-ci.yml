@@ -85,7 +85,7 @@ jobs:
         run: npm test
       - name: Verify SQLite D1 migration and MLS rate-limit constraints
         run: python3 scripts/check_migration.py
-      - name: Apply the 30 D1 migrations and PostgreSQL-only schema corrections
+      - name: Apply the 31 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
         run: |
