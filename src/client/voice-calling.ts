@@ -167,7 +167,9 @@ export class VoiceCallingClient {
       if (!event.candidate) return;
       const candidate = event.candidate.toJSON();
       const call = this.snapshot.activeCall;
-      if (!call) {
+      // The callee is not allowed to publish ICE until the server atomically
+      // assigns this exact device and accepts its answer. Queue early candidates.
+      if (!call || call.direction === "incoming" && call.status !== "accepted") {
         this.localCandidates.push(candidate);
       } else {
         void this.sendCandidate(call.id, candidate).catch((error: unknown) => {
