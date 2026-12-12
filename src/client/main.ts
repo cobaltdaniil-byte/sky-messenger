@@ -6050,6 +6050,7 @@ async function resolveGroupMessageAuthors(
         displayName,
         publicId: senderPublicId,
         avatarUpdatedAt: avatarVersions.get(senderPublicId) ?? null,
+        isSelf: message.direction === "outbound"
       });
     }
   } catch {
