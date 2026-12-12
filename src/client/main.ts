@@ -8471,6 +8471,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   clearAllMlsConversationSyncRetries();
   clearMlsKeyPackagePoolRetry();
   mlsOutboxRetryInFlight.clear();
+  mlsOutboxRetryNoLocalStateReported.clear();
   pendingRejoinKeyPackagesPublished.clear();
   publishedMlsKeyPackages.clear();
   automaticGroupInvitationInFlight.clear();
