@@ -95,6 +95,7 @@ chmod 0640 "$TURN_ENV"
 set -a
 . "$TURN_ENV"
 set +a
+TURN_UDP443_ENABLED="${TURN_UDP443_ENABLED:-0}"
 [[ -n "${TURN_SHARED_SECRET:-}" && ${#TURN_SHARED_SECRET} -ge 32 ]] ||
   fail "TURN shared secret is missing or too short."
 [[ "${TURN_PUBLIC_IP:-}" == "$EXPECTED_IPV4" ]] ||
@@ -246,6 +247,82 @@ if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; the
   ufw allow 49160:49200/udp >/dev/null
   ufw allow 49160:49200/tcp >/dev/null
 fi
+
+# A separate UDP-only listener on port 443 provides a mobile-network fallback.
+# Nginx keeps TCP/443 for HTTPS; the UDP socket does not compete with it.
+UDP443_TURN_READY=0
+if id turnserver >/dev/null 2>&1; then
+  cat > /etc/turnserver-udp443.conf <<TURN443
+listening-port=443
+fingerprint
+use-auth-secret
+static-auth-secret=$TURN_SHARED_SECRET
+realm=$DOMAIN
+listening-ip=$LOCAL_IPV4
+relay-ip=$LOCAL_IPV4
+$EXTERNAL_IP_LINE
+min-port=49201
+max-port=49300
+user-quota=4
+total-quota=100
+stale-nonce=600
+no-tcp
+no-tcp-relay
+no-tls
+no-dtls
+no-cli
+no-multicast-peers
+no-software-attribute
+log-file=syslog
+TURN443
+  chown root:turnserver /etc/turnserver-udp443.conf
+  chmod 0640 /etc/turnserver-udp443.conf
+
+  cat > /etc/systemd/system/sky-turn-udp443.service <<'UNIT'
+[Unit]
+Description=SKY Messenger UDP-only TURN listener on port 443
+After=network.target coturn.service
+Requires=coturn.service
+
+[Service]
+Type=simple
+User=turnserver
+Group=turnserver
+RuntimeDirectory=turnserver-udp443
+RuntimeDirectoryMode=0750
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ExecStart=/usr/bin/turnserver -c /etc/turnserver-udp443.conf --pidfile=/run/turnserver-udp443/turnserver.pid
+Restart=on-failure
+RestartSec=2
+PrivateTmp=yes
+ProtectHome=yes
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 /etc/systemd/system/sky-turn-udp443.service
+  systemctl daemon-reload
+  if systemctl enable --now sky-turn-udp443.service &&
+     systemctl restart sky-turn-udp443.service &&
+     systemctl is-active --quiet sky-turn-udp443.service &&
+     ss -lunH | grep -qE '(^|[.:])443[[:space:]]'; then
+    UDP443_TURN_READY=1
+    if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+      ufw allow 443/udp >/dev/null
+      ufw allow 49201:49300/udp >/dev/null
+    fi
+    echo "[vds] TURN_UDP443_LISTENER_READY relay_ports=49201-49300/udp"
+  else
+    TURN_UDP443_ENABLED=0
+    echo "[vds] TURN_UDP443_LISTENER_FAILED; fallback remains disabled." >&2
+    journalctl -u sky-turn-udp443.service -n 30 --no-pager || true
+  fi
+else
+  TURN_UDP443_ENABLED=0
+  echo "[vds] turnserver service account is unavailable; UDP/443 fallback remains disabled." >&2
+fi
 if ! ss -lun | grep -qE '(^|:)3478[[:space:]]'; then
   journalctl -u coturn -n 40 --no-pager || true
   fail "coturn is active but no UDP listener is visible on port 3478."
@@ -260,11 +337,41 @@ if command -v turnutils_uclient >/dev/null 2>&1 &&
   if TURN_TEST_HOST="$LOCAL_IPV4" node "$APP_DIR/scripts/test-turn-allocation.mjs"; then
     echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=passed"
   else
-    echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=failed; calls may still fail to obtain relay candidates." >&2
+    TURN_UDP443_ENABLED=0
+    echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=failed; UDP/443 fallback remains disabled." >&2
   fi
 else
+  TURN_UDP443_ENABLED=0
   echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=skipped; coturn test utilities are not installed." >&2
 fi
+
+if [[ "$UDP443_TURN_READY" != "1" ]]; then
+  TURN_UDP443_ENABLED=0
+fi
+if [[ "$TURN_UDP443_ENABLED" == "1" ]]; then
+  if grep -q '^TURN_UDP443_ENABLED=' "$TURN_ENV"; then
+    sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=1/' "$TURN_ENV"
+  else
+    printf '\nTURN_UDP443_ENABLED=1\n' >> "$TURN_ENV"
+  fi
+else
+  if grep -q '^TURN_UDP443_ENABLED=' "$TURN_ENV"; then
+    sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=0/' "$TURN_ENV"
+  else
+    printf '\nTURN_UDP443_ENABLED=0\n' >> "$TURN_ENV"
+  fi
+fi
+chown root:skyapp "$TURN_ENV"
+chmod 0640 "$TURN_ENV"
+systemctl restart sky-messenger
+for attempt in $(seq 1 20); do
+  if curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null ||
+  fail "SKY API did not recover after applying TURN route settings."
 
 DNS_IPV4="$( { dig +time=3 +tries=1 @1.1.1.1 +short "$DOMAIN" A; dig +time=3 +tries=1 @8.8.8.8 +short "$DOMAIN" A; } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u || true)"
 if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
