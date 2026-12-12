@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   acceptPendingMlsWelcomes,
   canEnableMlsMessageSend,
@@ -31,6 +32,37 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+const mainSource = readFileSync(new URL("../src/client/main.ts", import.meta.url), "utf8");
+
+test("background group and direct invitations always use their sync-owned coordinator", () => {
+  const functionBody = (name) => {
+    const match = mainSource.match(new RegExp(
+      "function " + name + "\\(\\): void \\{([\\s\\S]*?)\\n\\}",
+    ));
+    assert.ok(match, name + " must exist");
+    return match[1];
+  };
+
+  for (const [name, directInviteCall] of [
+    ["queueAllBackgroundGroupInvitations", "queueBackgroundGroupInvitation("],
+    ["queueAllBackgroundDirectDeviceInvitations", "queueBackgroundDirectDeviceInvitation("],
+  ]) {
+    const body = functionBody(name);
+    assert.match(body, /syncBackgroundMlsConversation\\(conversation\\.conversation_uuid\\)/);
+    assert.equal(body.includes(directInviteCall), false,
+      name + " must not bypass the background MLS sync owner");
+  }
+
+  assert.match(mainSource,
+    /if \\(mlsSyncInFlight\\.has\\(conversationId\\) \\|\\|\\s*isMlsSendBusy\\(conversationId\\) \\|\\| isMlsInvitationBusy\\(conversationId\\)\\)/,
+    "background sync must defer while foreground sync, send or invitation owns the conversation",
+  );
+  assert.match(mainSource, /function resumePendingBackgroundMlsSync\\(conversationId: string\\)/);
+  assert.match(mainSource, /resumePendingBackgroundMlsSync\\(conversation\\.conversation_uuid\\)/);
+  assert.match(mainSource, /resumePendingBackgroundMlsSync\\(conversationId\\)/);
+});
+
 
 test("only the exact pending group invitee can queue a local Send intent before Welcome", () => {
   const pendingInvitee = {
