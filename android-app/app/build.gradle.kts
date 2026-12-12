@@ -19,9 +19,9 @@ android {
         debug {
             // Each CI run uses a fresh debug signature. A fresh package suffix lets
             // this APK install beside every previous test build without touching its data.
-            applicationIdSuffix = ".icetest5"
-            versionNameSuffix = "-diagnostics-5"
-            manifestPlaceholders["appLabel"] = "SKY MESSENGER DIAGNOSTICS 5"
+            applicationIdSuffix = ".icetest6"
+            versionNameSuffix = "-test-6"
+            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST 6"
         }
     }
 
