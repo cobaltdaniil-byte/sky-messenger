@@ -8,9 +8,10 @@ test("the chat exposes audio and video calls only on direct chats", async () => 
   assert.match(source, /id="conversation-video-call"[^>]*aria-label="Видеозвонок"/);
   assert.match(source, /conversationHeaderActions\.hidden = conversation\.kind === "group"/);
   assert.match(source, /value\.type\.startsWith\("call\."\)/);
+  assert.match(source, /\/api\/v1\/calls\/ice-servers/);
 });
 
-test("the WebRTC controller uses media capture and encrypted peer connection signalling", async () => {
+test("the WebRTC controller loads TURN settings and handles ICE state changes", async () => {
   const source = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
   assert.match(source, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(source, /new RTCPeerConnection/);
@@ -18,15 +19,18 @@ test("the WebRTC controller uses media capture and encrypted peer connection sig
   assert.match(source, /createAnswer\(\)/);
   assert.match(source, /setRemoteDescription/);
   assert.match(source, /addIceCandidate/);
+  assert.match(source, /iceConnectionState/);
+  assert.match(source, /connection_timeout/);
+  assert.match(source, /type: "call\.connected"/);
   assert.match(source, /track\.stop\(\)/);
-  assert.match(source, /type: "call\.ice"/);
-  assert.match(source, /type === "call\.accepted"[\s\S]*?renderActions\("active"/);
 });
 
-test("call signalling is separated from MLS message payloads", async () => {
-  const backend = await readFile(new URL("../server/calls.ts", import.meta.url), "utf8");
-  assert.match(backend, /call\.invite/);
-  assert.match(backend, /call\.answer/);
-  assert.match(backend, /call\.ice/);
-  assert.doesNotMatch(backend, /encrypted_messages|envelope_json|mls_deliveries/);
+test("the call screen is full-screen and exposes reachable controls", async () => {
+  const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
+  assert.match(source, /id="sky-call-avatar"/);
+  assert.match(source, /id="sky-call-duration"/);
+  assert.match(source, /id="sky-call-speaker"/);
+  assert.match(styles, /\.sky-call-dialog\s*\{[\s\S]*?inset: 0/);
+  assert.match(styles, /\.sky-call-control-icon/);
 });

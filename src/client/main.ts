@@ -804,24 +804,63 @@ const callDialog = document.createElement("dialog");
 callDialog.id = "sky-call-dialog";
 callDialog.className = "sky-call-dialog";
 callDialog.setAttribute("aria-labelledby", "sky-call-title");
-callDialog.innerHTML = `
-  <section class="sky-call-card">
-    <p class="sky-call-eyebrow">SKY · ЗВОНОК</p>
-    <h2 id="sky-call-title">Звонок</h2>
-    <p id="sky-call-status" role="status" aria-live="polite">Подключаемся…</p>
-    <div class="sky-call-media">
-      <video id="sky-call-remote-video" autoplay playsinline hidden></video>
-      <video id="sky-call-local-video" autoplay muted playsinline hidden></video>
-      <audio id="sky-call-remote-audio" autoplay></audio>
+callDialog.innerHTML = \`
+  <section class="sky-call-screen">
+    <header class="sky-call-topbar">
+      <span class="sky-call-brand">SKY</span>
+      <span class="sky-call-security"><span class="sky-call-security-dot"></span> Защищённый звонок</span>
+    </header>
+    <div class="sky-call-main">
+      <div class="sky-call-identity">
+        <div class="sky-call-avatar" id="sky-call-avatar" aria-hidden="true">SKY</div>
+        <h2 id="sky-call-title">Звонок</h2>
+        <p id="sky-call-status" role="status" aria-live="polite">Подключаемся…</p>
+        <p id="sky-call-duration" class="sky-call-duration" aria-live="off"></p>
+      </div>
+      <div class="sky-call-media">
+        <video id="sky-call-remote-video" autoplay playsinline hidden></video>
+        <video id="sky-call-local-video" autoplay muted playsinline hidden></video>
+        <audio id="sky-call-remote-audio" autoplay></audio>
+      </div>
     </div>
-    <div class="sky-call-actions">
-      <button class="install-button" id="sky-call-answer" type="button" hidden>Ответить</button>
-      <button class="small-action sky-call-reject" id="sky-call-reject" type="button" hidden>Отклонить</button>
-      <button class="small-action" id="sky-call-mute" type="button" hidden>Выключить микрофон</button>
-      <button class="small-action" id="sky-call-camera" type="button" hidden>Выключить камеру</button>
-      <button class="small-action sky-call-end" id="sky-call-end" type="button" hidden>Завершить</button>
-    </div>
-  </section>`;
+    <footer class="sky-call-footer">
+      <div class="sky-call-control-grid">
+        <button class="sky-call-control" id="sky-call-mute" type="button" hidden aria-pressed="false">
+          <span class="sky-call-control-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M9 21.5h6"/></svg>
+          </span><span class="sky-call-control-label">Микрофон</span>
+        </button>
+        <button class="sky-call-control" id="sky-call-speaker" type="button" hidden aria-pressed="false">
+          <span class="sky-call-control-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          </span><span class="sky-call-control-label">Звук</span>
+        </button>
+        <button class="sky-call-control" id="sky-call-camera" type="button" hidden aria-pressed="false">
+          <span class="sky-call-control-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
+          </span><span class="sky-call-control-label">Камера</span>
+        </button>
+      </div>
+      <div class="sky-call-primary-actions">
+        <button class="sky-call-answer" id="sky-call-answer" type="button" hidden>
+          <span class="sky-call-answer-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 10c3.7-3.6 10.3-3.6 14 0l1.5 1.5a1.8 1.8 0 0 1-2.5 2.5l-2-2-2.1 2.1a2.7 2.7 0 0 1-3.8 0L8 12l-2 2a1.8 1.8 0 0 1-2.5-2.5Z"/></svg>
+          </span><span>Ответить</span>
+        </button>
+        <button class="sky-call-reject" id="sky-call-reject" type="button" hidden>
+          <span class="sky-call-hangup-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 10c3.7-3.6 10.3-3.6 14 0l1.5 1.5a1.8 1.8 0 0 1-2.5 2.5l-2-2-2.1 2.1a2.7 2.7 0 0 1-3.8 0L8 12l-2 2a1.8 1.8 0 0 1-2.5-2.5Z"/></svg>
+          </span><span>Отклонить</span>
+        </button>
+        <button class="sky-call-end" id="sky-call-end" type="button" hidden>
+          <span class="sky-call-hangup-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 10c3.7-3.6 10.3-3.6 14 0l1.5 1.5a1.8 1.8 0 0 1-2.5 2.5l-2-2-2.1 2.1a2.7 2.7 0 0 1-3.8 0L8 12l-2 2a1.8 1.8 0 0 1-2.5-2.5Z"/></svg>
+          </span><span class="sky-call-control-label">Завершить</span>
+        </button>
+      </div>
+      <p class="sky-call-footer-note">Звук и видео передаются по защищённому медиаканалу.</p>
+    </footer>
+  </section>\`;
 app.append(callDialog);
 
 // Place the global header inside the chat list so the desktop workspace follows
@@ -3392,6 +3431,30 @@ const callController = new WebRtcCallController({
   dialog: callDialog,
   isConnected() {
     return Boolean(liveSocket && liveSocket.readyState === WebSocket.OPEN);
+  },
+  async getIceConfiguration() {
+    const response = await fetch("/api/v1/calls/ice-servers", {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    const body = await response.json() as {
+      iceServers?: RTCIceServer[];
+      relayAvailable?: boolean;
+      expiresAt?: number;
+      error?: string;
+    };
+    if (!response.ok || !Array.isArray(body.iceServers) || body.iceServers.length === 0) {
+      throw new Error(body.error === "turn_relay_unavailable"
+        ? "Сервер ретрансляции звонков пока не готов. Обнови страницу через минуту."
+        : "Не удалось получить настройки защищённого звонка. Войди в SKY заново.");
+    }
+    return {
+      iceServers: body.iceServers,
+      relayAvailable: body.relayAvailable === true,
+      expiresAt: typeof body.expiresAt === "number" ? body.expiresAt : 0,
+    };
   },
   sendSignal(signal) {
     if (!liveSocket || liveSocket.readyState !== WebSocket.OPEN) return false;

@@ -6340,115 +6340,325 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 
 
-/* SKY one-to-one call surface */
+/* Full-screen SKY call UI inspired by the iPhone in-call screen. */
 .sky-call-dialog {
-  width: min(460px, calc(100vw - 28px));
-  max-width: 460px;
-  max-height: min(90dvh, 760px);
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
   padding: 0;
-  overflow: auto;
-  border: 1px solid rgba(147,197,225,.55);
-  border-radius: 26px;
-  color: #284b63;
-  background: #f7fbff;
-  box-shadow: 0 28px 90px rgba(13,49,78,.28);
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  color: #f5f8ff;
+  background: #071629;
 }
 .sky-call-dialog::backdrop {
-  background: rgba(8,28,48,.58);
-  backdrop-filter: blur(7px);
+  background: #071629;
 }
-.sky-call-card {
+.sky-call-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(22px, env(safe-area-inset-bottom));
+  color: #f5f8ff;
+  background:
+    radial-gradient(ellipse at 50% 27%, rgba(52,130,194,.36), transparent 42%),
+    radial-gradient(ellipse at 4% 100%, rgba(15,77,125,.26), transparent 36%),
+    linear-gradient(160deg, #102d49 0%, #091d33 46%, #061326 100%);
+}
+.sky-call-topbar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.sky-call-brand {
+  font-size: .82rem;
+  font-weight: 850;
+  letter-spacing: .24em;
+  color: #f8fbff;
+}
+.sky-call-security {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: rgba(224,239,252,.72);
+  font-size: .72rem;
+  font-weight: 600;
+}
+.sky-call-security-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #49d7a2;
+  box-shadow: 0 0 12px rgba(73,215,162,.65);
+}
+.sky-call-main {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  padding: 30px 0;
+}
+.sky-call-identity {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 26px 22px 22px;
+  gap: 11px;
+  width: min(100%, 520px);
   text-align: center;
+  transition: opacity .2s ease;
 }
-.sky-call-eyebrow {
-  margin: 0;
-  color: #56a8d7;
-  font-size: .68rem;
-  font-weight: 800;
-  letter-spacing: .16em;
+.sky-call-avatar {
+  display: grid;
+  place-items: center;
+  width: clamp(116px, 23vw, 172px);
+  height: clamp(116px, 23vw, 172px);
+  margin-bottom: 12px;
+  border: 1px solid rgba(204,231,255,.28);
+  border-radius: 50%;
+  color: #fff;
+  background:
+    radial-gradient(circle at 35% 27%, rgba(255,255,255,.28), transparent 42%),
+    linear-gradient(145deg, #61bce9 0%, #307daf 45%, #1a456f 100%);
+  box-shadow: 0 0 0 10px rgba(174,217,248,.045), 0 20px 70px rgba(0,0,0,.26), inset 0 2px 6px rgba(255,255,255,.18);
+  font-size: clamp(2.4rem, 8vw, 4rem);
+  font-weight: 600;
+  letter-spacing: .04em;
 }
-.sky-call-card h2 {
+#sky-call-title {
+  max-width: 90%;
   margin: 0;
-  color: #244b66;
-  font-size: 1.35rem;
-  font-weight: 750;
+  color: #fff;
+  font-size: clamp(1.7rem, 5vw, 2.3rem);
+  font-weight: 650;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
 }
 #sky-call-status {
   min-height: 22px;
   margin: 0;
-  color: #66869d;
-  font-size: .9rem;
+  color: rgba(226,240,252,.78);
+  font-size: .96rem;
   line-height: 1.45;
 }
+.sky-call-duration {
+  min-height: 20px;
+  margin: 0;
+  color: rgba(223,239,252,.58);
+  font-size: .9rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .08em;
+}
 .sky-call-media {
-  position: relative;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
   display: grid;
   place-items: center;
-  width: 100%;
-  min-height: 0;
-  gap: 8px;
+  pointer-events: none;
 }
 #sky-call-remote-video {
-  width: 100%;
-  max-height: min(48dvh, 380px);
-  aspect-ratio: 16 / 9;
-  border-radius: 18px;
-  background: #102a3f;
+  width: min(100%, 900px);
+  height: 100%;
+  max-height: 100%;
+  border-radius: 24px;
+  background: #061326;
   object-fit: cover;
 }
 #sky-call-local-video {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
-  width: clamp(88px, 28%, 132px);
+  right: max(18px, calc((100vw - 860px) / 2));
+  bottom: 18px;
+  width: clamp(92px, 22vw, 150px);
   aspect-ratio: 3 / 4;
-  border: 2px solid rgba(255,255,255,.9);
-  border-radius: 13px;
-  background: #24465f;
-  box-shadow: 0 3px 14px rgba(0,0,0,.24);
+  border: 2px solid rgba(255,255,255,.8);
+  border-radius: 18px;
+  background: #18334c;
+  box-shadow: 0 8px 26px rgba(0,0,0,.3);
   object-fit: cover;
   transform: scaleX(-1);
+  pointer-events: auto;
 }
-#sky-call-remote-audio { width: 0; height: 0; }
-.sky-call-actions {
+#sky-call-remote-audio { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.sky-call-footer {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  width: min(100%, 680px);
+  margin: 0 auto;
+}
+.sky-call-control-grid {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 9px;
+  gap: clamp(20px, 7vw, 44px);
   width: 100%;
-  margin-top: 8px;
 }
-.sky-call-actions button {
-  min-height: 44px;
-  margin: 0;
+.sky-call-control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  min-width: 78px;
+  padding: 0;
+  border: 0;
+  color: #f6f9ff;
+  background: transparent;
+  cursor: pointer;
 }
+.sky-call-control[hidden] { display: none !important; }
+.sky-call-control-icon {
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 50%;
+  color: #f5f8fc;
+  background: rgba(221,238,251,.15);
+  box-shadow: inset 0 1px rgba(255,255,255,.07);
+  backdrop-filter: blur(14px);
+  transition: background .16s ease, transform .16s ease;
+}
+.sky-call-control-icon svg,
+.sky-call-answer-icon svg,
+.sky-call-hangup-icon svg {
+  width: 27px;
+  height: 27px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sky-call-control-label {
+  color: rgba(242,248,255,.86);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.sky-call-control.is-selected .sky-call-control-icon {
+  color: #152e45;
+  background: #e6f4ff;
+}
+.sky-call-control:active .sky-call-control-icon { transform: scale(.94); }
+.sky-call-primary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 54px;
+  min-height: 82px;
+}
+.sky-call-answer,
 .sky-call-reject,
 .sky-call-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 72px;
+  padding: 0;
+  border: 0;
   color: #fff;
-  border-color: #df696c;
-  background: #df696c;
+  background: transparent;
+  font-size: .78rem;
+  font-weight: 650;
+  cursor: pointer;
 }
-.sky-call-reject:hover,
-.sky-call-end:hover { background: #cb555a; }
-:root[data-theme="dark"] .sky-call-dialog {
-  border-color: rgba(116,172,212,.34);
-  color: #e8f4ff;
-  background: #102844;
+.sky-call-answer[hidden],
+.sky-call-reject[hidden],
+.sky-call-end[hidden] { display: none !important; }
+.sky-call-answer-icon,
+.sky-call-hangup-icon {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  color: #fff;
+  background: #28c875;
+  box-shadow: 0 9px 24px rgba(31,190,113,.23), inset 0 1px rgba(255,255,255,.22);
 }
-:root[data-theme="dark"] .sky-call-card h2 { color: #e8f4ff; }
-:root[data-theme="dark"] #sky-call-status { color: #a7bfd5; }
-@media (max-width: 520px) {
-  .sky-call-dialog {
-    width: calc(100vw - 20px);
-    max-height: calc(100dvh - 28px);
-    border-radius: 22px;
+.sky-call-answer-icon svg { transform: rotate(-135deg); }
+.sky-call-hangup-icon {
+  background: #ed4e54;
+  box-shadow: 0 9px 24px rgba(231,66,79,.24), inset 0 1px rgba(255,255,255,.18);
+}
+.sky-call-reject .sky-call-hangup-icon svg,
+.sky-call-end .sky-call-hangup-icon svg { transform: rotate(135deg); }
+.sky-call-footer-note {
+  margin: -7px 0 0;
+  color: rgba(211,231,246,.43);
+  font-size: .68rem;
+  text-align: center;
+}
+.sky-call-dialog[data-call-state="active"] .sky-call-identity {
+  position: absolute;
+  z-index: 2;
+  top: 8%;
+  left: 50%;
+  width: 100%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-shadow: 0 2px 18px rgba(0,0,0,.45);
+}
+.sky-call-dialog[data-call-state="active"] #sky-call-avatar {
+  width: 84px;
+  height: 84px;
+  margin-bottom: 4px;
+  font-size: 1.8rem;
+}
+.sky-call-dialog[data-call-state="active"] #sky-call-title { font-size: 1.35rem; }
+.sky-call-dialog[data-call-state="active"] #sky-call-status { font-size: .82rem; }
+.sky-call-dialog[data-call-state="active"] .sky-call-main:has(#sky-call-remote-video:not([hidden])) .sky-call-identity {
+  opacity: 0;
+}
+:root[data-theme="light"] .sky-call-dialog { color-scheme: dark; }
+@media (max-width: 600px) {
+  .sky-call-screen {
+    padding-right: 20px;
+    padding-left: 20px;
   }
-  .sky-call-card { gap: 11px; padding: 24px 15px 16px; }
-  .sky-call-actions { gap: 7px; }
-  .sky-call-actions button { flex: 1 1 42%; padding-inline: 10px; }
+  .sky-call-security { font-size: .68rem; }
+  .sky-call-main { padding: 20px 0; }
+  .sky-call-footer { gap: 22px; }
+  .sky-call-control-icon { width: 62px; height: 62px; }
+  .sky-call-primary-actions { gap: 48px; }
+  .sky-call-answer-icon,
+  .sky-call-hangup-icon { width: 70px; height: 70px; }
+}
+@media (max-height: 650px) {
+  .sky-call-main { padding: 8px 0; }
+  .sky-call-avatar { width: 98px; height: 98px; margin-bottom: 3px; }
+  .sky-call-identity { gap: 7px; }
+  .sky-call-footer { gap: 12px; }
+  .sky-call-control-icon { width: 54px; height: 54px; }
+  .sky-call-answer-icon,
+  .sky-call-hangup-icon { width: 60px; height: 60px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-call-identity,
+  .sky-call-control-icon { transition: none; }
 }

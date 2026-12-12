@@ -5,9 +5,16 @@ export interface SkyCallSignal {
   [key: string]: unknown;
 }
 
+export interface CallIceConfiguration {
+  iceServers: RTCIceServer[];
+  relayAvailable: boolean;
+  expiresAt: number;
+}
+
 export interface WebRtcCallControllerOptions {
   dialog: HTMLDialogElement;
   isConnected: () => boolean;
+  getIceConfiguration: () => Promise<CallIceConfiguration>;
   sendSignal: (signal: SkyCallSignal) => boolean;
 }
 
@@ -26,11 +33,15 @@ interface ActiveCall {
   pendingRemoteIce: RTCIceCandidateInit[];
   accepted: boolean;
   cancelWhenIdArrives: boolean;
+  iceServers: RTCIceServer[];
+  relayAvailable: boolean;
+  connectionTimer: number | null;
+  durationTimer: number | null;
+  connectedAt: number | null;
+  connectedSignalSent: boolean;
+  remoteAudioEnabled: boolean;
+  cameraFacing: "user" | "environment";
 }
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: "stun:stun.l.google.com:19302" },
-];
 
 function errorText(error: unknown): string {
   if (error instanceof DOMException && error.name === "NotAllowedError") {
@@ -54,19 +65,33 @@ function endedReason(reason: unknown): string {
     case "unavailable": return "Собеседник сейчас не в сети.";
     case "connection_lost": return "Соединение было потеряно.";
     case "connection_error": return "Не удалось установить медиасоединение.";
+    case "connection_timeout": return "Не удалось соединить устройства. Попробуй ещё раз.";
     case "server_shutdown": return "Звонок завершён сервером.";
     default: return "Звонок завершён.";
   }
 }
 
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return words.slice(0, 2).map((word) => Array.from(word)[0] ?? "").join("").toUpperCase() || "SKY";
+}
+
+function formatDuration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return String(minutes).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+}
+
 /**
- * Browser WebRTC client. Only signalling data is sent over the authenticated
- * SKY WebSocket; audio/video tracks stay on the peer connection.
+ * Browser WebRTC client. Authenticated HTTPS fetch supplies short-lived TURN
+ * credentials; the signalling socket carries SDP/ICE only; media is DTLS-SRTP.
  */
 export class WebRtcCallController {
   private readonly dialog: HTMLDialogElement;
   private readonly title: HTMLElement;
   private readonly status: HTMLElement;
+  private readonly avatar: HTMLElement;
+  private readonly duration: HTMLElement;
   private readonly localVideo: HTMLVideoElement;
   private readonly remoteVideo: HTMLVideoElement;
   private readonly remoteAudio: HTMLAudioElement;
@@ -75,16 +100,21 @@ export class WebRtcCallController {
   private readonly endButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly cameraButton: HTMLButtonElement;
+  private readonly speakerButton: HTMLButtonElement;
   private readonly isConnected: () => boolean;
+  private readonly getIceConfiguration: () => Promise<CallIceConfiguration>;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
   private call: ActiveCall | null = null;
 
   constructor(options: WebRtcCallControllerOptions) {
     this.dialog = options.dialog;
     this.isConnected = options.isConnected;
+    this.getIceConfiguration = options.getIceConfiguration;
     this.sendSignal = options.sendSignal;
     this.title = this.required<HTMLElement>("#sky-call-title");
     this.status = this.required<HTMLElement>("#sky-call-status");
+    this.avatar = this.required<HTMLElement>("#sky-call-avatar");
+    this.duration = this.required<HTMLElement>("#sky-call-duration");
     this.localVideo = this.required<HTMLVideoElement>("#sky-call-local-video");
     this.remoteVideo = this.required<HTMLVideoElement>("#sky-call-remote-video");
     this.remoteAudio = this.required<HTMLAudioElement>("#sky-call-remote-audio");
@@ -93,12 +123,14 @@ export class WebRtcCallController {
     this.endButton = this.required<HTMLButtonElement>("#sky-call-end");
     this.muteButton = this.required<HTMLButtonElement>("#sky-call-mute");
     this.cameraButton = this.required<HTMLButtonElement>("#sky-call-camera");
+    this.speakerButton = this.required<HTMLButtonElement>("#sky-call-speaker");
 
     this.answerButton.addEventListener("click", () => { void this.acceptIncoming(); });
     this.rejectButton.addEventListener("click", () => this.rejectIncoming());
     this.endButton.addEventListener("click", () => this.end());
     this.muteButton.addEventListener("click", () => this.toggleMute());
     this.cameraButton.addEventListener("click", () => this.toggleCamera());
+    this.speakerButton.addEventListener("click", () => this.toggleRemoteAudio());
     this.dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       this.end();
@@ -128,28 +160,18 @@ export class WebRtcCallController {
       return;
     }
 
-    const call: ActiveCall = {
-      callId: null,
-      conversationId,
-      media,
-      peerName,
-      role: "caller",
-      pc: null,
-      localStream: null,
-      remoteStream: new MediaStream(),
-      remoteDescriptionReady: false,
-      pendingLocalIce: [],
-      pendingRemoteIce: [],
-      accepted: false,
-      cancelWhenIdArrives: false,
-    };
+    const call = this.createCallState(conversationId, peerName, media, "caller");
     this.call = call;
-    this.title.textContent = peerName;
-    this.setStatus(media === "video" ? "Подготавливаем видеозвонок…" : "Подготавливаем аудиозвонок…");
+    this.setIdentity(peerName);
+    this.setStatus("Подготавливаем защищённый звонок…");
     this.renderActions("outgoing", media);
     this.openDialog();
 
     try {
+      const ice = await this.getIceConfiguration();
+      if (this.call !== call) return;
+      call.iceServers = ice.iceServers;
+      call.relayAvailable = ice.relayAvailable;
       await this.acquireMedia(call);
       const pc = this.createPeerConnection(call);
       const offer = await pc.createOffer();
@@ -194,8 +216,7 @@ export class WebRtcCallController {
     if (type === "call.accepted") {
       const call = this.call;
       if (call?.role === "caller") {
-        this.renderActions("active", call.media);
-        this.setStatus("Собеседник ответил. Подключаем звук…");
+        this.setStatus("Собеседник ответил. Подключаем устройства…");
       }
       return;
     }
@@ -216,9 +237,10 @@ export class WebRtcCallController {
         await call.pc.setRemoteDescription({ type: "answer", sdp: signal.sdp });
         call.remoteDescriptionReady = true;
         await this.flushRemoteIce(call);
-        this.setStatus("Соединяем устройства…");
+        this.beginConnectionTimeout(call);
+        this.setStatus("Подбираем сетевой маршрут…");
       } catch {
-        this.finish("Не удалось принять ответ собеседника.");
+        this.finish("Не удалось принять ответ собеседника.", true);
       }
       return;
     }
@@ -233,15 +255,24 @@ export class WebRtcCallController {
       } else {
         try {
           await call.pc.addIceCandidate(ice);
-        } catch {
-          this.finish("Не удалось согласовать сетевое соединение.");
+        } catch (error) {
+          console.warn("[SKY calls] Remote ICE candidate was rejected:", error);
         }
       }
       return;
     }
 
+    if (type === "call.connected") {
+      const call = this.call;
+      if (call && call.connectedAt === null) this.markConnected(call);
+      return;
+    }
+
     if (type === "call.ended") {
-      this.finish(endedReason(signal.reason));
+      const reason = endedReason(signal.reason);
+      const connectionFailure = signal.reason === "connection_timeout" ||
+        signal.reason === "connection_lost" || signal.reason === "connection_error";
+      this.finish(reason, connectionFailure);
       return;
     }
 
@@ -282,6 +313,37 @@ export class WebRtcCallController {
     this.end();
   }
 
+  private createCallState(
+    conversationId: string,
+    peerName: string,
+    media: SkyCallMedia,
+    role: "caller" | "callee",
+  ): ActiveCall {
+    return {
+      callId: null,
+      conversationId,
+      media,
+      peerName,
+      role,
+      pc: null,
+      localStream: null,
+      remoteStream: new MediaStream(),
+      remoteDescriptionReady: false,
+      pendingLocalIce: [],
+      pendingRemoteIce: [],
+      accepted: false,
+      cancelWhenIdArrives: false,
+      iceServers: [],
+      relayAvailable: false,
+      connectionTimer: null,
+      durationTimer: null,
+      connectedAt: null,
+      connectedSignalSent: false,
+      remoteAudioEnabled: true,
+      cameraFacing: "user",
+    };
+  }
+
   private receiveInvite(signal: Record<string, unknown>): void {
     const callId = signal.callId;
     const conversationId = signal.conversationId;
@@ -298,33 +360,20 @@ export class WebRtcCallController {
     const callerName = typeof signal.callerDisplayName === "string" &&
       signal.callerDisplayName.trim()
       ? signal.callerDisplayName.trim() : "Контакт SKY";
-    this.call = {
-      callId,
-      conversationId,
-      media,
-      peerName: callerName,
-      role: "callee",
-      offerSdp,
-      pc: null,
-      localStream: null,
-      remoteStream: new MediaStream(),
-      remoteDescriptionReady: false,
-      pendingLocalIce: [],
-      pendingRemoteIce: [],
-      accepted: false,
-      cancelWhenIdArrives: false,
-    };
-    this.title.textContent = callerName;
-    this.setStatus(media === "video"
-      ? "Входящий видеозвонок"
-      : "Входящий аудиозвонок");
+    const call = this.createCallState(conversationId, callerName, media, "callee");
+    call.callId = callId;
+    call.offerSdp = offerSdp;
+    this.call = call;
+    this.setIdentity(callerName);
+    this.setStatus(media === "video" ? "Входящий видеозвонок" : "Входящий аудиозвонок");
     this.renderActions("incoming", media);
     this.openDialog();
   }
 
   private async acceptIncoming(): Promise<void> {
     const call = this.call;
-    if (!call || call.role !== "callee" || !call.callId || !call.offerSdp || call.accepted) return;
+    if (!call || call.role !== "callee" || !call.callId ||
+        !call.offerSdp || call.accepted) return;
     if (typeof RTCPeerConnection === "undefined" ||
         !navigator.mediaDevices?.getUserMedia) {
       this.setStatus("Это устройство не поддерживает звонки.");
@@ -332,8 +381,12 @@ export class WebRtcCallController {
     }
 
     this.answerButton.disabled = true;
-    this.setStatus("Подключаем микрофон и камеру…");
+    this.setStatus("Подготавливаем микрофон и камеру…");
     try {
+      const ice = await this.getIceConfiguration();
+      if (this.call !== call) return;
+      call.iceServers = ice.iceServers;
+      call.relayAvailable = ice.relayAvailable;
       await this.acquireMedia(call);
       const pc = this.createPeerConnection(call);
       await pc.setRemoteDescription({ type: "offer", sdp: call.offerSdp });
@@ -344,15 +397,16 @@ export class WebRtcCallController {
         throw new Error("Соединение с сервером прервано.");
       }
       this.renderActions("active", call.media);
-      this.setStatus("Подключаемся к собеседнику…");
+      this.setStatus("Подбираем сетевой маршрут…");
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       const sdp = pc.localDescription?.sdp;
       if (!sdp || !this.sendSignal({ type: "call.answer", callId: call.callId, sdp })) {
         throw new Error("Не удалось отправить ответ на звонок.");
       }
+      this.beginConnectionTimeout(call);
     } catch (error) {
-      this.sendSignal({ type: "call.end", callId: call.callId });
+      if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
       this.finish(errorText(error), true);
     }
   }
@@ -372,7 +426,7 @@ export class WebRtcCallController {
         autoGainControl: true,
       },
       video: call.media === "video"
-        ? { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, facingMode: "user" }
+        ? { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, facingMode: call.cameraFacing }
         : false,
     });
     if (this.call !== call) {
@@ -386,7 +440,12 @@ export class WebRtcCallController {
   }
 
   private createPeerConnection(call: ActiveCall): RTCPeerConnection {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    if (!call.iceServers.length) throw new Error("Сервер не выдал настройки сетевого соединения.");
+    const pc = new RTCPeerConnection({
+      iceServers: call.iceServers,
+      iceTransportPolicy: "all",
+      bundlePolicy: "max-bundle",
+    });
     call.pc = pc;
     call.localStream?.getTracks().forEach((track) => pc.addTrack(track, call.localStream!));
     pc.onicecandidate = (event) => {
@@ -395,32 +454,95 @@ export class WebRtcCallController {
       if (!call.callId) call.pendingLocalIce.push(candidate);
       else this.sendSignal({ type: "call.ice", callId: call.callId, candidate });
     };
+    pc.onicecandidateerror = (event) => {
+      console.warn("[SKY calls] ICE candidate error:", {
+        url: event.url,
+        code: event.errorCode,
+        text: event.errorText,
+      });
+    };
     pc.ontrack = (event) => {
       if (this.call !== call) return;
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.remoteVideo.srcObject = stream;
       this.remoteAudio.srcObject = stream;
+      // The audio element owns playback for both call types; mute video to avoid doubled audio.
+      this.remoteVideo.muted = true;
       if (call.media === "video") {
         this.remoteVideo.hidden = false;
-        void this.remoteVideo.play().catch(() => this.setStatus("Нажми на видео, чтобы включить воспроизведение."));
+        void this.remoteVideo.play().catch(() => this.setStatus("Нажми на видео, чтобы включить изображение."));
       } else {
         this.remoteVideo.hidden = true;
-        void this.remoteAudio.play().catch(() => this.setStatus("Нажми, чтобы включить звук собеседника."));
+      }
+      void this.remoteAudio.play().catch(() => {
+        this.setStatus("Нажми «Звук», чтобы разрешить воспроизведение собеседника.");
+      });
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (this.call !== call) return;
+      const state = pc.iceConnectionState;
+      console.info("[SKY calls] ICE state:", state);
+      if (state === "checking") {
+        this.setStatus(call.relayAvailable
+          ? "Проверяем прямое соединение и ретранслятор…"
+          : "Проверяем прямое соединение…");
+      } else if (state === "connected" || state === "completed") {
+        this.markConnected(call);
+      } else if (state === "disconnected") {
+        this.setStatus("Связь прервалась. Пытаемся восстановить…");
+      } else if (state === "failed") {
+        this.finish(call.relayAvailable
+          ? "Не удалось установить соединение даже через ретранслятор. Проверь интернет и доступность сети."
+          : "Прямое соединение не удалось. На сервере пока недоступен ретранслятор TURN.",
+        true);
       }
     };
     pc.onconnectionstatechange = () => {
       if (this.call !== call) return;
       if (pc.connectionState === "connected") {
-        this.setStatus("На связи");
+        this.markConnected(call);
       } else if (pc.connectionState === "connecting") {
-        this.setStatus("Устанавливаем защищённое соединение…");
+        this.setStatus("Подключаем аудио и видео…");
       } else if (pc.connectionState === "failed") {
-        this.finish("Не удалось соединить устройства. Проверь подключение к интернету и попробуй снова.");
+        this.finish(call.relayAvailable
+          ? "Не удалось соединить устройства. Проверь подключение к интернету."
+          : "Для этой сети нужен TURN-ретранслятор, но сервер его не выдал.",
+        true);
       } else if (pc.connectionState === "disconnected") {
         this.setStatus("Восстанавливаем соединение…");
       }
     };
     return pc;
+  }
+
+  private beginConnectionTimeout(call: ActiveCall): void {
+    if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
+    call.connectionTimer = window.setTimeout(() => {
+      if (this.call !== call || call.connectedAt !== null) return;
+      this.finish(call.relayAvailable
+        ? "Слишком долго не удаётся соединить устройства. Попробуй сменить сеть и позвонить ещё раз."
+        : "Нет сетевого маршрута. TURN-ретранслятор не подключён к этому серверу.",
+      true);
+      if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
+    }, 35_000);
+  }
+
+  private markConnected(call: ActiveCall): void {
+    if (this.call !== call || call.connectedAt !== null) return;
+    call.connectedAt = Date.now();
+    if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
+    call.connectionTimer = null;
+    this.setStatus("На связи");
+    this.duration.textContent = "00:00";
+    call.durationTimer = window.setInterval(() => {
+      if (this.call !== call || call.connectedAt === null) return;
+      this.duration.textContent = formatDuration(Date.now() - call.connectedAt);
+    }, 1000);
+    if (!call.connectedSignalSent && call.callId) {
+      call.connectedSignalSent = true;
+      this.sendSignal({ type: "call.connected", callId: call.callId });
+    }
+    this.dialog.dataset.callState = "active";
   }
 
   private flushLocalIce(call: ActiveCall): void {
@@ -442,8 +564,10 @@ export class WebRtcCallController {
     const track = call?.localStream?.getAudioTracks()[0];
     if (!track) return;
     track.enabled = !track.enabled;
-    this.muteButton.textContent = track.enabled ? "Выключить микрофон" : "Включить микрофон";
+    this.muteButton.classList.toggle("is-selected", !track.enabled);
     this.muteButton.setAttribute("aria-pressed", String(!track.enabled));
+    this.muteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      track.enabled ? "Микрофон" : "Микрофон выкл.";
   }
 
   private toggleCamera(): void {
@@ -451,23 +575,51 @@ export class WebRtcCallController {
     const track = call?.localStream?.getVideoTracks()[0];
     if (!track) return;
     track.enabled = !track.enabled;
-    this.cameraButton.textContent = track.enabled ? "Выключить камеру" : "Включить камеру";
+    this.cameraButton.classList.toggle("is-selected", !track.enabled);
     this.cameraButton.setAttribute("aria-pressed", String(!track.enabled));
+    this.cameraButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      track.enabled ? "Камера" : "Камера выкл.";
+  }
+
+  private toggleRemoteAudio(): void {
+    const call = this.call;
+    if (!call) return;
+    call.remoteAudioEnabled = !call.remoteAudioEnabled;
+    this.remoteAudio.muted = !call.remoteAudioEnabled;
+    this.speakerButton.classList.toggle("is-selected", !call.remoteAudioEnabled);
+    this.speakerButton.setAttribute("aria-pressed", String(!call.remoteAudioEnabled));
+    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      call.remoteAudioEnabled ? "Звук" : "Звук выкл.";
   }
 
   private renderActions(state: "closed" | "incoming" | "outgoing" | "active", media: SkyCallMedia): void {
+    this.dialog.dataset.callState = state;
     this.answerButton.hidden = state !== "incoming";
     this.rejectButton.hidden = state !== "incoming";
     this.muteButton.hidden = state !== "active";
+    this.speakerButton.hidden = state !== "active";
     this.cameraButton.hidden = state !== "active" || media !== "video";
     this.endButton.hidden = state === "closed" || state === "incoming";
     this.endButton.disabled = false;
-    this.endButton.textContent = state === "outgoing" ? "Отменить" : "Завершить";
     this.answerButton.disabled = false;
-    this.muteButton.textContent = "Выключить микрофон";
-    this.cameraButton.textContent = "Выключить камеру";
+    this.duration.textContent = "";
+    this.muteButton.classList.remove("is-selected");
+    this.speakerButton.classList.remove("is-selected");
+    this.cameraButton.classList.remove("is-selected");
     this.muteButton.setAttribute("aria-pressed", "false");
+    this.speakerButton.setAttribute("aria-pressed", "false");
     this.cameraButton.setAttribute("aria-pressed", "false");
+    this.muteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Микрофон";
+    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Звук";
+    this.cameraButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Камера";
+    this.endButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      state === "outgoing" ? "Отменить вызов" : "Завершить";
+  }
+
+  private setIdentity(name: string): void {
+    this.title.textContent = name;
+    this.avatar.textContent = initials(name);
+    this.avatar.setAttribute("aria-label", "Аватар " + name);
   }
 
   private openDialog(): void {
@@ -480,11 +632,12 @@ export class WebRtcCallController {
 
   private showFailure(message: string): void {
     this.call = null;
-    this.title.textContent = "Звонок";
+    this.setIdentity("Звонок");
     this.setStatus(message);
+    this.duration.textContent = "";
     this.renderActions("closed", "audio");
     this.endButton.hidden = false;
-    this.endButton.textContent = "Закрыть";
+    this.endButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Закрыть";
     this.openDialog();
   }
 
@@ -492,10 +645,14 @@ export class WebRtcCallController {
     const call = this.call;
     this.call = null;
     if (call) {
+      if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
+      if (call.durationTimer !== null) window.clearInterval(call.durationTimer);
       if (call.pc) {
         call.pc.onicecandidate = null;
         call.pc.ontrack = null;
         call.pc.onconnectionstatechange = null;
+        call.pc.oniceconnectionstatechange = null;
+        call.pc.onicecandidateerror = null;
         call.pc.close();
       }
       for (const track of call.localStream?.getTracks() ?? []) track.stop();
@@ -509,15 +666,17 @@ export class WebRtcCallController {
     this.remoteAudio.srcObject = null;
     this.localVideo.hidden = true;
     this.remoteVideo.hidden = true;
+    this.remoteAudio.muted = false;
     this.renderActions("closed", "audio");
     if (keepDialog && message) {
-      this.title.textContent = "Звонок";
+      this.setIdentity("Звонок");
       this.setStatus(message);
       this.endButton.hidden = false;
-      this.endButton.textContent = "Закрыть";
+      this.endButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Закрыть";
       this.openDialog();
     } else {
       this.dialog.close();
+      delete this.dialog.dataset.callState;
     }
   }
 }
