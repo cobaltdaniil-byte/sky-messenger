@@ -7,6 +7,7 @@ export interface SkyCallSignal {
 
 export interface WebRtcCallControllerOptions {
   dialog: HTMLDialogElement;
+  isConnected: () => boolean;
   sendSignal: (signal: SkyCallSignal) => boolean;
 }
 
@@ -74,11 +75,13 @@ export class WebRtcCallController {
   private readonly endButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly cameraButton: HTMLButtonElement;
+  private readonly isConnected: () => boolean;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
   private call: ActiveCall | null = null;
 
   constructor(options: WebRtcCallControllerOptions) {
     this.dialog = options.dialog;
+    this.isConnected = options.isConnected;
     this.sendSignal = options.sendSignal;
     this.title = this.required<HTMLElement>("#sky-call-title");
     this.status = this.required<HTMLElement>("#sky-call-status");
@@ -120,8 +123,7 @@ export class WebRtcCallController {
       this.showFailure("Браузер или устройство не поддерживает аудио- и видеозвонки.");
       return;
     }
-    if (!this.sendSignal({ type: "call.ping" })) {
-      // The ping is an internal no-op only used to verify the authenticated socket.
+    if (!this.isConnected()) {
       this.showFailure("Нет соединения с сервером. Переподключись и попробуй снова.");
       return;
     }

@@ -400,7 +400,7 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
-                      <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" /><span class="mls-send-dove-fallback" aria-hidden="true" style="display:none;font-size:30px;line-height:1;color:#fff;pointer-events:none">🕊</span>
+                      <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
@@ -3390,6 +3390,9 @@ const videoCallButton = document.querySelector<HTMLButtonElement>("#conversation
 const callOpenChatsButton = document.querySelector<HTMLButtonElement>("#call-open-chats");
 const callController = new WebRtcCallController({
   dialog: callDialog,
+  isConnected() {
+    return Boolean(liveSocket && liveSocket.readyState === WebSocket.OPEN);
+  },
   sendSignal(signal) {
     if (!liveSocket || liveSocket.readyState !== WebSocket.OPEN) return false;
     liveSocket.send(JSON.stringify(signal));
@@ -3424,18 +3427,6 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
-const mlsSendDove = mlsMessageSend?.querySelector<HTMLImageElement>(".mls-send-dove");
-const mlsSendDoveFallback = mlsMessageSend?.querySelector<HTMLElement>(".mls-send-dove-fallback");
-function showMlsSendDoveFallback(): void {
-  if (mlsSendDove) mlsSendDove.style.display = "none";
-  if (mlsSendDoveFallback) mlsSendDoveFallback.style.display = "inline";
-}
-if (mlsSendDove) {
-  mlsSendDove.addEventListener("error", showMlsSendDoveFallback, { once: true });
-  if (mlsSendDove.complete && mlsSendDove.naturalWidth === 0) {
-    showMlsSendDoveFallback();
-  }
-}
 
 function setMlsMessageStatus(
   message: string,
