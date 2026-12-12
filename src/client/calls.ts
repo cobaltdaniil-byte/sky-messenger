@@ -49,6 +49,7 @@ interface ActiveCall {
   relayProbeConnection: RTCPeerConnection | null;
   relayProbeTimer: number | null;
   relayProbeCompleteTimer: number | null;
+  relayProbeStartTimer: number | null;
 }
 
 function errorText(error: unknown, media: SkyCallMedia = "video"): string {
@@ -426,6 +427,7 @@ export class WebRtcCallController {
       relayProbeConnection: null,
       relayProbeTimer: null,
       relayProbeCompleteTimer: null,
+      relayProbeStartTimer: null,
     };
   }
 
@@ -561,6 +563,10 @@ export class WebRtcCallController {
       }
       const candidateType = event.candidate.type;
       if (candidateType) call.iceCandidateTypes.add(candidateType);
+      if (candidateType === "relay" && call.relayProbeStartTimer !== null) {
+        window.clearTimeout(call.relayProbeStartTimer);
+        call.relayProbeStartTimer = null;
+      }
       this.setDiagnosticMetadata("Локальные кандидаты", this.candidateTypesText(call.iceCandidateTypes));
       this.recordDiagnostic("info", candidateType
         ? `Найден локальный ${candidateType} ICE-адрес (${event.candidate.protocol ?? "?"}).`
@@ -652,6 +658,17 @@ export class WebRtcCallController {
         this.setStatus("Восстанавливаем соединение…");
       }
     };
+    if (call.relayAvailable) {
+      call.relayProbeStartTimer = window.setTimeout(() => {
+        call.relayProbeStartTimer = null;
+        if (this.call !== call || call.connectedAt !== null || call.iceCandidateTypes.has("relay")) return;
+        this.recordDiagnostic(
+          "warning",
+          "За 8 секунд ICE не получил relay-кандидат. Проверяем TURN отдельно, не прерывая звонок.",
+        );
+        this.probeTurnRelay(call);
+      }, 8_000);
+    }
     return pc;
   }
 
@@ -856,6 +873,8 @@ export class WebRtcCallController {
 
   private probeTurnRelay(call: ActiveCall): void {
     if (this.call !== call || call.relayProbeStarted || !call.iceServers.length) return;
+    if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
+    call.relayProbeStartTimer = null;
     call.relayProbeStarted = true;
     this.recordDiagnostic(
       "warning",
@@ -1086,6 +1105,7 @@ export class WebRtcCallController {
     if (call) {
       if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
       if (call.durationTimer !== null) window.clearInterval(call.durationTimer);
+      if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
       if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
       if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
       call.relayProbeTimer = null;
