@@ -47,6 +47,16 @@ test("Android WebView serializes remote ICE candidate updates and reports lifecy
   assert.match(controller, /ICE transports/);
 });
 
+test("native Android calls can isolate TURN relay routing without changing browser calls", async () => {
+  const controller = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  const main = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  assert.match(controller, /iceTransportPolicy\?: RTCIceTransportPolicy/);
+  assert.match(controller, /iceTransportPolicy: this\.iceTransportPolicy/);
+  assert.match(controller, /ICE server URLs/);
+  assert.match(main, /Capacitor\?\.getPlatform\?\(\)/);
+  assert.match(main, /iceTransportPolicy: isSkyNativeAndroidApp \? "relay" : "all"/);
+});
+
 test("the call screen is full-screen and exposes reachable controls", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
