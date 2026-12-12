@@ -8,6 +8,7 @@ import {
   canInitializeCreatorOnlyMlsGroup,
   canQueuePendingMlsGroupMessage,
   canUseLocalMlsGroupState,
+  shouldAttemptMlsOutboxRetry,
   ensureMlsConversationGroup,
   findPendingDirectDeviceKeyPackage,
   flushMlsConversationOutbox,
@@ -165,6 +166,20 @@ test("an unverified group roster remains the first send blocker", () => {
     activeAccountPublicId: "123456789",
     pendingRejoin: true,
   }), "GROUP_ROSTER_NOT_VERIFIED");
+});
+
+test("outbox retry waits for local MLS state, Welcome acceptance, connectivity and the single-flight lock", () => {
+  const ready = {
+    online: true,
+    localGroupAvailable: true,
+    activeConversationBlocked: false,
+    alreadyInFlight: false,
+  };
+  assert.equal(shouldAttemptMlsOutboxRetry(ready), true);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, localGroupAvailable: false }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, activeConversationBlocked: true }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, online: false }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, alreadyInFlight: true }), false);
 });
 
 test("a locally joined group device can send when roster metadata is temporarily unavailable", () => {
