@@ -19,7 +19,7 @@ if (!/^[0-9a-f]{64}$/i.test(secret)) {
 const username = String(Math.floor(Date.now() / 1000) + 600) +
   ":sky-external-" + randomUUID().replaceAll("-", "").slice(0, 16);
 
-function runClient(transport) {
+function runClient(transport, port) {
   return new Promise((resolve, reject) => {
     const args = [
       "-c",
@@ -28,7 +28,7 @@ function runClient(transport) {
       "-n", "2",
       "-W", secret,
       "-u", username,
-      "-p", "3478",
+      "-p", String(port),
       "-e", peerHost,
       "-r", String(peerPort),
       host,
@@ -84,9 +84,13 @@ function runClient(transport) {
   });
 }
 
-for (const transport of ["udp", "tcp"]) {
-  const output = await runClient(transport);
-  console.log("[turn-check] TURN_" + transport.toUpperCase() +
-    "_EXTERNAL_AUTHENTICATED_RELAY_OK");
+for (const target of [
+  { transport: "udp", port: 3478 },
+  { transport: "tcp", port: 3478 },
+  { transport: "udp", port: 443 },
+]) {
+  const output = await runClient(target.transport, target.port);
+  console.log("[turn-check] TURN_" + target.transport.toUpperCase() +
+    "_" + target.port + "_EXTERNAL_AUTHENTICATED_RELAY_OK");
   for (const line of output) console.log("[turn-check] " + line.trim());
 }
