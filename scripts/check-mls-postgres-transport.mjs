@@ -117,6 +117,17 @@ try {
      VALUES ($1,$2,$3)`,
     [conversationId, peerAccountUuid, now],
   );
+
+  // This is an established direct MLS session. Conversation membership alone
+  // is deliberately insufficient: only device leaves already admitted to the
+  // current MLS epoch receive subsequent Commit/Application deliveries.
+  await pool.query(
+    `INSERT INTO mls_direct_device_memberships
+       (conversation_uuid, account_uuid, device_uuid, joined_at)
+     VALUES ($1,$2,$3,$4), ($1,$5,$6,$4)`,
+    [conversationId, accountUuid, deviceId, now, peerAccountUuid, peerDeviceId],
+  );
+
   await pool.query(
     `INSERT INTO mls_deliveries (
       delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
