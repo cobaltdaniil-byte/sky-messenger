@@ -1272,13 +1272,18 @@ async function makeDevice() {
   return { privateKey, publicKey };
 }
 
-async function attestationFor(privateKey, rawPayload) {
+async function attestationFor(
+  privateKey,
+  rawPayload,
+  attestedDeviceId = deviceId,
+  attestedPackageId = packageId,
+) {
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", rawPayload)).toString("base64url");
   const payload = encoder.encode([
     "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
     account.publicId,
-    deviceId,
-    packageId,
+    attestedDeviceId,
+    attestedPackageId,
     digest,
   ].join("\n"));
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, payload));
@@ -1822,7 +1827,7 @@ test("publishing a KeyPackage wakes the source device for an existing direct-dev
     },
   };
   const payload = Uint8Array.from([2, 4, 6, 8]);
-  const signed = await attestationFor(signing.privateKey, payload);
+  const signed = await attestationFor(signing.privateKey, payload, publishingDeviceId, packageId);
   const request = makeRequest("/api/v1/mls/key-packages", {
     method: "POST",
     headers: {
