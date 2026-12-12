@@ -46,7 +46,11 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(controller, /export interface CallHistoryEntry/);
   assert.match(controller, /onCallHistory\?: \(entry: CallHistoryEntry\) => void/);
   assert.match(controller, /call\.historySuppressed/);
-  assert.match(controller, /private async chooseAudioOutput/);
+  assert.match(controller, /private toggleAudioRouteMenu/);
+  assert.match(controller, /private async selectAudioRoute/);
+  assert.match(controller, /private toggleRemoteSound/);
+  assert.match(controller, /this\.remoteAudio\.muted = this\.remoteAudioMuted/);
+  assert.match(controller, /this\.audioMuteButton\.hidden = state !== "active"/);
   assert.match(controller, /selectAudioOutput/);
   assert.match(controller, /setSinkId/);
   assert.match(styles, /\.call-history-item\.is-missed/);
@@ -109,4 +113,37 @@ test("calls request mobile communication audio mode and verify microphone noise 
   assert.match(source, /settings\.noiseSuppression/);
   assert.match(source, /settings\.echoCancellation/);
   assert.match(source, /settings\.autoGainControl/);
+});
+
+test("the call UI separates phone/speaker route selection from remote sound mute", async () => {
+  const markup = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  const controller = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
+  assert.match(markup, /id="sky-call-audio-route-menu"/);
+  assert.match(markup, /id="sky-call-route-earpiece"/);
+  assert.match(markup, /Телефон у уха/);
+  assert.match(markup, /id="sky-call-route-speaker"/);
+  assert.match(markup, /id="sky-call-audio-mute"/);
+  assert.match(controller, /this\.audioRoute = \/Android\|iPhone\|iPad\|iPod\|Mobile\//);
+  assert.match(controller, /this\.audioMuteButton\.addEventListener\("click", \(\) => this\.toggleRemoteSound\(\)\)/);
+  assert.match(controller, /this\.muteButton\.addEventListener\("click", \(\) => this\.toggleMute\(\)\)/);
+  assert.match(controller, /getNativeAudioRoutePlugin/);
+  assert.match(controller, /nativeRoute\.setRoute\(\{ route \}\)/);
+  assert.match(controller, /nativeRoute\.clearRoute\(\)/);
+  assert.match(styles, /\.sky-call-route-menu/);
+  assert.match(styles, /\.sky-call-route-option/);
+});
+
+test("the Android audio route plugin selects the earpiece or loudspeaker and restores audio mode", async () => {
+  const plugin = await readFile(new URL("../android-poc/app/src/main/kotlin/com/sky/messenger/keystorepoc/SkyAudioRoutePlugin.kt", import.meta.url), "utf8");
+  const activity = await readFile(new URL("../android-poc/app/src/main/kotlin/com/sky/messenger/keystorepoc/MainActivity.kt", import.meta.url), "utf8");
+  const manifest = await readFile(new URL("../android-poc/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
+  assert.match(plugin, /AudioDeviceInfo\.TYPE_BUILTIN_EARPIECE/);
+  assert.match(plugin, /AudioDeviceInfo\.TYPE_BUILTIN_SPEAKER/);
+  assert.match(plugin, /AudioManager\.MODE_IN_COMMUNICATION/);
+  assert.match(plugin, /setCommunicationDevice\(target\)/);
+  assert.match(plugin, /clearCommunicationDevice\(\)/);
+  assert.match(plugin, /AudioManager\.MODE_NORMAL/);
+  assert.match(activity, /registerPlugin\(SkyAudioRoutePlugin::class\.java\)/);
+  assert.match(manifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
 });
