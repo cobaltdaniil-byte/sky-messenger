@@ -7120,3 +7120,37 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     margin-left: 12px;
   }
 }
+
+
+/* Persistent export controls for encrypted-message send diagnostics. */
+.mls-diagnostics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 18px 10px;
+}
+.mls-diagnostics-actions[hidden] {
+  display: none !important;
+}
+.mls-diagnostics-actions .small-action {
+  min-height: 34px;
+  margin: 0;
+}
+#mls-diagnostics-feedback {
+  flex-basis: 100%;
+  color: #668497;
+  font-size: .72rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+:root[data-theme="dark"] #mls-diagnostics-feedback {
+  color: #a4bad2;
+}
+@media (max-width: 760px) {
+  .mls-diagnostics-actions {
+    gap: 6px;
+    margin-right: 12px;
+    margin-left: 12px;
+  }
+}
