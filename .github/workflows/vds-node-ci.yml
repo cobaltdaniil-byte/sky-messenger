@@ -77,14 +77,16 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Install Chromium for mobile layout regression
-        run: npx playwright install --with-deps chromium
       - name: Typecheck application and VDS server
         run: npm run typecheck
       - name: Run existing and PostgreSQL migration tests
         run: npm test
       - name: Verify SQLite D1 migration and MLS rate-limit constraints
         run: python3 scripts/check_migration.py
+      # Keep schema/type failures fast. Browser dependencies are needed only
+      # for the later PWA build and Chromium E2E/layout checks.
+      - name: Install Chromium for mobile layout regression
+        run: npx playwright install --with-deps chromium
       - name: Apply the 31 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
