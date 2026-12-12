@@ -89,104 +89,8 @@ jobs:
             exit 1
           }
           PIN="$(printf '%s' "$PIN_B64" | base64 --decode)"
-          [[ -n "$PIN" && "$PIN" != *        run: npm run build
-
-      - name: Package the exact production client inside the APK
-        run: node android-app/scripts/prepare-web-assets.mjs
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android SDK 37
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platforms;android-37.0 build-tools;37.0.0"
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-
-      - name: Add Android SDK 37 platform directory alias for Gradle
-        run: |
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          fi
-
-      - name: Set up Gradle 9.8.2
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.8.2"
-          cache-provider: basic
-
-      - name: Compile and package SKY Android
-        run: gradle --no-daemon -p android-app :app:assembleDebug
-
-      - name: Record APK checksum
-        run: |
-          APK="android-app/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          sha256sum "$APK" | tee "$APK.sha256"
-
-      - name: Upload installable Android APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: sky-messenger-android-apk
-          path: |
-            android-app/app/build/outputs/apk/debug/app-debug.apk
-            android-app/app/build/outputs/apk/debug/app-debug.apk.sha256
-          if-no-files-found: error
-          retention-days: 14
-\\n'* && "$PIN" != *        run: npm run build
-
-      - name: Package the exact production client inside the APK
-        run: node android-app/scripts/prepare-web-assets.mjs
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android SDK 37
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platforms;android-37.0 build-tools;37.0.0"
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-
-      - name: Add Android SDK 37 platform directory alias for Gradle
-        run: |
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          fi
-
-      - name: Set up Gradle 9.8.2
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.8.2"
-          cache-provider: basic
-
-      - name: Compile and package SKY Android
-        run: gradle --no-daemon -p android-app :app:assembleDebug
-
-      - name: Record APK checksum
-        run: |
-          APK="android-app/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          sha256sum "$APK" | tee "$APK.sha256"
-
-      - name: Upload installable Android APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: sky-messenger-android-apk
-          path: |
-            android-app/app/build/outputs/apk/debug/app-debug.apk
-            android-app/app/build/outputs/apk/debug/app-debug.apk.sha256
-          if-no-files-found: error
-          retention-days: 14
-\\r'* ]] || {
-            echo "::error::The decoded VDS OPAQUE public-key pin is invalid."
+          [[ -n "$PIN" ]] || {
+            echo "::error::The decoded VDS OPAQUE public-key pin is empty."
             exit 1
           }
           echo "::add-mask::$PIN"
@@ -243,3 +147,4 @@ jobs:
             android-app/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
