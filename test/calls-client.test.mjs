@@ -88,3 +88,11 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(styles, /\.sky-call-control-icon/);
   assert.match(styles, /\.sky-call-mini\s*\{/);
 });
+
+test("secondary TURN probe timeouts after connection are reported as non-fatal warnings", async () => {
+  const source = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  assert.match(source, /const primaryCallConnected = this\.call === call && call\.connectedAt !== null/);
+  assert.match(source, /primaryCallConnected \? "warning" : "error"/);
+  assert.match(source, /Запасной TURN\/["] \+ transportLabel \+ " не ответил/);
+  assert.match(source, /Основной звонок уже подключён и продолжает работать/);
+});
