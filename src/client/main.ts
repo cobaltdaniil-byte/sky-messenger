@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -4633,16 +4633,23 @@ function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
 async function waitForMlsGroupOperationIdle(
   conversationId: string,
   timeoutMs = 15_000,
+  backgroundSyncOwnsIdleSlot = false,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (mlsSyncInFlight.has(conversationId) ||
-      backgroundMlsSyncInFlight.has(conversationId) ||
-      isMlsSendBusy(conversationId)) {
+  const getBusyState = () => ({
+    syncInFlight: mlsSyncInFlight.has(conversationId),
+    backgroundSyncInFlight: backgroundMlsSyncInFlight.has(conversationId),
+    sendInFlight: isMlsSendBusy(conversationId),
+    backgroundSyncOwnsIdleSlot,
+  });
+  while (shouldWaitForMlsGroupOperationIdle(getBusyState())) {
     if (Date.now() >= deadline) {
+      const state = getBusyState();
       throw new Error(
         "MLS-операция этой группы не завершилась вовремя " +
-        "(sync=" + String(mlsSyncInFlight.has(conversationId)) +
-        ", send=" + String(isMlsSendBusy(conversationId)) + "). " +
+        "(sync=" + String(state.syncInFlight) +
+        ", backgroundSync=" + String(state.backgroundSyncInFlight) +
+        ", send=" + String(state.sendInFlight) + "). " +
         "Повтори действие после обновления переписки.",
       );
     }
@@ -5298,6 +5305,7 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
 async function inviteMlsKeyPackage(
   available: Awaited<ReturnType<MlsGroupManager["listKeyPackages"]>>[number],
   requestedConversationId?: string,
+  backgroundSyncOwnsIdleSlot = false,
 ): Promise<boolean> {
   const currentManager = mlsGroupManager;
   const requireActiveContext = requestedConversationId === undefined;
@@ -5320,7 +5328,7 @@ async function inviteMlsKeyPackage(
     // Reserve only this conversation. The manager's Web Lock remains exclusive
     // per MLS group, while unrelated groups can prepare their invitations concurrently.
     setTargetStatus("Ожидаем завершения фоновой синхронизации…");
-    await waitForMlsGroupOperationIdle(conversationId);
+    await waitForMlsGroupOperationIdle(conversationId, 15_000, backgroundSyncOwnsIdleSlot);
     if (requireActiveContext && !isTargetActive()) {
       throw new Error("Открой эту переписку заново, чтобы безопасно продолжить подключение.");
     }
@@ -5395,7 +5403,10 @@ function scheduleBackgroundGroupInvitationRetry(conversationId: string, delayMs 
   backgroundGroupInvitationRetryTimers.set(conversationId, timer);
 }
 
-function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
+function queueBackgroundGroupInvitation(
+  conversationId: string,
+  backgroundSyncOwnsIdleSlot = false,
+): Promise<void> {
   const existingTask = backgroundGroupInvitationTasks.get(conversationId);
   if (existingTask) return existingTask;
 
@@ -5438,7 +5449,7 @@ function queueBackgroundGroupInvitation(conversationId: string): Promise<void> {
 
       automaticGroupInvitationInFlight.add(attemptKey);
       try {
-        const invited = await inviteMlsKeyPackage(inviteePackage, conversationId);
+        const invited = await inviteMlsKeyPackage(inviteePackage, conversationId, backgroundSyncOwnsIdleSlot);
         if (invited) {
           automaticGroupInvitationRetryAt.delete(attemptKey);
           const timer = backgroundGroupInvitationRetryTimers.get(conversationId);
@@ -5930,7 +5941,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     }
     if (loadedConversations.some((item) =>
       item.conversation_uuid === conversationId && item.kind === "group")) {
-      await queueBackgroundGroupInvitation(conversationId);
+      await queueBackgroundGroupInvitation(conversationId, true);
     }
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
