@@ -793,7 +793,8 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
   `).bind(now + SESSION_LIFETIME_SECONDS * 1000, tokenHash, now).run();
 
   const account = await configured.db.prepare(`
-    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified
+    SELECT a.account_uuid, a.public_id, a.display_name, a.role, a.is_verified,
+           a.private_profile_envelope
     FROM sessions s
     INNER JOIN accounts a ON a.account_uuid = s.account_uuid
     WHERE s.token_hash = ? AND s.expires_at > ?
@@ -815,7 +816,12 @@ async function getCurrentAccount(request: Request, env: Env): Promise<Response> 
 
   if (!account) return errorResponse(401, "not_authenticated", "Сессия завершена. Войди снова.");
   return jsonResponse(
-    { account: publicAccount(account) },
+    {
+      account: publicAccount(account),
+      ...(account.private_profile_envelope
+        ? { privateProfileEnvelope: account.private_profile_envelope }
+        : {}),
+    },
     200,
     { "Set-Cookie": sessionCookie(token) },
   );
