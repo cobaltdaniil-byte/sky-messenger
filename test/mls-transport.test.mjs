@@ -226,11 +226,24 @@ class MemoryTransportDb {
           const pending = db.groupPendingInvites.get(pendingConversation) ??
             db.groupPendingInvites.get(requesterAccountUuid);
           const pendingGroupInvite = db.groupPendingInvites.get(pendingGroupConversation);
-          return pkg && recipientUuid &&
+          const queryConditions = {
+            packageFound: Boolean(pkg),
+            recipientFound: Boolean(recipientUuid),
+            packageOwnerMatches: pkg?.accountUuid === recipientUuid,
+            packageNotSenderDevice: pkg?.deviceId !== senderDeviceForExclusion,
+            claimAccountMatches: pkg?.claimedBy === sender,
+            claimDeviceMatches: pkg?.claimedByDeviceId === senderDeviceId,
+            packageClaimed: pkg?.claimedAt !== null,
+            packageDeviceActive: Boolean(pkg?.activeDevice),
+            packageFresh: pkg ? (now === undefined || pkg.expiresAt > now) : false,
+            requesterMember: db.members.has(conversation + ":" + requesterAccountUuid),
+            recipientMember: db.members.has(conversation + ":" + recipientUuid),
+            groupInviteMatches: !db.groupConversations.has(groupConversation) ||
+              (pendingGroupInvite?.accountUuid === recipientUuid && pendingGroupInvite.deviceId === null),
+          };
+          const valid = pkg && recipientUuid &&
             (now === undefined || pkg.expiresAt > now) &&
             pkg.accountUuid === recipientUuid &&
-            // The SQL predicate is kp.device_uuid <> senderDeviceUuid: the
-            // claimed package must belong to a different device from the sender.
             pkg.deviceId !== senderDeviceForExclusion &&
             pkg.claimedBy === sender &&
             pkg.claimedByDeviceId === senderDeviceId &&
@@ -242,9 +255,25 @@ class MemoryTransportDb {
             (!db.groupConversations.has(groupConversation) ||
               (pendingGroupInvite?.accountUuid === recipientUuid &&
                 pendingGroupInvite.deviceId === null)) &&
-            db.members.has(conversation + ":" + recipientUuid)
-            ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId }
-            : null;
+            db.members.has(conversation + ":" + recipientUuid);
+          if (!valid && pkg) console.error("[MLS TEST] commit exclusion package mismatch", {
+            values,
+            packageId: wantedPackageId,
+            package: {
+              accountUuid: pkg.accountUuid, deviceId: pkg.deviceId,
+              claimedBy: pkg.claimedBy, claimedByDeviceId: pkg.claimedByDeviceId,
+              claimedAt: pkg.claimedAt, expiresAt: pkg.expiresAt, activeDevice: pkg.activeDevice,
+            },
+            recipientUuid,
+            sender,
+            senderDeviceId,
+            senderDeviceForExclusion,
+            requesterAccountUuid,
+            pending: pending ?? null,
+            pendingGroupInvite: pendingGroupInvite ?? null,
+            queryConditions,
+          });
+          return valid ? { account_uuid: recipientUuid, device_uuid: pkg.deviceId } : null;
         }
         if (sql.includes("SELECT 1 AS ok FROM conversation_members")) {
           return db.members.has(values[0] + ":" + values[1]) ? { ok: 1 } : null;
