@@ -69,6 +69,11 @@ SELECT
   commit_delivery_uuid, welcome_delivery_uuid, created_at
 FROM conversation_group_pending_invites;
 
+-- This cross-table trigger on conversation_group_devices references the invite
+-- table being rebuilt below. Remove it before the drop and restore the new
+-- device-aware version only after both tables have been rebuilt.
+DROP TRIGGER IF EXISTS conversation_group_devices_require_creator_or_accepted_welcome;
+
 DROP TABLE conversation_group_pending_invites;
 ALTER TABLE conversation_group_pending_invites_new
   RENAME TO conversation_group_pending_invites;
@@ -108,73 +113,6 @@ BEGIN
   SELECT RAISE(ABORT, 'An MLS group epoch change is already coordinating this group');
 END;
 
-CREATE TRIGGER conversation_group_pending_invites_require_matching_commit_and_welcome
-BEFORE UPDATE OF device_uuid, key_package_uuid, commit_delivery_uuid,
-  welcome_delivery_uuid, device_welcome_delivery_uuid
-ON conversation_group_pending_invites
-WHEN NEW.device_uuid IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1
-    FROM mls_key_packages kp
-    JOIN conversations c ON c.conversation_uuid = NEW.conversation_uuid
-    JOIN conversation_groups group_info ON group_info.conversation_uuid = NEW.conversation_uuid
-    JOIN account_devices target_device
-      ON target_device.device_uuid = kp.device_uuid
-     AND target_device.account_uuid = kp.account_uuid
-     AND target_device.revoked_at IS NULL
-    JOIN mls_deliveries commit_delivery
-      ON commit_delivery.delivery_uuid = NEW.commit_delivery_uuid
-     AND commit_delivery.conversation_uuid = NEW.conversation_uuid
-     AND commit_delivery.packet_type = 'commit'
-     AND commit_delivery.sender_device_uuid IS NOT NULL
-    JOIN conversation_group_devices sender_membership
-      ON sender_membership.conversation_uuid = NEW.conversation_uuid
-     AND sender_membership.account_uuid = commit_delivery.sender_uuid
-     AND sender_membership.device_uuid = commit_delivery.sender_device_uuid
-    WHERE kp.package_uuid = NEW.key_package_uuid
-      AND kp.account_uuid = NEW.account_uuid
-      AND kp.device_uuid = NEW.device_uuid
-      AND kp.claimed_by_account_uuid = commit_delivery.sender_uuid
-      AND kp.claimed_by_device_uuid = commit_delivery.sender_device_uuid
-      AND kp.claimed_at IS NOT NULL
-      AND (
-        (commit_delivery.sender_uuid = c.created_by
-          AND commit_delivery.sender_device_uuid = group_info.created_by_device_uuid)
-        OR commit_delivery.sender_uuid = NEW.account_uuid
-      )
-      AND (
-        (NEW.welcome_delivery_uuid IS NOT NULL
-          AND NEW.device_welcome_delivery_uuid IS NULL
-          AND EXISTS (
-            SELECT 1
-            FROM mls_deliveries welcome_delivery
-            WHERE welcome_delivery.delivery_uuid = NEW.welcome_delivery_uuid
-              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
-              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
-              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
-              AND welcome_delivery.packet_type = 'welcome'
-              AND welcome_delivery.recipient_uuid = NEW.account_uuid
-              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
-          ))
-        OR
-        (NEW.welcome_delivery_uuid IS NULL
-          AND NEW.device_welcome_delivery_uuid IS NOT NULL
-          AND EXISTS (
-            SELECT 1
-            FROM mls_device_welcome_deliveries welcome_delivery
-            WHERE welcome_delivery.delivery_uuid = NEW.device_welcome_delivery_uuid
-              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
-              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
-              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
-              AND welcome_delivery.recipient_uuid = NEW.account_uuid
-              AND welcome_delivery.recipient_device_uuid = NEW.device_uuid
-              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
-          ))
-      )
-  )
-BEGIN
-  SELECT RAISE(ABORT, 'conversation_group_pending_invite_requires_matching_device_commit_and_welcome');
-END;
 
 -- The target device is proven independently from every other device on the
 -- account. The same account can therefore have multiple authenticated MLS leaves.
@@ -248,6 +186,75 @@ WHERE claimed_by_account_uuid IS NOT NULL
       AND delivery.sender_device_uuid IS NOT NULL
       AND delivery.packet_type = 'commit'
   );
+
+CREATE TRIGGER conversation_group_pending_invites_require_matching_commit_and_welcome
+BEFORE UPDATE OF device_uuid, key_package_uuid, commit_delivery_uuid,
+  welcome_delivery_uuid, device_welcome_delivery_uuid
+ON conversation_group_pending_invites
+WHEN NEW.device_uuid IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM mls_key_packages kp
+    JOIN conversations c ON c.conversation_uuid = NEW.conversation_uuid
+    JOIN conversation_groups group_info ON group_info.conversation_uuid = NEW.conversation_uuid
+    JOIN account_devices target_device
+      ON target_device.device_uuid = kp.device_uuid
+     AND target_device.account_uuid = kp.account_uuid
+     AND target_device.revoked_at IS NULL
+    JOIN mls_deliveries commit_delivery
+      ON commit_delivery.delivery_uuid = NEW.commit_delivery_uuid
+     AND commit_delivery.conversation_uuid = NEW.conversation_uuid
+     AND commit_delivery.packet_type = 'commit'
+     AND commit_delivery.sender_device_uuid IS NOT NULL
+    JOIN conversation_group_devices sender_membership
+      ON sender_membership.conversation_uuid = NEW.conversation_uuid
+     AND sender_membership.account_uuid = commit_delivery.sender_uuid
+     AND sender_membership.device_uuid = commit_delivery.sender_device_uuid
+    WHERE kp.package_uuid = NEW.key_package_uuid
+      AND kp.account_uuid = NEW.account_uuid
+      AND kp.device_uuid = NEW.device_uuid
+      AND kp.claimed_by_account_uuid = commit_delivery.sender_uuid
+      AND kp.claimed_by_device_uuid = commit_delivery.sender_device_uuid
+      AND kp.claimed_at IS NOT NULL
+      AND (
+        (commit_delivery.sender_uuid = c.created_by
+          AND commit_delivery.sender_device_uuid = group_info.created_by_device_uuid)
+        OR commit_delivery.sender_uuid = NEW.account_uuid
+      )
+      AND (
+        (NEW.welcome_delivery_uuid IS NOT NULL
+          AND NEW.device_welcome_delivery_uuid IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM mls_deliveries welcome_delivery
+            WHERE welcome_delivery.delivery_uuid = NEW.welcome_delivery_uuid
+              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
+              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
+              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
+              AND welcome_delivery.packet_type = 'welcome'
+              AND welcome_delivery.recipient_uuid = NEW.account_uuid
+              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
+          ))
+        OR
+        (NEW.welcome_delivery_uuid IS NULL
+          AND NEW.device_welcome_delivery_uuid IS NOT NULL
+          AND EXISTS (
+            SELECT 1
+            FROM mls_device_welcome_deliveries welcome_delivery
+            WHERE welcome_delivery.delivery_uuid = NEW.device_welcome_delivery_uuid
+              AND welcome_delivery.conversation_uuid = NEW.conversation_uuid
+              AND welcome_delivery.sender_uuid = commit_delivery.sender_uuid
+              AND welcome_delivery.sender_device_uuid = commit_delivery.sender_device_uuid
+              AND welcome_delivery.recipient_uuid = NEW.account_uuid
+              AND welcome_delivery.recipient_device_uuid = NEW.device_uuid
+              AND welcome_delivery.key_package_uuid = NEW.key_package_uuid
+          ))
+      )
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_pending_invite_requires_matching_device_commit_and_welcome');
+END;
+
 
 CREATE TRIGGER conversation_group_devices_require_active_member_device
 BEFORE INSERT ON conversation_group_devices
