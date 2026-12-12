@@ -841,7 +841,7 @@ callDialog.innerHTML = `
         <button class="sky-call-control" id="sky-call-speaker" type="button" hidden aria-pressed="false">
           <span class="sky-call-control-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-          </span><span class="sky-call-control-label">Звук</span>
+          </span><span class="sky-call-control-label">Громкая связь</span>
         </button>
         <button class="sky-call-control" id="sky-call-camera" type="button" hidden aria-pressed="false">
           <span class="sky-call-control-icon" aria-hidden="true">
