@@ -6617,6 +6617,16 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (!manager || !conversation || activeConversationId !== conversationId ||
       !isActiveConversationViewVisible()) return;
 
+  let directConversationSynced = false;
+  if (conversation.kind === "direct") {
+    // Restore this device's own local ClientState before asking the server
+    // whether it needs a sibling-device Welcome. A server membership record
+    // alone does not mean local MLS state was lost.
+    await syncActiveMlsConversation();
+    directConversationSynced = true;
+    if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+  }
+
   if (conversation.kind === "direct" && !activeMlsJoined &&
       !directDeviceJoinInFlight.has(conversationId)) {
     directDeviceJoinInFlight.add(conversationId);
@@ -6709,7 +6719,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     }
   }
 
-  await syncActiveMlsConversation();
+  if (!directConversationSynced) await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
       mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
       isMlsInvitationBusy(conversationId) || mlsPackageListBusy ||
