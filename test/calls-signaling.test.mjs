@@ -133,7 +133,8 @@ test("call connection confirmation is accepted only from the actual call sockets
   await hub.handleMessage(peer, calleeSocket, JSON.stringify({ type: "call.accept", callId }));
   await hub.handleMessage(caller, callerSocket, JSON.stringify({ type: "call.connected", callId }));
   await hub.handleMessage(peer, strangerSocket, JSON.stringify({ type: "call.connected", callId }));
-  assert.equal(strangerSocket.events("call.error")[0].code, "call_not_allowed");
+  assert.equal(strangerSocket.events("call.error").length, 0);
+  assert.equal(callerSocket.events("call.ended").length, 0);
   await hub.handleMessage(peer, calleeSocket, JSON.stringify({ type: "call.connected", callId }));
   await hub.handleMessage(caller, callerSocket, JSON.stringify({ type: "call.end", callId }));
   assert.equal(callerSocket.events("call.ended").length, 1);
