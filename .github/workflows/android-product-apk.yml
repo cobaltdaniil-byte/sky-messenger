@@ -94,7 +94,7 @@ jobs:
             exit 1
           }
           echo "::add-mask::$PIN"
-          printf 'VITE_OPAQUE_SERVER_PUBLIC_KEY=%s\\n' "$PIN" >> "$GITHUB_ENV"
+          printf 'VITE_OPAQUE_SERVER_PUBLIC_KEY=%s\n' "$PIN" >> "$GITHUB_ENV"
           unset PIN PIN_B64 SSHPASS VPS_ROOT_PASSWORD
           echo "Verified VDS OPAQUE public-key pin loaded for this Android build."
 
