@@ -134,6 +134,18 @@ export function shouldDiscoverMlsKeyPackages(
  * was not published yet. Live events are an optimization, not the only
  * recovery path: a creator may miss the event while its tab is suspended.
  */
+/**
+ * KeyPackage publication emits an account-wide conversation.changed event.
+ * Joined sibling devices must use that signal to reconcile pending group
+ * invitations; a null conversation ID is not a reason to skip group work.
+ */
+export function shouldReconcileMlsGroupsAfterAccountWideChange(
+  eventType: string,
+  conversationId: string | null,
+): boolean {
+  return eventType === "conversation.changed" && conversationId === null;
+}
+
 export function shouldRetryMlsGroupKeyPackageDiscovery(
   conversationKind: "direct" | "group",
   invitationRole: "initiator" | "recipient" | null,
