@@ -196,7 +196,8 @@ BEGIN
     WHERE device.device_uuid = NEW.sender_device_uuid
       AND device.account_uuid = NEW.sender_uuid
       AND device.revoked_at IS NULL
-  );
+  )
+  ON CONFLICT DO NOTHING;
 END;
 
 -- An acknowledged direct Welcome/application/Commit is proof that this exact
@@ -222,7 +223,8 @@ BEGIN
     ON device.device_uuid = NEW.device_uuid
    AND device.account_uuid = NEW.account_uuid
    AND device.revoked_at IS NULL
-  WHERE delivery.delivery_uuid = NEW.delivery_uuid;
+  WHERE delivery.delivery_uuid = NEW.delivery_uuid
+  ON CONFLICT DO NOTHING;
 END;
 
 -- The shared targeted-Welcome table now supports both named groups and direct
