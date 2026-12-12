@@ -6986,11 +6986,16 @@ async function sendMlsMessageFromComposer(): Promise<void> {
 
   if (!activeMlsJoined) {
     const queueDirect = canQueueDirectConversationMessage();
-    if (queueDirect) {
-      // Direct chats may keep one local send intent while their Welcome is pending.
+    const queueGroup = canQueuePendingGroupMessage();
+    if (queueDirect || queueGroup) {
+      // Direct chats and eligible group members may keep one local send intent
+      // while the exact device is waiting for its Welcome. Group drafts are
+      // never encrypted or delivered until sync confirms this device has joined.
       pendingMlsDraftSendConversationId = conversationId;
       updateMlsComposerAvailability(false);
-      setMlsMessageStatus("Отправим сообщение автоматически после защищённого подключения.");
+      setMlsMessageStatus(queueGroup
+        ? "Текст оставлен в поле. После завершения защищённого подключения участника SKY автоматически отправит сообщение."
+        : "Отправим сообщение автоматически после защищённого подключения.");
       return;
     }
 
