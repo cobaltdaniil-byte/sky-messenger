@@ -3550,7 +3550,7 @@ connection.execute(
     ) VALUES (?, ?, ?, ?, ?, ?)
     """,
     (
-        secondary_device_id, "owner-account", "P" * 43, "Q" * 43,
+        secondary_device_id, "owner-account", "P" * 43, "sky-owner-secondary-device-fingerprint-0031",
         backup_now + 100, backup_now + 100,
     ),
 )
