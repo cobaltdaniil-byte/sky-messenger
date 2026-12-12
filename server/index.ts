@@ -196,6 +196,7 @@ async function start(): Promise<void> {
   const opaqueDummyRegistrationRecord = readSecretEnvironment("OPAQUE_DUMMY_REGISTRATION_RECORD");
   const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
   const ownerBootstrapToken = readSecretEnvironment("OWNER_BOOTSTRAP_TOKEN");
+  const voiceTurnSecret = readSecretEnvironment("VOICE_TURN_SECRET");
   const env: Env = {
     DB: new PostgresD1Database(pool),
     LIVE_EVENTS: hub.namespace(),
@@ -207,6 +208,9 @@ async function start(): Promise<void> {
       ? { OPAQUE_DUMMY_REGISTRATION_RECORD: opaqueDummyRegistrationRecord } : {}),
     ...(authIndexSecret !== undefined ? { AUTH_INDEX_SECRET: authIndexSecret } : {}),
     ...(ownerBootstrapToken !== undefined ? { OWNER_BOOTSTRAP_TOKEN: ownerBootstrapToken } : {}),
+    ...(process.env.VOICE_STUN_URLS !== undefined ? { VOICE_STUN_URLS: process.env.VOICE_STUN_URLS } : {}),
+    ...(process.env.VOICE_TURN_URLS !== undefined ? { VOICE_TURN_URLS: process.env.VOICE_TURN_URLS } : {}),
+    ...(voiceTurnSecret !== undefined ? { VOICE_TURN_SECRET: voiceTurnSecret } : {}),
   };
 
   const server = createServer(async (incoming, outgoing) => {
