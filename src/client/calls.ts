@@ -1,4 +1,10 @@
 export type SkyCallMedia = "audio" | "video";
+type SkyAudioRoute = "earpiece" | "speaker";
+
+interface NativeSkyAudioRoutePlugin {
+  setRoute(options: { route: SkyAudioRoute }): Promise<{ route?: string; deviceName?: string; success?: boolean }>;
+  clearRoute(): Promise<void>;
+}
 
 export interface SkyCallSignal {
   type: string;
@@ -133,9 +139,15 @@ export class WebRtcCallController {
   private readonly rejectButton: HTMLButtonElement;
   private readonly endButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly audioMuteButton: HTMLButtonElement;
   private readonly cameraButton: HTMLButtonElement;
   private readonly speakerButton: HTMLButtonElement;
+  private readonly audioRouteMenu: HTMLElement;
+  private readonly earpieceRouteButton: HTMLButtonElement;
+  private readonly speakerRouteButton: HTMLButtonElement;
   private readonly switchCameraButton: HTMLButtonElement;
+  private audioRoute: SkyAudioRoute;
+  private remoteAudioMuted = false;
   private readonly minimizeButton: HTMLButtonElement;
   private readonly footerNote: HTMLElement;
   private readonly diagnosticsPanel: HTMLDetailsElement;
@@ -173,8 +185,15 @@ export class WebRtcCallController {
     this.rejectButton = this.required<HTMLButtonElement>("#sky-call-reject");
     this.endButton = this.required<HTMLButtonElement>("#sky-call-end");
     this.muteButton = this.required<HTMLButtonElement>("#sky-call-mute");
+    this.audioMuteButton = this.required<HTMLButtonElement>("#sky-call-audio-mute");
     this.cameraButton = this.required<HTMLButtonElement>("#sky-call-camera");
     this.speakerButton = this.required<HTMLButtonElement>("#sky-call-speaker");
+    this.audioRouteMenu = this.required<HTMLElement>("#sky-call-audio-route-menu");
+    this.earpieceRouteButton = this.required<HTMLButtonElement>("#sky-call-route-earpiece");
+    this.speakerRouteButton = this.required<HTMLButtonElement>("#sky-call-route-speaker");
+    this.audioRoute = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+      ? "earpiece" : "speaker";
+    this.updateAudioRouteUi();
     this.switchCameraButton = this.required<HTMLButtonElement>("#sky-call-switch-camera");
     this.minimizeButton = this.required<HTMLButtonElement>("#sky-call-minimize");
     this.footerNote = this.required<HTMLElement>("#sky-call-footer-note");
@@ -197,8 +216,17 @@ export class WebRtcCallController {
     this.rejectButton.addEventListener("click", () => this.rejectIncoming());
     this.endButton.addEventListener("click", () => this.end());
     this.muteButton.addEventListener("click", () => this.toggleMute());
+    this.audioMuteButton.addEventListener("click", () => this.toggleRemoteSound());
     this.cameraButton.addEventListener("click", () => this.toggleCamera());
-    this.speakerButton.addEventListener("click", () => { void this.chooseAudioOutput(); });
+    this.speakerButton.addEventListener("click", () => this.toggleAudioRouteMenu());
+    this.earpieceRouteButton.addEventListener("click", () => { void this.selectAudioRoute("earpiece"); });
+    this.speakerRouteButton.addEventListener("click", () => { void this.selectAudioRoute("speaker"); });
+    this.dialog.addEventListener("click", (event) => {
+      const target = event.target;
+      if (target instanceof Node &&
+          !this.audioRouteMenu.contains(target) &&
+          !this.speakerButton.contains(target)) this.closeAudioRouteMenu();
+    });
     this.switchCameraButton.addEventListener("click", () => { void this.switchCamera(); });
     this.minimizeButton.addEventListener("click", () => this.minimize());
     this.miniOpenButton.addEventListener("click", () => this.openDialog());
@@ -597,10 +625,11 @@ export class WebRtcCallController {
   }
 
   private async acquireMedia(call: ActiveCall): Promise<void> {
-    // Ask supporting mobile browsers/OSes to use their communications audio route.
-    // Chrome Android currently does not expose AudioSession; native Android routing
-    // will provide deterministic earpiece/speaker selection in the packaged app.
+    // Native Android builds route calls to the selected communication device.
+    // The browser PWA falls back to the platform's standard audio route.
     this.configureAudioSession(true);
+    await this.applyInitialAudioRoute(call);
+    if (this.call !== call) throw new Error("Звонок уже завершён.");
 
     const supported = navigator.mediaDevices.getSupportedConstraints();
     const audio: MediaTrackConstraints = {};
@@ -915,9 +944,106 @@ export class WebRtcCallController {
     }
   }
 
-  private async chooseAudioOutput(): Promise<void> {
+  private getNativeAudioRoutePlugin(): NativeSkyAudioRoutePlugin | null {
+    const capacitorWindow = window as Window & {
+      Capacitor?: { Plugins?: { SkyAudioRoute?: NativeSkyAudioRoutePlugin } };
+    };
+    return capacitorWindow.Capacitor?.Plugins?.SkyAudioRoute ?? null;
+  }
+
+  private updateAudioRouteUi(): void {
+    const earpiece = this.audioRoute === "earpiece";
+    this.speakerButton.classList.toggle("is-selected", !earpiece);
+    this.speakerButton.setAttribute("aria-pressed", String(!earpiece));
+    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      earpiece ? "Телефон у уха" : "Громкая связь";
+    this.earpieceRouteButton.setAttribute("aria-checked", String(earpiece));
+    this.speakerRouteButton.setAttribute("aria-checked", String(!earpiece));
+    this.earpieceRouteButton.classList.toggle("is-selected", earpiece);
+    this.speakerRouteButton.classList.toggle("is-selected", !earpiece);
+  }
+
+  private toggleAudioRouteMenu(): void {
+    const open = this.audioRouteMenu.hidden;
+    this.audioRouteMenu.hidden = !open;
+    this.speakerButton.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const selected = this.audioRoute === "earpiece"
+        ? this.earpieceRouteButton : this.speakerRouteButton;
+      selected.focus();
+    }
+  }
+
+  private closeAudioRouteMenu(): void {
+    this.audioRouteMenu.hidden = true;
+    this.speakerButton.setAttribute("aria-expanded", "false");
+  }
+
+  private toggleRemoteSound(): void {
+    if (!this.call) return;
+    this.remoteAudioMuted = !this.remoteAudioMuted;
+    this.remoteAudio.muted = this.remoteAudioMuted;
+    this.audioMuteButton.classList.toggle("is-selected", this.remoteAudioMuted);
+    this.audioMuteButton.setAttribute("aria-pressed", String(this.remoteAudioMuted));
+    this.audioMuteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+      this.remoteAudioMuted ? "Включить звук" : "Звук";
+    this.setStatus(this.remoteAudioMuted
+      ? "Звук собеседника выключен. Твой микрофон продолжает работать."
+      : "Звук собеседника включён.");
+    this.recordDiagnostic("info", this.remoteAudioMuted
+      ? "Пользователь выключил входящий звук; микрофон не затронут."
+      : "Пользователь включил входящий звук.");
+  }
+
+  private async applyInitialAudioRoute(call: ActiveCall): Promise<void> {
+    const nativeRoute = this.getNativeAudioRoutePlugin();
+    if (!nativeRoute) {
+      this.setDiagnosticMetadata(
+        "Вывод звука",
+        this.audioRoute === "earpiece"
+          ? "запрошен режим телефона; браузерная версия не имеет доступа к разговорному динамику"
+          : "системный аудиовыход браузера",
+      );
+      return;
+    }
+    try {
+      const result = await nativeRoute.setRoute({ route: this.audioRoute });
+      if (this.call !== call) return;
+      this.updateAudioRouteUi();
+      const routeName = this.audioRoute === "earpiece" ? "Телефон у уха" : "Громкая связь";
+      this.setDiagnosticMetadata("Вывод звука", result.deviceName || routeName);
+      this.recordDiagnostic("info", "Android выбрал аудиовыход: " + (result.deviceName || routeName) + ".");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "устройство недоступно";
+      this.setDiagnosticMetadata("Вывод звука", "ошибка выбора: " + detail);
+      this.recordDiagnostic("warning", "Не удалось выбрать аудиовыход Android: " + detail);
+    }
+  }
+
+  private async selectAudioRoute(route: SkyAudioRoute): Promise<void> {
     const call = this.call;
     if (!call) return;
+    const nativeRoute = this.getNativeAudioRoutePlugin();
+    if (nativeRoute) {
+      try {
+        const result = await nativeRoute.setRoute({ route });
+        if (this.call !== call) return;
+        this.audioRoute = route;
+        this.updateAudioRouteUi();
+        this.closeAudioRouteMenu();
+        const routeName = route === "earpiece" ? "Телефон у уха" : "Громкая связь";
+        this.setStatus("Режим звука: " + (result.deviceName || routeName) + ".");
+        this.setDiagnosticMetadata("Вывод звука", result.deviceName || routeName);
+        this.recordDiagnostic("info", "Android переключил аудио на " + (result.deviceName || routeName) + ".");
+        return;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "устройство недоступно";
+        this.setStatus("Не удалось переключить аудиовыход: " + detail);
+        this.recordDiagnostic("warning", "Переключение аудио Android не выполнено: " + detail);
+        return;
+      }
+    }
+
     const audio = this.remoteAudio as HTMLAudioElement & {
       setSinkId?: (deviceId: string) => Promise<void>;
     };
@@ -925,36 +1051,51 @@ export class WebRtcCallController {
       selectAudioOutput?: () => Promise<MediaDeviceInfo>;
     };
     if (typeof audio.setSinkId !== "function") {
-      this.setStatus("Этот браузер не позволяет переключать динамик из веб-приложения. На телефоне используй системный переключатель звука.");
+      this.closeAudioRouteMenu();
+      this.setStatus(
+        "Эта версия браузера не управляет разговорным и основным динамиками телефона. Нужен нативный Android-мост; пока звук использует системный маршрут.",
+      );
+      this.recordDiagnostic("warning", "Выбор аудиовыхода недоступен в этом браузере: setSinkId отсутствует.");
       return;
     }
+
     try {
-      let selected: MediaDeviceInfo | null = null;
-      if (typeof devices.selectAudioOutput === "function") {
+      const outputs = (await devices.enumerateDevices()).filter((device) => device.kind === "audiooutput");
+      const pattern = route === "earpiece"
+        ? /earpiece|receiver|handset|телефон|разговорн|слухов/i
+        : /speaker|loudspeaker|динамик/i;
+      let selected = outputs.find((device) => pattern.test(device.label)) ?? null;
+      if (!selected && route === "speaker" && typeof devices.selectAudioOutput === "function") {
         selected = await devices.selectAudioOutput();
-      } else {
-        const outputs = (await devices.enumerateDevices()).filter((device) => device.kind === "audiooutput");
-        selected = outputs.find((device) => /speaker|loudspeaker|динамик/i.test(device.label)) ?? null;
       }
       if (this.call !== call) return;
       if (!selected) {
-        this.setStatus("Браузер не предоставил отдельное устройство громкой связи.");
+        this.setStatus(route === "earpiece"
+          ? "Браузер не предоставил разговорный динамик телефона."
+          : "Браузер не предоставил отдельный громкий динамик.");
+        this.recordDiagnostic("warning", "Аудиовыход не найден для режима " + route + ".");
         return;
       }
       await audio.setSinkId(selected.deviceId);
       if (this.call !== call) return;
-      const speakerSelected = /speaker|loudspeaker|динамик/i.test(selected.label);
-      this.speakerButton.classList.toggle("is-selected", speakerSelected);
-      this.speakerButton.setAttribute("aria-pressed", String(speakerSelected));
-      this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
-        speakerSelected ? "Громкая связь" : "Выход звука";
-      this.setStatus(speakerSelected
-        ? "Звук собеседника идёт через выбранный динамик."
-        : "Выбран аудиовыход: " + (selected.label || "устройство браузера") + ".");
+      this.audioRoute = route;
+      this.updateAudioRouteUi();
+      this.closeAudioRouteMenu();
+      this.setStatus("Вывод звука: " + (selected.label || (route === "earpiece" ? "телефон" : "динамик")) + ".");
+      this.setDiagnosticMetadata("Вывод звука", selected.label || route);
+      this.recordDiagnostic("info", "Выбран аудиовыход браузера: " + (selected.label || route) + ".");
     } catch (error) {
       const message = error instanceof Error ? error.message : "устройство не выбрано";
       this.setStatus("Не удалось переключить аудиовыход: " + message);
     }
+  }
+
+  private clearNativeAudioRoute(): void {
+    const nativeRoute = this.getNativeAudioRoutePlugin();
+    if (!nativeRoute) return;
+    void nativeRoute.clearRoute().catch((error: unknown) => {
+      console.warn("[SKY calls] Could not reset Android audio route:", error);
+    });
   }
 
   private renderActions(state: "closed" | "incoming" | "outgoing" | "active", media: SkyCallMedia): void {
@@ -963,6 +1104,7 @@ export class WebRtcCallController {
     this.rejectButton.hidden = state !== "incoming";
     this.muteButton.hidden = state !== "active";
     this.speakerButton.hidden = state !== "active";
+    this.audioMuteButton.hidden = state !== "active";
     this.cameraButton.hidden = state !== "active" || media !== "video";
     this.switchCameraButton.hidden = state !== "active" || media !== "video";
     this.minimizeButton.hidden = state !== "outgoing" && state !== "active";
@@ -970,14 +1112,18 @@ export class WebRtcCallController {
     this.endButton.disabled = false;
     this.answerButton.disabled = false;
     this.duration.textContent = "";
+    this.remoteAudioMuted = false;
+    this.remoteAudio.muted = false;
+    this.closeAudioRouteMenu();
     this.muteButton.classList.remove("is-selected");
-    this.speakerButton.classList.remove("is-selected");
+    this.audioMuteButton.classList.remove("is-selected");
     this.cameraButton.classList.remove("is-selected");
     this.muteButton.setAttribute("aria-pressed", "false");
-    this.speakerButton.setAttribute("aria-pressed", "false");
+    this.audioMuteButton.setAttribute("aria-pressed", "false");
     this.cameraButton.setAttribute("aria-pressed", "false");
     this.muteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Микрофон";
-    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Громкая связь";
+    this.audioMuteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Звук";
+    this.updateAudioRouteUi();
     this.cameraButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Камера";
     this.endButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
       state === "outgoing" ? "Отменить вызов" : "Завершить";
@@ -1424,6 +1570,7 @@ export class WebRtcCallController {
       );
     }
     this.call = null;
+    this.clearNativeAudioRoute();
     this.configureAudioSession(false);
     this.miniPanel.hidden = true;
     if (call) {
@@ -1464,6 +1611,8 @@ export class WebRtcCallController {
     this.localVideo.hidden = true;
     this.remoteVideo.hidden = true;
     this.remoteAudio.muted = false;
+    this.remoteAudioMuted = false;
+    this.audioMuteButton.setAttribute("aria-pressed", "false");
     this.renderActions("closed", "audio");
     if (keepDialog && message) {
       this.setIdentity("Звонок");
