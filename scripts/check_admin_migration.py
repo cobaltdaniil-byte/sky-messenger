@@ -126,7 +126,7 @@ for device_uuid, account_uuid in (
 ):
     # The fingerprint has a UNIQUE constraint. Give each legacy device its
     # own deterministic fixture value rather than reusing one fingerprint.
-    device_fingerprint = "B" + device_uuid.replace("-", "")[:42]
+    device_fingerprint = "B" + (device_uuid.replace("-", "") * 2)[:42]
     connection.execute(
         """
         INSERT INTO account_devices (
