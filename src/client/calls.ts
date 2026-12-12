@@ -36,6 +36,8 @@ export interface WebRtcCallControllerOptions {
   getIceConfiguration: () => Promise<CallIceConfiguration>;
   sendSignal: (signal: SkyCallSignal) => boolean;
   onCallHistory?: (entry: CallHistoryEntry) => void;
+  /** Native Android diagnostic mode: use TURN-only ICE to avoid unreliable direct UDP paths. */
+  iceTransportPolicy?: RTCIceTransportPolicy;
 }
 
 interface ActiveCall {
@@ -169,6 +171,7 @@ export class WebRtcCallController {
   private readonly getIceConfiguration: () => Promise<CallIceConfiguration>;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
   private readonly onCallHistory: ((entry: CallHistoryEntry) => void) | undefined;
+  private readonly iceTransportPolicy: RTCIceTransportPolicy;
   private call: ActiveCall | null = null;
 
   constructor(options: WebRtcCallControllerOptions) {
@@ -177,6 +180,7 @@ export class WebRtcCallController {
     this.getIceConfiguration = options.getIceConfiguration;
     this.sendSignal = options.sendSignal;
     this.onCallHistory = options.onCallHistory;
+    this.iceTransportPolicy = options.iceTransportPolicy ?? "all";
     this.title = this.required<HTMLElement>("#sky-call-title");
     this.status = this.required<HTMLElement>("#sky-call-status");
     this.avatar = this.required<HTMLElement>("#sky-call-avatar");
@@ -691,9 +695,16 @@ export class WebRtcCallController {
     if (!call.iceServers.length) throw new Error("Сервер не выдал настройки сетевого соединения.");
     const pc = new RTCPeerConnection({
       iceServers: call.iceServers,
-      iceTransportPolicy: "all",
+      iceTransportPolicy: this.iceTransportPolicy,
       bundlePolicy: "max-bundle",
     });
+    this.setDiagnosticMetadata("ICE policy", this.iceTransportPolicy);
+    const configuredUrls = call.iceServers.flatMap((server) =>
+      (Array.isArray(server.urls) ? server.urls : [server.urls])
+        .filter((url): url is string => typeof url === "string")
+        .map((url) => this.safeIceServerAddress(url))
+    );
+    this.setDiagnosticMetadata("ICE server URLs", configuredUrls.join(" | ") || "не указаны");
     call.pc = pc;
     call.localStream?.getTracks().forEach((track) => pc.addTrack(track, call.localStream!));
     this.setDiagnosticMetadata("Peer connection", pc.connectionState);
@@ -1380,6 +1391,8 @@ export class WebRtcCallController {
       ["Peer connection", "ещё не создан"],
       ["Сбор ICE", "new"],
       ["ICE connection", "new"],
+      ["ICE policy", this.iceTransportPolicy],
+      ["ICE server URLs", "ожидают получения настроек"],
       ["Локальные кандидаты", "пока нет"],
       ["Удалённые кандидаты", "пока нет"],
     ]);
