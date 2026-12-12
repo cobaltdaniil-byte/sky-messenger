@@ -6916,3 +6916,57 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     font-size: .62rem;
   }
 }
+
+/* Calls history */
+.calls-history-panel {
+  width: min(100% - 32px, 760px);
+  margin: 0 auto 24px;
+  padding: 18px;
+  border: 1px solid #dceaf4;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 26px rgba(38, 91, 128, .06);
+}
+.calls-history-list { display: grid; gap: 2px; }
+.call-history-item {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 13px 4px;
+  border-bottom: 1px solid #edf3f7;
+}
+.call-history-item:last-child { border-bottom: 0; }
+.call-history-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 50%;
+  color: #2685ba;
+  background: #e8f5fd;
+  font-size: 1.3rem;
+  font-weight: 750;
+}
+.call-history-details { display: grid; min-width: 0; gap: 3px; }
+.call-history-name { overflow: hidden; color: #24465f; font-size: .94rem; text-overflow: ellipsis; white-space: nowrap; }
+.call-history-outcome { color: #71889a; font-size: .79rem; }
+.call-history-time { color: #8297a8; font-size: .75rem; white-space: nowrap; }
+.call-history-item.is-missed .call-history-icon { color: #b8323c; background: #fff0f1; }
+.call-history-item.is-missed .call-history-name,
+.call-history-item.is-missed .call-history-outcome { color: #b8323c; }
+.calls-history-note { margin: 14px 0; }
+:root[data-theme="dark"] .calls-history-panel { border-color: #24435f; background: #102640; box-shadow: none; }
+:root[data-theme="dark"] .call-history-item { border-color: #233d56; }
+:root[data-theme="dark"] .call-history-name { color: #e5f1fb; }
+:root[data-theme="dark"] .call-history-outcome,
+:root[data-theme="dark"] .call-history-time { color: #9ab0c3; }
+:root[data-theme="dark"] .call-history-item.is-missed .call-history-name,
+:root[data-theme="dark"] .call-history-item.is-missed .call-history-outcome { color: #ff9a9f; }
+@media (max-width: 520px) {
+  .calls-history-panel { width: calc(100% - 24px); padding: 12px; border-radius: 15px; }
+  .call-history-item { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; }
+  .call-history-icon { width: 36px; height: 36px; }
+  .call-history-time { grid-column: 2; margin-top: -1px; }
+}
