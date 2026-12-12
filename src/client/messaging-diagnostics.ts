@@ -2,6 +2,9 @@ export type MessagingDiagnosticLevel = "info" | "warning" | "error";
 
 export interface MessagingDiagnosticContext {
   conversationKind?: "direct" | "group" | undefined;
+  controlId?: string;
+  controlName?: string;
+  controlAction?: string;
   online?: boolean;
   mlsJoined?: boolean;
   groupRejoinPending?: boolean;
@@ -46,6 +49,12 @@ function safeContext(input: MessagingDiagnosticContext = {}): MessagingDiagnosti
   const output: MessagingDiagnosticContext = {};
   if (input.conversationKind === "direct" || input.conversationKind === "group") {
     output.conversationKind = input.conversationKind;
+  }
+  for (const key of ["controlId", "controlName", "controlAction"] as const) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim()) {
+      output[key] = sanitizeText(value).slice(0, 100);
+    }
   }
   for (const key of [
     "online", "mlsJoined", "groupRejoinPending", "rosterVerified",
@@ -128,6 +137,60 @@ export function recordMessagingDiagnostic(
   window.dispatchEvent(new Event("sky:messaging-diagnostics-updated"));
 }
 
+/**
+ * Records visible interface actions without reading form values or message text.
+ * Element IDs/names/data-action are used instead of user-entered content.
+ */
+function installMessagingInteractionDiagnostics(): void {
+  if (typeof document === "undefined") return;
+
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const control = target.closest(
+      'button, input[type="button"], input[type="submit"], [role="button"], a[href]',
+    );
+    if (!control) return;
+
+    const controlId = control.id || undefined;
+    const controlName = control.getAttribute("name") || undefined;
+    const controlAction = control.getAttribute("data-action") ||
+      control.getAttribute("data-profile-action") ||
+      control.getAttribute("data-view") ||
+      undefined;
+    const tag = control.tagName.toLowerCase();
+    const stageKey = controlId || controlAction || controlName || tag;
+    recordMessagingDiagnostic(
+      "info",
+      "ui.tap." + stageKey,
+      "Нажат элемент интерфейса (" + tag + ").",
+      {
+        controlId,
+        controlName,
+        controlAction,
+        online: navigator.onLine,
+      },
+    );
+  }, true);
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    recordMessagingDiagnostic(
+      "info",
+      "ui.form_submit." + (form.id || form.getAttribute("name") || "unnamed"),
+      "Отправлена форма интерфейса.",
+      {
+        controlId: form.id || undefined,
+        controlName: form.getAttribute("name") || undefined,
+        online: navigator.onLine,
+      },
+    );
+  }, true);
+}
+
+installMessagingInteractionDiagnostics();
+
 export function buildMessagingDiagnosticReport(): string {
   const userAgent = navigator.userAgent || "unknown";
   const runtime = /Android/i.test(userAgent) && /wv|Capacitor|Version\//i.test(userAgent)
@@ -146,7 +209,7 @@ export function buildMessagingDiagnosticReport(): string {
   });
 
   return [
-    "SKY — отчёт диагностики отправки сообщений",
+    "SKY — отчёт диагностики действий и отправки сообщений",
     "Сформирован: " + new Date().toISOString(),
     "Среда: " + runtime,
     "WebView UA: " + userAgent,
@@ -156,6 +219,7 @@ export function buildMessagingDiagnosticReport(): string {
     "Размер окна: " + viewport,
     "Часовой пояс: " + (Intl.DateTimeFormat().resolvedOptions().timeZone || "unknown"),
     "Записей в журнале: " + String(entries.length),
+    "Нажатия кнопок и отправки форм записываются без значений полей.",
     "",
     "События (старые сверху):",
     ...(eventLines.length ? eventLines : ["Пока нет записей."]),
