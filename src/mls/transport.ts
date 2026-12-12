@@ -1855,7 +1855,7 @@ async function sendDelivery(
             WHERE EXISTS (
               SELECT 1 FROM mls_direct_device_pending_invites pending
               INNER JOIN mls_key_packages package
-                ON package.package_uuid = excludedKeyPackageUuid
+                ON package.package_uuid = ?
                AND package.account_uuid = pending.account_uuid
                AND package.device_uuid = pending.device_uuid
                AND package.claimed_by_account_uuid = ?
@@ -1871,7 +1871,8 @@ async function sendDelivery(
           `).bind(
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
             clientMessageId, packetType, body.bytes, digest, now, expiresAt,
-            account.accountUuid, senderDeviceUuid, conversationId, account.accountUuid, excludedDeviceUuid,
+            excludedKeyPackageUuid, account.accountUuid, senderDeviceUuid,
+            conversationId, account.accountUuid, excludedDeviceUuid,
           )
         : revocationTargetDeviceId === null
           ? db.prepare(`
