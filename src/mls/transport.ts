@@ -1543,6 +1543,7 @@ async function sendDelivery(
   // Legacy direct-message fixtures and older rows may not materialize the
   // conversation index row; only an explicit group kind enables device gating.
   const isNamedGroup = conversation?.kind === "group";
+  const isNamedDirect = conversation?.kind === "direct";
   if (groupMemberRemovalTargetPublicId !== null && !isNamedGroup) {
     return json({ error: "group_member_removal_requires_named_group" }, 400);
   }
@@ -1618,6 +1619,38 @@ async function sendDelivery(
           selfWelcome.key_package_uuid !== welcomeKeyPackageUuid ||
           !constantTimeEqual(String(selfWelcome.payload_sha256), digest)) {
         return json({ error: "idempotency_conflict" }, 409);
+      }
+      if (isNamedDirect) {
+        const linked = await db.prepare(`
+          UPDATE mls_direct_device_pending_invites
+          SET device_welcome_delivery_uuid = ?
+          WHERE conversation_uuid = ?
+            AND account_uuid = ?
+            AND device_uuid = ?
+            AND source_device_uuid = ?
+            AND key_package_uuid = ?
+            AND commit_delivery_uuid IS NOT NULL
+            AND (device_welcome_delivery_uuid IS NULL OR device_welcome_delivery_uuid = ?)
+            AND EXISTS (
+              SELECT 1 FROM mls_device_welcome_deliveries welcome
+              WHERE welcome.delivery_uuid = ?
+                AND welcome.conversation_uuid = ?
+                AND welcome.sender_uuid = ?
+                AND welcome.sender_device_uuid = ?
+                AND welcome.recipient_uuid = ?
+                AND welcome.recipient_device_uuid = ?
+                AND welcome.key_package_uuid = ?
+            )
+        `).bind(
+          String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
+          recipientDeviceUuid, senderDeviceUuid, welcomeKeyPackageUuid,
+          String(selfWelcome.delivery_uuid),
+          String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
+          senderDeviceUuid, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+        ).run();
+        if (linked.meta.changes !== 1) {
+          return json({ error: "direct_device_welcome_pending_mismatch" }, 409);
+        }
       }
       await publishLiveEventToDevices(env, [{
         accountUuid: account.accountUuid,
@@ -1749,7 +1782,7 @@ async function sendDelivery(
   const expiresAt = now + DELIVERY_TTL_MS;
   if (isSelfDeviceWelcome) {
     try {
-      const stored = await db.prepare(`
+      const storeWelcome = db.prepare(`
         INSERT INTO mls_device_welcome_deliveries (
           delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid,
           recipient_uuid, recipient_device_uuid, key_package_uuid,
@@ -1777,9 +1810,46 @@ async function sendDelivery(
         clientMessageId, body.bytes, digest, now, expiresAt,
         conversationId, account.accountUuid,
         conversationId, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
-      ).run();
-      if (stored.meta.changes !== 1) {
-        return json({ error: "group_device_join_not_pending" }, 409);
+      );
+
+      if (isNamedDirect) {
+        const results = await db.batch([
+          storeWelcome,
+          db.prepare(`
+            UPDATE mls_direct_device_pending_invites
+            SET device_welcome_delivery_uuid = ?
+            WHERE conversation_uuid = ?
+              AND account_uuid = ?
+              AND device_uuid = ?
+              AND source_device_uuid = ?
+              AND key_package_uuid = ?
+              AND commit_delivery_uuid IS NOT NULL
+              AND device_welcome_delivery_uuid IS NULL
+              AND EXISTS (
+                SELECT 1 FROM mls_device_welcome_deliveries welcome
+                WHERE welcome.delivery_uuid = ?
+                  AND welcome.conversation_uuid = ?
+                  AND welcome.sender_uuid = ?
+                  AND welcome.sender_device_uuid = ?
+                  AND welcome.recipient_uuid = ?
+                  AND welcome.recipient_device_uuid = ?
+                  AND welcome.key_package_uuid = ?
+              )
+          `).bind(
+            deliveryId, conversationId, account.accountUuid, recipientDeviceUuid,
+            senderDeviceUuid, welcomeKeyPackageUuid,
+            deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
+            account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+          ),
+        ]);
+        if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1) {
+          return json({ error: "direct_device_welcome_link_unavailable" }, 503);
+        }
+      } else {
+        const stored = await storeWelcome.run();
+        if (stored.meta.changes !== 1) {
+          return json({ error: "group_device_join_not_pending" }, 409);
+        }
       }
       await publishLiveEventToDevices(env, [{
         accountUuid: account.accountUuid,
