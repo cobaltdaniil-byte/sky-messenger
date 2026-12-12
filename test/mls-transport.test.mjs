@@ -221,6 +221,7 @@ class MemoryTransportDb {
           const [
             conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId,
             now, senderDeviceForExclusion, requesterAccountUuid, pendingConversation,
+            directPendingConversation, directSourceDeviceId,
             groupConversation, pendingGroupConversation,
           ] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
@@ -228,6 +229,10 @@ class MemoryTransportDb {
           const pending = db.groupPendingInvites.get(pendingConversation) ??
             db.groupPendingInvites.get(requesterAccountUuid);
           const pendingGroupInvite = db.groupPendingInvites.get(pendingGroupConversation);
+          const pendingDirectInvite = db.directDevicePendingInvites.get(directPendingConversation);
+          const directSourceJoined = db.directDeviceMemberships.has(
+            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+          );
           const queryConditions = {
             packageFound: Boolean(pkg),
             recipientFound: Boolean(recipientUuid),
@@ -242,6 +247,10 @@ class MemoryTransportDb {
             recipientMember: db.members.has(conversation + ":" + recipientUuid),
             groupInviteMatches: !db.groupConversations.has(groupConversation) ||
               (pendingGroupInvite?.accountUuid === recipientUuid && pendingGroupInvite.deviceId === null),
+            directInviteMatches: pkg?.accountUuid !== requesterAccountUuid ||
+              (pendingDirectInvite?.accountUuid === requesterAccountUuid &&
+                pendingDirectInvite.deviceId === pkg.deviceId &&
+                pendingDirectInvite.sourceDeviceId === directSourceDeviceId && directSourceJoined),
           };
           const valid = pkg && recipientUuid &&
             (now === undefined || pkg.expiresAt > now) &&
@@ -253,7 +262,10 @@ class MemoryTransportDb {
             pkg.activeDevice &&
             pkg.deviceId !== senderDeviceId &&
             (pkg.accountUuid !== requesterAccountUuid ||
-              (pending?.accountUuid === requesterAccountUuid && pending.deviceId === null)) &&
+              (pending?.accountUuid === requesterAccountUuid && pending.deviceId === null) ||
+              (pendingDirectInvite?.accountUuid === requesterAccountUuid &&
+                pendingDirectInvite.deviceId === pkg.deviceId &&
+                pendingDirectInvite.sourceDeviceId === directSourceDeviceId && directSourceJoined)) &&
             (!db.groupConversations.has(groupConversation) ||
               (pendingGroupInvite?.accountUuid === recipientUuid &&
                 pendingGroupInvite.deviceId === null)) &&
