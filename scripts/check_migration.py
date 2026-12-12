@@ -3418,10 +3418,13 @@ connection.execute(
 connection.execute(
     """
     INSERT INTO mls_delivery_exclusions (
-        delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
-    ) VALUES (?, ?, ?, ?)
+        delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?, ?)
     """,
-    (legacy_commit_id, "third-account", legacy_package_id, legacy_invite_time + 1),
+    (
+        legacy_commit_id, "third-account", "group-third-device",
+        legacy_package_id, legacy_invite_time + 1,
+    ),
 )
 connection.execute(
     """
