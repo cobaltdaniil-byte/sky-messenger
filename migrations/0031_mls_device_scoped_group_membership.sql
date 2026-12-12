@@ -88,6 +88,26 @@ BEGIN
   SELECT RAISE(ABORT, 'conversation_group_pending_invite_requires_group_member');
 END;
 
+
+-- Preserve the existing epoch-serialization guards from migration 0016 after
+-- rebuilding conversation_group_pending_invites. A new member/device invite
+-- must never race a pending Remove Commit or device revocation.
+CREATE TRIGGER conversation_group_pending_invites_block_member_removal
+BEFORE INSERT ON conversation_group_pending_invites
+WHEN EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
+OR EXISTS (
+  SELECT 1 FROM mls_device_revocation_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'An MLS group epoch change is already coordinating this group');
+END;
+
 CREATE TRIGGER conversation_group_pending_invites_require_matching_commit_and_welcome
 BEFORE UPDATE OF device_uuid, key_package_uuid, commit_delivery_uuid,
   welcome_delivery_uuid, device_welcome_delivery_uuid
@@ -360,4 +380,21 @@ WHEN NOT EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'MLS Commit exclusion must match a claimed KeyPackage bound to the exact sender device');
+END;
+
+-- Preserve the existing re-invite behavior: a successfully removed member can
+-- be invited again, and the next removal gets a fresh coordinator generation.
+CREATE TRIGGER conversation_group_pending_invites_reset_committed_member_removal
+AFTER INSERT ON conversation_group_pending_invites
+WHEN EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.removed_account_uuid = NEW.account_uuid
+    AND removal.delivery_uuid IS NOT NULL
+)
+BEGIN
+  DELETE FROM mls_group_member_removal_coordinators
+  WHERE conversation_uuid = NEW.conversation_uuid
+    AND removed_account_uuid = NEW.account_uuid
+    AND delivery_uuid IS NOT NULL;
 END;
