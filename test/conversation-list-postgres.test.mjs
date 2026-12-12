@@ -19,3 +19,18 @@ test("conversation list orders latest-message aliases through a derived table fo
   );
   assert.equal(route.includes("ORDER BY COALESCE(latest_message_at, c.created_at)"), false);
 });
+
+test("PostgreSQL boolean EXISTS values preserve group creator-device authorization", async () => {
+  const source = await readFile(new URL("../src/messaging.ts", import.meta.url), "utf8");
+  const start = source.indexOf("const groupMembersMatch = path.match");
+  const end = source.indexOf('if (request.method === "DELETE")', start);
+  assert.notEqual(start, -1, "group member route should exist");
+  assert.notEqual(end, -1, "group member GET route should have a following DELETE route");
+  const route = source.slice(start, end);
+
+  assert.match(route, /creator_device_active:\s*number\s*\|\s*boolean/);
+  assert.match(route, /creator_device_joined:\s*number\s*\|\s*boolean/);
+  assert.match(route, /Boolean\(group\.creator_device_active\)/);
+  assert.match(route, /Boolean\(group\.creator_device_joined\)/);
+  assert.doesNotMatch(route, /creator_device_(?:active|joined)\s*===\s*1/);
+});
