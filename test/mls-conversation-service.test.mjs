@@ -17,6 +17,7 @@ import {
   sendMlsConversationMessage,
   shouldDiscoverMlsKeyPackages,
   shouldReconcileMlsGroupsAfterAccountWideChange,
+  shouldWaitForMlsGroupOperationIdle,
   shouldRetryMlsGroupKeyPackageDiscovery,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
@@ -820,4 +821,31 @@ test("account-wide KeyPackage invalidations reconcile pending MLS group invitati
   assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("conversation.changed", conversationId), false);
   assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("message.created", null), false);
   assert.equal(shouldReconcileMlsGroupsAfterAccountWideChange("receipt.updated", null), false);
+});
+
+
+test("background group invitation does not wait on its own background MLS sync", () => {
+  assert.equal(shouldWaitForMlsGroupOperationIdle({
+    syncInFlight: false,
+    backgroundSyncInFlight: true,
+    sendInFlight: false,
+    backgroundSyncOwnsIdleSlot: true,
+  }), false, "the current background task must not wait for itself");
+  assert.equal(shouldWaitForMlsGroupOperationIdle({
+    syncInFlight: true,
+    backgroundSyncInFlight: true,
+    sendInFlight: false,
+    backgroundSyncOwnsIdleSlot: true,
+  }), true, "foreground synchronization must still block invitation work");
+  assert.equal(shouldWaitForMlsGroupOperationIdle({
+    syncInFlight: false,
+    backgroundSyncInFlight: true,
+    sendInFlight: true,
+    backgroundSyncOwnsIdleSlot: true,
+  }), true, "an active send must still block invitation work");
+  assert.equal(shouldWaitForMlsGroupOperationIdle({
+    syncInFlight: false,
+    backgroundSyncInFlight: true,
+    sendInFlight: false,
+  }), true, "unrelated background sync must continue to block invitation work");
 });
