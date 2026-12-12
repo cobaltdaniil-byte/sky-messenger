@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
+  canEnableMlsMessageSend,
   canInitializeCreatorOnlyMlsGroup,
   canQueuePendingMlsGroupMessage,
   ensureMlsConversationGroup,
@@ -30,6 +31,7 @@ test("only the exact pending group invitee can queue a local Send intent before 
     conversationKind: "group",
     invitationRole: "recipient",
     joined: false,
+    joinedAccount: false,
     pendingInvitePublicId: recipientPublicId,
     activeAccountPublicId: recipientPublicId,
     archiveAllowsDraft: true,
@@ -41,6 +43,40 @@ test("only the exact pending group invitee can queue a local Send intent before 
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, pendingInvitePublicId: null }), false);
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, archiveAllowsDraft: false }), false);
   assert.equal(canQueuePendingMlsGroupMessage({ ...pendingInvitee, conversationKind: "direct" }), false);
+  assert.equal(canQueuePendingMlsGroupMessage({
+    ...pendingInvitee,
+    invitationRole: null,
+    pendingInvitePublicId: null,
+    joinedAccount: true,
+  }), true, "an existing group member may queue locally while this device re-joins");
+  assert.equal(canQueuePendingMlsGroupMessage({
+    ...pendingInvitee,
+    activeAccountPublicId: null,
+    joinedAccount: true,
+  }), false, "local queuing still requires an authenticated account");
+});
+
+test("restored read-only history does not block Send after the device has joined MLS", () => {
+  assert.equal(canEnableMlsMessageSend({
+    joined: true,
+    canQueueDraft: false,
+    busy: false,
+  }), true);
+  assert.equal(canEnableMlsMessageSend({
+    joined: false,
+    canQueueDraft: true,
+    busy: false,
+  }), true);
+  assert.equal(canEnableMlsMessageSend({
+    joined: false,
+    canQueueDraft: false,
+    busy: false,
+  }), false);
+  assert.equal(canEnableMlsMessageSend({
+    joined: true,
+    canQueueDraft: false,
+    busy: true,
+  }), false);
 });
 
 test("only the original creator can initialize a group before its first KeyPackage", () => {
