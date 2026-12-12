@@ -2513,3 +2513,14 @@
 - Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
 - Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
 - The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
+
+
+## 13 декабря 2026 — сохраняемый журнал диагностики отправки сообщений в Android
+
+- Создана отдельная ветка `fix/android-message-diagnostics-2026-12-13` от `feature/vds-node-migration`; `main` и VDS production не изменяются.
+- Добавлен `src/client/messaging-diagnostics.ts`: до 250 событий хранятся локально в WebView и переживают перезапуск приложения. Журнал фиксирует runtime/network ошибки, статус MLS, ошибки синхронизации, приглашения и повторную отправку outbox.
+- В отправке сообщения отдельно отмечаются нажатие кнопки, ожидание MLS sync, подтверждённое членство устройства, создание и локальное сохранение зашифрованного пакета, передача серверу, результат доставки и автоматический повтор.
+- Для отложенного черновика отдельно фиксируются локальное зашифрованное сохранение до Welcome и автоматический запуск после подтверждения MLS membership. Это позволяет отличить «сообщение ещё не шифровалось» от «зашифрованный пакет уже ожидает доставки».
+- В интерфейс переписки добавлены «Сохранить отчёт» (TXT) и «Скопировать отчёт». Кнопки появляются после первой диагностической записи; отчёт можно отправить в поддержку/этот чат после перезапуска APK.
+- Конфиденциальность: диагностический API не принимает текст сообщения, account/device/conversation IDs или ключи; известные форматы токенов, UUID и телефонных номеров маскируются. В отчёт входят timestamp, этап, безопасное сообщение ошибки, HTTP status (когда он есть), состояние сети, вид чата, факт MLS membership, rejoin/roster state и счётчики синхронизации.
+- Следующий шаг: TypeScript + Node tests + Vite build на PR; затем отдельная APK-сборка с новым test package id, чтобы не перезаписывать установленный тестовый APK. До проверки на Samsung нельзя заявлять, что Android send исправлен. Никаких изменений базы данных, main, Cloudflare или production VDS не выполнялось.
