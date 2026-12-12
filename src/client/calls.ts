@@ -39,6 +39,7 @@ interface ActiveCall {
   durationTimer: number | null;
   connectedAt: number | null;
   connectedSignalSent: boolean;
+  selectedIceRouteReported: boolean;
   remoteAudioEnabled: boolean;
   cameraFacing: "user" | "environment";
   iceCandidateTypes: Set<string>;
@@ -419,6 +420,7 @@ export class WebRtcCallController {
       durationTimer: null,
       connectedAt: null,
       connectedSignalSent: false,
+      selectedIceRouteReported: false,
       remoteAudioEnabled: true,
       cameraFacing: "user",
       iceCandidateTypes: new Set<string>(),
@@ -595,7 +597,15 @@ export class WebRtcCallController {
       const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
       const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
       const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
-      this.recordDiagnostic("error", `ICE ${errorCode}: ${errorMessage} [${serverAddress}]`);
+      const mediaAlreadyConnected = call.connectedAt !== null ||
+        pc.connectionState === "connected" ||
+        pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
+      this.recordDiagnostic(
+        mediaAlreadyConnected ? "warning" : "error",
+        mediaAlreadyConnected
+          ? `Запасной STUN/TURN-маршрут не ответил после подключения; текущий звонок продолжает работать. ICE ${errorCode}: ${errorMessage} [${serverAddress}]`
+          : `ICE ${errorCode}: ${errorMessage} [${serverAddress}]`,
+      );
       console.warn("[SKY calls] ICE candidate error:", {
         url: serverAddress,
         code: event.errorCode,
@@ -687,6 +697,10 @@ export class WebRtcCallController {
   private markConnected(call: ActiveCall): void {
     if (this.call !== call || call.connectedAt !== null) return;
     call.connectedAt = Date.now();
+    if (!call.selectedIceRouteReported) {
+      call.selectedIceRouteReported = true;
+      void this.recordSelectedIceRoute(call);
+    }
     if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
     call.connectionTimer = null;
     this.setStatus("На связи");
@@ -705,6 +719,43 @@ export class WebRtcCallController {
     this.setDiagnosticMetadata("Результат", "соединение установлено");
     this.recordDiagnostic("info", "Соединение установлено; аудио/видео можно передавать.");
     this.diagnosticsPanel.open = false;
+  }
+
+  private async recordSelectedIceRoute(call: ActiveCall): Promise<void> {
+    const pc = call.pc;
+    if (!pc || this.call !== call) return;
+    try {
+      const report = await pc.getStats();
+      if (this.call !== call) return;
+      const rows = Array.from(report.values()) as unknown as Array<Record<string, unknown>>;
+      const selectedPairId = rows
+        .filter((entry) => entry.type === "transport")
+        .map((entry) => entry.selectedCandidatePairId)
+        .find((value): value is string => typeof value === "string");
+      const pair = (selectedPairId
+        ? rows.find((entry) => entry.id === selectedPairId && entry.type === "candidate-pair")
+        : undefined) ?? rows.find((entry) =>
+        entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated === true
+      );
+      if (!pair) {
+        this.setDiagnosticMetadata("Выбранный ICE-маршрут", "браузер не предоставил статистику пары");
+        return;
+      }
+      const local = rows.find((entry) => entry.id === pair.localCandidateId && entry.type === "local-candidate");
+      const remote = rows.find((entry) => entry.id === pair.remoteCandidateId && entry.type === "remote-candidate");
+      const describe = (candidate: Record<string, unknown> | undefined): string => {
+        if (!candidate) return "неизвестный";
+        const type = typeof candidate.candidateType === "string" ? candidate.candidateType : "unknown";
+        const protocol = typeof candidate.protocol === "string" ? candidate.protocol.toLowerCase() : "?";
+        return type + "/" + protocol;
+      };
+      const localRoute = describe(local);
+      const remoteRoute = describe(remote);
+      this.setDiagnosticMetadata("Выбранный ICE-маршрут", localRoute + " ↔ " + remoteRoute);
+      this.recordDiagnostic("info", "Фактически выбранный маршрут: " + localRoute + " ↔ " + remoteRoute + ". IP-адреса не записываются.");
+    } catch {
+      this.setDiagnosticMetadata("Выбранный ICE-маршрут", "статистика браузера недоступна");
+    }
   }
 
   private flushLocalIce(call: ActiveCall): void {
