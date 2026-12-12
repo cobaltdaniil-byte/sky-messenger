@@ -1,0 +1,10 @@
+{
+  "appId": "com.sky.messenger.app",
+  "appName": "SKY",
+  "webDir": "public",
+  "server": {
+    "url": "https://msg.cobaltinc.ru",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  }
+}

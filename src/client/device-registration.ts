@@ -16,6 +16,7 @@ import {
   type NativeMlsKeyScope,
 } from "./mls-native-key-handles.js";
 import { createNativeEd25519SignatureProvider } from "./mls-native-signature-provider.js";
+import { androidNativeMlsKeyBridge } from "./android-native-runtime.js";
 import {
   createIndexedDbDeviceKeyStore,
   type DeviceKeyStore,
@@ -348,4 +349,6 @@ export function createNativeDeviceRegistrationManager(
   });
 }
 
-export const deviceRegistration = createDeviceRegistrationManager();
+export const deviceRegistration = androidNativeMlsKeyBridge
+  ? createNativeDeviceRegistrationManager(androidNativeMlsKeyBridge)
+  : createDeviceRegistrationManager();

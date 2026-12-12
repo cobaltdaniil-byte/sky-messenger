@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>SKY — нет соединения</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f4faff; color: #18334b; }
+    body { min-height: 100dvh; margin: 0; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+    main { width: min(100%, 360px); text-align: center; }
+    .mark { width: 64px; height: 64px; display: grid; place-items: center; margin: 0 auto 18px; border-radius: 22px; background: #4aa6e8; color: white; font-size: 32px; font-weight: 750; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #60798d; line-height: 1.5; }
+    button { margin-top: 16px; border: 0; border-radius: 14px; padding: 13px 22px; background: #3296df; color: white; font: inherit; font-weight: 650; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">S</div>
+    <h1>Нет соединения</h1>
+    <p>Для запуска SKY нужен доступ к серверу. Проверь интернет и попробуй снова.</p>
+    <button type="button" onclick="location.reload()">Повторить подключение</button>
+  </main>
+</body>
+</html>

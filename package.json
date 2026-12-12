@@ -33,6 +33,8 @@
     "db:import:d1": "tsx server/import-d1-export.ts"
   },
   "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/core": "9.1.1",
     "@serenity-kit/opaque": "1.1.0",
     "@scure/bip39": "2.4.0",
     "ts-mls": "2.0.0",
