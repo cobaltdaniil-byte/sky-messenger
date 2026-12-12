@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createCallIceServerConfiguration } from "./call-ice.js";
 import { access, readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
@@ -248,6 +249,8 @@ async function start(): Promise<void> {
   const opaqueDummyRegistrationRecord = readSecretEnvironment("OPAQUE_DUMMY_REGISTRATION_RECORD");
   const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
   const ownerBootstrapToken = readSecretEnvironment("OWNER_BOOTSTRAP_TOKEN");
+  const turnSharedSecret = readSecretEnvironment("TURN_SHARED_SECRET");
+  const turnPublicIp = process.env.TURN_PUBLIC_IP ?? "194.147.114.241";
   const env: Env = {
     DB: new PostgresD1Database(pool),
     LIVE_EVENTS: hub.namespace(),
@@ -269,7 +272,32 @@ async function start(): Promise<void> {
       requestBytes = converted.bodyBytes;
       const request = converted.request;
       let response: Response;
-      if (new URL(request.url).pathname === "/health") {
+      const requestPath = new URL(request.url).pathname;
+      if (requestPath === "/api/v1/calls/ice-servers" && request.method === "GET") {
+        if (request.headers.has("Origin") && !originIsAllowed(request)) {
+          response = Response.json({ error: "origin_not_allowed" }, {
+            status: 403, headers: { "Cache-Control": "no-store" },
+          });
+        } else {
+          const account = await resolveAuthenticatedAccount(request, env);
+          if (!account || !account.deviceId) {
+            response = Response.json({ error: "not_authenticated" }, {
+              status: 401, headers: { "Cache-Control": "no-store" },
+            });
+          } else if (!turnSharedSecret) {
+            response = Response.json({ error: "turn_relay_unavailable" }, {
+              status: 503, headers: { "Cache-Control": "no-store" },
+            });
+          } else {
+            const ice = createCallIceServerConfiguration({
+              accountPublicId: account.publicId,
+              sharedSecret: turnSharedSecret,
+              publicIp: turnPublicIp,
+            });
+            response = Response.json(ice, { headers: { "Cache-Control": "no-store" } });
+          }
+        }
+      } else if (requestPath === "/health") {
         const dbCheck = await pool.query<{ accounts_table: string | null }>(
           "SELECT to_regclass('public.accounts') AS accounts_table",
         );
@@ -282,6 +310,7 @@ async function start(): Promise<void> {
           databaseSchemaReady: ready,
           liveEventsConfigured: true,
           callSignalingConfigured: true,
+          turnRelayConfigured: Boolean(turnSharedSecret),
         }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
       } else {
         response = await app.fetch(request, env);

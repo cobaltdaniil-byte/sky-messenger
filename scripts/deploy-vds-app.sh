@@ -6,6 +6,7 @@ set -Eeuo pipefail
 APP_DIR="/opt/sky-messenger/vds-migration"
 DB_ENV="/etc/sky-messenger/database.env"
 AUTH_ENV="/etc/sky-messenger/auth.env"
+TURN_ENV="/etc/sky-messenger/turn.env"
 DOMAIN="msg.cobaltinc.ru"
 EXPECTED_IPV4="194.147.114.241"
 SERVICE_FILE="/etc/systemd/system/sky-messenger.service"
@@ -80,6 +81,26 @@ sudo -u skyapp -H -- bash -lc '
   npm run build
 '
 
+
+# Provision a persistent private TURN REST secret. Do not rotate it on every deploy:
+# coturn and the authenticated API must use the exact same value.
+if [[ ! -s "$TURN_ENV" ]]; then
+  command -v openssl >/dev/null 2>&1 || fail "openssl is required to provision TURN credentials."
+  TURN_SECRET="$(openssl rand -hex 32)"
+  umask 077
+  printf 'TURN_SHARED_SECRET=%s\nTURN_PUBLIC_IP=%s\n' "$TURN_SECRET" "$EXPECTED_IPV4" > "$TURN_ENV"
+fi
+[[ -s "$TURN_ENV" ]] || fail "TURN credential file was not created."
+chown root:skyapp "$TURN_ENV"
+chmod 0640 "$TURN_ENV"
+set -a
+. "$TURN_ENV"
+set +a
+[[ -n "\${TURN_SHARED_SECRET:-}" && \${#TURN_SHARED_SECRET} -ge 32 ]] ||
+  fail "TURN shared secret is missing or too short."
+[[ "\${TURN_PUBLIC_IP:-}" == "$EXPECTED_IPV4" ]] ||
+  fail "TURN public IP does not match the VDS address.";
+
 # Read-only diagnostic for the schema gate that controls the Groups tab.
 # The client currently requires all three device-scoped group tables.
 GROUP_SCHEMA_STATUS="$(psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc "
@@ -129,6 +150,7 @@ Environment=PORT=3000
 Environment=AUTH_ENABLED=true
 EnvironmentFile=/etc/sky-messenger/database.env
 EnvironmentFile=/etc/sky-messenger/auth.env
+EnvironmentFile=/etc/sky-messenger/turn.env
 ExecStart=/usr/bin/node --import tsx ./server/index.ts
 Restart=on-failure
 RestartSec=3
@@ -178,7 +200,58 @@ printf '%s' "$STATUS_JSON" | node --input-type=module -e '
 # may map the server's own hostname to 127.0.1.1 and override getent's answer.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils
+apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils coturn
+
+# Configure the TURN relay with short-lived HMAC credentials. Media remains DTLS-SRTP encrypted.
+LOCAL_IPV4="$(ip -4 route get 1.1.1.1 | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
+[[ "$LOCAL_IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  fail "Cannot determine the VDS local IPv4 address for coturn."
+if [[ "$LOCAL_IPV4" == "$EXPECTED_IPV4" ]]; then
+  EXTERNAL_IP_LINE="external-ip=$EXPECTED_IPV4"
+else
+  EXTERNAL_IP_LINE="external-ip=$EXPECTED_IPV4/$LOCAL_IPV4"
+fi
+cat > /etc/turnserver.conf <<TURN
+listening-port=3478
+fingerprint
+use-auth-secret
+static-auth-secret=$TURN_SHARED_SECRET
+realm=$DOMAIN
+listening-ip=$LOCAL_IPV4
+relay-ip=$LOCAL_IPV4
+$EXTERNAL_IP_LINE
+min-port=49160
+max-port=49200
+user-quota=4
+total-quota=100
+stale-nonce=600
+no-cli
+no-multicast-peers
+no-tls
+no-dtls
+TURN
+chmod 0600 /etc/turnserver.conf
+chown root:root /etc/turnserver.conf
+cat > /etc/default/coturn <<'COTURN'
+TURNSERVER_ENABLED=1
+COTURN
+systemctl enable coturn >/dev/null
+systemctl restart coturn
+systemctl is-active --quiet coturn || {
+  journalctl -u coturn -n 40 --no-pager || true
+  fail "coturn did not start."
+}
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw allow 3478/udp >/dev/null
+  ufw allow 3478/tcp >/dev/null
+  ufw allow 49160:49200/udp >/dev/null
+fi
+if ! ss -lun | grep -qE '(^|:)3478[[:space:]]'; then
+  journalctl -u coturn -n 40 --no-pager || true
+  fail "coturn is active but no UDP listener is visible on port 3478."
+fi
+printf '[vds] TURN_RELAY_READY public_ip=%s udp_port=3478 relay_ports=49160-49200/udp\n' "$EXPECTED_IPV4"
+
 DNS_IPV4="$( { dig +time=3 +tries=1 @1.1.1.1 +short "$DOMAIN" A; dig +time=3 +tries=1 @8.8.8.8 +short "$DOMAIN" A; } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u || true)"
 if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
   printf '[vds] Node app is running locally, but public DNS does not point %s to %s.\n' "$DOMAIN" "$EXPECTED_IPV4" >&2
