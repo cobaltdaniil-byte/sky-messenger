@@ -252,6 +252,20 @@ if ! ss -lun | grep -qE '(^|:)3478[[:space:]]'; then
 fi
 printf '[vds] TURN_RELAY_READY public_ip=%s udp_port=3478 relay_ports=49160-49200/udp\n' "$EXPECTED_IPV4"
 
+# Validate authenticated TURN allocation and actual relayed echo traffic, not
+# only the public listener. This is diagnostic and must not interrupt an
+# otherwise healthy application deployment if a host lacks the test utilities.
+if command -v turnutils_uclient >/dev/null 2>&1 &&
+   command -v turnutils_peer >/dev/null 2>&1; then
+  if TURN_TEST_HOST="$LOCAL_IPV4" node "$APP_DIR/scripts/test-turn-allocation.mjs"; then
+    echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=passed"
+  else
+    echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=failed; calls may still fail to obtain relay candidates." >&2
+  fi
+else
+  echo "[vds] TURN_AUTHENTICATED_RELAY_TEST=skipped; coturn test utilities are not installed." >&2
+fi
+
 DNS_IPV4="$( { dig +time=3 +tries=1 @1.1.1.1 +short "$DOMAIN" A; dig +time=3 +tries=1 @8.8.8.8 +short "$DOMAIN" A; } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u || true)"
 if ! grep -Fxq "$EXPECTED_IPV4" <<< "$DNS_IPV4"; then
   printf '[vds] Node app is running locally, but public DNS does not point %s to %s.\n' "$DOMAIN" "$EXPECTED_IPV4" >&2
