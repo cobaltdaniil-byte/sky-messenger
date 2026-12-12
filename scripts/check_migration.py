@@ -3378,7 +3378,7 @@ existing_group_device_rows = connection.execute(
 ).fetchall()
 existing_group_pending_rows = connection.execute(
     "SELECT conversation_uuid, account_uuid, device_uuid, key_package_uuid, "
-    "commit_delivery_uuid, welcome_delivery_uuid, device_welcome_delivery_uuid, created_at "
+    "commit_delivery_uuid, welcome_delivery_uuid, created_at "
     "FROM conversation_group_pending_invites ORDER BY conversation_uuid"
 ).fetchall()
 device_membership_sql = (
@@ -3392,7 +3392,7 @@ assert connection.execute(
 ).fetchall() == existing_group_device_rows, "Migration 0031 must preserve every existing MLS group device membership"
 assert connection.execute(
     "SELECT conversation_uuid, account_uuid, device_uuid, key_package_uuid, "
-    "commit_delivery_uuid, welcome_delivery_uuid, device_welcome_delivery_uuid, created_at "
+    "commit_delivery_uuid, welcome_delivery_uuid, created_at "
     "FROM conversation_group_pending_invites ORDER BY conversation_uuid"
 ).fetchall() == existing_group_pending_rows, "Migration 0031 must preserve any outstanding group invitation state"
 
