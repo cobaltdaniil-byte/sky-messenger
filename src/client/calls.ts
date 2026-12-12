@@ -41,17 +41,24 @@ interface ActiveCall {
   connectedSignalSent: boolean;
   remoteAudioEnabled: boolean;
   cameraFacing: "user" | "environment";
+  iceCandidateTypes: Set<string>;
 }
 
-function errorText(error: unknown): string {
+function errorText(error: unknown, media: SkyCallMedia = "video"): string {
   if (error instanceof DOMException && error.name === "NotAllowedError") {
-    return "Разреши SKY доступ к микрофону и камере в настройках браузера.";
+    return media === "audio"
+      ? "Разреши SKY доступ к микрофону в настройках браузера."
+      : "Разреши SKY доступ к микрофону и камере в настройках браузера.";
   }
   if (error instanceof DOMException && error.name === "NotFoundError") {
-    return "На устройстве не найден микрофон или камера.";
+    return media === "audio"
+      ? "На устройстве не найден микрофон."
+      : "На устройстве не найден микрофон или камера.";
   }
   if (error instanceof DOMException && error.name === "NotReadableError") {
-    return "Микрофон или камера уже используются другим приложением.";
+    return media === "audio"
+      ? "Микрофон уже используется другим приложением."
+      : "Микрофон или камера уже используются другим приложением.";
   }
   return error instanceof Error && error.message
     ? error.message
@@ -101,6 +108,14 @@ export class WebRtcCallController {
   private readonly muteButton: HTMLButtonElement;
   private readonly cameraButton: HTMLButtonElement;
   private readonly speakerButton: HTMLButtonElement;
+  private readonly switchCameraButton: HTMLButtonElement;
+  private readonly minimizeButton: HTMLButtonElement;
+  private readonly footerNote: HTMLElement;
+  private readonly miniPanel: HTMLElement;
+  private readonly miniOpenButton: HTMLButtonElement;
+  private readonly miniEndButton: HTMLButtonElement;
+  private readonly miniTitle: HTMLElement;
+  private readonly miniStatus: HTMLElement;
   private readonly isConnected: () => boolean;
   private readonly getIceConfiguration: () => Promise<CallIceConfiguration>;
   private readonly sendSignal: (signal: SkyCallSignal) => boolean;
@@ -124,6 +139,19 @@ export class WebRtcCallController {
     this.muteButton = this.required<HTMLButtonElement>("#sky-call-mute");
     this.cameraButton = this.required<HTMLButtonElement>("#sky-call-camera");
     this.speakerButton = this.required<HTMLButtonElement>("#sky-call-speaker");
+    this.switchCameraButton = this.required<HTMLButtonElement>("#sky-call-switch-camera");
+    this.minimizeButton = this.required<HTMLButtonElement>("#sky-call-minimize");
+    this.footerNote = this.required<HTMLElement>("#sky-call-footer-note");
+    this.miniPanel = document.querySelector<HTMLElement>("#sky-call-mini") ??
+      (() => { throw new Error("Missing call UI element: #sky-call-mini"); })();
+    this.miniOpenButton = this.miniPanel.querySelector<HTMLButtonElement>("#sky-call-mini-open") ??
+      (() => { throw new Error("Missing call UI element: #sky-call-mini-open"); })();
+    this.miniEndButton = this.miniPanel.querySelector<HTMLButtonElement>("#sky-call-mini-end") ??
+      (() => { throw new Error("Missing call UI element: #sky-call-mini-end"); })();
+    this.miniTitle = this.miniPanel.querySelector<HTMLElement>("#sky-call-mini-title") ??
+      (() => { throw new Error("Missing call UI element: #sky-call-mini-title"); })();
+    this.miniStatus = this.miniPanel.querySelector<HTMLElement>("#sky-call-mini-status") ??
+      (() => { throw new Error("Missing call UI element: #sky-call-mini-status"); })();
 
     this.answerButton.addEventListener("click", () => { void this.acceptIncoming(); });
     this.rejectButton.addEventListener("click", () => this.rejectIncoming());
@@ -131,6 +159,10 @@ export class WebRtcCallController {
     this.muteButton.addEventListener("click", () => this.toggleMute());
     this.cameraButton.addEventListener("click", () => this.toggleCamera());
     this.speakerButton.addEventListener("click", () => this.toggleRemoteAudio());
+    this.switchCameraButton.addEventListener("click", () => { void this.switchCamera(); });
+    this.minimizeButton.addEventListener("click", () => this.minimize());
+    this.miniOpenButton.addEventListener("click", () => this.openDialog());
+    this.miniEndButton.addEventListener("click", () => this.end());
     this.dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       this.end();
@@ -163,6 +195,7 @@ export class WebRtcCallController {
     const call = this.createCallState(conversationId, peerName, media, "caller");
     this.call = call;
     this.setIdentity(peerName);
+    this.setCallMedia(media);
     this.setStatus("Подготавливаем защищённый звонок…");
     this.renderActions("outgoing", media);
     this.openDialog();
@@ -187,7 +220,7 @@ export class WebRtcCallController {
       }
       this.setStatus("Вызываем " + peerName + "…");
     } catch (error) {
-      this.finish(errorText(error), true);
+      this.finish(errorText(error, call.media), true);
     }
   }
 
@@ -343,6 +376,7 @@ export class WebRtcCallController {
       connectedSignalSent: false,
       remoteAudioEnabled: true,
       cameraFacing: "user",
+      iceCandidateTypes: new Set<string>(),
     };
   }
 
@@ -367,6 +401,7 @@ export class WebRtcCallController {
     call.offerSdp = offerSdp;
     this.call = call;
     this.setIdentity(callerName);
+    this.setCallMedia(media);
     this.setStatus(media === "video" ? "Входящий видеозвонок" : "Входящий аудиозвонок");
     this.renderActions("incoming", media);
     this.openDialog();
@@ -383,7 +418,9 @@ export class WebRtcCallController {
     }
 
     this.answerButton.disabled = true;
-    this.setStatus("Подготавливаем микрофон и камеру…");
+    this.setStatus(call.media === "audio"
+      ? "Подготавливаем микрофон…"
+      : "Подготавливаем микрофон и камеру…");
     try {
       const ice = await this.getIceConfiguration();
       if (this.call !== call) return;
@@ -409,7 +446,7 @@ export class WebRtcCallController {
       this.beginConnectionTimeout(call);
     } catch (error) {
       if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-      this.finish(errorText(error), true);
+      this.finish(errorText(error, call.media), true);
     }
   }
 
@@ -452,6 +489,11 @@ export class WebRtcCallController {
     call.localStream?.getTracks().forEach((track) => pc.addTrack(track, call.localStream!));
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.call !== call) return;
+      call.iceCandidateTypes.add(event.candidate.type);
+      console.info("[SKY calls] ICE candidate:", {
+        type: event.candidate.type,
+        protocol: event.candidate.protocol,
+      });
       const candidate = event.candidate.toJSON();
       if (!call.callId) call.pendingLocalIce.push(candidate);
       else this.sendSignal({ type: "call.ice", callId: call.callId, candidate });
@@ -485,19 +527,16 @@ export class WebRtcCallController {
       const state = pc.iceConnectionState;
       console.info("[SKY calls] ICE state:", state);
       if (state === "checking") {
-        this.setStatus(call.relayAvailable
-          ? "Проверяем прямое соединение и ретранслятор…"
-          : "Проверяем прямое соединение…");
+        this.setStatus(call.media === "audio"
+          ? "Подбираем сетевой маршрут для аудиозвонка…"
+          : "Подбираем сетевой маршрут для видеозвонка…");
       } else if (state === "connected" || state === "completed") {
         this.markConnected(call);
       } else if (state === "disconnected") {
         this.setStatus("Связь прервалась. Пытаемся восстановить…");
       } else if (state === "failed") {
         if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-        this.finish(call.relayAvailable
-          ? "Не удалось установить соединение даже через ретранслятор. Проверь интернет и доступность сети."
-          : "Прямое соединение не удалось. На сервере пока недоступен ретранслятор TURN.",
-        true);
+        this.finish(this.connectionFailureText(call), true);
       }
     };
     pc.onconnectionstatechange = () => {
@@ -505,13 +544,12 @@ export class WebRtcCallController {
       if (pc.connectionState === "connected") {
         this.markConnected(call);
       } else if (pc.connectionState === "connecting") {
-        this.setStatus("Подключаем аудио и видео…");
+        this.setStatus(call.media === "audio"
+          ? "Подключаем аудиосвязь…"
+          : "Подключаем аудио и видео…");
       } else if (pc.connectionState === "failed") {
         if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
-        this.finish(call.relayAvailable
-          ? "Не удалось соединить устройства. Проверь подключение к интернету."
-          : "Для этой сети нужен TURN-ретранслятор, но сервер его не выдал.",
-        true);
+        this.finish(this.connectionFailureText(call), true);
       } else if (pc.connectionState === "disconnected") {
         this.setStatus("Восстанавливаем соединение…");
       }
@@ -523,10 +561,7 @@ export class WebRtcCallController {
     if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
     call.connectionTimer = window.setTimeout(() => {
       if (this.call !== call || call.connectedAt !== null) return;
-      this.finish(call.relayAvailable
-        ? "Слишком долго не удаётся соединить устройства. Попробуй сменить сеть и позвонить ещё раз."
-        : "Нет сетевого маршрута. TURN-ретранслятор не подключён к этому серверу.",
-      true);
+      this.finish(this.connectionFailureText(call), true);
       if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
     }, 35_000);
   }
@@ -540,7 +575,9 @@ export class WebRtcCallController {
     this.duration.textContent = "00:00";
     call.durationTimer = window.setInterval(() => {
       if (this.call !== call || call.connectedAt === null) return;
-      this.duration.textContent = formatDuration(Date.now() - call.connectedAt);
+      const elapsed = formatDuration(Date.now() - call.connectedAt);
+      this.duration.textContent = elapsed;
+      if (!this.miniPanel.hidden) this.miniStatus.textContent = "На связи · " + elapsed;
     }, 1000);
     if (!call.connectedSignalSent && call.callId) {
       call.connectedSignalSent = true;
@@ -585,6 +622,44 @@ export class WebRtcCallController {
       track.enabled ? "Камера" : "Камера выкл.";
   }
 
+  private async switchCamera(): Promise<void> {
+    const call = this.call;
+    if (!call || call.media !== "video" || !call.pc) return;
+    const sender = call.pc.getSenders().find((item) => item.track?.kind === "video");
+    const previousTrack = call.localStream?.getVideoTracks()[0];
+    if (!sender || !previousTrack) return;
+
+    const nextFacing = call.cameraFacing === "user" ? "environment" : "user";
+    let temporaryStream: MediaStream | null = null;
+    try {
+      temporaryStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 1280, max: 1920 },
+          height: { ideal: 720, max: 1080 },
+          facingMode: { ideal: nextFacing },
+        },
+      });
+      const nextTrack = temporaryStream.getVideoTracks()[0];
+      if (!nextTrack || this.call !== call) {
+        for (const track of temporaryStream.getTracks()) track.stop();
+        return;
+      }
+      await sender.replaceTrack(nextTrack);
+      call.localStream?.removeTrack(previousTrack);
+      call.localStream?.addTrack(nextTrack);
+      this.localVideo.srcObject = call.localStream;
+      call.cameraFacing = nextFacing;
+      previousTrack.stop();
+      temporaryStream.removeTrack(nextTrack);
+      void this.localVideo.play().catch(() => undefined);
+      this.setStatus(call.connectedAt === null ? "Подключаем видеосвязь…" : "На связи");
+    } catch (error) {
+      for (const track of temporaryStream?.getTracks() ?? []) track.stop();
+      this.setStatus("Не удалось переключить камеру: " + errorText(error, "video"));
+    }
+  }
+
   private toggleRemoteAudio(): void {
     const call = this.call;
     if (!call) return;
@@ -603,6 +678,8 @@ export class WebRtcCallController {
     this.muteButton.hidden = state !== "active";
     this.speakerButton.hidden = state !== "active";
     this.cameraButton.hidden = state !== "active" || media !== "video";
+    this.switchCameraButton.hidden = state !== "active" || media !== "video";
+    this.minimizeButton.hidden = state !== "outgoing" && state !== "active";
     this.endButton.hidden = state === "closed" || state === "incoming";
     this.endButton.disabled = false;
     this.answerButton.disabled = false;
@@ -626,12 +703,42 @@ export class WebRtcCallController {
     this.avatar.setAttribute("aria-label", "Аватар " + name);
   }
 
+  private setCallMedia(media: SkyCallMedia): void {
+    this.dialog.dataset.callMedia = media;
+    this.footerNote.textContent = media === "audio"
+      ? "Голосовой звонок. Аудио передаётся по защищённому медиаканалу."
+      : "Звук и видео передаются по защищённому медиаканалу.";
+  }
+
+  private minimize(): void {
+    if (!this.call || !this.dialog.open) return;
+    this.miniTitle.textContent = this.call.peerName;
+    this.miniStatus.textContent = this.call.connectedAt === null
+      ? this.status.textContent || "Звонок соединяется…"
+      : "На связи · " + this.duration.textContent;
+    this.miniPanel.hidden = false;
+    this.dialog.close();
+  }
+
   private openDialog(): void {
+    this.miniPanel.hidden = true;
     if (!this.dialog.open) this.dialog.showModal();
   }
 
   private setStatus(message: string): void {
     this.status.textContent = message;
+    if (!this.miniPanel.hidden) this.miniStatus.textContent = message;
+  }
+
+  private connectionFailureText(call: ActiveCall): string {
+    if (call.iceCandidateTypes.has("relay")) {
+      return call.media === "audio"
+        ? "TURN-маршрут найден, но аудиосвязь не установилась. Попробуй другую сеть."
+        : "TURN-маршрут найден, но медиасвязь не установилась. Попробуй другую сеть.";
+    }
+    return call.media === "audio"
+      ? "Не удалось найти сетевой маршрут для аудио. TURN-ретрансляция не выдала адрес. Попробуй Wi-Fi или другую сеть."
+      : "Не удалось найти сетевой маршрут для аудио и видео. TURN-ретрансляция не выдала адрес. Попробуй Wi-Fi или другую сеть.";
   }
 
   private showFailure(message: string): void {
@@ -648,6 +755,7 @@ export class WebRtcCallController {
   private finish(message?: string, keepDialog = false): void {
     const call = this.call;
     this.call = null;
+    this.miniPanel.hidden = true;
     if (call) {
       if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
       if (call.durationTimer !== null) window.clearInterval(call.durationTimer);
@@ -681,6 +789,7 @@ export class WebRtcCallController {
     } else {
       this.dialog.close();
       delete this.dialog.dataset.callState;
+      delete this.dialog.dataset.callMedia;
     }
   }
 }
