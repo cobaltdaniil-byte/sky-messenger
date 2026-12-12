@@ -87,7 +87,7 @@ jobs:
       # for the later PWA build and Chromium E2E/layout checks.
       - name: Install Chromium for mobile layout regression
         run: npx playwright install --with-deps chromium
-      - name: Apply the 31 D1 migrations and PostgreSQL-only schema corrections
+      - name: Apply the 32 D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
         run: |
@@ -151,11 +151,11 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 31, "all 31 migrations must be applied");
+            assert.equal(migrations.rowCount, 32, "all 32 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
-            assert.equal(triggers.rows[0]?.count, 49, "all 49 active application security triggers must exist");
+            assert.equal(triggers.rows[0]?.count, 54, "all 54 active application security triggers must exist");
             const required = await pool.query(`
               SELECT table_name
               FROM information_schema.tables
@@ -173,11 +173,13 @@ jobs:
                   'admin_auth_rate_limits', 'admin_identity_audit_log',
                   'admin_registration_invites', 'account_profile_avatars',
                   'mls_device_rate_limits',
-                  'mls_device_welcome_deliveries'
+                  'mls_device_welcome_deliveries',
+                  'mls_direct_device_memberships',
+                  'mls_direct_device_pending_invites'
                 )
             `);
-            assert.equal(required.rowCount, 24, "critical account, MLS, backup, independent admin, runtime and profile tables must exist");
-            console.log("PostgreSQL schema verified: 31 migrations, 49 security triggers, 24 critical tables.");
+            assert.equal(required.rowCount, 26, "critical account, MLS, backup, independent admin, runtime, profile and direct-device tables must exist");
+            console.log("PostgreSQL schema verified: 32 migrations, 54 security triggers, 26 critical tables.");
           } finally {
             await pool.end();
           }
