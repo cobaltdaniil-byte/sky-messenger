@@ -11,16 +11,30 @@ const keyPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/and
 const runtime = read("../src/client/android-native-runtime.ts");
 const registration = read("../src/client/device-registration.ts");
 const main = read("../src/client/main.ts");
+const diagnostics = read("../src/client/messaging-diagnostics.ts");
 const prepare = read("../android-app/scripts/prepare-web-assets.mjs");
 const workflow = read("../.github/workflows/android-product-apk.yml");
 
 test("SKY Android is an installable launcher application with separate package identity", () => {
   assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest4"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER TEST 4"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest5"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER DIAGNOSTICS 5"/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
+});
+
+test("Android diagnostic journal records interface taps, form submits and message lifecycle", () => {
+  assert.match(main, /from "\.\/messaging-diagnostics\.js"/);
+  assert.match(diagnostics, /document\.addEventListener\("click"/);
+  assert.match(diagnostics, /document\.addEventListener\("submit"/);
+  assert.match(diagnostics, /ui\.tap\./);
+  assert.match(diagnostics, /ui\.form_submit\./);
+  assert.match(diagnostics, /messaging-diagnostics\.v1/);
+  assert.match(diagnostics, /saveMessagingDiagnosticReport/);
+  assert.match(diagnostics, /copyMessagingDiagnosticReport/);
+  assert.match(diagnostics, /message text|текст сообщений|Содержимое сообщений/iu);
+  assert.match(diagnostics, /navigator\.onLine/);
 });
 
 test("direct and group chat MLS failures are visible and pending drafts are encrypted on-device", () => {
