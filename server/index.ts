@@ -293,6 +293,7 @@ async function start(): Promise<void> {
               accountPublicId: account.publicId,
               sharedSecret: turnSharedSecret,
               publicIp: turnPublicIp,
+              udp443Enabled: process.env.TURN_UDP443_ENABLED === "1",
             });
             response = Response.json(ice, { headers: { "Cache-Control": "no-store" } });
           }
@@ -311,6 +312,7 @@ async function start(): Promise<void> {
           liveEventsConfigured: true,
           callSignalingConfigured: true,
           turnRelayConfigured: Boolean(turnSharedSecret),
+          turnUdp443Configured: process.env.TURN_UDP443_ENABLED === "1",
         }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
       } else {
         response = await app.fetch(request, env);
