@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   acceptPendingMlsWelcomes,
   canEnableMlsMessageSend,
+  getGroupMlsSendBlockCode,
   canInitializeCreatorOnlyMlsGroup,
   canQueuePendingMlsGroupMessage,
   canUseLocalMlsGroupState,
@@ -82,6 +83,33 @@ test("restored read-only history does not block Send after the device has joined
     canQueueDraft: false,
     busy: true,
   }), false);
+});
+
+test("a different member's pending invite blocks a same-account device rejoin first", () => {
+  assert.equal(getGroupMlsSendBlockCode({
+    rosterVerified: true,
+    pendingInvitePublicId: "987654321",
+    activeAccountPublicId: "123456789",
+    pendingRejoin: true,
+  }), "GROUP_INVITATION_IN_PROGRESS");
+});
+
+test("a device waiting for its own targeted Welcome stays in the rejoin state", () => {
+  assert.equal(getGroupMlsSendBlockCode({
+    rosterVerified: true,
+    pendingInvitePublicId: "123456789",
+    activeAccountPublicId: "123456789",
+    pendingRejoin: true,
+  }), "MLS_DEVICE_REJOIN_PENDING");
+});
+
+test("an unverified group roster remains the first send blocker", () => {
+  assert.equal(getGroupMlsSendBlockCode({
+    rosterVerified: false,
+    pendingInvitePublicId: "987654321",
+    activeAccountPublicId: "123456789",
+    pendingRejoin: true,
+  }), "GROUP_ROSTER_NOT_VERIFIED");
 });
 
 test("a locally joined group device can send when roster metadata is temporarily unavailable", () => {
