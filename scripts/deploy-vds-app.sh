@@ -96,9 +96,9 @@ chmod 0640 "$TURN_ENV"
 set -a
 . "$TURN_ENV"
 set +a
-[[ -n "\${TURN_SHARED_SECRET:-}" && \${#TURN_SHARED_SECRET} -ge 32 ]] ||
+[[ -n "${TURN_SHARED_SECRET:-}" && ${#TURN_SHARED_SECRET} -ge 32 ]] ||
   fail "TURN shared secret is missing or too short."
-[[ "\${TURN_PUBLIC_IP:-}" == "$EXPECTED_IPV4" ]] ||
+[[ "${TURN_PUBLIC_IP:-}" == "$EXPECTED_IPV4" ]] ||
   fail "TURN public IP does not match the VDS address.";
 
 # Read-only diagnostic for the schema gate that controls the Groups tab.

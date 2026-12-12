@@ -27,6 +27,7 @@ interface CallSession {
   callee: CallPeer;
   calleeSocket: CallSocket | null;
   ringTimeout: ReturnType<typeof setTimeout> | null;
+  connectedAccounts: Set<string>;
 }
 
 type CallEvent = Record<string, unknown> & { type: string };
@@ -37,6 +38,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const MAX_SIGNAL_BYTES = 60_000;
 const MAX_SDP_LENGTH = 48_000;
 const RING_TIMEOUT_MS = 45_000;
+const CONNECT_TIMEOUT_MS = 35_000;
 
 function isOpen(socket: CallSocket): boolean {
   return socket.readyState === 1;
@@ -120,6 +122,9 @@ export class NodeCallSignalingHub {
       case "call.ice":
         this.relayIce(account, socket, value);
         return;
+      case "call.connected":
+        this.markConnected(account, socket, value);
+        return;
       case "call.reject":
         this.rejectCall(account, socket, value);
         return;
@@ -175,6 +180,7 @@ export class NodeCallSignalingHub {
         callee: peer,
         calleeSocket: null,
         ringTimeout: null,
+        connectedAccounts: new Set<string>(),
       };
       this.calls.set(callId, session);
       this.busyAccounts.set(account.accountUuid, callId);
@@ -234,7 +240,10 @@ export class NodeCallSignalingHub {
     }
     session.calleeSocket = socket;
     if (session.ringTimeout !== null) clearTimeout(session.ringTimeout);
-    session.ringTimeout = null;
+    session.ringTimeout = setTimeout(
+      () => this.finish(session, "connection_timeout"),
+      CONNECT_TIMEOUT_MS,
+    );
     this.publishToAccount(session.callee.accountUuid, {
       type: "call.taken",
       callId: session.callId,
@@ -275,6 +284,21 @@ export class NodeCallSignalingHub {
     if (session.callee.accountUuid === account.accountUuid &&
         session.calleeSocket === socket) {
       send(session.callerSocket, candidateEvent);
+    }
+  }
+
+  private markConnected(account: CallAccount, socket: WebSocket, event: CallEvent): void {
+    const session = this.findCall(account, socket, event);
+    if (!session) return;
+    const isCaller = session.caller.accountUuid === account.accountUuid &&
+      session.callerSocket === socket;
+    const isCallee = session.callee.accountUuid === account.accountUuid &&
+      session.calleeSocket === socket;
+    if (!isCaller && !isCallee) return;
+    session.connectedAccounts.add(account.accountUuid);
+    if (session.connectedAccounts.size >= 2 && session.ringTimeout !== null) {
+      clearTimeout(session.ringTimeout);
+      session.ringTimeout = null;
     }
   }
 

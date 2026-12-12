@@ -120,3 +120,22 @@ test("an unrelated account cannot inject ICE into an existing call", async () =>
   assert.equal(callerSocket.events("call.ice").length, 0);
   assert.equal(strangerSocket.events("call.error")[0].code, "call_not_allowed");
 });
+
+test("call connection confirmation is accepted only from the actual call sockets", async () => {
+  const { hub } = setup();
+  const callerSocket = new FakeSocket();
+  const calleeSocket = new FakeSocket();
+  const strangerSocket = new FakeSocket();
+  await hub.handleMessage(caller, callerSocket, JSON.stringify({
+    type: "call.invite", conversationId, media: "audio", offerSdp,
+  }));
+  const callId = callerSocket.events("call.outgoing")[0].callId;
+  await hub.handleMessage(peer, calleeSocket, JSON.stringify({ type: "call.accept", callId }));
+  await hub.handleMessage(caller, callerSocket, JSON.stringify({ type: "call.connected", callId }));
+  await hub.handleMessage(peer, strangerSocket, JSON.stringify({ type: "call.connected", callId }));
+  assert.equal(strangerSocket.events("call.error")[0].code, "call_not_allowed");
+  await hub.handleMessage(peer, calleeSocket, JSON.stringify({ type: "call.connected", callId }));
+  await hub.handleMessage(caller, callerSocket, JSON.stringify({ type: "call.end", callId }));
+  assert.equal(callerSocket.events("call.ended").length, 1);
+  assert.equal(calleeSocket.events("call.ended").length, 1);
+});
