@@ -250,6 +250,15 @@ fi
 
 # A separate UDP-only listener on port 443 provides a mobile-network fallback.
 # Nginx keeps TCP/443 for HTTPS; the UDP socket does not compete with it.
+# Some Ubuntu coturn package variants do not create the dedicated service account.
+# Provision it explicitly so the tested UDP/443 fallback is not silently skipped.
+if ! getent group turnserver >/dev/null 2>&1; then
+  groupadd --system turnserver
+fi
+if ! id turnserver >/dev/null 2>&1; then
+  useradd --system --gid turnserver --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin turnserver
+fi
+id turnserver >/dev/null 2>&1 || fail "Could not provision the unprivileged TURN service account."
 UDP443_TURN_READY=0
 if id turnserver >/dev/null 2>&1; then
   cat > /etc/turnserver-udp443.conf <<TURN443
@@ -307,7 +316,7 @@ UNIT
   if systemctl enable --now sky-turn-udp443.service &&
      systemctl restart sky-turn-udp443.service &&
      systemctl is-active --quiet sky-turn-udp443.service &&
-     systemctl is-active --quiet sky-turn-udp443.service; then
+     ss -lunH | grep -qE '(^|:)443([[:space:]]|$)'; then
     UDP443_TURN_READY=1
     if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
       ufw allow 443/udp >/dev/null
