@@ -51,8 +51,7 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.ok(controller.includes("TURN/TCP отклонён браузером"));
   assert.ok(controller.includes("transport=(udp|tcp)"));
   assert.match(controller, /Проверяем TURN по отдельности/);
-  assert.match(controller, /transport: "udp"/);
-  assert.match(controller, /transport: "tcp"/);
+  assert.match(controller, /\["udp", "tcp"\] as const/);
   assert.match(controller, /TURN\/TCP отклонён браузером/);
   assert.match(controller, /UDP: " \+ udp \+ "; TCP: " \+ tcp/);
   assert.match(controller, /remoteIceCandidateTypes/);
