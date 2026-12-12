@@ -111,7 +111,7 @@ test("failed WebRTC calls capture ICE candidate pairs and transport counters bef
   assert.match(controller, /bytesReceived/);
   assert.match(controller, /ICE-пара/);
   assert.match(controller, /await this\.recordIceConnectionStats\(call, "failure"\)/);
-  assert.match(controller, /await this\.call\.iceFailurePromise/);
+  assert.match(controller, /await call\.iceFailurePromise/);
   assert.doesNotMatch(controller, /candidate\.address/);
 });
 
