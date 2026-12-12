@@ -3472,6 +3472,7 @@ connection.executescript(device_membership_sql)
 # Cross-table epoch guards must survive rebuilding both MLS membership tables.
 required_group_epoch_triggers = {
     "conversation_group_devices_require_creator_or_accepted_welcome",
+    "conversation_group_admins_require_joined_non_owner",
     "conversation_group_pending_invites_require_matching_commit_and_welcome",
     "conversation_group_pending_invites_block_member_removal",
     "conversation_group_pending_invites_reset_committed_member_removal",
