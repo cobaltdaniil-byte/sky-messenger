@@ -1858,7 +1858,7 @@ async function sendDelivery(
                 ON package.package_uuid = pending.key_package_uuid
                AND package.account_uuid = pending.account_uuid
                AND package.device_uuid = pending.device_uuid
-               AND package.claimed_by_account_uuid = account.accountUuid
+               AND package.claimed_by_account_uuid = ?
                AND package.claimed_by_device_uuid = ?
                AND package.claimed_at IS NOT NULL
               WHERE pending.conversation_uuid = ?
@@ -1871,7 +1871,7 @@ async function sendDelivery(
           `).bind(
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
             clientMessageId, packetType, body.bytes, digest, now, expiresAt,
-            senderDeviceUuid, conversationId, account.accountUuid, excludedDeviceUuid,
+            account.accountUuid, senderDeviceUuid, conversationId, account.accountUuid, excludedDeviceUuid,
           )
         : revocationTargetDeviceId === null
           ? db.prepare(`
