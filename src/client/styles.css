@@ -6304,9 +6304,32 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 
 
-/* Internal MLS setup and delivery diagnostics stay invisible in the chat UI. */
+/* Keep internal MLS maintenance controls hidden, but never hide message-send
+   feedback: users must always see why a group message was or was not sent. */
 #mls-setup-panel,
-#mls-setup-status,
-#mls-message-status {
+#mls-setup-status {
   display: none !important;
+}
+#mls-message-status:empty {
+  display: none !important;
+}
+#mls-message-status:not(:empty) {
+  display: block !important;
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  margin: 0 18px 8px;
+  padding: 8px 11px;
+  border: 1px solid #dfeaf2;
+  border-radius: 10px;
+  color: #54788e;
+  background: #f4faff;
+  font-size: .78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#mls-message-status.is-error {
+  border-color: #f1b6b0;
+  color: #a52b24;
+  background: #fff1ef;
 }
