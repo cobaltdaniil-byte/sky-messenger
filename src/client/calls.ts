@@ -839,6 +839,7 @@ export class WebRtcCallController {
       ["Тип звонка", call.media === "audio" ? "аудио" : "видео"],
       ["Роль устройства", call.role === "caller" ? "инициатор" : "ответивший"],
       ["TURN", "настройки ещё не получены"],
+      ["Отдельная проверка TURN", "не запускалась"],
       ["Peer connection", "ещё не создан"],
       ["Сбор ICE", "new"],
       ["ICE connection", "new"],
@@ -890,6 +891,10 @@ export class WebRtcCallController {
       call.relayProbeConnection = probe;
       probe.createDataChannel("sky-turn-probe");
     } catch (error) {
+      if (call.relayProbeConnection) {
+        call.relayProbeConnection.close();
+        call.relayProbeConnection = null;
+      }
       call.relayProbeSucceeded = false;
       this.setDiagnosticMetadata("Отдельная проверка TURN", "не запустилась");
       const detail = error instanceof Error ? error.message : "неизвестная ошибка";
