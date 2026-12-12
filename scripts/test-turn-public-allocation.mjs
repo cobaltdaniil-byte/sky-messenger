@@ -70,8 +70,6 @@ function runClient(transport, port) {
       settled = true;
       clearTimeout(timeout);
       const safeOutput = output.split(secret).join("[redacted]").split("\r").join("");
-        .split(secret).join("[redacted]")
-        .split("\r").join("");
       if (code !== 0) {
       const useful = safeOutput.split("\n").filter((line) =>
           /error|fail|denied|timed out|received|allocation|relay|success/i.test(line)
