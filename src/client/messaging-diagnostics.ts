@@ -2,9 +2,9 @@ export type MessagingDiagnosticLevel = "info" | "warning" | "error";
 
 export interface MessagingDiagnosticContext {
   conversationKind?: "direct" | "group" | undefined;
-  controlId?: string;
-  controlName?: string;
-  controlAction?: string;
+  controlId?: string | undefined;
+  controlName?: string | undefined;
+  controlAction?: string | undefined;
   online?: boolean;
   mlsJoined?: boolean;
   groupRejoinPending?: boolean;
