@@ -165,6 +165,8 @@ class MemoryTransportDb {
     this.groupConversations = new Set();
     this.groupPendingInvites = new Map();
     this.groupDevices = new Set();
+    this.directDeviceMemberships = new Set();
+    this.directDevicePendingInvites = new Map();
     this.failGroupDeviceInsertOnce = false;
     this.publicIds = new Map([
       [account.publicId, account.accountUuid],
@@ -882,6 +884,7 @@ class MemoryTransportDb {
           const [
             claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
             requesterAccountUuid, pendingConversation, pendingAccountUuid,
+            directPendingConversation, directSourceDeviceId,
             requesterConversation, requesterAccountForMembership,
             groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
             ownerConversation,
@@ -889,18 +892,30 @@ class MemoryTransportDb {
           const item = db.packages.get(id);
           const pending = db.groupPendingInvites.get(pendingConversation) ??
             db.groupPendingInvites.get(pendingAccountUuid);
+          const directPending = db.directDevicePendingInvites.get(directPendingConversation);
           const groupRequiresJoinedSource = db.groupConversations.has(groupConversation);
           const sourceDeviceJoined = db.groupDevices.has(
             requesterJoinedConversation + ":" + requesterJoinedAccount + ":" + requesterJoinedDevice,
           );
+          const directSourceJoined = db.directDeviceMemberships.has(
+            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+          );
+          const groupSameAccountJoinAllowed =
+            pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
+            !db.groupDevices.has(pendingConversation + ":" + pendingAccountUuid + ":" + item?.deviceId);
+          const directSameAccountJoinAllowed =
+            directPending?.accountUuid === requesterAccountUuid &&
+            directPending.deviceId === item?.deviceId &&
+            directPending.sourceDeviceId === directSourceDeviceId &&
+            directSourceJoined;
           const canClaim = item &&
             item.claimedAt === null &&
             item.expiresAt > now &&
             item.deviceId !== excludedDeviceId &&
             item.deviceId !== claimerDeviceId &&
             (item.accountUuid !== requesterAccountUuid ||
-              (pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
-                !db.groupDevices.has(pendingConversation + ":" + pendingAccountUuid + ":" + item.deviceId))) &&
+              groupSameAccountJoinAllowed ||
+              directSameAccountJoinAllowed) &&
             requesterAccountForMembership === claimer &&
             ownerConversation === requesterConversation &&
             db.members.has(requesterConversation + ":" + requesterAccountForMembership) &&
