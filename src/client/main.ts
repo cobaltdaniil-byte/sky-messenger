@@ -5868,7 +5868,16 @@ async function inviteMlsKeyPackage(
       },
     );
     setTargetStatus("Передаём зашифрованные Commit и Welcome серверу…");
+    recordMessagingDiagnostic("info", "group_invitation.delivery_started", "Началась отправка зашифрованных MLS Commit и Welcome.", {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+    });
     const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
+    recordMessagingDiagnostic("info", "group_invitation.delivery_completed", "Передача MLS-приглашения завершилась; отправлено пакетов: " + delivered + ".", {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+      packetCount: delivered,
+    });
     if (isTargetActive()) {
       setTargetStatus(targetKind === "group"
         ? "Защищённое приглашение отправлено. Ожидаем принятия участником."
@@ -5880,7 +5889,11 @@ async function inviteMlsKeyPackage(
     setTargetStatus("Сохраняем состояние приглашения…");
     invitationFlushed = true;
   } catch (error) {
-    const detail = publicError(error);
+    const detail = formatMlsDiagnosticError(error);
+    recordMessagingDiagnostic(isRetryableMlsOutboxError(error) ? "warning" : "error", "group_invitation.failed", detail, {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+    });
     console.warn("[SKY] Background MLS invitation failed:", detail);
     if (isTargetActive()) {
       setMlsMessageStatus("ОШИБКА MLS_INVITATION_FAILED: " + detail, "error");
@@ -6504,8 +6517,19 @@ async function retryMlsConversationOutboxAutomatically(
   if (scheduled && Date.now() < scheduled.retryAt) return;
 
   mlsOutboxRetryInFlight.add(conversationId);
+  recordMessagingDiagnostic("info", "send.outbox_retry_started", "Автоматический повтор передачи ранее сохранённого MLS outbox.", {
+    conversationKind: activeConversation?.kind,
+    online: navigator.onLine,
+    mlsJoined: activeMlsJoined,
+  });
   try {
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    recordMessagingDiagnostic("info", "send.outbox_retry_completed", "Автоматический повтор завершён; передано пакетов: " + delivered + ".", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      packetCount: delivered,
+    });
     mlsOutboxRetrySchedules.delete(conversationId);
     clearMlsOutboxRetryTimer(conversationId);
     if (activeConversationId === conversationId && mlsMessageStatus &&
@@ -6514,6 +6538,12 @@ async function retryMlsConversationOutboxAutomatically(
       mlsMessageStatus.removeAttribute("title");
     }
   } catch (error) {
+    recordMessagingDiagnostic(
+      isRetryableMlsOutboxError(error) ? "warning" : "error",
+      "send.outbox_retry_failed",
+      formatMlsDiagnosticError(error),
+      { conversationKind: activeConversation?.kind, online: navigator.onLine, mlsJoined: activeMlsJoined },
+    );
     if (isRetryableMlsOutboxError(error)) {
       scheduleMlsOutboxRetry(conversationId);
       if (activeConversationId === conversationId && mlsMessageStatus) {
@@ -6654,6 +6684,17 @@ async function syncActiveMlsConversation(): Promise<void> {
         localMlsJoined: synced.joined,
         groupPendingRejoin: activeGroupPendingRejoin,
       });
+      recordMessagingDiagnostic("info", "sync.completed", "Синхронизация MLS завершена. joined=" + joined + ", обработано=" + synced.processed + ", подтверждено=" + synced.acknowledged + ", Welcome принято=" + synced.acceptedWelcomes.length + ", Welcome пропущено=" + synced.skippedWelcomes.length + ".", {
+        conversationKind: conversation.kind,
+        online: navigator.onLine,
+        mlsJoined: joined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+        processed: synced.processed,
+        acknowledged: synced.acknowledged,
+        acceptedWelcomes: synced.acceptedWelcomes.length,
+        skippedWelcomes: synced.skippedWelcomes.length,
+      });
       updateMlsComposerAvailability(joined);
       if (!joined && pendingMlsDraftSendConversationId === conversation.conversation_uuid) {
         setMlsMessageStatus(pendingMlsDraftStatus(conversation));
@@ -6766,6 +6807,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
         const detail = formatMlsDiagnosticError(error);
+        recordMessagingDiagnostic("error", "sync.failed", detail, {
+          conversationKind: conversation.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
         console.warn("[SKY] Background MLS synchronization failed:", detail);
         const syncCode = conversation.kind === "group"
           ? "MLS_GROUP_SYNC_FAILED"
