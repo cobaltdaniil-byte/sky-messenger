@@ -1243,9 +1243,17 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       assert.equal(siblingInvitation.recipientPublicId, accountB);
       assert.equal(siblingInvitation.deviceId, sessionB2.deviceId);
       assert.ok(siblingInvitation.epoch > rejoinInvitation.epoch);
-      assert.equal(await flushMlsConversationOutbox(managerB, conversationId), 2);
+      // The original device still has one queued application packet from the
+      // same-device rejoin handshake, in addition to this device's Commit and
+      // targeted Welcome. All three are flushed in their original FIFO order.
+      assert.equal(await flushMlsConversationOutbox(managerB, conversationId), 3);
 
       const siblingPackets = transportAttempts.slice(siblingTransportStart);
+      assert.deepEqual(
+        siblingPackets.map((item) => item.type).sort(),
+        ["application", "commit", "welcome"],
+        "the sibling join must preserve the queued application packet and send exactly one Commit + Welcome",
+      );
       const siblingCommit = siblingPackets.find((item) =>
         item.type === "commit" && item.keyPackageId === siblingPackageId
       );
