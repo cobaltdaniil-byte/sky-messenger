@@ -4584,10 +4584,16 @@ function flushPendingActiveMlsSync(): void {
 }
 
 function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
-  if (busy) mlsInvitationInFlight.add(conversationId);
-  else mlsInvitationInFlight.delete(conversationId);
+  if (busy) {
+    mlsInvitationInFlight.add(conversationId);
+  } else {
+    mlsInvitationInFlight.delete(conversationId);
+    if (pendingBackgroundMlsSync.delete(conversationId)) {
+      void syncBackgroundMlsConversation(conversationId);
+    }
+    flushPendingActiveMlsSync();
+  }
   if (activeConversationId !== conversationId) return;
-  if (!busy) flushPendingActiveMlsSync();
   if (mlsSyncButton) {
     mlsSyncButton.disabled = busy || mlsSyncBusy;
   }
@@ -5815,6 +5821,10 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   if (backgroundMlsSyncInFlight.has(conversationId)) {
     // Do not lose a newer group/member event just because an older sync is
     // still draining this conversation. Replay one fresh pass when it unlocks.
+    pendingBackgroundMlsSync.add(conversationId);
+    return;
+  }
+  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
