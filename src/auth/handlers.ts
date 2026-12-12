@@ -739,7 +739,7 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
 
     const account = await db.prepare(`
       SELECT account_uuid, public_id, display_name, role, is_verified,
-             password_key_envelope, recovery_key_envelope, recovery_public_key
+             password_key_envelope, recovery_key_envelope, private_profile_envelope, recovery_public_key
       FROM accounts
       WHERE account_uuid = ?
     `).bind(challenge.account_uuid).first<AccountRow>();
@@ -754,6 +754,9 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
         account: publicAccount(account),
         passwordKeyEnvelope: account.password_key_envelope,
         recoveryKeyEnvelope: account.recovery_key_envelope,
+        ...(account.private_profile_envelope
+          ? { privateProfileEnvelope: account.private_profile_envelope }
+          : {}),
         recoveryConfigured: Boolean(account.recovery_public_key),
       },
       200,
