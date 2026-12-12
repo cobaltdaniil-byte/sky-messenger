@@ -1311,6 +1311,7 @@ async function sendDelivery(
   let recipientUuid: string | null = null;
   let recipientDeviceUuid: string | null = null;
   let welcomeKeyPackageUuid: string | null = null;
+  let welcomeRecipientPublicId: string | null = null;
   let excludedRecipientUuid: string | null = null;
   let excludedDeviceUuid: string | null = null;
   let excludedKeyPackageUuid: string | null = null;
@@ -1321,29 +1322,7 @@ async function sendDelivery(
     if (!keyPackageId || !isUuid(keyPackageId)) {
       return json({ error: "welcome_key_package_required" }, 400);
     }
-    const recipient = await db.prepare(`
-      SELECT kp.account_uuid, kp.device_uuid, kp.claimed_by_device_uuid
-      FROM mls_key_packages kp
-      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
-      INNER JOIN conversation_members m
-        ON m.conversation_uuid = ? AND m.account_uuid = kp.account_uuid
-      INNER JOIN account_devices device
-        ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
-      WHERE a.public_id = ?
-        AND kp.package_uuid = ?
-        AND kp.claimed_by_account_uuid = ?
-        AND kp.claimed_by_device_uuid = ?
-        AND kp.claimed_at IS NOT NULL
-    `).bind(
-      conversationId,
-      recipientPublicId,
-      keyPackageId,
-      account.accountUuid,
-      senderDeviceUuid,
-    ).first<{ account_uuid: string; device_uuid: string; claimed_by_device_uuid: string }>();
-    if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
-    recipientUuid = recipient.account_uuid;
-    recipientDeviceUuid = recipient.device_uuid;
+    welcomeRecipientPublicId = recipientPublicId;
     welcomeKeyPackageUuid = keyPackageId;
     if (excludeRecipientPublicId !== null) {
       return json({ error: "commit_exclusion_not_allowed_for_welcome" }, 400);
@@ -1374,6 +1353,33 @@ async function sendDelivery(
   const senderDevice = await verifyMlsDeviceRequest(request, url, account, db, digest);
   if ("response" in senderDevice) return senderDevice.response;
   const senderDeviceUuid = senderDevice.deviceId;
+  if (packetType === "welcome" && welcomeRecipientPublicId !== null && welcomeKeyPackageUuid !== null) {
+    const recipient = await db.prepare(`
+      SELECT kp.account_uuid, kp.device_uuid, kp.claimed_by_device_uuid
+      FROM mls_key_packages kp
+      INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
+      INNER JOIN conversation_members m
+        ON m.conversation_uuid = ? AND m.account_uuid = kp.account_uuid
+      INNER JOIN account_devices device
+        ON device.device_uuid = kp.device_uuid
+       AND device.account_uuid = kp.account_uuid
+       AND device.revoked_at IS NULL
+      WHERE a.public_id = ?
+        AND kp.package_uuid = ?
+        AND kp.claimed_by_account_uuid = ?
+        AND kp.claimed_by_device_uuid = ?
+        AND kp.claimed_at IS NOT NULL
+    `).bind(
+      conversationId,
+      welcomeRecipientPublicId,
+      welcomeKeyPackageUuid,
+      account.accountUuid,
+      senderDeviceUuid,
+    ).first<{ account_uuid: string; device_uuid: string; claimed_by_device_uuid: string }>();
+    if (!recipient) return json({ error: "welcome_key_package_not_claimed_from_recipient" }, 404);
+    recipientUuid = recipient.account_uuid;
+    recipientDeviceUuid = recipient.device_uuid;
+  }
   const isSelfDeviceWelcome = packetType === "welcome" && recipientUuid === account.accountUuid;
   if (isSelfDeviceWelcome &&
       (recipientDeviceUuid === null || recipientDeviceUuid === senderDeviceUuid)) {
