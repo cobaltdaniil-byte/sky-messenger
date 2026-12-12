@@ -4,6 +4,7 @@ export interface CallIceServerOptions {
   accountPublicId: string;
   sharedSecret: string;
   publicIp: string;
+  udp443Enabled?: boolean;
   nowSeconds?: number;
   lifetimeSeconds?: number;
 }
@@ -43,6 +44,7 @@ export function createCallIceServerConfiguration(
       { urls: "stun:stun.l.google.com:19302" },
       {
         urls: [
+          ...(options.udp443Enabled === true ? ["turn:" + publicIp + ":443?transport=udp"] : []),
           "turn:" + publicIp + ":3478?transport=udp",
           "turn:" + publicIp + ":3478?transport=tcp",
         ],
