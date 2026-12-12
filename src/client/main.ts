@@ -399,7 +399,7 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
-                      <img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt="" aria-hidden="true" />
+                      <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" /><span class="mls-send-dove-fallback" aria-hidden="true" style="display:none;font-size:30px;line-height:1;color:#fff;pointer-events:none">🕊</span>
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
@@ -4082,7 +4082,6 @@ groupCreateCancel?.addEventListener("click", () => {
 });
 
 groupCreateForm?.addEventListener("submit", async (event) => {
-  event.preventDefault();
   const manager = mlsGroupManager;
   const session = activeDeviceSession;
   if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
@@ -6484,8 +6483,42 @@ mlsMessageInput?.addEventListener("input", () => {
   updateMlsComposerAvailability(activeMlsJoined);
 });
 
-mlsMessageForm?.addEventListener("submit", async (event) => {
+let mlsMessageActionInFlight = false;
+
+function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
+  if (mlsMessageActionInFlight) return;
+  mlsMessageActionInFlight = true;
+  setMlsMessageStatus("Нажатие принято. Проверяем защищённое подключение…");
+  void sendMlsMessageFromComposer()
+    .catch((error) => {
+      setMlsMessageStatus(
+        "ОШИБКА MLS_SEND_HANDLER: " + publicError(error),
+        "error",
+      );
+    })
+    .finally(() => {
+      mlsMessageActionInFlight = false;
+    });
+}
+
+// Handle pointer/touch clicks directly. The form submit listener remains for
+// keyboard submission, but browser-native form validation can no longer make
+// a visible Send-button click appear to do nothing.
+mlsMessageSend?.addEventListener("click", triggerMlsMessageSend);
+mlsMessageForm?.addEventListener("submit", triggerMlsMessageSend);
+
+async function sendMlsMessageFromComposer(): Promise<void> {
+  const sendDove = mlsMessageSend?.querySelector<HTMLImageElement>(".mls-send-dove");
+  const sendDoveFallback = mlsMessageSend?.querySelector<HTMLElement>(".mls-send-dove-fallback");
+  const showSendDoveFallback = (): void => {
+    if (sendDove) sendDove.style.display = "none";
+    if (sendDoveFallback) sendDoveFallback.style.display = "inline";
+  };
+  if (sendDove) {
+    sendDove.addEventListener("error", showSendDoveFallback, { once: true });
+    if (sendDove.complete && sendDove.naturalWidth === 0) showSendDoveFallback();
+  }
   const manager = mlsGroupManager;
   const conversationId = activeConversationId;
   if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
@@ -6646,7 +6679,7 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
     updateMlsComposerAvailability(activeMlsJoined);
     flushPendingActiveMlsSync();
   }
-});
+}
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
   setMainSearchOpen(false);
