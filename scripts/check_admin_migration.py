@@ -124,14 +124,17 @@ for device_uuid, account_uuid in (
     ("40000000-0000-4000-8000-000000000011", "owner-account"),
     ("40000000-0000-4000-8000-000000000012", "user-account"),
 ):
+    # The fingerprint has a UNIQUE constraint. Give each legacy device its
+    # own deterministic fixture value rather than reusing one fingerprint.
+    device_fingerprint = "B" + device_uuid.replace("-", "")[:42]
     connection.execute(
         """
         INSERT INTO account_devices (
           device_uuid, account_uuid, signing_public_key,
           signing_key_fingerprint, created_at, last_seen_at
-        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        ) VALUES (?, ?, 'A' || printf('%042d', 0), ?, 1, 1)
         """,
-        (device_uuid, account_uuid),
+        (device_uuid, account_uuid, device_fingerprint),
     )
 
 # 0027 removes legacy role-sync triggers and blocks old shadow messenger identities.
