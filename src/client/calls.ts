@@ -849,12 +849,15 @@ export class WebRtcCallController {
     if (!["stun", "stuns", "turn", "turns"].includes(protocol)) return "адрес скрыт";
     let authority = value.slice(separator + 1);
     if (authority.startsWith("//")) authority = authority.slice(2);
-    authority = authority.split("?")[0].split("#")[0];
+    const queryIndex = authority.indexOf("?");
+    if (queryIndex >= 0) authority = authority.slice(0, queryIndex);
+    const hashIndex = authority.indexOf("#");
+    if (hashIndex >= 0) authority = authority.slice(0, hashIndex);
     const pathStart = authority.indexOf("/");
     if (pathStart >= 0) authority = authority.slice(0, pathStart);
     const userInfoEnd = authority.lastIndexOf("@");
     if (userInfoEnd >= 0) authority = authority.slice(userInfoEnd + 1);
-    authority = authority.replace(/[\\s\\x00-\\x1f]/g, "");
+    authority = [...authority].filter((character) => character.charCodeAt(0) > 32).join("");
     return authority ? protocol + ":" + authority : "адрес скрыт";
   }
 
@@ -865,7 +868,7 @@ export class WebRtcCallController {
       : "Диагностика подключения включена.";
     this.diagnosticsLog.textContent = this.diagnosticEntries
       .map((entry) => `${entry.at} [${entry.level.toUpperCase()}] ${entry.message}`)
-      .join("\\n");
+      .join("\n");
     this.diagnosticsPanel.dataset.hasErrors = String(this.diagnosticEntries.some((entry) => entry.level === "error"));
   }
 
@@ -893,7 +896,7 @@ export class WebRtcCallController {
       "",
       "События:",
       ...(events.length ? events : ["Событий пока нет."]),
-    ].join("\\n");
+    ].join("\n");
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(report);
