@@ -17,11 +17,34 @@ const workflow = read("../.github/workflows/android-product-apk.yml");
 
 test("SKY Android is an installable launcher application with separate package identity", () => {
   assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest5"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER DIAGNOSTICS 5"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest6"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER TEST 6"/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
+});
+
+test("Android settings present the owner profile and six separate Telegram-style sections", () => {
+  for (const section of ["account", "chats", "privacy", "notifications", "device", "language"]) {
+    assert.match(main, new RegExp('data-settings-tab="' + section + '"'));
+    assert.match(main, new RegExp('data-settings-panel="' + section + '"'));
+  }
+  assert.match(main, /settings-profile-hero/);
+  assert.match(main, /id="profile-avatar-preview"/);
+  assert.match(main, /id="settings-profile-id"/);
+  assert.match(main, /id="settings-account-phone"/);
+  assert.match(main, /id="settings-account-phone-detail"/);
+  assert.match(main, /settings-more-menu/);
+  assert.match(main, /id="logout-button"/);
+  assert.match(main, /Notification\.requestPermission\(\)/);
+});
+
+test("MLS outbox delivery is gated on local state and rejoins before resuming drafts", () => {
+  assert.match(main, /loadMlsConversationGroup\(manager, conversationId\)/);
+  assert.match(main, /send\.outbox_retry_skipped_no_local_state/);
+  assert.match(main, /shouldAttemptMlsOutboxRetry\(/);
+  assert.match(main, /acceptedWelcomeAny/);
+  assert.match(main, /send\.pending_draft_auto_resume/);
 });
 
 test("Android diagnostic journal records interface taps, form submits and message lifecycle", () => {
