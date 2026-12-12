@@ -6333,3 +6333,117 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   color: #a52b24;
   background: #fff1ef;
 }
+
+
+/* SKY one-to-one call surface */
+.sky-call-dialog {
+  width: min(460px, calc(100vw - 28px));
+  max-width: 460px;
+  max-height: min(90dvh, 760px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid rgba(147,197,225,.55);
+  border-radius: 26px;
+  color: #284b63;
+  background: #f7fbff;
+  box-shadow: 0 28px 90px rgba(13,49,78,.28);
+}
+.sky-call-dialog::backdrop {
+  background: rgba(8,28,48,.58);
+  backdrop-filter: blur(7px);
+}
+.sky-call-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 26px 22px 22px;
+  text-align: center;
+}
+.sky-call-eyebrow {
+  margin: 0;
+  color: #56a8d7;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .16em;
+}
+.sky-call-card h2 {
+  margin: 0;
+  color: #244b66;
+  font-size: 1.35rem;
+  font-weight: 750;
+}
+#sky-call-status {
+  min-height: 22px;
+  margin: 0;
+  color: #66869d;
+  font-size: .9rem;
+  line-height: 1.45;
+}
+.sky-call-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+#sky-call-remote-video {
+  width: 100%;
+  max-height: min(48dvh, 380px);
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  background: #102a3f;
+  object-fit: cover;
+}
+#sky-call-local-video {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: clamp(88px, 28%, 132px);
+  aspect-ratio: 3 / 4;
+  border: 2px solid rgba(255,255,255,.9);
+  border-radius: 13px;
+  background: #24465f;
+  box-shadow: 0 3px 14px rgba(0,0,0,.24);
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+#sky-call-remote-audio { width: 0; height: 0; }
+.sky-call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: 8px;
+}
+.sky-call-actions button {
+  min-height: 44px;
+  margin: 0;
+}
+.sky-call-reject,
+.sky-call-end {
+  color: #fff;
+  border-color: #df696c;
+  background: #df696c;
+}
+.sky-call-reject:hover,
+.sky-call-end:hover { background: #cb555a; }
+:root[data-theme="dark"] .sky-call-dialog {
+  border-color: rgba(116,172,212,.34);
+  color: #e8f4ff;
+  background: #102844;
+}
+:root[data-theme="dark"] .sky-call-card h2 { color: #e8f4ff; }
+:root[data-theme="dark"] #sky-call-status { color: #a7bfd5; }
+@media (max-width: 520px) {
+  .sky-call-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 28px);
+    border-radius: 22px;
+  }
+  .sky-call-card { gap: 11px; padding: 24px 15px 16px; }
+  .sky-call-actions { gap: 7px; }
+  .sky-call-actions button { flex: 1 1 42%; padding-inline: 10px; }
+}

@@ -1,4 +1,5 @@
 import "./styles.css";
+import { WebRtcCallController } from "./calls.js";
 
 type SkyTheme = "light" | "dark";
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
@@ -298,12 +299,12 @@ app.innerHTML = `
                       <p id="conversation-subtitle">Защищённый чат</p>
                     </div>
                     <div class="conversation-header-actions">
-                      <button class="chat-header-action" type="button" disabled
-                        aria-label="Голосовой звонок — скоро" title="Голосовые звонки появятся после подключения медиосвязи">
+                      <button class="chat-header-action" id="conversation-audio-call" type="button"
+                        aria-label="Голосовой звонок" title="Позвонить голосом">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
                       </button>
-                      <button class="chat-header-action" type="button" disabled
-                        aria-label="Видеозвонок — скоро" title="Видеозвонки появятся после подключения медиосвязи">
+                      <button class="chat-header-action" id="conversation-video-call" type="button"
+                        aria-label="Видеозвонок" title="Позвонить с видео">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
                       </button>
                     </div>
@@ -453,7 +454,9 @@ app.innerHTML = `
                   <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg>
                 </span>
                 <h2>Звонки и конференции</h2>
-                <p>Голосовые, видеозвонки и групповые конференции предусмотрены концепцией SKY. Этот раздел появится после завершения проверки защищённого медиасоединения.</p>
+                <p>Личные аудио- и видеозвонки запускаются прямо из переписки. Открой личный чат и нажми на значок телефона или камеры.</p>
+                <p class="privacy-note">Групповые конференции будут добавлены отдельным этапом.</p>
+                <button class="install-button" id="call-open-chats" type="button">Открыть чаты</button>
               </div>
             </section>
 
@@ -796,6 +799,30 @@ app.innerHTML = `
     </section>
   </main>
 `;
+
+const callDialog = document.createElement("dialog");
+callDialog.id = "sky-call-dialog";
+callDialog.className = "sky-call-dialog";
+callDialog.setAttribute("aria-labelledby", "sky-call-title");
+callDialog.innerHTML = `
+  <section class="sky-call-card">
+    <p class="sky-call-eyebrow">SKY · ЗВОНОК</p>
+    <h2 id="sky-call-title">Звонок</h2>
+    <p id="sky-call-status" role="status" aria-live="polite">Подключаемся…</p>
+    <div class="sky-call-media">
+      <video id="sky-call-remote-video" autoplay playsinline hidden></video>
+      <video id="sky-call-local-video" autoplay muted playsinline hidden></video>
+      <audio id="sky-call-remote-audio" autoplay></audio>
+    </div>
+    <div class="sky-call-actions">
+      <button class="install-button" id="sky-call-answer" type="button" hidden>Ответить</button>
+      <button class="small-action sky-call-reject" id="sky-call-reject" type="button" hidden>Отклонить</button>
+      <button class="small-action" id="sky-call-mute" type="button" hidden>Выключить микрофон</button>
+      <button class="small-action" id="sky-call-camera" type="button" hidden>Выключить камеру</button>
+      <button class="small-action sky-call-end" id="sky-call-end" type="button" hidden>Завершить</button>
+    </div>
+  </section>`;
+app.append(callDialog);
 
 // Place the global header inside the chat list so the desktop workspace follows
 // the familiar messenger layout: navigation rail, searchable chat list, conversation.
@@ -1285,6 +1312,13 @@ function openLiveEventsSocket(): void {
     try { event = JSON.parse(String(message.data)); } catch { return; }
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
     const value = event as Record<string, unknown>;
+    if (typeof value.type === "string" && value.type.startsWith("call.")) {
+      void callController.handleSignal(value).catch((error) => {
+        console.warn("[SKY] Call signalling failed:", publicError(error));
+      });
+      return;
+    }
+
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
          value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
@@ -1401,6 +1435,7 @@ function pauseLiveEvents(): void {
 }
 
 function stopLiveEvents(): void {
+  callController.stop();
   liveStopped = true;
   liveAccountPublicId = null;
   pauseLiveEvents();
@@ -3350,6 +3385,29 @@ const conversationTitle = document.querySelector<HTMLElement>("#conversation-tit
 const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
 const conversationAvatar = document.querySelector<HTMLButtonElement>("#conversation-avatar");
 const conversationHeaderActions = document.querySelector<HTMLElement>(".conversation-header-actions");
+const audioCallButton = document.querySelector<HTMLButtonElement>("#conversation-audio-call");
+const videoCallButton = document.querySelector<HTMLButtonElement>("#conversation-video-call");
+const callOpenChatsButton = document.querySelector<HTMLButtonElement>("#call-open-chats");
+const callController = new WebRtcCallController({
+  dialog: callDialog,
+  sendSignal(signal) {
+    if (!liveSocket || liveSocket.readyState !== WebSocket.OPEN) return false;
+    liveSocket.send(JSON.stringify(signal));
+    return true;
+  },
+});
+function startConversationCall(media: "audio" | "video"): void {
+  const conversation = activeConversation;
+  if (!conversation || conversation.kind !== "direct") return;
+  void callController.start(
+    conversation.conversation_uuid,
+    conversation.other_display_name || "Собеседник SKY",
+    media,
+  );
+}
+audioCallButton?.addEventListener("click", () => startConversationCall("audio"));
+videoCallButton?.addEventListener("click", () => startConversationCall("video"));
+callOpenChatsButton?.addEventListener("click", () => showMainView("chats"));
 const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
 const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
 const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
