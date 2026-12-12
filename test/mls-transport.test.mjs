@@ -535,6 +535,21 @@ class MemoryTransportDb {
         }
         if (sql.includes("FROM account_devices device") &&
             sql.includes("INNER JOIN sessions session") &&
+            sql.includes("WHERE device.device_uuid IN")) {
+          const now = values[values.length - 1];
+          const deviceIds = new Set(values.slice(0, -1));
+          return {
+            results: [...db.devices.values()]
+              .filter((device) => deviceIds.has(device.deviceId) &&
+                device.active && (db.liveSessions.get(device.deviceId) ?? 0) > now)
+              .map((device) => ({
+                account_uuid: device.accountUuid,
+                device_uuid: device.deviceId,
+              })),
+          };
+        }
+        if (sql.includes("FROM account_devices device") &&
+            sql.includes("INNER JOIN sessions session") &&
             sql.includes("WHERE device.account_uuid IN")) {
           const now = values[values.length - 1];
           const accountUuids = new Set(values.slice(0, -1));
