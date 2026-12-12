@@ -1068,11 +1068,14 @@ export class WebRtcCallController {
           "Отдельная проверка TURN",
           statusText(),
         );
+        const primaryCallConnected = this.call === call && call.connectedAt !== null;
         this.recordDiagnostic(
-          anyRelay ? "info" : "error",
+          anyRelay ? "info" : primaryCallConnected ? "warning" : "error",
           anyRelay
             ? "Итог TURN: как минимум один транспорт выдал relay-кандидат. Основной звонок проверяем отдельно."
-            : "Итог TURN: ни UDP, ни TCP не выдали relay-кандидат на этом устройстве.",
+            : primaryCallConnected
+              ? "Запасной TURN-маршрут не ответил, но основной звонок уже подключён и продолжает работать."
+              : "Итог TURN: ни UDP, ни TCP не выдали relay-кандидат на этом устройстве.",
         );
         if (this.detachedRelayProbeCall === call) this.detachedRelayProbeCall = null;
         call.relayProbeDetached = false;
@@ -1123,7 +1126,13 @@ export class WebRtcCallController {
           // The probe may already have been closed by browser shutdown.
         }
         this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
-        this.recordDiagnostic(success ? "info" : "error", message);
+        const primaryCallConnected = this.call === call && call.connectedAt !== null;
+        this.recordDiagnostic(
+          success ? "info" : primaryCallConnected ? "warning" : "error",
+          !success && primaryCallConnected
+            ? message + " Основной звонок уже подключён; запасной маршрут на него не влияет."
+            : message,
+        );
         runTransport(index + 1);
       };
 
@@ -1150,12 +1159,16 @@ export class WebRtcCallController {
         const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
         const interfaceMismatch = event.errorCode === 701 &&
           /address not associated with (the )?desired network interface/i.test(errorMessage);
+        const primaryCallConnected = this.call === call && call.connectedAt !== null;
         this.recordDiagnostic(
-          "error",
-          interfaceMismatch && transport === "tcp"
-            ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. ICE 701 [" + serverAddress + "]"
-            : "Отдельная проверка TURN/" + transportLabel + " — ICE " +
-              errorCode + ": " + errorMessage + " [" + serverAddress + "]",
+          primaryCallConnected ? "warning" : "error",
+          primaryCallConnected
+            ? "Запасной TURN/" + transportLabel + " не ответил (ICE " + errorCode + "): " +
+              errorMessage + ". Основной звонок уже подключён и продолжает работать."
+            : interfaceMismatch && transport === "tcp"
+              ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. ICE 701 [" + serverAddress + "]"
+              : "Отдельная проверка TURN/" + transportLabel + " — ICE " +
+                errorCode + ": " + errorMessage + " [" + serverAddress + "]",
         );
       };
       call.relayProbeTimer = window.setTimeout(() => {
