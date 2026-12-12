@@ -57,6 +57,15 @@ test("native Android calls can isolate TURN relay routing without changing brows
   assert.match(main, /iceTransportPolicy: isSkyNativeAndroidApp \? "relay" : "all"/);
 });
 
+
+test("SKY Android audio routing uses the Capacitor 9 registered native plugin proxy", async () => {
+  const source = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  assert.match(source, /import \{ Capacitor, registerPlugin \} from "@capacitor\/core"/);
+  assert.match(source, /registerPlugin<NativeSkyAudioRoutePlugin>\("SkyAudioRoute"\)/);
+  assert.match(source, /Capacitor\.getPlatform\(\) === "android" \? NativeSkyAudioRoute : null/);
+  assert.doesNotMatch(source, /Capacitor\?\.Plugins\?\.SkyAudioRoute/);
+});
+
 test("the call screen is full-screen and exposes reachable controls", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
@@ -184,9 +193,9 @@ test("the call UI separates phone/speaker route selection from remote sound mute
 });
 
 test("the Android audio route plugin selects the earpiece or loudspeaker and restores audio mode", async () => {
-  const plugin = await readFile(new URL("../android-poc/app/src/main/kotlin/com/sky/messenger/keystorepoc/SkyAudioRoutePlugin.kt", import.meta.url), "utf8");
-  const activity = await readFile(new URL("../android-poc/app/src/main/kotlin/com/sky/messenger/keystorepoc/MainActivity.kt", import.meta.url), "utf8");
-  const manifest = await readFile(new URL("../android-poc/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
+  const plugin = await readFile(new URL("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyAudioRoutePlugin.kt", import.meta.url), "utf8");
+  const activity = await readFile(new URL("../android-app/app/src/main/kotlin/com/sky/messenger/android/MainActivity.kt", import.meta.url), "utf8");
+  const manifest = await readFile(new URL("../android-app/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
   assert.match(plugin, /AudioDeviceInfo\.TYPE_BUILTIN_EARPIECE/);
   assert.match(plugin, /AudioDeviceInfo\.TYPE_BUILTIN_SPEAKER/);
   assert.match(plugin, /AudioManager\.MODE_IN_COMMUNICATION/);
