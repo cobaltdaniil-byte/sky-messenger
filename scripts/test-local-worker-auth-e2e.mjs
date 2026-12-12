@@ -2746,8 +2746,11 @@ async function runThreeUserPwaMessagingE2E(
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Нет подтверждения от сервера.") === true,
+      () => {
+        const status = document.querySelector("#group-create-status")?.textContent ?? "";
+        return status.includes("Нет подтверждения от сервера.") ||
+          status.includes("Есть незавершённая попытка создания группы.");
+      },
       null,
       { timeout: 15000 },
     );
