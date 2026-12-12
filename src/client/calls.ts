@@ -913,7 +913,7 @@ export class WebRtcCallController {
         const relayProtocol = typeof candidate.relayProtocol === "string"
           ? candidate.relayProtocol.toLowerCase() : "?";
         const turnServerPort = typeof candidate.url === "string"
-          ? /:(\\d{1,5})(?:[?#]|$)/.exec(candidate.url)?.[1] : undefined;
+          ? /:(\d{1,5})(?:[?#]|$)/.exec(candidate.url)?.[1] : undefined;
         const relayTransport = type === "relay"
           ? " (TURN " + relayProtocol + (turnServerPort ? ":" + turnServerPort : "") + ")"
           : "";
