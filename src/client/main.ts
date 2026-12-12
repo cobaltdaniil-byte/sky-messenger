@@ -34,7 +34,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
-import { createVoiceCallingClient, type VoiceCallSnapshot, type VoiceCall } from "./voice-calling.js";
+import { createVoiceCallingClient, type VoiceCallSnapshot } from "./voice-calling.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
@@ -3432,7 +3432,6 @@ voiceCallDeclineButton?.addEventListener("click", async () => {
 });
 voiceCallMuteButton?.addEventListener("click", () => voiceCallingClient?.toggleMute());
 voiceCallEndButton?.addEventListener("click", () => { void voiceCallingClient?.end(); });
-renderVoiceCall(voiceCallingClient.getState());
 
 function renderVoiceCall(snapshot: VoiceCallSnapshot): void {
   const incoming = snapshot.incomingCall;
@@ -6647,6 +6646,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   }
   // Group chats stay focused on the conversation: call/video placeholders are not shown there.
   if (conversationHeaderActions) conversationHeaderActions.hidden = conversation.kind === "group";
+  if (voiceCallStartButton) {
+    voiceCallStartButton.hidden = conversation.kind !== "direct";
+    voiceCallStartButton.disabled = conversation.kind !== "direct" || !activeDeviceSession;
+  }
   // MLS KeyPackage publication is an internal device task, never a user action.
   if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsPublishButton) mlsPublishButton.hidden = true;
