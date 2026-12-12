@@ -5110,14 +5110,19 @@ function flushPendingActiveMlsSync(): void {
   });
 }
 
+function resumePendingBackgroundMlsSync(conversationId: string): void {
+  if (!pendingBackgroundMlsSync.delete(conversationId)) return;
+  queueMicrotask(() => {
+    void syncBackgroundMlsConversation(conversationId);
+  });
+}
+
 function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
   if (busy) {
     mlsInvitationInFlight.add(conversationId);
   } else {
     mlsInvitationInFlight.delete(conversationId);
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      void syncBackgroundMlsConversation(conversationId);
-    }
+    resumePendingBackgroundMlsSync(conversationId);
     flushPendingActiveMlsSync();
   }
   if (activeConversationId !== conversationId) return;
@@ -5149,7 +5154,8 @@ async function waitForMlsGroupOperationIdle(
         "MLS-операция этой группы не завершилась вовремя " +
         "(sync=" + String(state.syncInFlight) +
         ", backgroundSync=" + String(state.backgroundSyncInFlight) +
-        ", send=" + String(state.sendInFlight) + "). " +
+        ", send=" + String(state.sendInFlight) +
+        ", backgroundSyncOwnsIdleSlot=" + String(state.backgroundSyncOwnsIdleSlot) + "). " +
         "Повтори действие после обновления переписки.",
       );
     }
@@ -6081,7 +6087,9 @@ function queueAllBackgroundDirectDeviceInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "direct" &&
         conversation.conversation_uuid !== activeConversationId) {
-      void queueBackgroundDirectDeviceInvitation(conversation.conversation_uuid);
+      // All background invitation work must run inside the sync coordinator.
+      // It passes backgroundSyncOwnsIdleSlot=true so it cannot wait on itself.
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
     }
   }
 }
@@ -6090,7 +6098,9 @@ function queueAllBackgroundGroupInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "group" &&
         conversation.conversation_uuid !== activeConversationId) {
-      void queueBackgroundGroupInvitation(conversation.conversation_uuid);
+      // Never enter the invitation path directly from an event callback:
+      // first acquire the single background sync slot for this conversation.
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
     }
   }
 }
@@ -6575,7 +6585,8 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
-  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
+  if (mlsSyncInFlight.has(conversationId) ||
+      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
@@ -6615,9 +6626,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   } finally {
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
-    }
+    resumePendingBackgroundMlsSync(conversationId);
   }
 }
 
@@ -6839,6 +6848,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         message.authenticatedData.fill(0);
       }
       mlsSyncInFlight.delete(conversation.conversation_uuid);
+      resumePendingBackgroundMlsSync(conversation.conversation_uuid);
       mlsSyncBusy = mlsSyncInFlight.size > 0;
       if (mlsSyncButton) {
         mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) || mlsSyncBusy;
@@ -7657,6 +7667,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   } finally {
     plaintext.fill(0);
     mlsSendInFlight.delete(conversationId);
+    resumePendingBackgroundMlsSync(conversationId);
     updateMlsComposerAvailability(activeMlsJoined);
     flushPendingActiveMlsSync();
   }
