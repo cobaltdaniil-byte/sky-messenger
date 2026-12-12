@@ -66,17 +66,17 @@ function runClient(transport) {
       clearTimeout(timeout);
       const safeOutput = output
         .split(secret).join("[redacted]")
-        .split("\\r").join("");
+        .split("\r").join("");
       if (code !== 0) {
-        const useful = safeOutput.split("\\n").filter((line) =>
+        const useful = safeOutput.split("\n").filter((line) =>
           /error|fail|denied|timed out|received|allocation|relay|success/i.test(line)
-        ).slice(-10).join("\\n");
+        ).slice(-10).join("\n");
         reject(new Error("External TURN " + transport.toUpperCase() +
           " authenticated allocation/relay test exited with code " + code +
-          (useful ? ":\\n" + useful : ".")));
+          (useful ? ":\n" + useful : ".")));
         return;
       }
-      const useful = safeOutput.split("\\n").filter((line) =>
+      const useful = safeOutput.split("\n").filter((line) =>
         /received|allocation|relay|success/i.test(line)
       ).slice(-6);
       resolve(useful);
