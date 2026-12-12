@@ -20,6 +20,7 @@ test("the WebRTC controller uses media capture and encrypted peer connection sig
   assert.match(source, /addIceCandidate/);
   assert.match(source, /track\.stop\(\)/);
   assert.match(source, /type: "call\.ice"/);
+  assert.match(source, /type === "call\.accepted"[\s\S]*?renderActions\("active"/);
 });
 
 test("call signalling is separated from MLS message payloads", async () => {

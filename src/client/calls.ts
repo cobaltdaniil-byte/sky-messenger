@@ -192,7 +192,11 @@ export class WebRtcCallController {
     }
 
     if (type === "call.accepted") {
-      if (this.call?.role === "caller") this.setStatus("Собеседник ответил. Подключаем звук…");
+      const call = this.call;
+      if (call?.role === "caller") {
+        this.renderActions("active", call.media);
+        this.setStatus("Собеседник ответил. Подключаем звук…");
+      }
       return;
     }
 
