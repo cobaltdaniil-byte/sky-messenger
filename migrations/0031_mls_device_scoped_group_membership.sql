@@ -200,6 +200,55 @@ ALTER TABLE conversation_group_devices_new RENAME TO conversation_group_devices;
 CREATE INDEX IF NOT EXISTS conversation_group_devices_account
   ON conversation_group_devices(account_uuid, device_uuid, conversation_uuid);
 
+-- Backfill exact sender-device attribution for legacy named-group packets. Before
+-- migration 0031 each account could have only one device leaf per group, so the
+-- old membership row identifies the correct device without guessing.
+UPDATE mls_deliveries
+SET sender_device_uuid = (
+  SELECT joined.device_uuid
+  FROM conversation_group_devices joined
+  WHERE joined.conversation_uuid = mls_deliveries.conversation_uuid
+    AND joined.account_uuid = mls_deliveries.sender_uuid
+  ORDER BY joined.device_uuid ASC
+  LIMIT 1
+)
+WHERE sender_device_uuid IS NULL
+  AND EXISTS (
+    SELECT 1 FROM conversations conversation
+    WHERE conversation.conversation_uuid = mls_deliveries.conversation_uuid
+      AND conversation.kind = 'group'
+  );
+
+-- Existing group Commit exclusions identify the sender device and the exact
+-- claimed KeyPackage. Preserve idempotent finalization of any invite which was
+-- already in flight when migration 0031 is applied.
+UPDATE mls_key_packages
+SET claimed_by_device_uuid = (
+  SELECT delivery.sender_device_uuid
+  FROM mls_delivery_exclusions exclusion
+  INNER JOIN mls_deliveries delivery
+    ON delivery.delivery_uuid = exclusion.delivery_uuid
+  WHERE exclusion.key_package_uuid = mls_key_packages.package_uuid
+    AND delivery.sender_uuid = mls_key_packages.claimed_by_account_uuid
+    AND delivery.sender_device_uuid IS NOT NULL
+    AND delivery.packet_type = 'commit'
+  ORDER BY delivery.created_at DESC
+  LIMIT 1
+)
+WHERE claimed_by_account_uuid IS NOT NULL
+  AND claimed_at IS NOT NULL
+  AND claimed_by_device_uuid IS NULL
+  AND EXISTS (
+    SELECT 1
+    FROM mls_delivery_exclusions exclusion
+    INNER JOIN mls_deliveries delivery
+      ON delivery.delivery_uuid = exclusion.delivery_uuid
+    WHERE exclusion.key_package_uuid = mls_key_packages.package_uuid
+      AND delivery.sender_uuid = mls_key_packages.claimed_by_account_uuid
+      AND delivery.sender_device_uuid IS NOT NULL
+      AND delivery.packet_type = 'commit'
+  );
+
 CREATE TRIGGER conversation_group_devices_require_active_member_device
 BEFORE INSERT ON conversation_group_devices
 WHEN NOT EXISTS (

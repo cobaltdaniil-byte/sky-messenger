@@ -3369,6 +3369,86 @@ else:
 print("SKY per-device MLS KeyPackage rate-limit migration constraints passed.")
 
 
+# Seed one legacy in-flight named-group invitation using the pre-0031 schema.
+# Migration 0031 must infer its source device from the unique old group membership
+# and preserve retry/finalize semantics after adding sender-device binding columns.
+connection.execute(
+    "DELETE FROM mls_group_member_removal_coordinators WHERE conversation_uuid = ? AND removed_account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+connection.execute(
+    "DELETE FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+legacy_package_id = "70000000-0000-4000-8000-000000000034"
+legacy_commit_id = "70000000-0000-4000-8000-000000000035"
+legacy_welcome_id = "70000000-0000-4000-8000-000000000036"
+legacy_invite_time = rejoin_created_at + 10
+connection.execute(
+    "INSERT INTO conversation_group_pending_invites (conversation_uuid, account_uuid, created_at) VALUES (?, ?, ?)",
+    ("group-conversation", "third-account", legacy_invite_time),
+)
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        legacy_package_id, "third-account", "group-third-device",
+        sqlite3.Binary(b"legacy-group-key-package"), "E" * 43, "F" * 86,
+        legacy_invite_time, legacy_invite_time + 86_400_000,
+        "owner-account", legacy_invite_time + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        legacy_commit_id, "group-conversation", "owner-account",
+        "legacy-group-commit-0031", sqlite3.Binary(b"legacy-group-commit"),
+        "G" * 43, legacy_invite_time + 1, legacy_invite_time + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_exclusions (
+        delivery_uuid, excluded_account_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?)
+    """,
+    (legacy_commit_id, "third-account", legacy_package_id, legacy_invite_time + 1),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'welcome', ?, ?, ?, ?)
+    """,
+    (
+        legacy_welcome_id, "group-conversation", "owner-account", "third-account",
+        legacy_package_id, "legacy-group-welcome-0031",
+        sqlite3.Binary(b"legacy-group-welcome"), "H" * 43,
+        legacy_invite_time + 1, legacy_invite_time + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_pending_invites
+    SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?, welcome_delivery_uuid = ?
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    (
+        "group-third-device", legacy_package_id, legacy_commit_id, legacy_welcome_id,
+        "group-conversation", "third-account",
+    ),
+)
+
 # Migration 0031: add separately authorized MLS membership for each account device.
 # All pre-existing group/device memberships, group conversations, and pending
 # invitations must survive the table rebuild unchanged.
@@ -3395,6 +3475,21 @@ assert connection.execute(
     "commit_delivery_uuid, welcome_delivery_uuid, created_at "
     "FROM conversation_group_pending_invites ORDER BY conversation_uuid"
 ).fetchall() == existing_group_pending_rows, "Migration 0031 must preserve any outstanding group invitation state"
+
+assert connection.execute(
+    "SELECT sender_device_uuid FROM mls_deliveries WHERE delivery_uuid = ?",
+    (legacy_commit_id,),
+).fetchone() == ("group-owner-device",), "Migration 0031 must backfill the legacy group Commit sender device"
+assert connection.execute(
+    "SELECT claimed_by_device_uuid FROM mls_key_packages WHERE package_uuid = ?",
+    (legacy_package_id,),
+).fetchone() == ("group-owner-device",), "Migration 0031 must backfill the legacy claimed KeyPackage source device"
+
+# Remove only this migration-test fixture; no real group state is ever cleared.
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
 
 group_device_pk = [
     row[1] for row in sorted(
