@@ -476,127 +476,187 @@ app.innerHTML = `
               </section>
             </section>
 
-            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
-              <div class="profile-heading">
-                <div>
-                  <p class="eyebrow">ПРОФИЛЬ И БЕЗОПАСНОСТЬ</p>
+            <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
+              <header class="settings-profile-hero">
+                <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview" aria-hidden="true">SK</div>
+                <div class="settings-profile-copy">
+                  <p class="eyebrow">МОЙ АККАУНТ</p>
                   <h2 id="account-heading">Настройки</h2>
+                  <p class="settings-profile-id" id="settings-profile-id">SKY ID · —</p>
+                  <p class="settings-profile-phone" id="settings-account-phone">Номер телефона загружается…</p>
                   <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
                 </div>
-              </div>
-              <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-theme-title">Оформление</h3>
-                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                <details class="settings-more-menu">
+                  <summary aria-label="Дополнительные действия" title="Дополнительные действия">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+                  </summary>
+                  <div class="settings-more-popover">
+                    <button class="settings-logout-button" id="logout-button" type="button">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
+                      Выйти из аккаунта
+                    </button>
                   </div>
-                </div>
-                <div class="settings-theme-options" role="group" aria-label="Тема приложения">
-                  <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
-                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Светлая</strong><small>Небесная</small></span>
-                  </button>
-                  <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
-                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
-                  </button>
-                </div>
-                <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+                </details>
+              </header>
+
+              <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
+                <button type="button" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="true" data-settings-tab="account">Аккаунт</button>
+                <button type="button" role="tab" id="settings-tab-chats" aria-controls="settings-panel-chats" aria-selected="false" data-settings-tab="chats">Настройки чатов</button>
+                <button type="button" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" data-settings-tab="privacy">Конфиденциальность</button>
+                <button type="button" role="tab" id="settings-tab-notifications" aria-controls="settings-panel-notifications" aria-selected="false" data-settings-tab="notifications">Уведомления</button>
+                <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device">Устройство</button>
+                <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language">Язык</button>
+              </nav>
+
+              <section class="settings-tab-panel" id="settings-panel-account" data-settings-panel="account" role="tabpanel" aria-labelledby="settings-tab-account">
+                <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-identity-title">Данные аккаунта</h3>
+                      <p>Эти данные видны тебе в настройках. Номер телефона остаётся приватным.</p>
+                    </div>
+                  </div>
+                  <div class="settings-identity-grid">
+                    <div class="settings-identity-field">
+                      <span>Имя</span>
+                      <strong id="settings-account-name">—</strong>
+                    </div>
+                    <div class="settings-identity-field">
+                      <span>SKY ID</span>
+                      <strong id="settings-account-id">—</strong>
+                    </div>
+                    <div class="settings-identity-field">
+                      <span>Номер телефона</span>
+                      <strong id="settings-account-phone-detail">—</strong>
+                    </div>
+                  </div>
+                  <div class="settings-identity-actions">
+                    <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
+                    <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
+                  </div>
+                </section>
+                <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="profile-avatar-title">Фотография профиля</h3>
+                      <p>Фото профиля будет видно людям, которые открывают твой профиль или переписку с тобой.</p>
+                    </div>
+                  </div>
+                  <div class="profile-avatar-actions">
+                    <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                    <button class="small-action" id="profile-avatar-choose" type="button">Изменить фотографию</button>
+                    <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить фотографию</button>
+                  </div>
+                  <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.</p>
+                </section>
               </section>
-              <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-identity-title">Мой аккаунт</h3>
-                    <p>Данные, по которым тебя могут найти в SKY.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-chats" data-settings-panel="chats" role="tabpanel" aria-labelledby="settings-tab-chats" hidden>
+                <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-theme-title">Оформление чатов</h3>
+                      <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                    </div>
                   </div>
-                </div>
-                <div class="settings-identity-grid">
-                  <div class="settings-identity-field">
-                    <span>Имя</span>
-                    <strong id="settings-account-name">—</strong>
+                  <div class="settings-theme-options" role="group" aria-label="Тема приложения">
+                    <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
+                      <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span><strong>Светлая</strong><small>Небесная</small></span>
+                    </button>
+                    <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
+                      <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span><strong>Тёмная</strong><small>Звёздная</small></span>
+                    </button>
                   </div>
-                  <div class="settings-identity-field">
-                    <span>SKY ID</span>
-                    <strong id="settings-account-id">—</strong>
-                  </div>
-                </div>
-                <div class="settings-identity-actions">
-                  <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
-                  <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
-                </div>
+                  <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+                </section>
               </section>
-              <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
-                    <p>Личные данные не должны становиться частью публичного профиля.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-privacy" data-settings-panel="privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" hidden>
+                <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-privacy-title">Конфиденциальность</h3>
+                      <p>Личные данные доступны только владельцу и не становятся частью публичного профиля.</p>
+                    </div>
                   </div>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
-                  <div>
-                    <strong>Номер телефона</strong>
-                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
+                  <div class="settings-privacy-row">
+                    <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
+                    <div>
+                      <strong>Номер телефона</strong>
+                      <p>Показывается тебе в настройках и хранится в зашифрованном приватном профиле. Собеседники не видят его в чатах и публичной карточке.</p>
+                    </div>
+                    <span class="settings-state-label">Скрыт</span>
                   </div>
-                  <span class="settings-state-label">Скрыт</span>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
-                  <div>
-                    <strong>Пароль и фраза восстановления</strong>
-                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                  <div class="settings-privacy-row">
+                    <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
+                    <div>
+                      <strong>Пароль и фраза восстановления</strong>
+                      <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                    </div>
+                    <span class="settings-state-label">Защищены</span>
                   </div>
-                  <span class="settings-state-label">Защищены</span>
-                </div>
+                </section>
               </section>
-              <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
-                <div class="profile-avatar-heading">
-                  <div>
-                    <h3 id="profile-avatar-title">Фото профиля</h3>
-                    <p>Это фото увидят другие пользователи SKY, открывшие твой профиль или переписку с тобой.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-notifications" data-settings-panel="notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" hidden>
+                <section class="settings-notifications-panel">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3>Уведомления на этом устройстве</h3>
+                      <p>Проверь системное разрешение Android для уведомлений SKY.</p>
+                    </div>
                   </div>
-                  <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
-                </div>
-                <div class="profile-avatar-actions">
-                  <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
-                  <button class="small-action" id="profile-avatar-choose" type="button">Загрузить аватар</button>
-                  <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить аватар</button>
-                </div>
-                <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">
-                  Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.
-                </p>
-              </section>
-              <section class="device-management-panel" aria-labelledby="device-management-title">
-                <div class="device-management-heading">
-                  <div>
-                    <h3 id="device-management-title">Устройства</h3>
-                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                  <div class="settings-notification-state">
+                    <span class="settings-notification-dot" id="settings-notification-dot" aria-hidden="true"></span>
+                    <div><strong id="settings-notification-permission">Проверяем разрешение…</strong><p id="settings-notification-status" class="form-message" role="status" aria-live="polite">Системное разрешение проверяется на этом устройстве.</p></div>
                   </div>
-                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
-                </div>
-                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
-                <div class="device-management-list" id="device-management-list">
-                  <p class="empty-state">Список появится после подтверждения устройства.</p>
-                </div>
+                  <button class="small-action" id="settings-notification-enable" type="button">Разрешить системные уведомления</button>
+                  <p class="privacy-note">Это управление системным разрешением приложения. Доставка push-уведомлений также требует настроенной серверной службы отправки.</p>
+                </section>
               </section>
-              <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
-                <div class="history-backup-heading">
-                  <h3 id="history-backup-title">Резервная копия истории</h3>
-                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
-                </div>
-                <div class="history-backup-actions">
-                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
-                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
-                </div>
-                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
-                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-device" data-settings-panel="device" role="tabpanel" aria-labelledby="settings-tab-device" hidden>
+                <section class="device-management-panel" aria-labelledby="device-management-title">
+                  <div class="device-management-heading">
+                    <div>
+                      <h3 id="device-management-title">Устройства аккаунта</h3>
+                      <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                    </div>
+                    <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                  </div>
+                  <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                  <div class="device-management-list" id="device-management-list"><p class="empty-state">Список появится после подтверждения устройства.</p></div>
+                </section>
+                <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                  <div class="history-backup-heading">
+                    <h3 id="history-backup-title">Резервная копия истории</h3>
+                    <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+                  </div>
+                  <div class="history-backup-actions">
+                    <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                    <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
+                  </div>
+                  <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                  <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+                </section>
+                <section class="settings-session-panel">
+                  <h3>Защита сеанса</h3>
+                  <p>На устройстве хранится только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются.</p>
+                </section>
               </section>
-              <section class="settings-session-panel" aria-labelledby="settings-session-title">
-                <div>
-                  <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
-                  <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
-                </div>
-                <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
+
+              <section class="settings-tab-panel" id="settings-panel-language" data-settings-panel="language" role="tabpanel" aria-labelledby="settings-tab-language" hidden>
+                <section class="settings-language-panel">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3>Язык приложения</h3>
+                      <p>Сейчас интерфейс SKY доступен на русском языке.</p>
+                    </div>
+                  </div>
+                  <div class="settings-language-option" aria-current="true"><span>Русский</span><strong>Выбран</strong></div>
+                </section>
               </section>
             </section>
 
