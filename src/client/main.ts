@@ -5541,8 +5541,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
   const canTypeGroupDraft = activeConversation?.kind === "group";
   const canTypeDraft = Boolean(
     activeConversation &&
-    (joined || activeInvitationRole !== null || canTypeGroupDraft) &&
-    archiveAllowsDraft,
+    (canTypeGroupDraft || ((joined || activeInvitationRole !== null) && archiveAllowsDraft)),
   );
   if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
   if (mlsMessageInput) {
@@ -5554,6 +5553,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
     // Send intent while Welcome is in flight. Group ciphertext is still created
     // only after this device has accepted its own targeted Welcome.
     mlsMessageSend.disabled =
+      !archiveAllowsDraft ||
       (!joined && !canQueueDirectMessage && !canQueueGroupMessage) ||
       mlsSendBusy || mlsInvitationBusy ||
       pendingMlsDraftSendConversationId === activeConversationId;
