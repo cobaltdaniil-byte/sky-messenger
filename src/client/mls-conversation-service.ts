@@ -146,6 +146,23 @@ export function shouldReconcileMlsGroupsAfterAccountWideChange(
   return eventType === "conversation.changed" && conversationId === null;
 }
 
+/**
+ * Background sync starts the invitation reconciler only after its own group
+ * session has been closed. That reconciler must not wait for the background
+ * sync flag held by its own caller, but it must still wait for foreground sync
+ * and sends. Otherwise the invitation waits on the task that is waiting on it.
+ */
+export function shouldWaitForMlsGroupOperationIdle(input: {
+  syncInFlight: boolean;
+  backgroundSyncInFlight: boolean;
+  sendInFlight: boolean;
+  backgroundSyncOwnsIdleSlot?: boolean;
+}): boolean {
+  return input.syncInFlight ||
+    input.sendInFlight ||
+    (input.backgroundSyncInFlight && input.backgroundSyncOwnsIdleSlot !== true);
+}
+
 export function shouldRetryMlsGroupKeyPackageDiscovery(
   conversationKind: "direct" | "group",
   invitationRole: "initiator" | "recipient" | null,
