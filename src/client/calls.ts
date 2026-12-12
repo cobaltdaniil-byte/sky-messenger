@@ -936,7 +936,9 @@ export class WebRtcCallController {
         return;
       }
 
-      const { transport, entry } = transports[index];
+      const selectedTransport = transports[index];
+      if (!selectedTransport) return;
+      const { transport, entry } = selectedTransport;
       let probe: RTCPeerConnection;
       try {
         probe = new RTCPeerConnection({
