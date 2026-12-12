@@ -1023,8 +1023,24 @@ class MemoryTransportDb {
           // Direct-chat Commit/application receipts go only to known MLS leaves.
           if (sql.includes("FROM mls_direct_device_memberships member")) {
             const [deliveryId, conversation, senderDeviceId, excludedDeviceId, excludedDeviceIdAgain] = values;
-            if (excludedDeviceId !== excludedDeviceIdAgain) {
+            if (excludedDeviceId !== excludedDeviceIdAgain || !db.deliveries.has(deliveryId)) {
               return { success: true, meta: { changes: 0 } };
+            }
+            if (sql.includes("mls_device_revocation_coordinators")) {
+              const [
+                claimConversation, claimAccountUuid, targetDeviceId,
+                coordinatorDeviceId, requiredDeliveryId,
+              ] = values.slice(5);
+              const coordinator = db.coordinators.get(claimConversation + ":" + targetDeviceId);
+              if (!coordinator ||
+                  coordinator.accountUuid !== claimAccountUuid ||
+                  coordinator.coordinatorDeviceId !== coordinatorDeviceId ||
+                  coordinator.deliveryId !== requiredDeliveryId ||
+                  requiredDeliveryId !== deliveryId ||
+                  claimConversation !== conversation ||
+                  coordinatorDeviceId !== senderDeviceId) {
+                return { success: true, meta: { changes: 0 } };
+              }
             }
             let changes = 0;
             for (const device of db.devices.values()) {
@@ -1190,6 +1206,10 @@ class MemoryTransportDb {
       receipts: structuredClone(this.receipts),
       groupDevices: structuredClone(this.groupDevices),
       groupPendingInvites: structuredClone(this.groupPendingInvites),
+      directDeviceMemberships: structuredClone(this.directDeviceMemberships),
+      directDevicePendingInvites: structuredClone(this.directDevicePendingInvites),
+      deliveries: structuredClone(this.deliveries),
+      exclusions: structuredClone(this.exclusions),
     };
     const result = [];
     try {
@@ -1199,6 +1219,10 @@ class MemoryTransportDb {
       this.receipts = snapshot.receipts;
       this.groupDevices = snapshot.groupDevices;
       this.groupPendingInvites = snapshot.groupPendingInvites;
+      this.directDeviceMemberships = snapshot.directDeviceMemberships;
+      this.directDevicePendingInvites = snapshot.directDevicePendingInvites;
+      this.deliveries = snapshot.deliveries;
+      this.exclusions = snapshot.exclusions;
       throw error;
     }
   }
@@ -1733,6 +1757,14 @@ test("MLS delivery send is idempotent and polling works before group-removal mig
   const recipient = await makeRegisteredTestDevice(recipientAccount, "123e4567-e89b-42d3-a456-426614174005");
   activateTestDevice(db, account, sender);
   activateTestDevice(db, recipientAccount, recipient);
+  // This scenario covers an existing direct MLS session. The exact registered
+  // devices below have already joined and may receive application ciphertext.
+  db.directDeviceMemberships.add(
+    conversationId + ":" + account.accountUuid + ":" + sender.device.deviceId,
+  );
+  db.directDeviceMemberships.add(
+    conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
+  );
   const payload = Uint8Array.from([7, 9, 11, 13]);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const send = (body = payload, packetType = "application") => {
