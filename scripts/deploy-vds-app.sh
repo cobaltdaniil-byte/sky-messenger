@@ -44,7 +44,7 @@ OWNER_STATE="$(runuser -u postgres -- psql -d sky_messenger -Atc "SELECT owner_c
 
 # Deployments are updates, not reinstalls: keep accounts, chats, admin roles,
 # sessions and all PostgreSQL rows intact after the first real user registers.
-printf '[vds] Existing PostgreSQL data will be preserved; deployment will not reset, truncate or import accounts.\\n'
+printf '[vds] Existing PostgreSQL data will be preserved; deployment will not reset, truncate or import accounts.\n'
 
 # npm ci can fail while cleaning a stale or mixed-owner dependency tree.
 # node_modules is generated output only; remove that directory, never source files or PostgreSQL data.
@@ -245,7 +245,7 @@ fi
 
 # Configure coturn with the same host-only secret used by the API. The TURN
 # username/credential returned to each browser is short-lived (15 minutes).
-TURN_LOCAL_IPV4="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \\([^ ]*\\).*/\\1/p' | head -n 1)"
+TURN_LOCAL_IPV4="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n 1)"
 if [[ -n "$TURN_LOCAL_IPV4" && "$TURN_LOCAL_IPV4" != "$EXPECTED_IPV4" ]]; then
   TURN_EXTERNAL_IP="$EXPECTED_IPV4/$TURN_LOCAL_IPV4"
 else
@@ -277,7 +277,7 @@ if [[ -f /etc/default/coturn ]]; then
   if grep -q '^TURNSERVER_ENABLED=' /etc/default/coturn; then
     sed -i 's/^TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
   else
-    printf '\\nTURNSERVER_ENABLED=1\\n' >> /etc/default/coturn
+    printf '\nTURNSERVER_ENABLED=1\n' >> /etc/default/coturn
   fi
 else
   printf 'TURNSERVER_ENABLED=1\\n' > /etc/default/coturn
@@ -292,9 +292,9 @@ systemctl enable --now coturn
 systemctl restart coturn
 systemctl is-active --quiet coturn || fail "coturn did not become active."
 ss -H -luntp | grep -Eq ':(3478|5349)([[:space:]]|$)' || fail "coturn listener ports are not open."
-TURN_TLS_SUBJECT="$(printf '\\n' | timeout 10 openssl s_client -connect 127.0.0.1:5349 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
+TURN_TLS_SUBJECT="$(printf '\n' | timeout 10 openssl s_client -connect 127.0.0.1:5349 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
 [[ -n "$TURN_TLS_SUBJECT" ]] || fail "coturn TLS listener did not present its certificate."
-printf '[vds] TURN_RELAY_READY domain=%s udp=3478 tcp=3478 tls=5349 relay=49152-49252/udp\\n' "$DOMAIN"
+printf '[vds] TURN_RELAY_READY domain=%s udp=3478 tcp=3478 tls=5349 relay=49152-49252/udp\n' "$DOMAIN"
 systemctl restart sky-messenger
 curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null || fail "Node API health failed after TURN configuration."
 
