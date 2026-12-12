@@ -12,6 +12,7 @@ export interface MlsMessageAuthor {
   displayName: string;
   publicId?: string;
   avatarUpdatedAt?: number | null;
+  isSelf?: boolean;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -235,10 +236,10 @@ export function renderMlsConversationMessages(
       const authorName = profile?.displayName || (outbound ? "Ты" : "Участник");
       const authorRow = document.createElement("div");
       authorRow.className = "message-author-row";
-      const profile = options.authorsByDeliveryId?.get(message.deliveryId);
-      const publicId = profile?.publicId && /^(?:1|[0-9]{9})$/u.test(profile.publicId)
-        ? profile.publicId : null;
-      const profileControl = publicId && publicId !== "1"
+      const authorInfo = options.authorsByDeliveryId?.get(message.deliveryId);
+      const publicId = authorInfo?.publicId && /^(?:1|[0-9]{9})$/u.test(authorInfo.publicId)
+        ? authorInfo.publicId : null;
+      const profileControl = publicId && !authorInfo?.isSelf
         ? document.createElement("button")
         : document.createElement("span");
       if (profileControl instanceof HTMLButtonElement) {
@@ -255,7 +256,7 @@ export function renderMlsConversationMessages(
       const initials = authorName.trim().split(/\s+/u).filter(Boolean)
         .slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("");
       avatar.textContent = initials.toLocaleUpperCase() || "SK";
-      const avatarVersion = Number(profile?.avatarUpdatedAt);
+      const avatarVersion = Number(authorInfo?.avatarUpdatedAt);
       if (publicId && Number.isSafeInteger(avatarVersion) && avatarVersion > 0) {
         const image = document.createElement("img");
         image.className = "message-author-avatar-image";
