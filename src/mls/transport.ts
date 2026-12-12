@@ -760,8 +760,8 @@ async function listKeyPackages(
         LIMIT ?
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
-        conversationId, account.accountUuid, account.deviceId, conversationId,
-        conversationId, limit,
+        conversationId, conversationId, conversationId, account.accountUuid,
+        account.deviceId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
@@ -881,11 +881,12 @@ async function claimKeyPackage(
     conversationId,
     account.accountUuid,
     conversationId,
+    account.accountUuid,
+    conversationId,
     conversationId,
     account.accountUuid,
     requester.deviceId,
     conversationId,
-    account.accountUuid,
   ).run();
 
   // Repeating the same claim after a lost response is idempotent for that recipient.
