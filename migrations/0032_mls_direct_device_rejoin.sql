@@ -187,7 +187,7 @@ WHEN EXISTS (
 )
 AND NEW.sender_device_uuid IS NOT NULL
 BEGIN
-  INSERT OR IGNORE INTO mls_direct_device_memberships (
+  INSERT INTO mls_direct_device_memberships (
     conversation_uuid, account_uuid, device_uuid, joined_at
   )
   SELECT NEW.conversation_uuid, NEW.sender_uuid, NEW.sender_device_uuid, NEW.created_at
@@ -214,7 +214,7 @@ AND EXISTS (
   WHERE delivery.delivery_uuid = NEW.delivery_uuid
 )
 BEGIN
-  INSERT OR IGNORE INTO mls_direct_device_memberships (
+  INSERT INTO mls_direct_device_memberships (
     conversation_uuid, account_uuid, device_uuid, joined_at
   )
   SELECT delivery.conversation_uuid, NEW.account_uuid, NEW.device_uuid, NEW.delivered_at
