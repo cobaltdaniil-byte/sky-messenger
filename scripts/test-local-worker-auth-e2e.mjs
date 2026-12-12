@@ -2586,7 +2586,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageA.locator("#mls-message-send").click();
     await pageA.waitForFunction(
       () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Отправим сообщение автоматически после подключения.") === true,
+        ?.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.") === true,
       null,
       { timeout: 5000 },
     );
