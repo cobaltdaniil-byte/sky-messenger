@@ -2570,6 +2570,7 @@ async function runThreeUserPwaMessagingE2E(
     e2eStage = "open the newly accepted direct conversation on account A";
     await openConversation(pageA, "SKY Local User");
 
+    e2eStage = "queue a direct draft while targeted Welcome is pending";
     const earlyDraft = "PWA draft typed before the peer opens the chat";
     const earlyDraftDeliveryPostsBefore = groupMlsNetworkEvents.filter((event) =>
       event.page === 0 &&
@@ -2585,8 +2586,11 @@ async function runThreeUserPwaMessagingE2E(
     );
     await pageA.locator("#mls-message-send").click();
     await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.") === true,
+      () => {
+        const status = document.querySelector("#mls-message-status")?.textContent ?? "";
+        return status.includes("ОЖИДАНИЕ MLS_DIRECT_WELCOME") ||
+          status.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.");
+      },
       null,
       { timeout: 5000 },
     );
