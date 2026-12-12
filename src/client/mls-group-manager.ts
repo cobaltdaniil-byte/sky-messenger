@@ -166,6 +166,10 @@ export interface MlsGroupManager {
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
   /** Requests a targeted Welcome for this device from another joined device of the same account. */
   requestGroupDeviceJoin(conversationId: string): Promise<{ status: "pending" | "joined"; duplicate: boolean }>;
+  requestDirectDeviceJoin(conversationId: string): Promise<{
+    status: "pending" | "joined" | "source_required";
+    duplicate: boolean;
+  }>;
   prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
   publishKeyPackage(packageId: string): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
@@ -179,7 +183,7 @@ export interface MlsGroupManager {
 
 type MlsGroupTransport =
   Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
-  Partial<Pick<MlsTransportApi, "requestGroupDeviceJoin" | "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
+  Partial<Pick<MlsTransportApi, "requestGroupDeviceJoin" | "requestDirectDeviceJoin" | "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
 
 export interface MlsGroupManagerOptions {
   session: ActiveDeviceSession;
@@ -188,7 +192,7 @@ export interface MlsGroupManagerOptions {
   fetcher?: typeof fetch;
   transport?: MlsGroupTransport &
     Partial<Pick<MlsTransportApi,
-      "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage" | "finalizeGroupInvitation">>;
+      "publishKeyPackage" | "listKeyPackages" | "claimKeyPackage" | "requestDirectDeviceJoin" | "finalizeGroupInvitation">>;
   /** Optional Web Locks implementation for deterministic tests; browsers use navigator.locks. */
   locks?: LockManager;
 }
@@ -1624,6 +1628,13 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         throw new Error("MLS same-account device join transport is unavailable");
       }
       return transport.requestGroupDeviceJoin(conversationId);
+    },
+
+    async requestDirectDeviceJoin(conversationId) {
+      if (!transport.requestDirectDeviceJoin) {
+        throw new Error("MLS direct-chat device join transport is unavailable");
+      }
+      return transport.requestDirectDeviceJoin(conversationId);
     },
 
     async prepareKeyPackage(recordId) {
