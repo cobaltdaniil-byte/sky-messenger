@@ -90,7 +90,7 @@ jobs:
           REMOTE_INFO="$(ssh_to_vds "set -eu
             for attempt in $(seq 1 120); do
               if ss -lunH | grep -qE '(^|[.:])443[[:space:]]'; then
-                echo '[turn-check] UDP/443 TURN listener is ready.'
+                echo '[turn-check] UDP/443 TURN listener is ready.' >&2
                 break
               fi
               sleep 2
@@ -183,7 +183,7 @@ jobs:
           if grep -q '^TURN_UDP443_ENABLED=' "$ENV_FILE"; then
             sed -i 's/^TURN_UDP443_ENABLED=.*/TURN_UDP443_ENABLED=1/' "$ENV_FILE"
           else
-            printf '\\nTURN_UDP443_ENABLED=1\\n' >> "$ENV_FILE"
+            printf '\nTURN_UDP443_ENABLED=1\n' >> "$ENV_FILE"
           fi
           chown root:skyapp "$ENV_FILE"
           chmod 0640 "$ENV_FILE"
