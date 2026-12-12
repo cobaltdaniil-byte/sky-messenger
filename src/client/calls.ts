@@ -51,6 +51,7 @@ interface ActiveCall {
   remoteDescriptionReady: boolean;
   pendingLocalIce: RTCIceCandidateInit[];
   pendingRemoteIce: RTCIceCandidateInit[];
+  remoteIceOperations: Promise<void>;
   accepted: boolean;
   cancelWhenIdArrives: boolean;
   iceServers: RTCIceServer[];
@@ -213,6 +214,29 @@ export class WebRtcCallController {
       (() => { throw new Error("Missing call UI element: #sky-call-mini-title"); })();
     this.miniStatus = this.miniPanel.querySelector<HTMLElement>("#sky-call-mini-status") ??
       (() => { throw new Error("Missing call UI element: #sky-call-mini-status"); })();
+
+    document.addEventListener("visibilitychange", () => {
+      const call = this.call;
+      if (!call) return;
+      const state = document.visibilityState;
+      this.setDiagnosticMetadata("Видимость приложения", state);
+      this.recordDiagnostic(
+        "warning",
+        "Во время звонка изменена видимость WebView: " + state + ".",
+      );
+    });
+    window.addEventListener("offline", () => {
+      const call = this.call;
+      if (!call) return;
+      this.setDiagnosticMetadata("Сеть устройства", "offline");
+      this.recordDiagnostic("error", "Android сообщил об отключении сетевого соединения во время звонка.");
+    });
+    window.addEventListener("online", () => {
+      const call = this.call;
+      if (!call) return;
+      this.setDiagnosticMetadata("Сеть устройства", "online");
+      this.recordDiagnostic("info", "Android сообщил о восстановлении сетевого соединения во время звонка.");
+    });
 
     this.answerButton.addEventListener("click", () => { void this.acceptIncoming(); });
     this.rejectButton.addEventListener("click", () => this.rejectIncoming());
@@ -422,13 +446,7 @@ export class WebRtcCallController {
       if (!call.pc || !call.remoteDescriptionReady) {
         call.pendingRemoteIce.push(ice);
       } else {
-        try {
-          await call.pc.addIceCandidate(ice);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "неизвестная ошибка";
-          this.recordDiagnostic("error", "Удалённый ICE-адрес отклонён браузером: " + message);
-          console.warn("[SKY calls] Remote ICE candidate was rejected:", error);
-        }
+        await this.queueRemoteIceCandidates(call, [ice]);
       }
       return;
     }
@@ -521,6 +539,7 @@ export class WebRtcCallController {
       remoteDescriptionReady: false,
       pendingLocalIce: [],
       pendingRemoteIce: [],
+      remoteIceOperations: Promise.resolve(),
       accepted: false,
       cancelWhenIdArrives: false,
       iceServers: [],
@@ -881,7 +900,19 @@ export class WebRtcCallController {
       const report = await pc.getStats();
       if (this.call !== call) return;
       const rows = Array.from(report.values()) as unknown as Array<Record<string, unknown>>;
+      const reportTypes = [...new Set(rows
+        .map((entry) => typeof entry.type === "string" ? entry.type : "unknown"))].sort();
       const transports = rows.filter((entry) => entry.type === "transport");
+      this.setDiagnosticMetadata("ICE stats types", reportTypes.join(", ") || "нет записей");
+      this.setDiagnosticMetadata(
+        "ICE transports",
+        transports.length
+          ? transports.map((entry) =>
+            "state=" + String(entry.iceState ?? entry.dtlsState ?? "?") +
+            "; pair=" + String(entry.selectedCandidatePairId ?? "нет")
+          ).join(" | ")
+          : "не возвращены",
+      );
       const selectedPairId = transports
         .map((entry) => entry.selectedCandidatePairId)
         .find((value): value is string => typeof value === "string");
@@ -1026,9 +1057,47 @@ export class WebRtcCallController {
 
   private async flushRemoteIce(call: ActiveCall): Promise<void> {
     if (!call.pc || !call.remoteDescriptionReady) return;
-    for (const candidate of call.pendingRemoteIce.splice(0)) {
-      await call.pc.addIceCandidate(candidate);
-    }
+    const pending = call.pendingRemoteIce.splice(0);
+    await this.queueRemoteIceCandidates(call, pending);
+  }
+
+  /**
+   * Android WebView can deliver trickled ICE events while the initial pending
+   * candidates are still being applied. Serialize every addIceCandidate call
+   * so the native ICE agent never receives overlapping candidate mutations.
+   */
+  private queueRemoteIceCandidates(
+    call: ActiveCall,
+    candidates: RTCIceCandidateInit[],
+  ): Promise<void> {
+    if (!candidates.length) return call.remoteIceOperations;
+
+    const operation = call.remoteIceOperations.then(async () => {
+      if (this.call !== call) return;
+      if (!call.pc || !call.remoteDescriptionReady) {
+        call.pendingRemoteIce.push(...candidates);
+        return;
+      }
+
+      for (const candidate of candidates) {
+        if (this.call !== call || !call.pc) return;
+        try {
+          await call.pc.addIceCandidate(candidate);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "неизвестная ошибка";
+          this.recordDiagnostic("error", "Удалённый ICE-адрес отклонён браузером: " + message);
+          console.warn("[SKY calls] Remote ICE candidate was rejected:", error);
+        }
+      }
+    });
+
+    call.remoteIceOperations = operation.catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "неизвестная ошибка";
+      if (this.call === call) {
+        this.recordDiagnostic("error", "Очередь удалённых ICE-адресов остановилась: " + message);
+      }
+    });
+    return call.remoteIceOperations;
   }
 
   private toggleMute(): void {
