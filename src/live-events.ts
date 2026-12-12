@@ -76,7 +76,7 @@ async function activeTargetsForDevices(
 }
 
 export interface SkyLiveEvent {
-  type: "message.created" | "conversation.changed" | "receipt.updated";
+  type: "message.created" | "conversation.changed" | "receipt.updated" | "call.changed";
   conversationId: string | null;
   createdAt: number;
 }
@@ -97,7 +97,8 @@ function isLiveEvent(value: unknown): value is SkyLiveEvent {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const event = value as Record<string, unknown>;
   return (event.type === "message.created" ||
-      event.type === "conversation.changed" || event.type === "receipt.updated") &&
+      event.type === "conversation.changed" || event.type === "receipt.updated" ||
+      event.type === "call.changed") &&
     (event.conversationId === null ||
       (typeof event.conversationId === "string" &&
        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.conversationId))) &&
