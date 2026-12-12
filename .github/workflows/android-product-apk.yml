@@ -1,4 +1,4 @@
-name: Build SKY Android test APK
+name: Build SKY Android application APK
 
 on:
   push:
@@ -7,9 +7,13 @@ on:
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
+      - "src/client/main.ts"
+      - "src/client/styles.css"
+      - "src/client/calls.ts"
       - "src/client/android-native-runtime.ts"
       - "src/client/device-registration.ts"
-      - "src/client/calls.ts"
+      - "test/messenger-search-ui.test.mjs"
+      - "test/android-product-app.test.mjs"
       - "package.json"
   workflow_dispatch:
 
@@ -17,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sky-android-test-apk-${{ github.ref }}
+  group: sky-android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,43 +32,66 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Node.js 24
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+
       - name: Install SKY and Capacitor dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Typecheck and build the current SKY client
+
+      - name: Typecheck and test the SKY client
         run: |
           npm run typecheck
-          npm run build
+          npm test
+
+      - name: Build the production SKY client
+        run: npm run build
+
+      - name: Package the exact production client inside the APK
+        run: node android-app/scripts/prepare-web-assets.mjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
+
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
           packages: "platforms;android-37.0 build-tools;37.0.0"
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
+
       - name: Add Android SDK 37 platform directory alias for Gradle
         run: |
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+
       - name: Set up Gradle 9.8.2
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.8.2"
           cache-provider: basic
+
       - name: Compile and package SKY Android
         run: gradle --no-daemon -p android-app :app:assembleDebug
-      - name: Upload APK for Samsung phone testing
+
+      - name: Record APK checksum
+        run: |
+          APK="android-app/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: Upload installable Android APK
         uses: actions/upload-artifact@v7
         with:
-          name: sky-messenger-android-test-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: sky-messenger-android-apk
+          path: |
+            android-app/app/build/outputs/apk/debug/app-debug.apk
+            android-app/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14

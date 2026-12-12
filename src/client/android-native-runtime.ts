@@ -30,6 +30,13 @@ export const androidNativeMlsKeyBridge: NativeMlsKeyBridge | null = isAndroidNat
   : null;
 
 if (isAndroidNativeApp) {
+  Object.defineProperty(window, "__SKY_NATIVE_ANDROID_APP__", {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: true,
+  });
+
   const routePlugin = registerPlugin<NativeSkyAudioRoutePlugin>("SkyAudioRoute");
   Object.defineProperty(window, "SkyNativeAudioRoute", {
     configurable: false,

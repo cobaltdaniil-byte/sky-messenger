@@ -3,8 +3,14 @@
   "appName": "SKY",
   "webDir": "public",
   "server": {
-    "url": "https://msg.cobaltinc.ru",
-    "cleartext": false,
+    "hostname": "msg.cobaltinc.ru",
+    "androidScheme": "https",
+    "html5mode": false,
     "errorPath": "offline.html"
+  },
+  "android": {
+    "backgroundColor": "#F5FAFF",
+    "loggingBehavior": "none",
+    "initialFocus": false
   }
 }

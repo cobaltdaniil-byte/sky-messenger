@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const config = JSON.parse(read("../android-app/app/src/main/assets/capacitor.config.json"));
+const manifest = read("../android-app/app/src/main/AndroidManifest.xml");
+const activity = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/MainActivity.kt");
+const audioPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyAudioRoutePlugin.kt");
+const keyPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyNativeMlsKeyPlugin.kt");
+const runtime = read("../src/client/android-native-runtime.ts");
+const registration = read("../src/client/device-registration.ts");
+const main = read("../src/client/main.ts");
+const prepare = read("../android-app/scripts/prepare-web-assets.mjs");
+const workflow = read("../.github/workflows/android-product-apk.yml");
+
+test("SKY Android is an installable launcher application with separate package identity", () => {
+  assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
+  assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
+  assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
+  assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
+});
+
+test("APK carries local client assets and keeps same-origin SKY API without remote server.url", () => {
+  assert.equal(config.appId, "com.sky.messenger.app");
+  assert.equal(config.server.hostname, "msg.cobaltinc.ru");
+  assert.equal(config.server.androidScheme, "https");
+  assert.equal(config.server.html5mode, false);
+  assert.equal(Object.hasOwn(config.server, "url"), false);
+  assert.match(prepare, /await cp\(distDir, publicDir/);
+  assert.match(prepare, /ANDROID_LOCAL_ASSETS_READY/);
+  assert.match(workflow, /prepare-web-assets\.mjs/);
+  assert.match(workflow, /npm test/);
+});
+
+test("native Android shell disables PWA service worker and install prompt only in the APK", () => {
+  assert.match(runtime, /Capacitor\.isNativePlatform\(\)/);
+  assert.match(runtime, /__SKY_NATIVE_ANDROID_APP__/);
+  assert.match(main, /const isSkyNativeAndroidApp = Boolean\(/);
+  assert.match(main, /if \(!isSkyNativeAndroidApp && "serviceWorker" in navigator/);
+  assert.match(main, /if \(isSkyNativeAndroidApp\) return;/);
+  assert.match(registration, /androidNativeMlsKeyBridge/);
+});
+
+test("APK registers AndroidKeyStore signing and real communication audio routing", () => {
+  assert.match(activity, /registerPlugin\(SkyNativeMlsKeyPlugin::class\.java\)/);
+  assert.match(activity, /registerPlugin\(SkyAudioRoutePlugin::class\.java\)/);
+  assert.match(keyPlugin, /@CapacitorPlugin\(name = "SkyNativeMlsKey"\)/);
+  assert.match(audioPlugin, /@CapacitorPlugin\(name = "SkyAudioRoute"\)/);
+  assert.match(audioPlugin, /setCommunicationDevice\(target\)/);
+  assert.match(audioPlugin, /clearCommunicationDevice\(\)/);
+  assert.match(manifest, /android\.permission\.RECORD_AUDIO/);
+  assert.match(manifest, /android\.permission\.CAMERA/);
+  assert.match(manifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
+});

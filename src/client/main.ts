@@ -1061,7 +1061,11 @@ const navigatorWithWebAppInstall = navigator as NavigatorWithWebAppInstall;
 const supportsWebAppInstall = typeof navigatorWithWebAppInstall.install === "function";
 const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const isStandalonePwa = window.matchMedia("(display-mode: standalone)").matches ||
+const isSkyNativeAndroidApp = Boolean(
+  (window as Window & { __SKY_NATIVE_ANDROID_APP__?: boolean }).__SKY_NATIVE_ANDROID_APP__,
+);
+const isStandalonePwa = isSkyNativeAndroidApp ||
+  window.matchMedia("(display-mode: standalone)").matches ||
   Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
 let deferredPwaInstallPrompt: DeferredPwaInstallPrompt | null = null;
 
@@ -1076,6 +1080,7 @@ if (isAppleMobile && pwaInstallHelp && !isStandalonePwa) {
 }
 
 window.addEventListener("beforeinstallprompt", (event: Event) => {
+  if (isSkyNativeAndroidApp) return;
   event.preventDefault();
   deferredPwaInstallPrompt = event as DeferredPwaInstallPrompt;
   if (pwaInstallPanel && !isStandalonePwa) pwaInstallPanel.hidden = false;
@@ -7713,7 +7718,7 @@ window.addEventListener("pagehide", () => {
 
 void bootstrapApplication();
 
-if ("serviceWorker" in navigator && window.isSecureContext) {
+if (!isSkyNativeAndroidApp && "serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
     void navigator.serviceWorker.register("/sw.js", {
       scope: "/",

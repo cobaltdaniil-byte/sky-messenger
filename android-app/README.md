@@ -1,12 +1,41 @@
-# SKY Android — closed test application
+# SKY Android application
 
-This is an installable Android application, separate from the PWA shortcut.
+This is the installable Android client for SKY, not a PWA shortcut.
+
+## App contents
 
 - Application ID: `com.sky.messenger.app`; minimum Android API 33.
-- The APK opens the SKY client from `https://msg.cobaltinc.ru` inside a Capacitor Android WebView. The loaded page stays on the same HTTPS origin as the service, preserving same-origin authentication cookies, API requests and the live WebSocket.
-- The Android package registers the tested Kotlin AndroidKeyStore plugin (`SkyNativeMlsKey`) and native communication audio route plugin (`SkyAudioRoute`). The existing client uses native device signing only inside this Android application; normal browsers keep the software-key path.
-- Internet access is required. This first phone-test build is not an offline client and is not a Play Store release.
-- Microphone and camera permissions are declared for WebRTC calls. Android asks when the WebView requests media.
-- The package has its own application ID and does not replace the earlier Keystore POC apps or their saved test identities.
+- The APK contains the exact production client built from this repository. HTML, JavaScript, CSS, icons and static assets are stored inside the APK; starting the app does not download the website's JavaScript.
+- The local app content uses the HTTPS origin `https://msg.cobaltinc.ru`. Existing same-origin `/api` requests, authentication cookies and the WebSocket keep using the SKY server.
+- The native Kotlin `SkyNativeMlsKey` plugin keeps the device-signing private key in AndroidKeyStore. Only the opaque key handle, public key and signatures cross the WebView bridge.
+- The native Kotlin `SkyAudioRoute` plugin switches calls between the earpiece and the loudspeaker.
+- Camera and microphone permissions support the existing WebRTC voice/video calls.
+- The website PWA install prompt and service-worker registration are disabled inside the Android application. The website/iPhone PWA code path remains unchanged.
 
-Build: `.github/workflows/android-product-apk.yml`; artifact: `sky-messenger-android-test-apk`.
+The UI is bundled locally; internet access is still required for account authentication, messaging, MLS synchronization, call signaling and other server-backed functions.
+
+## Build
+
+From the repository root:
+
+```bash
+npm install --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm test
+npm run build
+node android-app/scripts/prepare-web-assets.mjs
+```
+
+With JDK 21, Android SDK 37 / Build Tools 37.0.0, and Gradle 9.8.2:
+
+```bash
+gradle --no-daemon -p android-app :app:assembleDebug
+```
+
+APK output:
+
+`android-app/app/build/outputs/apk/debug/app-debug.apk`
+
+GitHub Actions uploads the artifact `sky-messenger-android-apk` for 14 days.
+
+The initial artifact is debug-signed for device testing. A stable update/release signature needs a persistent keystore managed outside the repository; no signing key is committed to source control.
