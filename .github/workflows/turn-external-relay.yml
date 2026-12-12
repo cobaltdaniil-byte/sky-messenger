@@ -124,7 +124,7 @@ jobs:
           ssh_to_vds "set -eu
             nohup turnutils_peer -L '$TURN_PEER_HOST' -p '$PEER_PORT' \
               > '$PEER_LOG_FILE' 2>&1 </dev/null &
-            echo \\$! > '$PEER_PID_FILE'
+            echo \$! > '$PEER_PID_FILE'
             for attempt in \$(seq 1 25); do
               if ss -lunH | grep -qE '[:.]$PEER_PORT[[:space:]]'; then
                 echo '[turn-check] Temporary external echo peer ready.'
