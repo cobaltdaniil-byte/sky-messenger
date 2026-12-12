@@ -6797,6 +6797,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
+  let acceptedWelcomeAny = false;
   try {
     await retryMlsConversationOutboxAutomatically(manager, conversationId);
     let cursor = backgroundMlsInboxCursors.get(conversationId);
@@ -6807,11 +6808,18 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
         deliveryLimit: 25,
       });
       acknowledgedAny ||= result.acknowledged > 0;
+      acceptedWelcomeAny ||= result.acceptedWelcomes.length > 0;
       if (result.nextCursor !== null) {
         cursor = result.nextCursor;
         backgroundMlsInboxCursors.set(conversationId, cursor);
       }
       if (result.acknowledged < 25 || result.nextCursor === null) break;
+    }
+    if (acceptedWelcomeAny) {
+      // The target device has just created its own local epoch. It is now safe
+      // to flush any already-encrypted packets that were waiting for this join.
+      mlsOutboxRetryNoLocalStateReported.delete(conversationId);
+      await retryMlsConversationOutboxAutomatically(manager, conversationId);
     }
     const backgroundConversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId);
@@ -7055,6 +7063,10 @@ async function syncActiveMlsConversation(): Promise<void> {
         mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) || mlsSyncBusy;
       }
       updateMlsComposerAvailability(activeMlsJoined);
+      if (activeMlsJoined) {
+        mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
+        void retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      }
       if (activeMlsJoined &&
           pendingMlsDraftSendConversationId === activeConversationId &&
           mlsMessageInput?.value.trim()) {
