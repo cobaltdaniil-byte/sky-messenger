@@ -45,6 +45,7 @@ interface ActiveCall {
   remoteIceCandidateTypes: Set<string>;
   relayCandidateMissingReported: boolean;
   relayProbeStarted: boolean;
+  relayProbeDetached: boolean;
   relayProbeSucceeded: boolean | null;
   relayProbeConnection: RTCPeerConnection | null;
   relayProbeTimer: number | null;
@@ -125,6 +126,7 @@ export class WebRtcCallController {
   private readonly diagnosticsCopyButton: HTMLButtonElement;
   private diagnosticEntries: Array<{ at: string; level: "info" | "warning" | "error"; message: string }> = [];
   private diagnosticMetadata = new Map<string, string>();
+  private detachedRelayProbeCall: ActiveCall | null = null;
   private readonly miniPanel: HTMLElement;
   private readonly miniOpenButton: HTMLButtonElement;
   private readonly miniEndButton: HTMLButtonElement;
@@ -423,6 +425,7 @@ export class WebRtcCallController {
       remoteIceCandidateTypes: new Set<string>(),
       relayCandidateMissingReported: false,
       relayProbeStarted: false,
+      relayProbeDetached: false,
       relayProbeSucceeded: null,
       relayProbeConnection: null,
       relayProbeTimer: null,
@@ -834,6 +837,7 @@ export class WebRtcCallController {
   }
 
   private resetDiagnostics(call: ActiveCall): void {
+    this.cancelDetachedRelayProbe();
     this.diagnosticEntries = [];
     this.diagnosticMetadata = new Map<string, string>([
       ["Тип звонка", call.media === "audio" ? "аудио" : "видео"],
@@ -849,6 +853,26 @@ export class WebRtcCallController {
     this.diagnosticsPanel.open = true;
     this.renderDiagnosticEntries();
     this.recordDiagnostic("info", "Диагностика включена; ожидаем сетевые события.");
+  }
+
+  private cancelDetachedRelayProbe(): void {
+    const call = this.detachedRelayProbeCall;
+    if (!call) return;
+    if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
+    if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
+    if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
+    call.relayProbeTimer = null;
+    call.relayProbeCompleteTimer = null;
+    call.relayProbeStartTimer = null;
+    call.relayProbeDetached = false;
+    if (call.relayProbeConnection) {
+      call.relayProbeConnection.onicecandidate = null;
+      call.relayProbeConnection.onicecandidateerror = null;
+      call.relayProbeConnection.onicegatheringstatechange = null;
+      call.relayProbeConnection.close();
+      call.relayProbeConnection = null;
+    }
+    this.detachedRelayProbeCall = null;
   }
 
   private setDiagnosticMetadata(key: string, value: string): void {
@@ -917,7 +941,8 @@ export class WebRtcCallController {
     }
 
     const runTransport = (index: number): void => {
-      if (this.call !== call) return;
+      if (this.call !== call &&
+          !(call.relayProbeDetached && this.detachedRelayProbeCall === call)) return;
       if (index >= transports.length) {
         const udp = results.get("udp") ?? (hasUdp ? "не проверен" : "нет в настройках");
         const tcp = results.get("tcp") ?? (hasTcp ? "не проверен" : "нет в настройках");
@@ -933,6 +958,11 @@ export class WebRtcCallController {
             ? "Итог TURN: как минимум один транспорт выдал relay-кандидат. Основной звонок проверяем отдельно."
             : "Итог TURN: ни UDP, ни TCP не выдали relay-кандидат на этом устройстве.",
         );
+        if (this.detachedRelayProbeCall === call) this.detachedRelayProbeCall = null;
+        call.relayProbeDetached = false;
+        if (this.call !== call) {
+          this.setStatus("Звонок завершён. Отдельная проверка TURN завершена; результаты сохранены в отчёте.");
+        }
         return;
       }
 
@@ -1019,11 +1049,14 @@ export class WebRtcCallController {
 
       void probe.createOffer()
         .then((offer) => {
-          if (completed || this.call !== call || call.relayProbeConnection !== probe) return;
+          if (completed ||
+              (this.call !== call && !(call.relayProbeDetached && this.detachedRelayProbeCall === call)) ||
+              call.relayProbeConnection !== probe) return;
           return probe.setLocalDescription(offer);
         })
         .catch((error: unknown) => {
-          if (completed || this.call !== call) return;
+          if (completed ||
+              (this.call !== call && !(call.relayProbeDetached && this.detachedRelayProbeCall === call))) return;
           const detail = error instanceof Error ? error.message : "неизвестная ошибка";
           complete(false, "TURN/" + transport.toUpperCase() + ": ошибка проверки: " + detail);
         });
@@ -1174,22 +1207,32 @@ export class WebRtcCallController {
 
   private finish(message?: string, keepDialog = false): void {
     const call = this.call;
+    const preserveRelayProbe = Boolean(call?.relayProbeStarted && call.relayProbeConnection);
+    if (call && preserveRelayProbe) {
+      // The diagnostic probe outlives the media call so UDP/TCP results remain available.
+      call.relayProbeDetached = true;
+      this.detachedRelayProbeCall = call;
+      keepDialog = true;
+      message = message ?? "Звонок завершён. Дожидаемся результатов проверки TURN…";
+    }
     this.call = null;
     this.miniPanel.hidden = true;
     if (call) {
       if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
       if (call.durationTimer !== null) window.clearInterval(call.durationTimer);
       if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
-      if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
-      if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
-      call.relayProbeTimer = null;
-      call.relayProbeCompleteTimer = null;
-      if (call.relayProbeConnection) {
-        call.relayProbeConnection.onicecandidate = null;
-        call.relayProbeConnection.onicecandidateerror = null;
-        call.relayProbeConnection.onicegatheringstatechange = null;
-        call.relayProbeConnection.close();
-        call.relayProbeConnection = null;
+      if (!preserveRelayProbe) {
+        if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
+        if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
+        call.relayProbeTimer = null;
+        call.relayProbeCompleteTimer = null;
+        if (call.relayProbeConnection) {
+          call.relayProbeConnection.onicecandidate = null;
+          call.relayProbeConnection.onicecandidateerror = null;
+          call.relayProbeConnection.onicegatheringstatechange = null;
+          call.relayProbeConnection.close();
+          call.relayProbeConnection = null;
+        }
       }
       if (call.pc) {
         call.pc.onicecandidate = null;
