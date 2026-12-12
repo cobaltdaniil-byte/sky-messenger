@@ -280,7 +280,7 @@ if [[ -f /etc/default/coturn ]]; then
     printf '\nTURNSERVER_ENABLED=1\n' >> /etc/default/coturn
   fi
 else
-  printf 'TURNSERVER_ENABLED=1\\n' > /etc/default/coturn
+  printf 'TURNSERVER_ENABLED=1\n' > /etc/default/coturn
 fi
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
   ufw allow 3478/udp >/dev/null
