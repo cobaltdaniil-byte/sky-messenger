@@ -42,6 +42,11 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(source, /id="sky-call-diagnostics-log"/);
   assert.match(source, /id="sky-call-diagnostics-copy"/);
   assert.match(controller, /onicecandidateerror/);
+  assert.match(controller, /private async recordSelectedIceRoute/);
+  assert.match(controller, /selectedCandidatePairId/);
+  assert.match(controller, /Выбранный ICE-маршрут/);
+  assert.match(controller, /Запасной STUN\/TURN-маршрут не ответил после подключения/);
+  assert.match(controller, /mediaAlreadyConnected \? "warning" : "error"/);
   assert.match(controller, /noteMissingRelayCandidate/);
   assert.match(controller, /private probeTurnRelay/);
   assert.match(controller, /iceTransportPolicy:\s*"relay"/);
