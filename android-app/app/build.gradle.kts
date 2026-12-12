@@ -14,6 +14,16 @@ android {
         versionName = "0.1.0"
     }
 
+    buildTypes {
+        debug {
+            // Keep diagnostic APKs side-by-side with the regular SKY app.
+            // This avoids replacing an installed app or disturbing its local Keystore/data.
+            applicationIdSuffix = ".ice-test"
+            versionNameSuffix = "-ice-test"
+            resValue("string", "app_name", "SKY ICE TEST")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
