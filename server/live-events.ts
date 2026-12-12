@@ -3,7 +3,7 @@ import { WebSocket as WebSocketClass } from "ws";
 import type { DurableObjectNamespace, DurableObjectStub } from "../src/env.js";
 
 export interface SkyLiveEventPayload {
-  type: "message.created" | "conversation.changed" | "receipt.updated";
+  type: "message.created" | "conversation.changed" | "receipt.updated" | "call.changed";
   conversationId: string | null;
   createdAt: number;
 }
@@ -89,7 +89,7 @@ export class NodeLiveEventsHub {
               return new Response("Invalid event", { status: 400 });
             }
             const value = event as SkyLiveEventPayload;
-            if (!["message.created", "conversation.changed", "receipt.updated"].includes(value.type) ||
+            if (!["message.created", "conversation.changed", "receipt.updated", "call.changed"].includes(value.type) ||
                 !(value.conversationId === null || typeof value.conversationId === "string") ||
                 !Number.isSafeInteger(value.createdAt) || value.createdAt <= 0) {
               return new Response("Invalid event", { status: 400 });
