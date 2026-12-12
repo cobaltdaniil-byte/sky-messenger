@@ -4602,7 +4602,9 @@ async function waitForMlsGroupOperationIdle(
   timeoutMs = 15_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId)) {
+  while (mlsSyncInFlight.has(conversationId) ||
+      backgroundMlsSyncInFlight.has(conversationId) ||
+      isMlsSendBusy(conversationId)) {
     if (Date.now() >= deadline) {
       throw new Error(
         "MLS-операция этой группы не завершилась вовремя " +
@@ -4616,7 +4618,8 @@ async function waitForMlsGroupOperationIdle(
 }
 
 async function waitForMlsConversationSyncIdle(conversationId: string): Promise<void> {
-  while (mlsSyncInFlight.has(conversationId)) {
+  while (mlsSyncInFlight.has(conversationId) ||
+      backgroundMlsSyncInFlight.has(conversationId)) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
   }
 }
