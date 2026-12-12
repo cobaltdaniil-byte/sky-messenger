@@ -804,7 +804,7 @@ const callDialog = document.createElement("dialog");
 callDialog.id = "sky-call-dialog";
 callDialog.className = "sky-call-dialog";
 callDialog.setAttribute("aria-labelledby", "sky-call-title");
-callDialog.innerHTML = \`
+callDialog.innerHTML = `
   <section class="sky-call-screen">
     <header class="sky-call-topbar">
       <span class="sky-call-brand">SKY</span>
@@ -860,7 +860,7 @@ callDialog.innerHTML = \`
       </div>
       <p class="sky-call-footer-note">Звук и видео передаются по защищённому медиаканалу.</p>
     </footer>
-  </section>\`;
+  </section>`;
 app.append(callDialog);
 
 // Place the global header inside the chat list so the desktop workspace follows
