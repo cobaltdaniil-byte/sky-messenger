@@ -1831,8 +1831,9 @@ WHERE conversation_uuid = ?
       group_name: string;
       description: string;
       created_by_device_uuid: string;
-      creator_device_active: number;
-      creator_device_joined: number;
+      // SQLite returns EXISTS as 0/1; PostgreSQL returns booleans.
+      creator_device_active: number | boolean;
+      creator_device_joined: number | boolean;
     };
     const loadGroup = () => env.DB!.prepare(`
       SELECT c.created_by, g.group_name, g.description, g.created_by_device_uuid,
@@ -1863,8 +1864,8 @@ WHERE conversation_uuid = ?
 
     const creatorDevice = group.created_by === account.accountUuid &&
       group.created_by_device_uuid === account.deviceId &&
-      group.creator_device_active === 1 &&
-      group.creator_device_joined === 1;
+      Boolean(group.creator_device_active) &&
+      Boolean(group.creator_device_joined);
 
     if (request.method === "GET") {
       try {
