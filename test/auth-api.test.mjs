@@ -161,6 +161,7 @@ test("login finish returns the serialized password envelope for local unwrap", a
       account,
       passwordKeyEnvelope: serializedEnvelope,
       recoveryKeyEnvelope: recoveryEnvelope,
+      privateProfileEnvelope: serializedEnvelope,
       recoveryConfigured: true,
     });
   });
@@ -171,6 +172,7 @@ test("login finish returns the serialized password envelope for local unwrap", a
   });
   assert.equal(result.passwordKeyEnvelope, serializedEnvelope);
   assert.equal(result.recoveryKeyEnvelope, recoveryEnvelope);
+  assert.equal(result.privateProfileEnvelope, serializedEnvelope);
   assert.equal(result.recoveryConfigured, true);
 });
 
