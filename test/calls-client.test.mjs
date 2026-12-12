@@ -52,6 +52,12 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.ok(controller.includes("transport=(udp|tcp)"));
   assert.match(controller, /Проверяем TURN по отдельности/);
   assert.match(controller, /\["udp", "tcp"\] as const/);
+  assert.match(controller, /private detachedRelayProbeCall: ActiveCall \| null = null/);
+  assert.match(controller, /private cancelDetachedRelayProbe\(\): void/);
+  assert.match(controller, /const preserveRelayProbe = Boolean\(call\?\.relayProbeStarted && call\.relayProbeConnection\)/);
+  assert.match(controller, /call\.relayProbeDetached = true/);
+  assert.match(controller, /call\.relayProbeDetached && this\.detachedRelayProbeCall === call/);
+  assert.match(controller, /диагностическая проверка UDP\/TCP продолжает работу/);
   assert.match(controller, /TURN\/TCP отклонён браузером/);
   assert.match(controller, /UDP: " \+ udp \+ "; TCP: " \+ tcp/);
   assert.match(controller, /remoteIceCandidateTypes/);
