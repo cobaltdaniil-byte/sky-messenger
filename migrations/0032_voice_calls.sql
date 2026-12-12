@@ -60,6 +60,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS voice_call_signals_single_answer
 CREATE INDEX IF NOT EXISTS voice_call_signals_cursor
   ON voice_call_signals(call_uuid, created_at, signal_uuid);
 
+-- A participant cannot be in two active calls, including a crossed caller/callee pair.
+CREATE TRIGGER IF NOT EXISTS voice_calls_require_idle_participants
+BEFORE INSERT ON voice_calls
+WHEN EXISTS (
+  SELECT 1 FROM voice_calls active
+  WHERE active.status IN ('ringing', 'accepted')
+    AND (
+      active.caller_account_uuid IN (NEW.caller_account_uuid, NEW.callee_account_uuid)
+      OR active.callee_account_uuid IN (NEW.caller_account_uuid, NEW.callee_account_uuid)
+    )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'voice_call_participant_already_active');
+END;
+
 -- Defense in depth: a call must always belong to exactly two active participants
 -- of a direct conversation, and its caller device must be a live device of caller.
 CREATE TRIGGER IF NOT EXISTS voice_calls_require_direct_members
