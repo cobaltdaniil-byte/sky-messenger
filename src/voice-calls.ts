@@ -385,6 +385,14 @@ export async function handleVoiceCallRequest(
   if (!isCaller && !isCallee) return json({ error: "voice_call_not_found" }, 404);
 
   if (action === "" && request.method === "GET") {
+    if (row.status === "ringing" && row.expires_at <= now) {
+      await env.DB.prepare(`
+        UPDATE voice_calls SET status = 'missed', ended_at = ?
+        WHERE call_uuid = ? AND status = 'ringing' AND expires_at <= ?
+      `).bind(now, callId, now).run();
+      const expired = await activeCallRow(env.DB, callId);
+      if (expired) return json({ call: toPublicCall(expired, account.accountUuid) });
+    }
     return json({ call: toPublicCall(row, account.accountUuid) });
   }
 
