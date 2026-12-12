@@ -112,6 +112,8 @@ export interface GroupMembersResult {
   members: GroupMemberEntry[];
   pendingInvite: GroupPendingInvite | null;
   isCreatorDevice: boolean;
+  isJoinedDevice: boolean;
+  isJoinedAccount: boolean;
   canInvite: boolean;
   canManageAdmins: boolean;
   canEditDetails: boolean;

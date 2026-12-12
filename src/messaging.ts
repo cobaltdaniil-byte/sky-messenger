@@ -1834,7 +1834,11 @@ WHERE conversation_uuid = ?
                   ELSE 'member'
                 END AS role,
                 CASE
-                  WHEN joined.account_uuid IS NOT NULL THEN 'joined'
+                  WHEN EXISTS (
+                    SELECT 1 FROM conversation_group_devices joined
+                    WHERE joined.conversation_uuid = member.conversation_uuid
+                      AND joined.account_uuid = member.account_uuid
+                  ) THEN 'joined'
                   WHEN pending.account_uuid IS NOT NULL THEN 'pending'
                   ELSE 'not_joined'
                 END AS status
@@ -1843,9 +1847,6 @@ WHERE conversation_uuid = ?
               LEFT JOIN conversation_group_admins admin
                 ON admin.conversation_uuid = member.conversation_uuid
                AND admin.account_uuid = member.account_uuid
-              LEFT JOIN conversation_group_devices joined
-                ON joined.conversation_uuid = member.conversation_uuid
-               AND joined.account_uuid = member.account_uuid
               LEFT JOIN conversation_group_pending_invites pending
                 ON pending.conversation_uuid = member.conversation_uuid
                AND pending.account_uuid = member.account_uuid
@@ -1867,15 +1868,16 @@ WHERE conversation_uuid = ?
                 ), '[]') AS identity_public_ids_json,
                 CASE WHEN account.account_uuid = ? THEN 'owner' ELSE 'member' END AS role,
                 CASE
-                  WHEN joined.account_uuid IS NOT NULL THEN 'joined'
+                  WHEN EXISTS (
+                    SELECT 1 FROM conversation_group_devices joined
+                    WHERE joined.conversation_uuid = member.conversation_uuid
+                      AND joined.account_uuid = member.account_uuid
+                  ) THEN 'joined'
                   WHEN pending.account_uuid IS NOT NULL THEN 'pending'
                   ELSE 'not_joined'
                 END AS status
               FROM conversation_members member
               INNER JOIN accounts account ON account.account_uuid = member.account_uuid
-              LEFT JOIN conversation_group_devices joined
-                ON joined.conversation_uuid = member.conversation_uuid
-               AND joined.account_uuid = member.account_uuid
               LEFT JOIN conversation_group_pending_invites pending
                 ON pending.conversation_uuid = member.conversation_uuid
                AND pending.account_uuid = member.account_uuid
@@ -1916,12 +1918,26 @@ WHERE conversation_uuid = ?
               WHERE admin.conversation_uuid = ?
                 AND admin.account_uuid = ?
                 AND joined.device_uuid = ?
+              LIMIT 1
             `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
           : Promise.resolve(null);
-        const [memberRows, pendingInvite, adminDevice] = await Promise.all([
+        const joinedDevicePromise = account.deviceId
+          ? env.DB.prepare(`
+              SELECT 1 AS ok FROM conversation_group_devices
+              WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+            `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
+          : Promise.resolve(null);
+        const joinedAccountPromise = env.DB.prepare(`
+          SELECT 1 AS ok FROM conversation_group_devices
+          WHERE conversation_uuid = ? AND account_uuid = ?
+          LIMIT 1
+        `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
+        const [memberRows, pendingInvite, adminDevice, joinedDevice, joinedAccount] = await Promise.all([
           memberRowsPromise,
           pendingInvitePromise,
           adminDevicePromise,
+          joinedDevicePromise,
+          joinedAccountPromise,
         ]);
         return json({
           ok: true,
@@ -1948,6 +1964,8 @@ WHERE conversation_uuid = ?
             stage: pendingInvite.stage,
           } : null,
           isCreatorDevice: creatorDevice,
+          isJoinedDevice: Boolean(joinedDevice),
+          isJoinedAccount: Boolean(joinedAccount),
           canInvite: creatorDevice && pendingInvite === null,
           canManageAdmins: creatorDevice && adminRolesAvailable,
           canEditDetails: creatorDevice || Boolean(adminDevice),
