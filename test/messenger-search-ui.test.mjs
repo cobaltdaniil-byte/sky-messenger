@@ -13,7 +13,7 @@ test("chat search closes when Android soft keyboard is dismissed", () => {
 
 test("chat search clears its filter and releases keyboard focus when closed", () => {
   assert.match(main, /document\.activeElement === mainSearchInput\) mainSearchInput\.blur\(\)/);
-  assert.match(main, /filterMessengerLists\("\"\)/);
+  assert.ok(main.includes('filterMessengerLists("");'));
 });
 
 test("chat search icon follows the account chip and has no frame or fill", () => {
