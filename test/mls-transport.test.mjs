@@ -988,6 +988,54 @@ class MemoryTransportDb {
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO mls_device_delivery_receipts")) {
+          // A direct-chat Welcome is delivered only to the exact device whose
+          // claimed KeyPackage it contains.
+          if (sql.includes("FROM conversation_members member") &&
+              sql.includes("AND device.device_uuid = ?")) {
+            const [deliveryId, conversation, senderDeviceId, targetDeviceId] = values;
+            const target = db.devices.get(targetDeviceId);
+            if (target && target.active && target.deviceId !== senderDeviceId &&
+                db.members.has(conversation + ":" + target.accountUuid)) {
+              db.receipts.set(deliveryId + ":" + targetDeviceId, {
+                deliveryId,
+                accountUuid: target.accountUuid,
+                deviceId: targetDeviceId,
+                deliveredAt: null,
+                readAt: null,
+              });
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          }
+
+          // Direct-chat Commit/application receipts go only to known MLS leaves.
+          if (sql.includes("FROM mls_direct_device_memberships member")) {
+            const [deliveryId, conversation, senderDeviceId, excludedDeviceId, excludedDeviceIdAgain] = values;
+            if (excludedDeviceId !== excludedDeviceIdAgain) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            let changes = 0;
+            for (const device of db.devices.values()) {
+              if (device.active &&
+                  db.members.has(conversation + ":" + device.accountUuid) &&
+                  db.directDeviceMemberships.has(
+                    conversation + ":" + device.accountUuid + ":" + device.deviceId,
+                  ) &&
+                  device.deviceId !== senderDeviceId &&
+                  (excludedDeviceId === null || device.deviceId !== excludedDeviceId)) {
+                db.receipts.set(deliveryId + ":" + device.deviceId, {
+                  deliveryId,
+                  accountUuid: device.accountUuid,
+                  deviceId: device.deviceId,
+                  deliveredAt: null,
+                  readAt: null,
+                });
+                changes += 1;
+              }
+            }
+            return { success: true, meta: { changes } };
+          }
+
           // A normal group Commit/application receipt is created only for
           // device rows already admitted to the MLS epoch. Account-level
           // conversation membership alone must not receive group ciphertext.
@@ -1180,6 +1228,8 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
   activateTestDevice(db, account, coordinatorA);
   db.devices.set(coordinatorB.device.deviceId, coordinatorB.device);
   db.devices.set(target.device.deviceId, target.device);
+  db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + coordinatorA.device.deviceId);
+  db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + coordinatorB.device.deviceId);
 
   const claimPath = `${CONVERSATION_PREFIX}${conversationId}/mls/device-revocations/${target.device.deviceId}/claim`;
   const claim = async (record) => {
@@ -1994,6 +2044,9 @@ test("MLS invitation Commit excludes only the target device while still reaching
     [account, sender], [recipientAccount, target], [recipientAccount, sibling], [existingAccount, existing],
   ]) activateTestDevice(db, accountData, record);
   db.publicIds.set(existingAccount.publicId, existingAccount.accountUuid);
+  db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + sender.device.deviceId);
+  db.directDeviceMemberships.add(conversationId + ":" + recipientAccount.accountUuid + ":" + sibling.device.deviceId);
+  db.directDeviceMemberships.add(conversationId + ":" + existingAccount.accountUuid + ":" + existing.device.deviceId);
 
   const excludedPackageId = "223e4567-e89b-42d3-a456-426614174103";
   const now = Date.now();
