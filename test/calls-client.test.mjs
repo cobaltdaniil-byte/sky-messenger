@@ -20,6 +20,7 @@ test("the WebRTC controller loads TURN settings and handles ICE state changes", 
   assert.match(source, /setRemoteDescription/);
   assert.match(source, /addIceCandidate/);
   assert.match(source, /iceConnectionState/);
+  assert.match(source, /type === "call.accepted"[\\s\\S]*?renderActions\\("active"/);
   assert.match(source, /connection_timeout/);
   assert.match(source, /type: "call\.connected"/);
   assert.match(source, /track\.stop\(\)/);

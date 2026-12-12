@@ -85,8 +85,7 @@ sudo -u skyapp -H -- bash -lc '
 # Provision a persistent private TURN REST secret. Do not rotate it on every deploy:
 # coturn and the authenticated API must use the exact same value.
 if [[ ! -s "$TURN_ENV" ]]; then
-  command -v openssl >/dev/null 2>&1 || fail "openssl is required to provision TURN credentials."
-  TURN_SECRET="$(openssl rand -hex 32)"
+  TURN_SECRET="$(node --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("hex"))')"
   umask 077
   printf 'TURN_SHARED_SECRET=%s\nTURN_PUBLIC_IP=%s\n' "$TURN_SECRET" "$EXPECTED_IPV4" > "$TURN_ENV"
 fi

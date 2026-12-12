@@ -216,6 +216,7 @@ export class WebRtcCallController {
     if (type === "call.accepted") {
       const call = this.call;
       if (call?.role === "caller") {
+        this.renderActions("active", call.media);
         this.setStatus("Собеседник ответил. Подключаем устройства…");
       }
       return;
@@ -269,6 +270,7 @@ export class WebRtcCallController {
     }
 
     if (type === "call.ended") {
+      if (!this.call) return;
       const reason = endedReason(signal.reason);
       const connectionFailure = signal.reason === "connection_timeout" ||
         signal.reason === "connection_lost" || signal.reason === "connection_error";
@@ -491,6 +493,7 @@ export class WebRtcCallController {
       } else if (state === "disconnected") {
         this.setStatus("Связь прервалась. Пытаемся восстановить…");
       } else if (state === "failed") {
+        if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
         this.finish(call.relayAvailable
           ? "Не удалось установить соединение даже через ретранслятор. Проверь интернет и доступность сети."
           : "Прямое соединение не удалось. На сервере пока недоступен ретранслятор TURN.",
@@ -504,6 +507,7 @@ export class WebRtcCallController {
       } else if (pc.connectionState === "connecting") {
         this.setStatus("Подключаем аудио и видео…");
       } else if (pc.connectionState === "failed") {
+        if (call.callId) this.sendSignal({ type: "call.end", callId: call.callId });
         this.finish(call.relayAvailable
           ? "Не удалось соединить устройства. Проверь подключение к интернету."
           : "Для этой сети нужен TURN-ретранслятор, но сервер его не выдал.",
