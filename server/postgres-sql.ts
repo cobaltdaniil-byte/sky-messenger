@@ -245,7 +245,28 @@ function convertTrigger(statement: string): string | null {
 /** Convert the SQLite D1 migration subset used by this project into PostgreSQL SQL. */
 export function convertSqliteMigrationToPostgres(sql: string): string {
   const output: string[] = [];
-  for (const original of splitMigrationStatements(sql)) {
+  const statements = splitMigrationStatements(sql);
+  const triggerTables = new Map<string, string>();
+
+  // DROP TRIGGER in SQLite names only the trigger. PostgreSQL also requires
+  // its owning table. Build the map from the complete migration first because
+  // safe rebuilds intentionally drop a trigger before recreating it later.
+  for (const statement of statements) {
+    const triggerDefinition = statement.match(
+      /^CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][\w]*)\s+(?:BEFORE|AFTER)\s+[\s\S]*?\s+ON\s+([A-Za-z_][\w]*)/i,
+    );
+    if (triggerDefinition?.[1] && triggerDefinition[2]) {
+      triggerTables.set(triggerDefinition[1], triggerDefinition[2]);
+    }
+  }
+
+  const legacyTriggerTables = new Map<string, string>([
+    ["account_admin_roles_sync_admin_insert", "account_admin_roles"],
+    ["account_admin_roles_sync_admin_update", "account_admin_roles"],
+    ["account_admin_roles_sync_admin_delete", "account_admin_roles"],
+  ]);
+
+  for (const original of statements) {
     const statement = original.trim();
     if (!statement) continue;
 
@@ -256,10 +277,15 @@ export function convertSqliteMigrationToPostgres(sql: string): string {
     }
 
     const sqliteTriggerDrop = statement.match(
-      /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+(account_admin_roles_sync_admin_(?:insert|update|delete))\s*;?$/i,
+      /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+([A-Za-z_][\w]*)\s*;?$/i,
     );
-    if (sqliteTriggerDrop) {
-      output.push("DROP TRIGGER IF EXISTS " + sqliteTriggerDrop[1] + " ON account_admin_roles;");
+    if (sqliteTriggerDrop?.[1]) {
+      const triggerName = sqliteTriggerDrop[1];
+      const table = triggerTables.get(triggerName) ?? legacyTriggerTables.get(triggerName);
+      if (!table) {
+        throw new Error("Cannot translate SQLite trigger drop without a known table: " + triggerName);
+      }
+      output.push("DROP TRIGGER IF EXISTS " + triggerName + " ON " + table + ";");
       continue;
     }
 

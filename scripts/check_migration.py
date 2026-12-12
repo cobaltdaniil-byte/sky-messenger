@@ -3367,3 +3367,338 @@ else:
     raise AssertionError("A device must have only one KeyPackage rate-limit counter per window")
 
 print("SKY per-device MLS KeyPackage rate-limit migration constraints passed.")
+
+
+# Seed one legacy in-flight named-group invitation using the pre-0031 schema.
+# Migration 0031 must infer its source device from the unique old group membership
+# and preserve retry/finalize semantics after adding sender-device binding columns.
+connection.execute(
+    "DELETE FROM mls_group_member_removal_coordinators WHERE conversation_uuid = ? AND removed_account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+connection.execute(
+    "DELETE FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+legacy_package_id = "70000000-0000-4000-8000-000000000034"
+legacy_commit_id = "70000000-0000-4000-8000-000000000035"
+legacy_welcome_id = "70000000-0000-4000-8000-000000000036"
+legacy_invite_time = rejoin_created_at + 10
+connection.execute(
+    "INSERT INTO conversation_group_pending_invites (conversation_uuid, account_uuid, created_at) VALUES (?, ?, ?)",
+    ("group-conversation", "third-account", legacy_invite_time),
+)
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        legacy_package_id, "third-account", "group-third-device",
+        sqlite3.Binary(b"legacy-group-key-package"), "E" * 43, "F" * 86,
+        legacy_invite_time, legacy_invite_time + 86_400_000,
+        "owner-account", legacy_invite_time + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        legacy_commit_id, "group-conversation", "owner-account",
+        "legacy-group-commit-0031", sqlite3.Binary(b"legacy-group-commit"),
+        "G" * 43, legacy_invite_time + 1, legacy_invite_time + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_exclusions (
+        delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?, ?)
+    """,
+    (
+        legacy_commit_id, "third-account", "group-third-device",
+        legacy_package_id, legacy_invite_time + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, recipient_uuid, key_package_uuid,
+        client_message_id, packet_type, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'welcome', ?, ?, ?, ?)
+    """,
+    (
+        legacy_welcome_id, "group-conversation", "owner-account", "third-account",
+        legacy_package_id, "legacy-group-welcome-0031",
+        sqlite3.Binary(b"legacy-group-welcome"), "H" * 43,
+        legacy_invite_time + 1, legacy_invite_time + 1 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_pending_invites
+    SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?, welcome_delivery_uuid = ?
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    (
+        "group-third-device", legacy_package_id, legacy_commit_id, legacy_welcome_id,
+        "group-conversation", "third-account",
+    ),
+)
+
+# Migration 0031: add separately authorized MLS membership for each account device.
+# All pre-existing group/device memberships, group conversations, and pending
+# invitations must survive the table rebuild unchanged.
+existing_group_device_rows = connection.execute(
+    "SELECT conversation_uuid, account_uuid, device_uuid, joined_at "
+    "FROM conversation_group_devices ORDER BY conversation_uuid, account_uuid, device_uuid"
+).fetchall()
+existing_group_pending_rows = connection.execute(
+    "SELECT conversation_uuid, account_uuid, device_uuid, key_package_uuid, "
+    "commit_delivery_uuid, welcome_delivery_uuid, created_at "
+    "FROM conversation_group_pending_invites ORDER BY conversation_uuid"
+).fetchall()
+device_membership_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0031_mls_device_scoped_group_membership.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_membership_sql)
+
+# Cross-table epoch guards must survive rebuilding both MLS membership tables.
+required_group_epoch_triggers = {
+    "conversation_group_devices_require_creator_or_accepted_welcome",
+    "conversation_group_admins_require_joined_non_owner",
+    "conversation_group_invite_links_require_creator_device",
+    "conversation_group_pending_invites_require_matching_commit_and_welcome",
+    "conversation_group_pending_invites_block_member_removal",
+    "conversation_group_pending_invites_reset_committed_member_removal",
+    "mls_group_member_removal_coordinators_require_valid_claim",
+    "mls_group_member_removal_coordinators_commit_once",
+    "mls_device_revocation_coordinators_block_group_epoch_conflicts",
+}
+installed_group_epoch_triggers = {
+    row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+    ).fetchall()
+}
+missing_group_epoch_triggers = required_group_epoch_triggers - installed_group_epoch_triggers
+assert not missing_group_epoch_triggers, (
+    "Migration 0031 must restore every cross-table group epoch guard: "
+    + ", ".join(sorted(missing_group_epoch_triggers))
+)
+
+assert connection.execute(
+    "SELECT conversation_uuid, account_uuid, device_uuid, joined_at "
+    "FROM conversation_group_devices ORDER BY conversation_uuid, account_uuid, device_uuid"
+).fetchall() == existing_group_device_rows, "Migration 0031 must preserve every existing MLS group device membership"
+assert connection.execute(
+    "SELECT conversation_uuid, account_uuid, device_uuid, key_package_uuid, "
+    "commit_delivery_uuid, welcome_delivery_uuid, created_at "
+    "FROM conversation_group_pending_invites ORDER BY conversation_uuid"
+).fetchall() == existing_group_pending_rows, "Migration 0031 must preserve any outstanding group invitation state"
+
+assert connection.execute(
+    "SELECT sender_device_uuid FROM mls_deliveries WHERE delivery_uuid = ?",
+    (legacy_commit_id,),
+).fetchone() == ("group-owner-device",), "Migration 0031 must backfill the legacy group Commit sender device"
+assert connection.execute(
+    "SELECT claimed_by_device_uuid FROM mls_key_packages WHERE package_uuid = ?",
+    (legacy_package_id,),
+).fetchone() == ("group-owner-device",), "Migration 0031 must backfill the legacy claimed KeyPackage source device"
+
+# Remove only this migration-test fixture; no real group state is ever cleared.
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "third-account"),
+)
+
+group_device_pk = [
+    row[1] for row in sorted(
+        connection.execute("PRAGMA table_info(conversation_group_devices)").fetchall(),
+        key=lambda item: item[5] if item[5] else 999,
+    ) if row[5]
+]
+assert group_device_pk == [
+    "conversation_uuid", "account_uuid", "device_uuid"
+], "MLS group membership must be unique per device, not per account"
+
+package_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_key_packages)").fetchall()
+}
+delivery_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(mls_deliveries)").fetchall()
+}
+pending_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(conversation_group_pending_invites)").fetchall()
+}
+assert "claimed_by_device_uuid" in package_columns
+assert "sender_device_uuid" in delivery_columns
+assert "device_welcome_delivery_uuid" in pending_columns
+
+# Register a second active device for the owner. It is not a group member yet.
+secondary_device_id = "group-owner-secondary-device-v2"
+connection.execute(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (
+        secondary_device_id, "owner-account", "P" * 43, "sky-owner-secondary-device-fingerprint-0031",
+        backup_now + 100, backup_now + 100,
+    ),
+)
+
+# The already-joined primary device requests a serialized, same-account rejoin.
+connection.execute(
+    """
+    INSERT INTO conversation_group_pending_invites (
+        conversation_uuid, account_uuid, created_at
+    ) VALUES (?, ?, ?)
+    """,
+    ("group-conversation", "owner-account", backup_now + 101),
+)
+
+self_package_id = "70000000-0000-4000-8000-000000000031"
+self_commit_id = "70000000-0000-4000-8000-000000000032"
+self_welcome_id = "70000000-0000-4000-8000-000000000033"
+self_delivery_time = backup_now + 102
+connection.execute(
+    """
+    INSERT INTO mls_key_packages (
+        package_uuid, account_uuid, device_uuid, payload, payload_sha256,
+        attestation_signature, created_at, expires_at, claimed_by_account_uuid,
+        claimed_by_device_uuid, claimed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        self_package_id, "owner-account", secondary_device_id,
+        sqlite3.Binary(b"secondary-device-key-package"), "A" * 43, "B" * 86,
+        self_delivery_time, self_delivery_time + 86_400_000,
+        "owner-account", "group-owner-device", self_delivery_time + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid,
+        recipient_uuid, key_package_uuid, client_message_id, packet_type,
+        payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, NULL, NULL, ?, 'commit', ?, ?, ?, ?)
+    """,
+    (
+        self_commit_id, "group-conversation", "owner-account", "group-owner-device",
+        "self-device-commit-0031", sqlite3.Binary(b"secondary-device-commit"),
+        "C" * 43, self_delivery_time + 2, self_delivery_time + 2 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_delivery_exclusions (
+        delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
+    ) VALUES (?, ?, ?, ?, ?)
+    """,
+    (
+        self_commit_id, "owner-account", secondary_device_id,
+        self_package_id, self_delivery_time + 2,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO mls_device_welcome_deliveries (
+        delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid,
+        recipient_uuid, recipient_device_uuid, key_package_uuid,
+        client_message_id, payload, payload_sha256, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        self_welcome_id, "group-conversation", "owner-account", "group-owner-device",
+        "owner-account", secondary_device_id, self_package_id,
+        "self-device-welcome-0031", sqlite3.Binary(b"secondary-device-welcome"),
+        "D" * 43, self_delivery_time + 3, self_delivery_time + 3 + 86_400_000,
+    ),
+)
+connection.execute(
+    """
+    UPDATE conversation_group_pending_invites
+    SET device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?,
+        device_welcome_delivery_uuid = ?
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    (
+        secondary_device_id, self_package_id, self_commit_id, self_welcome_id,
+        "group-conversation", "owner-account",
+    ),
+)
+
+# Before this exact target device accepts its Welcome, it must not be a member.
+try:
+    connection.execute(
+        """
+        INSERT INTO conversation_group_devices (
+            conversation_uuid, account_uuid, device_uuid, joined_at
+        ) VALUES (?, ?, ?, ?)
+        """,
+        ("group-conversation", "owner-account", secondary_device_id, self_delivery_time + 4),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A sibling device must not join its group before accepting its own Welcome")
+
+# The ACK path records acceptance first, then adds a separate MLS device leaf.
+connection.execute(
+    "UPDATE mls_device_welcome_deliveries SET delivered_at = ? WHERE delivery_uuid = ?",
+    (self_delivery_time + 5, self_welcome_id),
+)
+connection.execute(
+    """
+    INSERT INTO conversation_group_devices (
+        conversation_uuid, account_uuid, device_uuid, joined_at
+    )
+    SELECT pending.conversation_uuid, pending.account_uuid, pending.device_uuid, ?
+    FROM conversation_group_pending_invites pending
+    INNER JOIN mls_device_welcome_deliveries welcome
+      ON welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+     AND welcome.conversation_uuid = pending.conversation_uuid
+     AND welcome.recipient_uuid = pending.account_uuid
+     AND welcome.recipient_device_uuid = pending.device_uuid
+     AND welcome.key_package_uuid = pending.key_package_uuid
+     AND welcome.delivered_at IS NOT NULL
+    WHERE pending.conversation_uuid = ?
+      AND pending.account_uuid = ?
+      AND pending.device_uuid = ?
+      AND pending.device_welcome_delivery_uuid = ?
+    """,
+    (
+        self_delivery_time + 6, "group-conversation", "owner-account",
+        secondary_device_id, self_welcome_id,
+    ),
+)
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM conversation_group_devices
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "owner-account"),
+).fetchone() == (2,), "The same account must retain distinct, independently joined MLS device leaves"
+
+connection.execute(
+    "DELETE FROM conversation_group_pending_invites WHERE conversation_uuid = ? AND account_uuid = ?",
+    ("group-conversation", "owner-account"),
+)
+assert connection.execute(
+    """
+    SELECT COUNT(*) FROM conversation_group_devices
+    WHERE conversation_uuid = ? AND account_uuid = ?
+    """,
+    ("group-conversation", "owner-account"),
+).fetchone() == (2,), "Clearing the pending slot must not remove joined device leaves"
+
+print("SKY same-account MLS device Welcome/ACK membership checks passed.")

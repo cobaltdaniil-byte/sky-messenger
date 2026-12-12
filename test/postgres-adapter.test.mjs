@@ -76,11 +76,25 @@ test("SQLite trigger drops are translated to PostgreSQL table-qualified drops", 
   assert.match(sql, /DROP TRIGGER IF EXISTS account_admin_roles_sync_admin_delete ON account_admin_roles;/);
 });
 
-test("all 30 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
+test("SQLite trigger drops use table names from later trigger definitions", () => {
+  const sql = convertSqliteMigrationToPostgres(`
+    DROP TRIGGER IF EXISTS demo_guard;
+    CREATE TRIGGER IF NOT EXISTS demo_guard
+    BEFORE INSERT ON demo
+    WHEN NOT EXISTS (SELECT 1 FROM demo WHERE checksum = NEW.checksum)
+    BEGIN
+      SELECT RAISE(ABORT, 'duplicate checksum');
+    END;
+  `);
+  assert.match(sql, /DROP TRIGGER IF EXISTS demo_guard ON demo;/);
+  assert.doesNotMatch(sql, /DROP TRIGGER IF EXISTS demo_guard\\s*;/);
+});
+
+test("all 31 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 30);
+  assert.equal(names.length, 31);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);
@@ -88,5 +102,10 @@ test("all 30 checked-in D1 migrations convert without dropping unsupported SQL",
     assert.doesNotMatch(converted, /\bGLOB\b|\bAUTOINCREMENT\b|typeof\s*\(/i, name);
     assert.doesNotMatch(converted, /SELECT\s+RAISE\s*\(/i, name);
     assert.doesNotMatch(converted, /CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS/i, name);
+    assert.doesNotMatch(
+      converted,
+      /DROP\s+TRIGGER\s+IF\s+EXISTS\s+[A-Za-z_][\w]*\s*;/i,
+      name + " should qualify every PostgreSQL trigger drop with its table",
+    );
   }
 });

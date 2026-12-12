@@ -164,6 +164,8 @@ export interface MlsGroupManager {
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   /** Atomically claims one public KeyPackage; the returned object contains no private key material. */
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
+  /** Requests a targeted Welcome for this device from another joined device of the same account. */
+  requestGroupDeviceJoin(conversationId: string): Promise<{ status: "pending" | "joined"; duplicate: boolean }>;
   prepareKeyPackage(recordId: string): Promise<PreparedMlsKeyPackage>;
   publishKeyPackage(packageId: string): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   createGroup(groupId: Uint8Array, recordId?: string): Promise<MlsGroupSession>;
@@ -177,7 +179,7 @@ export interface MlsGroupManager {
 
 type MlsGroupTransport =
   Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
-  Partial<Pick<MlsTransportApi, "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
+  Partial<Pick<MlsTransportApi, "requestGroupDeviceJoin" | "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
 
 export interface MlsGroupManagerOptions {
   session: ActiveDeviceSession;
@@ -915,6 +917,7 @@ function createGroupSession(
         }
 
         const removedLeafIndices: number[] = [];
+        const targetDeviceIds = new Set<string>();
         let normalizedDeviceId: string | null = null;
         for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 1) {
           const node = state.ratchetTree[nodeIndex];
@@ -949,14 +952,21 @@ function createGroupSession(
           }
           if (identity.accountPublicId !== memberPublicId) continue;
           const candidateDeviceId = identity.deviceId.toLowerCase();
-          if (normalizedDeviceId !== null && normalizedDeviceId !== candidateDeviceId) {
-            throw new Error("The group contains multiple devices for this account; refusing partial removal");
-          }
-          normalizedDeviceId = candidateDeviceId;
+          targetDeviceIds.add(candidateDeviceId);
+          normalizedDeviceId ??= candidateDeviceId;
+          // Remove every MLS leaf owned by this account in one Commit. The
+          // server coordinator uses one deterministic active device as the
+          // durable account-removal anchor, but membership is retired for all.
           removedLeafIndices.push(nodeIndex / 2);
         }
 
-        if (removedLeafIndices.length === 0 || normalizedDeviceId === null) {
+        if (removedLeafIndices.length === 0 || targetDeviceIds.size === 0) {
+          throw new Error("The selected account has no joined MLS leaf in this group");
+        }
+        // The server's durable removal coordinator picks the smallest device ID;
+        // use the same deterministic anchor regardless of MLS ratchet-tree order.
+        normalizedDeviceId = [...targetDeviceIds].sort()[0] ?? null;
+        if (normalizedDeviceId === null) {
           throw new Error("The selected account has no joined MLS leaf in this group");
         }
         if (normalizedDeviceId === activeDeviceId.toLowerCase()) {
@@ -964,8 +974,8 @@ function createGroupSession(
         }
 
         const coordinator = await transport.claimGroupMemberRemoval(conversationId, memberPublicId);
-        if (coordinator.targetDeviceId.toLowerCase() !== normalizedDeviceId) {
-          throw new Error("The selected group member device changed; refresh the member list and retry");
+        if (!targetDeviceIds.has(coordinator.targetDeviceId.toLowerCase())) {
+          throw new Error("The selected group member device set changed; refresh the member list and retry");
         }
         if (coordinator.status === "committed") {
           throw new Error("The server already committed this removal; refresh the group before retrying");
@@ -1607,6 +1617,13 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
 
     claimKeyPackage(conversationId, packageId) {
       return claimKeyPackageTransport(conversationId, packageId);
+    },
+
+    async requestGroupDeviceJoin(conversationId) {
+      if (!transport.requestGroupDeviceJoin) {
+        throw new Error("MLS same-account device join transport is unavailable");
+      }
+      return transport.requestGroupDeviceJoin(conversationId);
     },
 
     async prepareKeyPackage(recordId) {

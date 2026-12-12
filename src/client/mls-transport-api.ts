@@ -85,6 +85,7 @@ export interface MlsTransportApi {
   ): Promise<{ packageId: string; digest: string; createdAt: number; expiresAt: number }>;
   listKeyPackages(conversationId: string, limit?: number): Promise<AvailableMlsKeyPackage[]>;
   claimKeyPackage(conversationId: string, packageId: string): Promise<ClaimedMlsKeyPackage>;
+  requestGroupDeviceJoin(conversationId: string): Promise<{ status: "pending" | "joined"; duplicate: boolean }>;
   claimDeviceRevocation(
     conversationId: string,
     targetDeviceId: string,
@@ -396,10 +397,13 @@ export function createMlsTransportApi(
 
     async claimKeyPackage(conversationId, packageId) {
       if (!UUID_PATTERN.test(packageId)) throw new Error("Invalid MLS KeyPackage ID");
-      const response = await fetcher(
-        conversationPath(conversationId, `key-packages/${encodeURIComponent(packageId)}/claim`),
-        { method: "POST", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } },
-      );
+      const claimPath = conversationPath(conversationId, `key-packages/${encodeURIComponent(packageId)}/claim`);
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", claimPath, emptyBodyDigest);
+      const response = await fetcher(claimPath, {
+        method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
       const payload = await readJson(response);
       const keyPackagePayload = payload.keyPackage;
       if (!isRecord(keyPackagePayload) || typeof keyPackagePayload.payload !== "string") {
@@ -428,6 +432,22 @@ export function createMlsTransportApi(
         raw.signingPublicKey,
       );
       return { ...raw, publicPackage: framed.keyPackage };
+    },
+
+    async requestGroupDeviceJoin(conversationId) {
+      const joinPath = conversationPath(conversationId, "device-join");
+      const emptyBodyDigest = await digestBytes(new Uint8Array(0));
+      const deviceHeaders = await signedDeviceHeaders("POST", joinPath, emptyBodyDigest);
+      const response = await fetcher(joinPath, {
+        method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { Accept: "application/json", ...deviceHeaders },
+      });
+      const payload = await readJson(response);
+      if ((payload.status !== "pending" && payload.status !== "joined") ||
+          typeof payload.duplicate !== "boolean") {
+        throw new Error("MLS same-account device join response is malformed");
+      }
+      return { status: payload.status, duplicate: payload.duplicate };
     },
 
     async claimDeviceRevocation(conversationId, targetDeviceId) {
