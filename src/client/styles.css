@@ -7036,3 +7036,53 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .call-history-icon { width: 36px; height: 36px; }
   .call-history-time { grid-column: 2; margin-top: -1px; }
 }
+
+
+/* Chat search: icon lives at the far-right edge, without a button surface. */
+.messenger-topbar {
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr) auto 38px;
+}
+.messenger-brand { grid-column: 1; grid-row: 1; }
+.messenger-search { grid-column: 2; grid-row: 1; }
+.messenger-account-chip { grid-column: 3; grid-row: 1; }
+.messenger-search-toggle {
+  grid-column: 4;
+  grid-row: 1;
+  display: grid !important;
+  justify-self: end;
+  align-self: center;
+  width: 34px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  color: #4386ac;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.messenger-search-toggle:hover,
+.messenger-search-toggle:focus-visible {
+  color: #167fba;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none;
+}
+.messenger-search-toggle svg {
+  width: 23px;
+  height: 23px;
+}
+
+@media (max-width: 760px) {
+  .messenger-topbar {
+    grid-template-columns: minmax(0, 1fr) auto 38px !important;
+    grid-template-rows: auto auto !important;
+  }
+  .messenger-brand { grid-column: 1; grid-row: 1; }
+  .messenger-account-chip { grid-column: 2; grid-row: 1; }
+  .messenger-search-toggle { grid-column: 3; grid-row: 1; }
+  .messenger-search {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

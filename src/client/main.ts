@@ -182,11 +182,7 @@ app.innerHTML = `
                 <strong>SKY</strong>
                 <span>Твоё пространство общения</span>
               </span>
-              <button class="messenger-search-toggle" id="main-search-toggle" type="button"
-                aria-label="Открыть поиск по чатам и контактам" title="Поиск по чатам и контактам"
-                aria-controls="main-search" aria-expanded="false">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
-              </button>
+
             </div>
             <label class="messenger-search" id="main-search-field">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
@@ -200,6 +196,11 @@ app.innerHTML = `
                 <span id="messenger-top-id">Аккаунт</span>
               </span>
             </div>
+              <button class="messenger-search-toggle" id="main-search-toggle" type="button"
+                aria-label="Открыть поиск по чатам и контактам" title="Поиск по чатам и контактам"
+                aria-controls="main-search" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+              </button>
           </header>
 
           <div class="messenger-main-area">
@@ -3463,7 +3464,10 @@ function setMainSearchOpen(open: boolean): void {
     window.requestAnimationFrame(() => mainSearchInput?.focus());
     return;
   }
-  if (mainSearchInput) mainSearchInput.value = "";
+  if (mainSearchInput) {
+    mainSearchInput.value = "";
+    if (document.activeElement === mainSearchInput) mainSearchInput.blur();
+  }
   filterMessengerLists("");
 }
 
@@ -3479,6 +3483,50 @@ mainSearchInput?.addEventListener("keydown", (event) => {
 
 mainSearchInput?.addEventListener("input", () => {
   filterMessengerLists(mainSearchInput.value);
+});
+
+// Android's system Back key can dismiss the soft keyboard without blurring the
+// focused input. Close the compact search as soon as the visual viewport grows
+// back to its keyboard-hidden height.
+let searchViewportMaxHeight = Math.max(
+  window.visualViewport?.height ?? 0,
+  window.innerHeight,
+);
+let searchKeyboardWasVisible = false;
+
+function handleSearchViewportResize(): void {
+  const currentHeight = Math.min(
+    window.visualViewport?.height ?? window.innerHeight,
+    window.innerHeight,
+  );
+  const isSearchOpen = Boolean(messengerTopbar?.classList.contains("search-open"));
+
+  if (!isSearchOpen) {
+    searchKeyboardWasVisible = false;
+    searchViewportMaxHeight = Math.max(searchViewportMaxHeight, currentHeight);
+    return;
+  }
+
+  if (currentHeight < searchViewportMaxHeight * 0.78) {
+    searchKeyboardWasVisible = true;
+    return;
+  }
+
+  if (searchKeyboardWasVisible && currentHeight > searchViewportMaxHeight * 0.9) {
+    searchKeyboardWasVisible = false;
+    setMainSearchOpen(false);
+    searchViewportMaxHeight = currentHeight;
+  }
+}
+
+window.visualViewport?.addEventListener("resize", handleSearchViewportResize);
+window.addEventListener("resize", handleSearchViewportResize);
+window.addEventListener("orientationchange", () => {
+  searchKeyboardWasVisible = false;
+  searchViewportMaxHeight = Math.max(
+    window.visualViewport?.height ?? 0,
+    window.innerHeight,
+  );
 });
 const conversationPreview = document.querySelector<HTMLElement>("#conversation-preview");
 const conversationTitle = document.querySelector<HTMLElement>("#conversation-title");
@@ -7110,6 +7158,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   if (mlsSyncButton) mlsSyncButton.hidden = true;
   if (mlsKeyPackageList) mlsKeyPackageList.hidden = true;
   if (mlsSetupActions) mlsSetupActions.hidden = true;
+  setMainSearchOpen(false);
   conversationPreview.hidden = false;
   if (chatEmptyPanel) chatEmptyPanel.hidden = true;
   messengerApp?.classList.add("has-open-conversation");
