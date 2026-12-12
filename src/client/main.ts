@@ -36,7 +36,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -6353,8 +6353,8 @@ async function retryMlsConversationOutboxAutomatically(
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
     mlsOutboxRetrySchedules.delete(conversationId);
     clearMlsOutboxRetryTimer(conversationId);
-    if (delivered > 0 && activeConversationId === conversationId && mlsMessageStatus &&
-        mlsMessageStatus.textContent.startsWith("Сообщение сохранено")) {
+    if (activeConversationId === conversationId && mlsMessageStatus &&
+        shouldMarkMlsOutboxDeliveryRecovered(mlsMessageStatus.textContent, delivered)) {
       mlsMessageStatus.textContent = "Сообщение отправлено. Ждём подтверждения собеседника.";
       mlsMessageStatus.removeAttribute("title");
     }

@@ -2660,7 +2660,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageA.locator("#mls-message-send").click();
     await pageA.waitForFunction(
       () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("SKY повторит отправку автоматически.") === true,
+        ?.includes("ОШИБКА MLS_DELIVERY_RETRY:") === true,
       null,
       { timeout: 15000 },
     );

@@ -19,6 +19,7 @@ import {
   shouldDiscoverMlsKeyPackages,
   shouldReconcileMlsGroupsAfterAccountWideChange,
   shouldWaitForMlsGroupOperationIdle,
+  shouldMarkMlsOutboxDeliveryRecovered,
   shouldRetryMlsGroupKeyPackageDiscovery,
   syncMlsConversation,
 } from "../.test-build/src/client/mls-conversation-service.js";
@@ -928,4 +929,25 @@ test("background direct-device rejoin fails closed when this device has no local
   );
   assert.equal(result, null);
   assert.equal(listCalled, false);
+});
+
+
+test("successful automatic retry clears the transient delivery error status", () => {
+  assert.equal(shouldMarkMlsOutboxDeliveryRecovered(
+    "ОШИБКА MLS_DELIVERY_RETRY: сервер пока не подтвердил доставку. SKY повторит отправку.",
+    1,
+  ), true);
+  assert.equal(shouldMarkMlsOutboxDeliveryRecovered(
+    "Сообщение сохранено на устройстве в зашифрованном виде.",
+    1,
+  ), true);
+  assert.equal(shouldMarkMlsOutboxDeliveryRecovered(
+    "ОШИБКА MLS_DELIVERY_REJECTED: сервер отклонил пакет.",
+    1,
+  ), false, "permanent server rejection must not be reported as a successful retry");
+  assert.equal(shouldMarkMlsOutboxDeliveryRecovered(
+    "ОШИБКА MLS_DELIVERY_RETRY: waiting",
+    0,
+  ), false, "an empty flush must not clear the retry status");
+  assert.equal(shouldMarkMlsOutboxDeliveryRecovered(null, 1), false);
 });

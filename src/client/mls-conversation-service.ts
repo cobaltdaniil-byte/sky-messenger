@@ -696,3 +696,14 @@ export async function findPendingDirectDeviceKeyPackage(
     item.ownerPublicId === activeAccountPublicId &&
     item.deviceId !== activeDeviceId) ?? null;
 }
+
+
+/** True when a previously queued encrypted MLS packet was successfully retried. */
+export function shouldMarkMlsOutboxDeliveryRecovered(
+  statusText: string | null,
+  deliveredCount: number,
+): boolean {
+  return Number.isSafeInteger(deliveredCount) && deliveredCount > 0 &&
+    (statusText?.startsWith("Сообщение сохранено") === true ||
+      statusText?.startsWith("ОШИБКА MLS_DELIVERY_RETRY:") === true);
+}
