@@ -709,6 +709,88 @@ async function requestGroupDeviceJoin(
   return json({ ok: true, status: "pending", duplicate: false }, 201);
 }
 
+async function requestDirectDeviceJoin(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+  env: Env,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!account.deviceId || !(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requester = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requester) return requester.response;
+  const conversation = await db.prepare(
+    "SELECT kind FROM conversations WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ kind: string }>();
+  if (conversation?.kind !== "direct") return json({ error: "direct_conversation_not_found" }, 404);
+
+  const alreadyJoined = await db.prepare(
+    "SELECT 1 AS ok FROM mls_direct_device_memberships WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?",
+  ).bind(conversationId, account.accountUuid, requester.deviceId).first<{ ok: number }>();
+  if (alreadyJoined) return json({ status: "joined", duplicate: true });
+
+  const sourceDevice = await db.prepare(`
+    SELECT membership.device_uuid
+    FROM mls_direct_device_memberships membership
+    INNER JOIN account_devices device
+      ON device.device_uuid = membership.device_uuid
+     AND device.account_uuid = membership.account_uuid
+     AND device.revoked_at IS NULL
+    WHERE membership.conversation_uuid = ?
+      AND membership.account_uuid = ?
+      AND membership.device_uuid <> ?
+    ORDER BY membership.joined_at ASC, membership.device_uuid ASC
+    LIMIT 1
+  `).bind(conversationId, account.accountUuid, requester.deviceId).first<{ device_uuid: string }>();
+  if (!sourceDevice) return json({ status: "source_required", duplicate: false });
+
+  const existing = await db.prepare(
+    "SELECT account_uuid, device_uuid FROM mls_direct_device_pending_invites WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ account_uuid: string; device_uuid: string }>();
+  if (existing) {
+    if (existing.account_uuid === account.accountUuid && existing.device_uuid === requester.deviceId) {
+      return json({ status: "pending", duplicate: true });
+    }
+    return json({ error: "direct_device_invitation_pending" }, 409);
+  }
+
+  try {
+    await db.prepare(`
+      INSERT INTO mls_direct_device_pending_invites
+        (conversation_uuid, account_uuid, device_uuid, created_at)
+      SELECT ?, ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM mls_direct_device_memberships source
+        INNER JOIN account_devices device
+          ON device.device_uuid = source.device_uuid
+         AND device.account_uuid = source.account_uuid
+         AND device.revoked_at IS NULL
+        WHERE source.conversation_uuid = ?
+          AND source.account_uuid = ?
+          AND source.device_uuid = ?
+      )
+    `).bind(
+      conversationId, account.accountUuid, requester.deviceId, Date.now(),
+      conversationId, account.accountUuid, sourceDevice.device_uuid,
+    ).run();
+  } catch {
+    return json({ error: "direct_device_join_unavailable" }, 503);
+  }
+
+  await publishLiveEvent(env, [account.accountUuid], {
+    type: "conversation.changed",
+    conversationId,
+    createdAt: Date.now(),
+  });
+  return json({ status: "pending", duplicate: false }, 201);
+}
+
 async function listKeyPackages(
   request: Request,
   conversationId: string,
@@ -769,6 +851,27 @@ async function listKeyPackages(
                   AND joined.device_uuid = kp.device_uuid
               )
             )
+            OR (
+              EXISTS (
+                SELECT 1 FROM mls_direct_device_pending_invites pending
+                WHERE pending.conversation_uuid = ?
+                  AND pending.account_uuid = kp.account_uuid
+                  AND pending.device_uuid = kp.device_uuid
+                  AND pending.source_device_uuid IS NULL
+              )
+              AND EXISTS (
+                SELECT 1 FROM mls_direct_device_memberships source
+                WHERE source.conversation_uuid = ?
+                  AND source.account_uuid = kp.account_uuid
+                  AND source.device_uuid = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM mls_direct_device_memberships joined
+                WHERE joined.conversation_uuid = ?
+                  AND joined.account_uuid = kp.account_uuid
+                  AND joined.device_uuid = kp.device_uuid
+              )
+            )
           )
           AND (
             NOT EXISTS (
@@ -805,7 +908,8 @@ async function listKeyPackages(
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.accountUuid,
-        account.deviceId, conversationId, conversationId, limit,
+        account.deviceId, conversationId, conversationId, conversationId,
+        conversationId, account.accountUuid, account.deviceId, conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
@@ -880,6 +984,25 @@ async function claimKeyPackage(
                 AND joined.device_uuid = mls_key_packages.device_uuid
             )
         )
+        OR EXISTS (
+          SELECT 1 FROM mls_direct_device_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = mls_key_packages.account_uuid
+            AND pending.device_uuid = mls_key_packages.device_uuid
+            AND pending.source_device_uuid IS NULL
+            AND EXISTS (
+              SELECT 1 FROM mls_direct_device_memberships source
+              WHERE source.conversation_uuid = pending.conversation_uuid
+                AND source.account_uuid = pending.account_uuid
+                AND source.device_uuid = ?
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM mls_direct_device_memberships joined
+              WHERE joined.conversation_uuid = pending.conversation_uuid
+                AND joined.account_uuid = pending.account_uuid
+                AND joined.device_uuid = mls_key_packages.device_uuid
+            )
+        )
       )
       AND EXISTS (
         SELECT 1 FROM conversation_members requester
@@ -924,6 +1047,8 @@ async function claimKeyPackage(
     account.accountUuid,
     conversationId,
     account.accountUuid,
+    conversationId,
+    requester.deviceId,
     conversationId,
     account.accountUuid,
     conversationId,
@@ -3074,6 +3199,7 @@ export async function handleMlsTransportRequest(
   const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
   const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
   const groupDeviceJoin = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-join$/i);
+  const directDeviceJoin = path.match(/^\\/api\\/v1\\/conversations\\/([0-9a-f-]{36})\\/mls\\/direct-device-join$/i);
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
   const groupInvitationFinalize = path.match(new RegExp("^/api/v1/conversations/([0-9a-f-]{36})/mls/group-invitations/finalize$", "i"));
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
@@ -3084,7 +3210,7 @@ export async function handleMlsTransportRequest(
   const unreadCounts = path === "/api/v1/mls/unread-counts";
 
   if (!isPublish && !listPackages && !claimPackage && !deliveries &&
-      !groupDeviceJoin && !revocationClaim && !groupMemberRemovalClaim && !groupInvitationFinalize && !acknowledgement &&
+      !groupDeviceJoin && !directDeviceJoin && !revocationClaim && !groupMemberRemovalClaim && !groupInvitationFinalize && !acknowledgement &&
       !conversationRead && !messageReceipts && !unreadCounts) return null;
 
   const authenticated = await requireAccount(request, env);
@@ -3105,6 +3231,9 @@ export async function handleMlsTransportRequest(
   }
   if (groupDeviceJoin && isUuid(groupDeviceJoin[1])) {
     return requestGroupDeviceJoin(request, url, groupDeviceJoin[1], account, db, env);
+  }
+  if (directDeviceJoin && isUuid(directDeviceJoin[1])) {
+    return requestDirectDeviceJoin(request, url, directDeviceJoin[1], account, db, env);
   }
   if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
     return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);
