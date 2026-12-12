@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -5021,7 +5021,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId === conversationId) {
       activeGroupMembersResult = null;
       activeGroupRosterVerified = false;
-      activeGroupPendingRejoin = false;
+      // Preserve a previously confirmed rejoin requirement across a transient
+      // roster error. Do not clear the security gate until a fresh roster or a
+      // targeted Welcome confirms that this device has rejoined.
       groupMembersList.replaceChildren();
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
       groupMembersStatus.textContent = "Не удалось обновить список участников: " + publicError(error);
@@ -5856,13 +5858,11 @@ async function syncActiveMlsConversation(): Promise<void> {
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
       // ClientState remains useful for history but must not unlock the composer.
-      const joined = synced.joined &&
-        (conversation.kind !== "group" || activeGroupRosterVerified) &&
-        !(
-          conversation.kind === "group" &&
-          activeInvitationRole === "recipient" &&
-          activeGroupPendingRejoin
-        );
+      const joined = canUseLocalMlsGroupState({
+        conversationKind: conversation.kind,
+        localMlsJoined: synced.joined,
+        groupPendingRejoin: activeGroupPendingRejoin,
+      });
       updateMlsComposerAvailability(joined);
   
       const outboundMessageIds = synced.messages

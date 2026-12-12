@@ -5,6 +5,7 @@ import {
   canEnableMlsMessageSend,
   canInitializeCreatorOnlyMlsGroup,
   canQueuePendingMlsGroupMessage,
+  canUseLocalMlsGroupState,
   ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   prepareMlsConversationInvitation,
@@ -77,6 +78,29 @@ test("restored read-only history does not block Send after the device has joined
     canQueueDraft: false,
     busy: true,
   }), false);
+});
+
+test("a locally joined group device can send when roster metadata is temporarily unavailable", () => {
+  assert.equal(canUseLocalMlsGroupState({
+    conversationKind: "group",
+    localMlsJoined: true,
+    groupPendingRejoin: false,
+  }), true);
+  assert.equal(canUseLocalMlsGroupState({
+    conversationKind: "group",
+    localMlsJoined: false,
+    groupPendingRejoin: false,
+  }), false);
+  assert.equal(canUseLocalMlsGroupState({
+    conversationKind: "group",
+    localMlsJoined: true,
+    groupPendingRejoin: true,
+  }), false, "a known device rejoin must still wait for its targeted Welcome");
+  assert.equal(canUseLocalMlsGroupState({
+    conversationKind: "direct",
+    localMlsJoined: true,
+    groupPendingRejoin: true,
+  }), true, "group rejoin state must not affect direct conversations");
 });
 
 test("only the original creator can initialize a group before its first KeyPackage", () => {

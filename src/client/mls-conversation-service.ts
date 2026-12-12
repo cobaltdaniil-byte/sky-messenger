@@ -65,6 +65,21 @@ export function canEnableMlsMessageSend(input: {
 }
 
 /**
+ * A locally joined, device-scoped MLS epoch remains usable when the roster
+ * metadata endpoint is temporarily unavailable. A known rejoin requirement
+ * still wins: an old local epoch must not unlock a device waiting for Welcome.
+ * The server independently validates device membership when accepting packets.
+ */
+export function canUseLocalMlsGroupState(input: {
+  conversationKind: "direct" | "group";
+  localMlsJoined: boolean;
+  groupPendingRejoin: boolean;
+}): boolean {
+  return input.localMlsJoined &&
+    (input.conversationKind !== "group" || !input.groupPendingRejoin);
+}
+
+/**
  * A group creator discovers KeyPackages only while the exact pending invite
  * still waits for one. Once Welcome is issued or acknowledged, polling the
  * package endpoint is unnecessary and can exhaust the MLS delivery rate limit.
