@@ -33,7 +33,7 @@ export function createCallIceServerConfiguration(
   }
 
   const expiresAt = nowSeconds + lifetimeSeconds;
-  const username = \`\${expiresAt}:\${accountPublicId}\`;
+  const username = String(expiresAt) + ":" + accountPublicId;
   const credential = createHmac("sha1", sharedSecret)
     .update(username, "utf8")
     .digest("base64");
@@ -43,8 +43,8 @@ export function createCallIceServerConfiguration(
       { urls: "stun:stun.l.google.com:19302" },
       {
         urls: [
-          \`turn:\${publicIp}:3478?transport=udp\`,
-          \`turn:\${publicIp}:3478?transport=tcp\`,
+          "turn:" + publicIp + ":3478?transport=udp",
+          "turn:" + publicIp + ":3478?transport=tcp",
         ],
         username,
         credential,
