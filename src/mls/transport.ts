@@ -1843,17 +1843,38 @@ async function sendDelivery(
           conversationId, groupMemberRemovalTargetPublicId, account.accountUuid,
           senderDeviceUuid, senderDeviceUuid,
         )
-      : revocationTargetDeviceId === null
+      : packetType === "commit" && !isNamedGroup &&
+        excludedRecipientUuid === account.accountUuid &&
+        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null
         ? db.prepare(`
             INSERT INTO mls_deliveries (
               delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
               packet_type, payload, payload_sha256, created_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (
+              SELECT 1 FROM mls_direct_device_pending_invites pending
+              INNER JOIN mls_key_packages package
+                ON package.package_uuid = pending.key_package_uuid
+               AND package.account_uuid = pending.account_uuid
+               AND package.device_uuid = pending.device_uuid
+               AND package.claimed_by_account_uuid = account.accountUuid
+               AND package.claimed_by_device_uuid = ?
+               AND package.claimed_at IS NOT NULL
+              WHERE pending.conversation_uuid = ?
+                AND pending.account_uuid = ?
+                AND pending.device_uuid = ?
+                AND pending.source_device_uuid IS NULL
+                AND pending.key_package_uuid IS NULL
+                AND pending.commit_delivery_uuid IS NULL
+            )
           `).bind(
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
             clientMessageId, packetType, body.bytes, digest, now, expiresAt,
+            senderDeviceUuid, conversationId, account.accountUuid, excludedDeviceUuid,
           )
-        : db.prepare(`
+        : revocationTargetDeviceId === null
+          ? db.prepare(`
             INSERT INTO mls_deliveries (
               delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
               packet_type, payload, payload_sha256, created_at, expires_at
@@ -1951,12 +1972,52 @@ async function sendDelivery(
         account.accountUuid, senderDeviceUuid, deliveryId,
       ));
     }
-    if (excludedRecipientUuid !== null && excludedKeyPackageUuid !== null) {
+    let directDeviceJoinUpdateIndex: number | null = null;
+    if (packetType === "commit" && !isNamedGroup &&
+        excludedRecipientUuid === account.accountUuid &&
+        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
+      directDeviceJoinUpdateIndex = statements.length;
       statements.push(db.prepare(`
-        INSERT INTO mls_delivery_exclusions (
-          delivery_uuid, excluded_account_uuid, excluded_device_uuid, key_package_uuid, created_at
-        ) VALUES (?, ?, ?, ?, ?)
-      `).bind(deliveryId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid, now));
+        UPDATE mls_direct_device_pending_invites
+        SET source_device_uuid = ?, key_package_uuid = ?, commit_delivery_uuid = ?
+        WHERE conversation_uuid = ?
+          AND account_uuid = ?
+          AND device_uuid = ?
+          AND source_device_uuid IS NULL
+          AND key_package_uuid IS NULL
+          AND commit_delivery_uuid IS NULL
+          AND EXISTS (
+            SELECT 1 FROM mls_key_packages package
+            WHERE package.package_uuid = ?
+              AND package.account_uuid = ?
+              AND package.device_uuid = ?
+              AND package.claimed_by_account_uuid = ?
+              AND package.claimed_by_device_uuid = ?
+              AND package.claimed_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM mls_deliveries delivery
+            WHERE delivery.delivery_uuid = ?
+              AND delivery.conversation_uuid = ?
+              AND delivery.sender_uuid = ?
+              AND delivery.sender_device_uuid = ?
+              AND delivery.packet_type = 'commit'
+          )
+          AND EXISTS (
+            SELECT 1 FROM mls_delivery_exclusions exclusion
+            WHERE exclusion.delivery_uuid = ?
+              AND exclusion.excluded_account_uuid = ?
+              AND exclusion.excluded_device_uuid = ?
+              AND exclusion.key_package_uuid = ?
+          )
+      `).bind(
+        senderDeviceUuid, excludedKeyPackageUuid, deliveryId,
+        conversationId, account.accountUuid, excludedDeviceUuid,
+        excludedKeyPackageUuid, account.accountUuid, excludedDeviceUuid,
+        account.accountUuid, senderDeviceUuid,
+        deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
+        deliveryId, account.accountUuid, excludedDeviceUuid, excludedKeyPackageUuid,
+      ));
     }
     if (isNamedGroup) {
       // The Welcome gets no receipt until the Commit/Welcome pair is finalized.
@@ -2142,6 +2203,10 @@ async function sendDelivery(
       `).bind(conversationId, deliveryId, conversationId, deliveryId, conversationId));
     }
     const batchResults = await db.batch(statements);
+    if (directDeviceJoinUpdateIndex !== null &&
+        batchResults[directDeviceJoinUpdateIndex]?.meta.changes !== 1) {
+      return json({ error: "direct_device_invitation_raced" }, 409);
+    }
     if (groupMemberRemovalTargetPublicId !== null &&
         (batchResults[0]?.meta.changes !== 1 || batchResults[1]?.meta.changes !== 1)) {
       return json({ error: "group_member_removal_commit_raced" }, 409);
