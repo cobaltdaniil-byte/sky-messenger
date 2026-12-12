@@ -489,9 +489,10 @@ export class WebRtcCallController {
     call.localStream?.getTracks().forEach((track) => pc.addTrack(track, call.localStream!));
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.call !== call) return;
-      call.iceCandidateTypes.add(event.candidate.type);
+      const candidateType = event.candidate.type;
+      if (candidateType) call.iceCandidateTypes.add(candidateType);
       console.info("[SKY calls] ICE candidate:", {
-        type: event.candidate.type,
+        type: candidateType ?? "unknown",
         protocol: event.candidate.protocol,
       });
       const candidate = event.candidate.toJSON();
