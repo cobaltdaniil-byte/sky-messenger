@@ -3702,3 +3702,177 @@ assert connection.execute(
 ).fetchone() == (2,), "Clearing the pending slot must not remove joined device leaves"
 
 print("SKY same-account MLS device Welcome/ACK membership checks passed.")
+
+
+# Migration 0032: persist only authenticated 1:1 call state and opaque WebRTC
+# signaling. The media stream itself must never be written to PostgreSQL.
+voice_calls_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0032_voice_calls.sql"
+).read_text(encoding="utf-8")
+connection.executescript(voice_calls_sql)
+
+voice_caller_device = "70000000-0000-4000-8000-000000000101"
+voice_callee_device = "70000000-0000-4000-8000-000000000102"
+connection.executemany(
+    """
+    INSERT INTO account_devices (
+        device_uuid, account_uuid, signing_public_key,
+        signing_key_fingerprint, created_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    [
+        (
+            voice_caller_device, "owner-account", "V" * 43,
+            "voice-caller-device-fingerprint-0032-0000000000000000000",
+            backup_now + 200, backup_now + 200,
+        ),
+        (
+            voice_callee_device, "regular-account", "W" * 43,
+            "voice-callee-device-fingerprint-0032-000000000000000000",
+            backup_now + 200, backup_now + 200,
+        ),
+    ],
+)
+
+voice_call_id = "70000000-0000-4000-8000-000000000103"
+voice_call_now = backup_now + 300
+connection.execute(
+    """
+    INSERT INTO voice_calls (
+        call_uuid, conversation_uuid, caller_account_uuid, caller_device_uuid,
+        callee_account_uuid, media_kind, status, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, 'audio', 'ringing', ?, ?)
+    """,
+    (
+        voice_call_id, "direct-conversation", "owner-account", voice_caller_device,
+        "regular-account", voice_call_now, voice_call_now + 45_000,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO voice_call_signals (
+        signal_uuid, call_uuid, sender_account_uuid, sender_device_uuid,
+        signal_type, payload_json, created_at
+    ) VALUES (?, ?, ?, ?, 'offer', ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000104", voice_call_id,
+        "owner-account", voice_caller_device,
+        '{"type":"offer","sdp":"v=0\\r\\no=- 1 1 IN IP4 127.0.0.1\\r\\ns=SKY voice test"}',
+        voice_call_now,
+    ),
+)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO voice_calls (
+            call_uuid, conversation_uuid, caller_account_uuid, caller_device_uuid,
+            callee_account_uuid, media_kind, status, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, 'audio', 'ringing', ?, ?)
+        """,
+        (
+            "70000000-0000-4000-8000-000000000105", "direct-conversation",
+            "owner-account", voice_caller_device, "regular-account",
+            voice_call_now + 1, voice_call_now + 45_001,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("One account must not have two concurrent active voice calls")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO voice_calls (
+            call_uuid, conversation_uuid, caller_account_uuid, caller_device_uuid,
+            callee_account_uuid, media_kind, status, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, 'audio', 'ringing', ?, ?)
+        """,
+        (
+            "70000000-0000-4000-8000-000000000106", "group-conversation",
+            "owner-account", voice_caller_device, "third-account",
+            voice_call_now + 2, voice_call_now + 45_002,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Voice calls must be restricted to 1:1 direct conversations")
+
+connection.execute(
+    """
+    UPDATE voice_calls
+    SET status = 'accepted', callee_device_uuid = ?, accepted_at = ?
+    WHERE call_uuid = ? AND status = 'ringing'
+    """,
+    (voice_callee_device, voice_call_now + 1, voice_call_id),
+)
+connection.execute(
+    """
+    INSERT INTO voice_call_signals (
+        signal_uuid, call_uuid, sender_account_uuid, sender_device_uuid,
+        signal_type, payload_json, created_at
+    ) VALUES (?, ?, ?, ?, 'answer', ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000107", voice_call_id,
+        "regular-account", voice_callee_device,
+        '{"type":"answer","sdp":"v=0\\r\\no=- 2 2 IN IP4 127.0.0.1\\r\\ns=SKY voice test"}',
+        voice_call_now + 1,
+    ),
+)
+connection.execute(
+    """
+    INSERT INTO voice_call_signals (
+        signal_uuid, call_uuid, sender_account_uuid, sender_device_uuid,
+        signal_type, payload_json, created_at
+    ) VALUES (?, ?, ?, ?, 'ice', ?, ?)
+    """,
+    (
+        "70000000-0000-4000-8000-000000000108", voice_call_id,
+        "owner-account", voice_caller_device,
+        '{"candidate":"candidate:1 1 UDP 1 127.0.0.1 50000 typ host"}',
+        voice_call_now + 2,
+    ),
+)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO voice_call_signals (
+            signal_uuid, call_uuid, sender_account_uuid, sender_device_uuid,
+            signal_type, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, 'ice', ?, ?)
+        """,
+        (
+            "70000000-0000-4000-8000-000000000109", voice_call_id,
+            "owner-account", voice_callee_device,
+            '{"candidate":"forged"}', voice_call_now + 3,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A call signal must be bound to the exact registered participant device")
+
+assert connection.execute(
+    "SELECT media_kind, status, caller_device_uuid, callee_device_uuid "
+    "FROM voice_calls WHERE call_uuid = ?",
+    (voice_call_id,),
+).fetchone() == (
+    "audio", "accepted", voice_caller_device, voice_callee_device
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM voice_call_signals WHERE call_uuid = ?",
+    (voice_call_id,),
+).fetchone() == (3,)
+
+call_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(voice_calls)").fetchall()
+}
+assert "audio_data" not in call_columns and "recording_data" not in call_columns, (
+    "Voice calls must store signaling metadata only, never audio or recordings"
+)
+print("SKY one-to-one voice call state, device binding and signaling schema checks passed.")
