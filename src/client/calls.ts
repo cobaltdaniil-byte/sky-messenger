@@ -921,10 +921,14 @@ export class WebRtcCallController {
     const results = new Map<"udp" | "tcp", string>();
     const hasUdp = transports.some((item) => item.transport === "udp");
     const hasTcp = transports.some((item) => item.transport === "tcp");
+    const portFor = (transport: "udp" | "tcp"): string => {
+      const url = transports.find((item) => item.transport === transport)?.entry.url;
+      return url ? /:(\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? "неизвестен" : "нет";
+    };
     const statusText = (): string => {
       const udp = results.get("udp") ?? (hasUdp ? "проверяется" : "нет в настройках");
       const tcp = results.get("tcp") ?? (hasTcp ? "ожидает проверки" : "нет в настройках");
-      return "UDP: " + udp + "; TCP: " + tcp;
+      return "UDP (" + portFor("udp") + "): " + udp + "; TCP (" + portFor("tcp") + "): " + tcp;
     };
 
     this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
@@ -950,7 +954,7 @@ export class WebRtcCallController {
         call.relayProbeSucceeded = anyRelay;
         this.setDiagnosticMetadata(
           "Отдельная проверка TURN",
-          "UDP: " + udp + "; TCP: " + tcp,
+          statusText(),
         );
         this.recordDiagnostic(
           anyRelay ? "info" : "error",
@@ -969,6 +973,8 @@ export class WebRtcCallController {
       const selectedTransport = transports[index];
       if (!selectedTransport) return;
       const { transport, entry } = selectedTransport;
+      const port = /:(\d+)(?:[/?#]|$)/.exec(entry.url)?.[1] ?? "unknown";
+      const transportLabel = transport.toUpperCase() + ":" + port;
       let probe: RTCPeerConnection;
       try {
         probe = new RTCPeerConnection({
@@ -1013,7 +1019,7 @@ export class WebRtcCallController {
         if (!event.candidate || event.candidate.type !== "relay") return;
         complete(
           true,
-          "TURN/" + transport.toUpperCase() + ": получен relay-кандидат (ICE protocol " +
+          "TURN/" + transportLabel + ": получен relay-кандидат (ICE protocol " +
             (event.candidate.protocol ?? "неизвестен") + ").",
         );
       };
@@ -1022,7 +1028,7 @@ export class WebRtcCallController {
         call.relayProbeCompleteTimer = window.setTimeout(() => {
           complete(
             false,
-            "TURN/" + transport.toUpperCase() + ": сбор ICE завершился без relay-кандидата.",
+            "TURN/" + transportLabel + ": сбор ICE завершился без relay-кандидата.",
           );
         }, 250);
       };
@@ -1036,14 +1042,14 @@ export class WebRtcCallController {
           "error",
           interfaceMismatch && transport === "tcp"
             ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. ICE 701 [" + serverAddress + "]"
-            : "Отдельная проверка TURN/" + transport.toUpperCase() + " — ICE " +
+            : "Отдельная проверка TURN/" + transportLabel + " — ICE " +
               errorCode + ": " + errorMessage + " [" + serverAddress + "]",
         );
       };
       call.relayProbeTimer = window.setTimeout(() => {
         complete(
           false,
-          "TURN/" + transport.toUpperCase() + ": relay-кандидат не получен за 10 секунд.",
+          "TURN/" + transportLabel + ": relay-кандидат не получен за 10 секунд.",
         );
       }, 10_000);
 
