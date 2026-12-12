@@ -6526,15 +6526,11 @@ mlsMessageForm?.addEventListener("submit", async (event) => {
 
   if (!activeMlsJoined) {
     const queueDirect = canQueueDirectConversationMessage();
-    const queueGroup = canQueuePendingGroupMessage();
-    if (queueDirect || queueGroup) {
-      // Keep exactly one local draft/intent. No MLS ciphertext is generated and
-      // no message request reaches the server until the Welcome is accepted.
+    if (queueDirect) {
+      // Direct chats may keep one local send intent while their Welcome is pending.
       pendingMlsDraftSendConversationId = conversationId;
       updateMlsComposerAvailability(false);
-      setMlsMessageStatus(queueGroup
-        ? "Текст сохранён на устройстве. Отправим его после принятия защищённого приглашения."
-        : "Отправим сообщение автоматически после защищённого подключения.");
+      setMlsMessageStatus("Отправим сообщение автоматически после защищённого подключения.");
       return;
     }
 
