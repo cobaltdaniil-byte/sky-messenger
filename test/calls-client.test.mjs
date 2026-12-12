@@ -45,6 +45,8 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(controller, /noteMissingRelayCandidate/);
   assert.match(controller, /private probeTurnRelay/);
   assert.match(controller, /iceTransportPolicy:\s*"relay"/);
+  assert.match(controller, /relayProbeStartTimer/);
+  assert.match(controller, /8_000/);
   assert.match(controller, /Отдельная TURN-проверка/);
   assert.match(controller, /remoteIceCandidateTypes/);
   assert.match(controller, /copyDiagnostics/);
