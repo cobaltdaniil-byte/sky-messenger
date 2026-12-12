@@ -5,11 +5,11 @@ import {
   MlsWelcomeKeyPackageNotFoundError,
 } from "./mls-group-manager.js";
 import type {
-  AvailableMlsKeyPackage,
   MlsGroupManager,
   MlsStoredApplicationMessage,
   PendingMlsWelcome,
 } from "./mls-group-manager.js";
+import type { AvailableMlsKeyPackage } from "./mls-transport-api.js";
 import {
   decodeMlsInvitationOperation,
   encodeMlsInvitationOperation,
