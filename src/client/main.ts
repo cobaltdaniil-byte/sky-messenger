@@ -1286,13 +1286,18 @@ function openLiveEventsSocket(): void {
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
     const value = event as Record<string, unknown>;
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
-         value.type !== "receipt.updated") ||
+         value.type !== "receipt.updated" && value.type !== "call.changed") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
     if (value.type === "conversation.changed" && value.conversationId === null) {
       // The server emits this account-wide invalidation after another member
       // consumes one of our pre-published KeyPackages.
       void replenishMlsKeyPackagePool();
+      void refreshMessenger();
+      return;
+    }
+
+    if (value.type === "call.changed") {
       void refreshMessenger();
       return;
     }
