@@ -6622,6 +6622,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     directDeviceJoinInFlight.add(conversationId);
     let sameAccountJoinPending = false;
     let existingDeviceStateMissing = false;
+    let joinCheckFailed = false;
     try {
       const join = await manager.requestDirectDeviceJoin(conversationId);
       if (activeConversationId !== conversationId || activeConversation !== conversation) return;
@@ -6653,15 +6654,16 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
+        joinCheckFailed = true;
         console.warn("[SKY] Direct-chat device join request failed:", message);
-        if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
-        else if (mlsSetupStatus) mlsSetupStatus.textContent =
-          "Не удалось безопасно подключить это устройство к личной переписке.";
+        scheduleMlsConversationSyncRetry(conversationId);
+        if (mlsSetupStatus) mlsSetupStatus.textContent =
+          "Не удалось безопасно проверить подключение этого устройства. Отправка остаётся закрытой.";
       }
     } finally {
       directDeviceJoinInFlight.delete(conversationId);
     }
-    if (sameAccountJoinPending || existingDeviceStateMissing) return;
+    if (sameAccountJoinPending || existingDeviceStateMissing || joinCheckFailed) return;
   }
 
   if (conversation.kind === "group" && activeGroupRosterVerified && activeGroupMembersResult) {
