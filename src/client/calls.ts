@@ -44,6 +44,11 @@ interface ActiveCall {
   iceCandidateTypes: Set<string>;
   remoteIceCandidateTypes: Set<string>;
   relayCandidateMissingReported: boolean;
+  relayProbeStarted: boolean;
+  relayProbeSucceeded: boolean | null;
+  relayProbeConnection: RTCPeerConnection | null;
+  relayProbeTimer: number | null;
+  relayProbeCompleteTimer: number | null;
 }
 
 function errorText(error: unknown, media: SkyCallMedia = "video"): string {
@@ -416,6 +421,11 @@ export class WebRtcCallController {
       iceCandidateTypes: new Set<string>(),
       remoteIceCandidateTypes: new Set<string>(),
       relayCandidateMissingReported: false,
+      relayProbeStarted: false,
+      relayProbeSucceeded: null,
+      relayProbeConnection: null,
+      relayProbeTimer: null,
+      relayProbeCompleteTimer: null,
     };
   }
 
@@ -840,6 +850,97 @@ export class WebRtcCallController {
       "error",
       "TURN не выдал relay-адрес браузеру. Ни одного локального relay-кандидата нет после завершения ICE-сбора.",
     );
+    this.setDiagnosticMetadata("Отдельная проверка TURN", "запускается");
+    this.probeTurnRelay(call);
+  }
+
+  private probeTurnRelay(call: ActiveCall): void {
+    if (this.call !== call || call.relayProbeStarted || !call.iceServers.length) return;
+    call.relayProbeStarted = true;
+    this.recordDiagnostic(
+      "warning",
+      "В основном звонке нет relay-кандидата. Отдельно проверяем TURN с этого устройства.",
+    );
+
+    let probe: RTCPeerConnection;
+    try {
+      probe = new RTCPeerConnection({
+        iceServers: call.iceServers,
+        iceTransportPolicy: "relay",
+      });
+      call.relayProbeConnection = probe;
+      probe.createDataChannel("sky-turn-probe");
+    } catch (error) {
+      call.relayProbeSucceeded = false;
+      this.setDiagnosticMetadata("Отдельная проверка TURN", "не запустилась");
+      const detail = error instanceof Error ? error.message : "неизвестная ошибка";
+      this.recordDiagnostic("error", "Отдельная TURN-проверка не запустилась: " + detail);
+      return;
+    }
+
+    let completed = false;
+    const complete = (success: boolean, message: string): void => {
+      if (completed) return;
+      completed = true;
+      call.relayProbeSucceeded = success;
+      if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
+      if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
+      call.relayProbeTimer = null;
+      call.relayProbeCompleteTimer = null;
+      call.relayProbeConnection = null;
+      probe.onicecandidate = null;
+      probe.onicecandidateerror = null;
+      probe.onicegatheringstatechange = null;
+      try {
+        probe.close();
+      } catch {
+        // The probe may already have been closed by browser shutdown.
+      }
+      this.setDiagnosticMetadata(
+        "Отдельная проверка TURN",
+        success ? "relay-кандидат получен" : "relay-кандидат не получен",
+      );
+      this.recordDiagnostic(success ? "info" : "error", message);
+    };
+
+    probe.onicecandidate = (event) => {
+      if (!event.candidate || event.candidate.type !== "relay") return;
+      complete(
+        true,
+        "Отдельная TURN-проверка получила relay-кандидат (" +
+          (event.candidate.protocol ?? "неизвестный транспорт") + ").",
+      );
+    };
+    probe.onicegatheringstatechange = () => {
+      if (probe.iceGatheringState !== "complete" || call.relayProbeCompleteTimer !== null) return;
+      call.relayProbeCompleteTimer = window.setTimeout(() => {
+        complete(false, "Сбор ICE в отдельной TURN-проверке завершился без relay-кандидата.");
+      }, 250);
+    };
+    probe.onicecandidateerror = (event) => {
+      const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
+      const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
+      const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
+      this.recordDiagnostic(
+        "error",
+        "Отдельная TURN-проверка — ICE " + errorCode + ": " +
+          errorMessage + " [" + serverAddress + "]",
+      );
+    };
+    call.relayProbeTimer = window.setTimeout(() => {
+      complete(false, "Отдельная TURN-проверка не получила relay-кандидат за 10 секунд.");
+    }, 10_000);
+
+    void probe.createOffer()
+      .then((offer) => {
+        if (completed || this.call !== call || call.relayProbeConnection !== probe) return;
+        return probe.setLocalDescription(offer);
+      })
+      .catch((error: unknown) => {
+        if (completed || this.call !== call) return;
+        const detail = error instanceof Error ? error.message : "неизвестная ошибка";
+        complete(false, "Отдельная TURN-проверка завершилась с ошибкой: " + detail);
+      });
   }
 
   private safeIceServerAddress(value: string): string {
@@ -946,6 +1047,16 @@ export class WebRtcCallController {
   }
 
   private connectionFailureText(call: ActiveCall): string {
+    if (call.relayProbeSucceeded === true && !call.iceCandidateTypes.has("relay")) {
+      return call.media === "audio"
+        ? "TURN на этом устройстве отвечает, но основной звонок не собрал сетевой маршрут. Не удалось согласовать соединение между устройствами."
+        : "TURN на этом устройстве отвечает, но основной звонок не собрал сетевой маршрут. Не удалось согласовать медиасоединение между устройствами.";
+    }
+    if (call.relayProbeSucceeded === false) {
+      return call.media === "audio"
+        ? "Отдельная проверка на этом устройстве не получила TURN-адрес. Открой отчёт диагностики и проверь ICE-ошибку."
+        : "Отдельная проверка на этом устройстве не получила TURN-адрес. Открой отчёт диагностики и проверь ICE-ошибку.";
+    }
     if (call.iceCandidateTypes.has("relay")) {
       return call.media === "audio"
         ? "TURN-маршрут найден, но аудиосвязь не установилась. Попробуй другую сеть."
@@ -975,6 +1086,17 @@ export class WebRtcCallController {
     if (call) {
       if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
       if (call.durationTimer !== null) window.clearInterval(call.durationTimer);
+      if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
+      if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
+      call.relayProbeTimer = null;
+      call.relayProbeCompleteTimer = null;
+      if (call.relayProbeConnection) {
+        call.relayProbeConnection.onicecandidate = null;
+        call.relayProbeConnection.onicecandidateerror = null;
+        call.relayProbeConnection.onicegatheringstatechange = null;
+        call.relayProbeConnection.close();
+        call.relayProbeConnection = null;
+      }
       if (call.pc) {
         call.pc.onicecandidate = null;
         call.pc.ontrack = null;
