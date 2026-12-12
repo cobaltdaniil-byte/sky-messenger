@@ -766,7 +766,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             AND invited.account_uuid = ?) AS has_invited_member,
         (SELECT COUNT(*) FROM conversation_members members
           WHERE members.conversation_uuid = c.conversation_uuid) AS member_count,
-        (SELECT COUNT(*) FROM conversation_group_devices devices
+        (SELECT COUNT(DISTINCT devices.account_uuid) FROM conversation_group_devices devices
           WHERE devices.conversation_uuid = c.conversation_uuid) AS joined_account_count,
         (SELECT COUNT(*) FROM conversation_group_pending_invites pending
           WHERE pending.conversation_uuid = c.conversation_uuid) AS pending_invite_count

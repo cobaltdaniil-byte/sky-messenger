@@ -612,6 +612,25 @@ async function requestGroupDeviceJoin(
   ).bind(conversationId, account.accountUuid, requester.deviceId).first<{ ok: number }>();
   if (alreadyJoined) return json({ ok: true, status: "joined", duplicate: true });
 
+  // Group membership changes advance one shared MLS epoch. Never open a
+  // same-account device invitation while another member/device removal is pending.
+  const groupEpochChangePending = await db.prepare(`
+    SELECT 1 AS pending
+    FROM mls_group_member_removal_coordinators
+    WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+    UNION ALL
+    SELECT 1 AS pending
+    FROM mls_device_revocation_coordinators
+    WHERE conversation_uuid = ? AND delivery_uuid IS NULL
+    LIMIT 1
+  `).bind(conversationId, conversationId).first<{ pending: number }>();
+  if (groupEpochChangePending) {
+    return json({
+      error: "group_operation_pending",
+      message: "Сначала заверши уже начатое изменение состава этой группы.",
+    }, 409);
+  }
+
   const sourceDevice = await db.prepare(`
     SELECT joined.device_uuid
     FROM conversation_group_devices joined
