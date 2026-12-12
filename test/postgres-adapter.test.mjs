@@ -104,11 +104,11 @@ test("SQLite trigger drops use table names from later trigger definitions", () =
   assert.doesNotMatch(sql, /DROP TRIGGER IF EXISTS demo_guard\\s*;/);
 });
 
-test("all 31 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
+test("all 32 checked-in D1 migrations convert without dropping unsupported SQL", async () => {
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 31);
+  assert.equal(names.length, 32);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);
