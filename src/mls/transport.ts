@@ -586,6 +586,85 @@ async function publishKeyPackage(
   return json({ ok: true, packageId, digest, createdAt: now, expiresAt }, 201);
 }
 
+
+async function requestGroupDeviceJoin(
+  request: Request,
+  url: URL,
+  conversationId: string,
+  account: Account,
+  db: D1Database,
+  env: Env,
+): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!account.deviceId || !(await isConversationMember(db, conversationId, account.accountUuid))) {
+    return json({ error: "conversation_not_found" }, 404);
+  }
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requester = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requester) return requester.response;
+  const conversation = await db.prepare(
+    "SELECT kind FROM conversations WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ kind: string }>();
+  if (conversation?.kind !== "group") return json({ error: "group_not_found" }, 404);
+
+  const alreadyJoined = await db.prepare(
+    "SELECT 1 AS ok FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?",
+  ).bind(conversationId, account.accountUuid, requester.deviceId).first<{ ok: number }>();
+  if (alreadyJoined) return json({ ok: true, status: "joined", duplicate: true });
+
+  const sourceDevice = await db.prepare(`
+    SELECT joined.device_uuid
+    FROM conversation_group_devices joined
+    INNER JOIN account_devices device
+      ON device.device_uuid = joined.device_uuid
+     AND device.account_uuid = joined.account_uuid
+     AND device.revoked_at IS NULL
+    WHERE joined.conversation_uuid = ?
+      AND joined.account_uuid = ?
+      AND joined.device_uuid <> ?
+    LIMIT 1
+  `).bind(conversationId, account.accountUuid, requester.deviceId).first<{ device_uuid: string }>();
+  if (!sourceDevice) {
+    return json({ error: "group_device_join_source_required" }, 409);
+  }
+
+  const existing = await db.prepare(
+    "SELECT account_uuid, device_uuid FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
+  ).bind(conversationId).first<{ account_uuid: string; device_uuid: string | null }>();
+  if (existing) {
+    if (existing.account_uuid === account.accountUuid &&
+        (existing.device_uuid === null || existing.device_uuid === requester.deviceId)) {
+      return json({ ok: true, status: "pending", duplicate: true });
+    }
+    return json({ error: "group_invitation_pending" }, 409);
+  }
+
+  try {
+    await db.prepare(`
+      INSERT INTO conversation_group_pending_invites (conversation_uuid, account_uuid, created_at)
+      SELECT ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM conversation_group_devices joined
+        WHERE joined.conversation_uuid = ?
+          AND joined.account_uuid = ?
+          AND joined.device_uuid = ?
+      )
+    `).bind(
+      conversationId, account.accountUuid, Date.now(),
+      conversationId, account.accountUuid, sourceDevice.device_uuid,
+    ).run();
+  } catch {
+    return json({ error: "group_device_join_unavailable" }, 503);
+  }
+
+  await publishLiveEvent(env, [account.accountUuid], {
+    type: "conversation.changed",
+    conversationId,
+    createdAt: Date.now(),
+  });
+  return json({ ok: true, status: "pending", duplicate: false }, 201);
+}
+
 async function listKeyPackages(
   request: Request,
   conversationId: string,
@@ -626,10 +705,31 @@ async function listKeyPackages(
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
         INNER JOIN conversation_members owner
           ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
-        WHERE kp.account_uuid <> ?
-          AND kp.claimed_at IS NULL
+        WHERE kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
+          AND kp.device_uuid <> COALESCE(?, '')
+          AND (
+            kp.account_uuid <> ?
+            OR (
+              EXISTS (
+                SELECT 1 FROM conversation_group_pending_invites pending
+                WHERE pending.conversation_uuid = ?
+                  AND pending.account_uuid = kp.account_uuid
+                  AND pending.device_uuid IS NULL
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_group_devices joined
+                WHERE joined.conversation_uuid = ?
+                  AND joined.account_uuid = kp.account_uuid
+                  AND joined.device_uuid = kp.device_uuid
+              )
+            )
+          )
+          AND EXISTS (
+            SELECT 1 FROM conversation_members owner
+            WHERE owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+          )
           AND (
             NOT EXISTS (
               SELECT 1 FROM conversations group_conversation
@@ -642,11 +742,13 @@ async function listKeyPackages(
                 AND pending.account_uuid = kp.account_uuid
                 AND pending.device_uuid IS NULL
             )
+            OR kp.account_uuid <> ?
           )
         ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
-        conversationId, account.accountUuid, now, conversationId, conversationId, limit,
+        now, account.deviceId, account.accountUuid, conversationId, conversationId,
+        conversationId, conversationId, conversationId, account.accountUuid, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
@@ -680,6 +782,7 @@ async function listKeyPackages(
 
 async function claimKeyPackage(
   request: Request,
+  url: URL,
   conversationId: string,
   packageId: string,
   account: Account,
@@ -691,6 +794,9 @@ async function claimKeyPackage(
     return json({ error: "conversation_not_found" }, 404);
   }
 
+  const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
+  const requester = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
+  if ("response" in requester) return requester.response;
   const now = Date.now();
   if (!(await consumeRateLimit(db, account.accountUuid, "key-package-claim", 30, 60 * 60 * 1000, now))) {
     return json({ error: "rate_limited" }, 429);
@@ -698,11 +804,26 @@ async function claimKeyPackage(
 
   const claimed = await db.prepare(`
     UPDATE mls_key_packages
-    SET claimed_by_account_uuid = ?, claimed_at = ?
+    SET claimed_by_account_uuid = ?, claimed_by_device_uuid = ?, claimed_at = ?
     WHERE package_uuid = ?
       AND claimed_at IS NULL
       AND expires_at > ?
-      AND account_uuid <> ?
+      AND device_uuid <> ?
+      AND (
+        account_uuid <> ?
+        OR EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = ?
+            AND pending.device_uuid IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM conversation_group_devices joined
+              WHERE joined.conversation_uuid = pending.conversation_uuid
+                AND joined.account_uuid = pending.account_uuid
+                AND joined.device_uuid = mls_key_packages.device_uuid
+            )
+        )
+      )
       AND EXISTS (
         SELECT 1 FROM conversation_members requester
         WHERE requester.conversation_uuid = ?
@@ -716,13 +837,18 @@ async function claimKeyPackage(
       AND EXISTS (
         SELECT 1 FROM account_devices device
         WHERE device.device_uuid = mls_key_packages.device_uuid
+          AND device.account_uuid = mls_key_packages.account_uuid
           AND device.revoked_at IS NULL
       )
   `).bind(
     account.accountUuid,
+    requester.deviceId,
     now,
     packageId,
     now,
+    requester.deviceId,
+    account.accountUuid,
+    conversationId,
     account.accountUuid,
     conversationId,
     account.accountUuid,
@@ -745,8 +871,9 @@ async function claimKeyPackage(
       ON device.device_uuid = kp.device_uuid AND device.revoked_at IS NULL
     WHERE kp.package_uuid = ?
       AND kp.claimed_by_account_uuid = ?
+      AND kp.claimed_by_device_uuid = ?
       AND kp.expires_at > ?
-  `).bind(conversationId, packageId, account.accountUuid, now).first<OpaqueRow>();
+  `).bind(conversationId, packageId, account.accountUuid, requester.deviceId, now).first<OpaqueRow>();
 
   if (!row) {
     return json({ error: "key_package_not_available" }, 404);
@@ -2476,6 +2603,7 @@ export async function handleMlsTransportRequest(
   const isPublish = path === KEY_PACKAGE_PATH;
   const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
   const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
+  const groupDeviceJoin = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-join$/i);
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
   const groupInvitationFinalize = path.match(new RegExp("^/api/v1/conversations/([0-9a-f-]{36})/mls/group-invitations/finalize$", "i"));
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
@@ -2486,7 +2614,7 @@ export async function handleMlsTransportRequest(
   const unreadCounts = path === "/api/v1/mls/unread-counts";
 
   if (!isPublish && !listPackages && !claimPackage && !deliveries &&
-      !revocationClaim && !groupMemberRemovalClaim && !groupInvitationFinalize && !acknowledgement &&
+      !groupDeviceJoin && !revocationClaim && !groupMemberRemovalClaim && !groupInvitationFinalize && !acknowledgement &&
       !conversationRead && !messageReceipts && !unreadCounts) return null;
 
   const authenticated = await requireAccount(request, env);
@@ -2503,7 +2631,10 @@ export async function handleMlsTransportRequest(
     return listKeyPackages(request, listPackages[1], account, db, url);
   }
   if (claimPackage && isUuid(claimPackage[1]) && isUuid(claimPackage[2])) {
-    return claimKeyPackage(request, claimPackage[1], claimPackage[2], account, db, env);
+    return claimKeyPackage(request, url, claimPackage[1], claimPackage[2], account, db, env);
+  }
+  if (groupDeviceJoin && isUuid(groupDeviceJoin[1])) {
+    return requestGroupDeviceJoin(request, url, groupDeviceJoin[1], account, db, env);
   }
   if (revocationClaim && isUuid(revocationClaim[1]) && isUuid(revocationClaim[2])) {
     return claimDeviceRevocation(request, url, revocationClaim[1], revocationClaim[2], account, db);
