@@ -12,6 +12,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        manifestPlaceholders["appLabel"] = "SKY"
     }
 
     buildTypes {
@@ -20,7 +21,7 @@ android {
             // This avoids replacing an installed app or disturbing its local Keystore/data.
             applicationIdSuffix = ".ice-test"
             versionNameSuffix = "-ice-test"
-            resValue("string", "app_name", "SKY ICE TEST")
+            manifestPlaceholders["appLabel"] = "SKY ICE TEST"
         }
     }
 
