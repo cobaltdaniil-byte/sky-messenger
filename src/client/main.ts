@@ -3326,6 +3326,7 @@ const automaticMlsGroupInitializationInFlight = new Set<string>();
 const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
 const groupMemberDisplayNames = new Map<string, Map<string, string>>();
+const groupMemberAvatarVersions = new Map<string, Map<string, number | null>>();
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -3519,6 +3520,15 @@ const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
 const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
 const messengerApp = document.querySelector<HTMLElement>(".messenger-app");
 const messageHistory = document.querySelector<HTMLElement>("#message-history");
+messageHistory?.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const profileButton = target?.closest<HTMLButtonElement>("[data-group-author-public-id]");
+  const publicId = profileButton?.dataset.groupAuthorPublicId;
+  if (!publicId || !/^(?:1|[0-9]{9})$/u.test(publicId) || publicId === activeAccountPublicId) return;
+  void showContactProfile(publicId).catch((error) => {
+    setMlsMessageStatus(publicError(error), "error");
+  });
+});
 const mlsSetupStatus = document.querySelector<HTMLElement>("#mls-setup-status");
 const mlsSetupPanel = document.querySelector<HTMLElement>("#mls-setup-panel");
 const mlsKeyPackageList = document.querySelector<HTMLElement>("#mls-key-package-list");
@@ -4966,15 +4976,26 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
 
     activeGroupMembersResult = result;
     const knownDisplayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+    const knownAvatarVersions = groupMemberAvatarVersions.get(conversationId) ?? new Map<string, number | null>();
     for (const member of result.members) {
-      if (member.display_name.trim()) {
-        if (member.public_id) knownDisplayNames.set(member.public_id, member.display_name.trim());
+      const displayName = member.display_name.trim();
+      const avatarVersionValue = member.avatar_updated_at === null || member.avatar_updated_at === undefined
+        ? null : Number(member.avatar_updated_at);
+      const avatarVersion = avatarVersionValue !== null && Number.isSafeInteger(avatarVersionValue) && avatarVersionValue > 0
+        ? avatarVersionValue : null;
+      if (displayName) {
+        if (member.public_id) {
+          knownDisplayNames.set(member.public_id, displayName);
+          knownAvatarVersions.set(member.public_id, avatarVersion);
+        }
         for (const identityPublicId of member.identity_public_ids ?? []) {
-          knownDisplayNames.set(identityPublicId, member.display_name.trim());
+          knownDisplayNames.set(identityPublicId, displayName);
+          knownAvatarVersions.set(identityPublicId, avatarVersion);
         }
       }
     }
     groupMemberDisplayNames.set(conversationId, knownDisplayNames);
+    groupMemberAvatarVersions.set(conversationId, knownAvatarVersions);
     activeGroupRosterVerified = true;
     const pendingInviteIsThisAccount = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
@@ -5867,7 +5888,7 @@ function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMes
   if (!authorsByDeliveryId?.size) return "";
   return [...authorsByDeliveryId.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName)
+    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName + ":" + (author.publicId ?? "") + ":" + String(author.avatarUpdatedAt ?? ""))
     .join("|");
 }
 
@@ -5896,6 +5917,7 @@ async function resolveGroupMessageAuthors(
       !messages.length) return authors;
 
   const displayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
+  const avatarVersions = groupMemberAvatarVersions.get(conversationId) ?? new Map<string, number | null>();
   const senderAccountByLeaf = new Map<number, string | null>();
   const manager = mlsGroupManager;
   let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
@@ -5919,7 +5941,11 @@ async function resolveGroupMessageAuthors(
 
       if (!senderPublicId) continue;
       const displayName = displayNames.get(senderPublicId);
-      if (displayName) authors.set(message.deliveryId, { displayName });
+      if (displayName) authors.set(message.deliveryId, {
+        displayName,
+        publicId: senderPublicId,
+        avatarUpdatedAt: avatarVersions.get(senderPublicId) ?? null,
+      });
     }
   } catch {
     // Author decoration is best-effort; it must never hide verified message text.
