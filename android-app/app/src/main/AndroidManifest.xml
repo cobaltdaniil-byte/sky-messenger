@@ -14,7 +14,7 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_sky"
-        android:label="SKY"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
