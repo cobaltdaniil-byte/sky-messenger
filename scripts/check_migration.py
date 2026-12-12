@@ -3469,6 +3469,27 @@ device_membership_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(device_membership_sql)
 
+# Cross-table epoch guards must survive rebuilding both MLS membership tables.
+required_group_epoch_triggers = {
+    "conversation_group_devices_require_creator_or_accepted_welcome",
+    "conversation_group_pending_invites_require_matching_commit_and_welcome",
+    "conversation_group_pending_invites_block_member_removal",
+    "conversation_group_pending_invites_reset_committed_member_removal",
+    "mls_group_member_removal_coordinators_require_valid_claim",
+    "mls_group_member_removal_coordinators_commit_once",
+    "mls_device_revocation_coordinators_block_group_epoch_conflicts",
+}
+installed_group_epoch_triggers = {
+    row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+    ).fetchall()
+}
+missing_group_epoch_triggers = required_group_epoch_triggers - installed_group_epoch_triggers
+assert not missing_group_epoch_triggers, (
+    "Migration 0031 must restore every cross-table group epoch guard: "
+    + ", ".join(sorted(missing_group_epoch_triggers))
+)
+
 assert connection.execute(
     "SELECT conversation_uuid, account_uuid, device_uuid, joined_at "
     "FROM conversation_group_devices ORDER BY conversation_uuid, account_uuid, device_uuid"
