@@ -185,6 +185,107 @@ try {
     } else {
       console.log("[vds] GROUP_MEMBERS_ROSTER_QUERY=SKIPPED; no group row exists");
     }
+
+    // Inspect only per-group MLS join progress counts. Do not emit group IDs,
+    // account IDs, device IDs, SKY IDs, names, ciphertext or key material.
+    const rejoinStates = await pool.query(`
+      SELECT
+        row_number() OVER (ORDER BY c.created_at, c.conversation_uuid) AS group_slot,
+        COALESCE((
+          SELECT COUNT(DISTINCT joined.account_uuid)
+          FROM conversation_group_devices joined
+          INNER JOIN account_devices device
+            ON device.device_uuid = joined.device_uuid
+           AND device.account_uuid = joined.account_uuid
+           AND device.revoked_at IS NULL
+          WHERE joined.conversation_uuid = c.conversation_uuid
+        ), 0) AS joined_accounts,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM conversation_group_devices joined
+          INNER JOIN account_devices device
+            ON device.device_uuid = joined.device_uuid
+           AND device.account_uuid = joined.account_uuid
+           AND device.revoked_at IS NULL
+          WHERE joined.conversation_uuid = c.conversation_uuid
+        ), 0) AS active_joined_devices,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM conversation_group_devices joined
+          INNER JOIN account_devices device
+            ON device.device_uuid = joined.device_uuid
+           AND device.account_uuid = joined.account_uuid
+          WHERE joined.conversation_uuid = c.conversation_uuid
+            AND device.revoked_at IS NOT NULL
+        ), 0) AS revoked_membership_rows,
+        CASE
+          WHEN pending.account_uuid IS NULL THEN 'none'
+          WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
+          ELSE 'waiting_for_welcome_ack'
+        END AS invite_stage,
+        CASE
+          WHEN pending.account_uuid IS NULL THEN 'no_pending_invite'
+          WHEN pending.device_welcome_delivery_uuid IS NOT NULL THEN 'device_welcome_created'
+          WHEN pending.welcome_delivery_uuid IS NOT NULL THEN 'welcome_created'
+          WHEN pending.commit_delivery_uuid IS NOT NULL THEN 'commit_created_welcome_missing'
+          WHEN pending.key_package_uuid IS NOT NULL THEN 'key_package_claimed_commit_missing'
+          ELSE 'waiting_for_key_package'
+        END AS invitation_progress,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM mls_key_packages package
+          INNER JOIN account_devices device
+            ON device.device_uuid = package.device_uuid
+           AND device.account_uuid = package.account_uuid
+           AND device.revoked_at IS NULL
+          WHERE package.account_uuid = pending.account_uuid
+            AND package.claimed_at IS NULL
+            AND package.expires_at > (extract(epoch from now()) * 1000)::bigint
+            AND NOT EXISTS (
+              SELECT 1 FROM conversation_group_devices joined
+              WHERE joined.conversation_uuid = c.conversation_uuid
+                AND joined.account_uuid = package.account_uuid
+                AND joined.device_uuid = package.device_uuid
+            )
+        ), 0) AS available_rejoin_key_packages,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM conversation_group_devices joined
+          INNER JOIN account_devices device
+            ON device.device_uuid = joined.device_uuid
+           AND device.account_uuid = joined.account_uuid
+           AND device.revoked_at IS NULL
+          WHERE joined.conversation_uuid = c.conversation_uuid
+            AND joined.account_uuid = pending.account_uuid
+        ), 0) AS active_source_devices,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM mls_device_welcome_deliveries welcome
+          WHERE welcome.conversation_uuid = c.conversation_uuid
+            AND welcome.recipient_uuid = pending.account_uuid
+            AND welcome.recipient_device_uuid = pending.device_uuid
+            AND welcome.expires_at > (extract(epoch from now()) * 1000)::bigint
+            AND welcome.delivered_at IS NULL
+        ), 0) AS unacknowledged_device_welcomes
+      FROM conversations c
+      LEFT JOIN conversation_group_pending_invites pending
+        ON pending.conversation_uuid = c.conversation_uuid
+      WHERE c.kind = 'group'
+      ORDER BY c.created_at, c.conversation_uuid
+    `);
+    console.log("[vds] MLS_GROUP_REJOIN_STATE=" + JSON.stringify(
+      rejoinStates.rows.map((row) => ({
+        groupSlot: Number(row.group_slot),
+        joinedAccounts: Number(row.joined_accounts),
+        activeJoinedDevices: Number(row.active_joined_devices),
+        revokedMembershipRows: Number(row.revoked_membership_rows),
+        inviteStage: row.invite_stage,
+        invitationProgress: row.invitation_progress,
+        availableRejoinKeyPackages: Number(row.available_rejoin_key_packages),
+        activeSourceDevices: Number(row.active_source_devices),
+        unacknowledgedDeviceWelcomes: Number(row.unacknowledged_device_welcomes),
+      })),
+    ));
   } else {
     console.log("[vds] GROUP_LIST_QUERY=SKIPPED; group schema flag is false");
   }
