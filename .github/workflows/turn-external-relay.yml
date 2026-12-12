@@ -95,7 +95,7 @@ jobs:
               fi
               sleep 2
             done
-            ss -lunH | grep -qE '(^|[.:])443[[:space:]]' || {
+            ss -lunH | grep -Fq ':443' || {
               echo '[turn-check] UDP/443 TURN listener did not become ready.' >&2
               exit 1
             }
