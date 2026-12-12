@@ -877,6 +877,7 @@ export class WebRtcCallController {
     if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
     call.relayProbeStartTimer = null;
     call.relayProbeStarted = true;
+    this.setDiagnosticMetadata("Отдельная проверка TURN", "проверяется UDP и TCP");
     this.recordDiagnostic(
       "warning",
       "В основном звонке нет relay-кандидата. Отдельно проверяем TURN с этого устройства.",
@@ -945,10 +946,14 @@ export class WebRtcCallController {
       const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
       const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
       const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
+      const interfaceMismatch = event.errorCode === 701 &&
+        /address not associated with (the )?desired network interface/i.test(errorMessage);
       this.recordDiagnostic(
         "error",
-        "Отдельная TURN-проверка — ICE " + errorCode + ": " +
-          errorMessage + " [" + serverAddress + "]",
+        interfaceMismatch
+          ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. UDP проверяется отдельно. ICE 701 [" + serverAddress + "]"
+          : "Отдельная TURN-проверка — ICE " + errorCode + ": " +
+            errorMessage + " [" + serverAddress + "]",
       );
     };
     call.relayProbeTimer = window.setTimeout(() => {
@@ -975,6 +980,7 @@ export class WebRtcCallController {
     let authority = value.slice(separator + 1);
     if (authority.startsWith("//")) authority = authority.slice(2);
     const queryIndex = authority.indexOf("?");
+    const query = queryIndex >= 0 ? authority.slice(queryIndex + 1) : "";
     if (queryIndex >= 0) authority = authority.slice(0, queryIndex);
     const hashIndex = authority.indexOf("#");
     if (hashIndex >= 0) authority = authority.slice(0, hashIndex);
@@ -983,7 +989,10 @@ export class WebRtcCallController {
     const userInfoEnd = authority.lastIndexOf("@");
     if (userInfoEnd >= 0) authority = authority.slice(userInfoEnd + 1);
     authority = [...authority].filter((character) => character.charCodeAt(0) > 32).join("");
-    return authority ? protocol + ":" + authority : "адрес скрыт";
+    const transport = /(?:^|&)transport=(udp|tcp)(?:&|$)/i.exec(query)?.[1]?.toLowerCase();
+    return authority
+      ? protocol + ":" + authority + (transport ? "?transport=" + transport : "")
+      : "адрес скрыт";
   }
 
   private renderDiagnosticEntries(): void {
