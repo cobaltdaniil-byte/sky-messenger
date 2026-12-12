@@ -877,99 +877,157 @@ export class WebRtcCallController {
     if (call.relayProbeStartTimer !== null) window.clearTimeout(call.relayProbeStartTimer);
     call.relayProbeStartTimer = null;
     call.relayProbeStarted = true;
-    this.setDiagnosticMetadata("Отдельная проверка TURN", "проверяется UDP и TCP");
+
+    const turnUrls = call.iceServers.flatMap((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls
+        .filter((url): url is string => typeof url === "string" && /^turns?:/i.test(url))
+        .map((url) => ({ server, url }));
+    });
+    const transports = (["udp", "tcp"] as const).map((transport) => ({
+      transport,
+      entry: turnUrls.find(({ url }) =>
+        new RegExp("(?:[?&])transport=" + transport + "(?:&|$)", "i").test(url)
+      ),
+    })).filter((item): item is {
+      transport: "udp" | "tcp";
+      entry: { server: RTCIceServer; url: string };
+    } => Boolean(item.entry));
+
+    const results = new Map<"udp" | "tcp", string>();
+    const hasUdp = transports.some((item) => item.transport === "udp");
+    const hasTcp = transports.some((item) => item.transport === "tcp");
+    const statusText = (): string => {
+      const udp = results.get("udp") ?? (hasUdp ? "проверяется" : "нет в настройках");
+      const tcp = results.get("tcp") ?? (hasTcp ? "ожидает проверки" : "нет в настройках");
+      return "UDP: " + udp + "; TCP: " + tcp;
+    };
+
+    this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
     this.recordDiagnostic(
       "warning",
-      "В основном звонке нет relay-кандидата. Отдельно проверяем TURN с этого устройства.",
+      "Проверяем TURN по отдельности: сначала UDP, затем TCP. Ошибка одного транспорта не смешивается с результатом другого.",
     );
 
-    let probe: RTCPeerConnection;
-    try {
-      probe = new RTCPeerConnection({
-        iceServers: call.iceServers,
-        iceTransportPolicy: "relay",
-      });
-      call.relayProbeConnection = probe;
-      probe.createDataChannel("sky-turn-probe");
-    } catch (error) {
-      if (call.relayProbeConnection) {
-        call.relayProbeConnection.close();
-        call.relayProbeConnection = null;
-      }
+    if (!transports.length) {
       call.relayProbeSucceeded = false;
-      this.setDiagnosticMetadata("Отдельная проверка TURN", "не запустилась");
-      const detail = error instanceof Error ? error.message : "неизвестная ошибка";
-      this.recordDiagnostic("error", "Отдельная TURN-проверка не запустилась: " + detail);
+      this.setDiagnosticMetadata("Отдельная проверка TURN", "UDP и TCP: адреса отсутствуют в настройках");
+      this.recordDiagnostic("error", "В настройках нет отдельных TURN URL с transport=udp или transport=tcp.");
       return;
     }
 
-    let completed = false;
-    const complete = (success: boolean, message: string): void => {
-      if (completed) return;
-      completed = true;
-      call.relayProbeSucceeded = success;
-      if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
-      if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
-      call.relayProbeTimer = null;
-      call.relayProbeCompleteTimer = null;
-      call.relayProbeConnection = null;
-      probe.onicecandidate = null;
-      probe.onicecandidateerror = null;
-      probe.onicegatheringstatechange = null;
-      try {
-        probe.close();
-      } catch {
-        // The probe may already have been closed by browser shutdown.
+    const runTransport = (index: number): void => {
+      if (this.call !== call) return;
+      if (index >= transports.length) {
+        const udp = results.get("udp") ?? (hasUdp ? "не проверен" : "нет в настройках");
+        const tcp = results.get("tcp") ?? (hasTcp ? "не проверен" : "нет в настройках");
+        const anyRelay = [...results.values()].includes("relay получен");
+        call.relayProbeSucceeded = anyRelay;
+        this.setDiagnosticMetadata(
+          "Отдельная проверка TURN",
+          "UDP: " + udp + "; TCP: " + tcp,
+        );
+        this.recordDiagnostic(
+          anyRelay ? "info" : "error",
+          anyRelay
+            ? "Итог TURN: как минимум один транспорт выдал relay-кандидат. Основной звонок проверяем отдельно."
+            : "Итог TURN: ни UDP, ни TCP не выдали relay-кандидат на этом устройстве.",
+        );
+        return;
       }
-      this.setDiagnosticMetadata(
-        "Отдельная проверка TURN",
-        success ? "relay-кандидат получен" : "relay-кандидат не получен",
-      );
-      this.recordDiagnostic(success ? "info" : "error", message);
-    };
 
-    probe.onicecandidate = (event) => {
-      if (!event.candidate || event.candidate.type !== "relay") return;
-      complete(
-        true,
-        "Отдельная TURN-проверка получила relay-кандидат (" +
-          (event.candidate.protocol ?? "неизвестный транспорт") + ").",
-      );
-    };
-    probe.onicegatheringstatechange = () => {
-      if (probe.iceGatheringState !== "complete" || call.relayProbeCompleteTimer !== null) return;
-      call.relayProbeCompleteTimer = window.setTimeout(() => {
-        complete(false, "Сбор ICE в отдельной TURN-проверке завершился без relay-кандидата.");
-      }, 250);
-    };
-    probe.onicecandidateerror = (event) => {
-      const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
-      const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
-      const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
-      const interfaceMismatch = event.errorCode === 701 &&
-        /address not associated with (the )?desired network interface/i.test(errorMessage);
-      this.recordDiagnostic(
-        "error",
-        interfaceMismatch
-          ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. UDP проверяется отдельно. ICE 701 [" + serverAddress + "]"
-          : "Отдельная TURN-проверка — ICE " + errorCode + ": " +
-            errorMessage + " [" + serverAddress + "]",
-      );
-    };
-    call.relayProbeTimer = window.setTimeout(() => {
-      complete(false, "Отдельная TURN-проверка не получила relay-кандидат за 10 секунд.");
-    }, 10_000);
-
-    void probe.createOffer()
-      .then((offer) => {
-        if (completed || this.call !== call || call.relayProbeConnection !== probe) return;
-        return probe.setLocalDescription(offer);
-      })
-      .catch((error: unknown) => {
-        if (completed || this.call !== call) return;
+      const { transport, entry } = transports[index];
+      let probe: RTCPeerConnection;
+      try {
+        probe = new RTCPeerConnection({
+          iceServers: [{ ...entry.server, urls: entry.url }],
+          iceTransportPolicy: "relay",
+        });
+        call.relayProbeConnection = probe;
+        probe.createDataChannel("sky-turn-probe-" + transport);
+      } catch (error) {
         const detail = error instanceof Error ? error.message : "неизвестная ошибка";
-        complete(false, "Отдельная TURN-проверка завершилась с ошибкой: " + detail);
-      });
+        results.set(transport, "ошибка запуска");
+        this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
+        this.recordDiagnostic("error", "TURN/" + transport.toUpperCase() + ": проверка не запустилась: " + detail);
+        runTransport(index + 1);
+        return;
+      }
+
+      let completed = false;
+      const complete = (success: boolean, message: string): void => {
+        if (completed) return;
+        completed = true;
+        results.set(transport, success ? "relay получен" : "relay не получен");
+        if (call.relayProbeTimer !== null) window.clearTimeout(call.relayProbeTimer);
+        if (call.relayProbeCompleteTimer !== null) window.clearTimeout(call.relayProbeCompleteTimer);
+        call.relayProbeTimer = null;
+        call.relayProbeCompleteTimer = null;
+        if (call.relayProbeConnection === probe) call.relayProbeConnection = null;
+        probe.onicecandidate = null;
+        probe.onicecandidateerror = null;
+        probe.onicegatheringstatechange = null;
+        try {
+          probe.close();
+        } catch {
+          // The probe may already have been closed by browser shutdown.
+        }
+        this.setDiagnosticMetadata("Отдельная проверка TURN", statusText());
+        this.recordDiagnostic(success ? "info" : "error", message);
+        runTransport(index + 1);
+      };
+
+      probe.onicecandidate = (event) => {
+        if (!event.candidate || event.candidate.type !== "relay") return;
+        complete(
+          true,
+          "TURN/" + transport.toUpperCase() + ": получен relay-кандидат (ICE protocol " +
+            (event.candidate.protocol ?? "неизвестен") + ").",
+        );
+      };
+      probe.onicegatheringstatechange = () => {
+        if (probe.iceGatheringState !== "complete" || call.relayProbeCompleteTimer !== null) return;
+        call.relayProbeCompleteTimer = window.setTimeout(() => {
+          complete(
+            false,
+            "TURN/" + transport.toUpperCase() + ": сбор ICE завершился без relay-кандидата.",
+          );
+        }, 250);
+      };
+      probe.onicecandidateerror = (event) => {
+        const serverAddress = event.url ? this.safeIceServerAddress(event.url) : "адрес не указан";
+        const errorCode = Number.isFinite(event.errorCode) ? String(event.errorCode) : "без кода";
+        const errorMessage = event.errorText?.trim() || "сервер не ответил на ICE-проверку";
+        const interfaceMismatch = event.errorCode === 701 &&
+          /address not associated with (the )?desired network interface/i.test(errorMessage);
+        this.recordDiagnostic(
+          "error",
+          interfaceMismatch && transport === "tcp"
+            ? "TURN/TCP отклонён браузером: локальный адрес сокета не совпал с выбранным сетевым интерфейсом. ICE 701 [" + serverAddress + "]"
+            : "Отдельная проверка TURN/" + transport.toUpperCase() + " — ICE " +
+              errorCode + ": " + errorMessage + " [" + serverAddress + "]",
+        );
+      };
+      call.relayProbeTimer = window.setTimeout(() => {
+        complete(
+          false,
+          "TURN/" + transport.toUpperCase() + ": relay-кандидат не получен за 10 секунд.",
+        );
+      }, 10_000);
+
+      void probe.createOffer()
+        .then((offer) => {
+          if (completed || this.call !== call || call.relayProbeConnection !== probe) return;
+          return probe.setLocalDescription(offer);
+        })
+        .catch((error: unknown) => {
+          if (completed || this.call !== call) return;
+          const detail = error instanceof Error ? error.message : "неизвестная ошибка";
+          complete(false, "TURN/" + transport.toUpperCase() + ": ошибка проверки: " + detail);
+        });
+    };
+
+    runTransport(0);
   }
 
   private safeIceServerAddress(value: string): string {
