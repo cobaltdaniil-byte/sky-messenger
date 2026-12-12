@@ -48,8 +48,8 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(controller, /relayProbeStartTimer/);
   assert.match(controller, /8_000/);
   assert.match(controller, /Отдельная TURN-проверка/);
-  assert.match(controller, /TURN\\/TCP отклонён браузером/);
-  assert.match(controller, /transport=\\(udp\\|tcp\\)/);
+  assert.ok(controller.includes("TURN/TCP отклонён браузером"));
+  assert.ok(controller.includes("transport=(udp|tcp)"));
   assert.match(controller, /проверяется UDP и TCP/);
   assert.match(controller, /remoteIceCandidateTypes/);
   assert.match(controller, /copyDiagnostics/);
