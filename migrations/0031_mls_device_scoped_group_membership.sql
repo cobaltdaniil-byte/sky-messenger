@@ -73,6 +73,9 @@ FROM conversation_group_pending_invites;
 -- table being rebuilt below. Remove it before the drop and restore the new
 -- device-aware version only after both tables have been rebuilt.
 DROP TRIGGER IF EXISTS conversation_group_devices_require_creator_or_accepted_welcome;
+DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_require_valid_claim;
+DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_commit_once;
+DROP TRIGGER IF EXISTS mls_device_revocation_coordinators_block_group_epoch_conflicts;
 
 DROP TABLE conversation_group_pending_invites;
 ALTER TABLE conversation_group_pending_invites_new
@@ -453,4 +456,127 @@ BEGIN
   WHERE conversation_uuid = NEW.conversation_uuid
     AND removed_account_uuid = NEW.account_uuid
     AND delivery_uuid IS NOT NULL;
+END;
+
+-- Restore the cross-table group-epoch guards only after both member and
+-- pending-invite tables have their new schemas. These guards keep removal,
+-- revocation and invitation operations serialized for one MLS epoch.
+
+CREATE TRIGGER IF NOT EXISTS mls_group_member_removal_coordinators_require_valid_claim
+BEFORE INSERT ON mls_group_member_removal_coordinators
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations conversation
+  INNER JOIN conversation_groups group_info
+    ON group_info.conversation_uuid = conversation.conversation_uuid
+  INNER JOIN account_devices coordinator
+    ON coordinator.device_uuid = NEW.coordinator_device_uuid
+   AND coordinator.account_uuid = NEW.coordinator_account_uuid
+   AND coordinator.revoked_at IS NULL
+  INNER JOIN conversation_group_devices coordinator_membership
+    ON coordinator_membership.conversation_uuid = conversation.conversation_uuid
+   AND coordinator_membership.account_uuid = NEW.coordinator_account_uuid
+   AND coordinator_membership.device_uuid = NEW.coordinator_device_uuid
+  INNER JOIN conversation_members target_member
+    ON target_member.conversation_uuid = conversation.conversation_uuid
+   AND target_member.account_uuid = NEW.removed_account_uuid
+  INNER JOIN conversation_group_devices target_membership
+    ON target_membership.conversation_uuid = conversation.conversation_uuid
+   AND target_membership.account_uuid = NEW.removed_account_uuid
+   AND target_membership.device_uuid = NEW.removed_device_uuid
+  INNER JOIN account_devices target_device
+    ON target_device.device_uuid = NEW.removed_device_uuid
+   AND target_device.account_uuid = NEW.removed_account_uuid
+   AND target_device.revoked_at IS NULL
+  WHERE conversation.conversation_uuid = NEW.conversation_uuid
+    AND conversation.kind = 'group'
+    AND conversation.created_by = NEW.coordinator_account_uuid
+    AND group_info.created_by_device_uuid = NEW.coordinator_device_uuid
+    AND NEW.removed_account_uuid <> NEW.coordinator_account_uuid
+    AND NOT EXISTS (
+      SELECT 1 FROM conversation_group_pending_invites pending
+      WHERE pending.conversation_uuid = conversation.conversation_uuid
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM mls_group_member_removal_coordinators pending_removal
+      WHERE pending_removal.conversation_uuid = conversation.conversation_uuid
+        AND pending_removal.removed_account_uuid <> NEW.removed_account_uuid
+        AND pending_removal.delivery_uuid IS NULL
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM mls_device_revocation_coordinators pending_device_removal
+      WHERE pending_device_removal.conversation_uuid = conversation.conversation_uuid
+        AND pending_device_removal.delivery_uuid IS NULL
+    )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'MLS group member removal requires the active original creator device and a joined target');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mls_group_member_removal_coordinators_commit_once
+BEFORE UPDATE OF delivery_uuid, committed_at ON mls_group_member_removal_coordinators
+WHEN (
+    OLD.delivery_uuid IS NOT NULL
+    AND (NEW.delivery_uuid IS NOT OLD.delivery_uuid OR NEW.committed_at IS NOT OLD.committed_at)
+  )
+  OR (
+    OLD.delivery_uuid IS NULL
+    AND NEW.delivery_uuid IS NOT NULL
+    AND (
+      NEW.committed_at IS NULL
+      OR NOT EXISTS (
+        SELECT 1 FROM conversations conversation
+        INNER JOIN conversation_groups group_info
+          ON group_info.conversation_uuid = conversation.conversation_uuid
+        INNER JOIN account_devices coordinator
+          ON coordinator.device_uuid = NEW.coordinator_device_uuid
+         AND coordinator.account_uuid = NEW.coordinator_account_uuid
+         AND coordinator.revoked_at IS NULL
+        INNER JOIN conversation_group_devices coordinator_membership
+          ON coordinator_membership.conversation_uuid = conversation.conversation_uuid
+         AND coordinator_membership.account_uuid = NEW.coordinator_account_uuid
+         AND coordinator_membership.device_uuid = NEW.coordinator_device_uuid
+        INNER JOIN conversation_group_devices target_membership
+          ON target_membership.conversation_uuid = conversation.conversation_uuid
+         AND target_membership.account_uuid = NEW.removed_account_uuid
+         AND target_membership.device_uuid = NEW.removed_device_uuid
+        INNER JOIN account_devices target_device
+          ON target_device.device_uuid = NEW.removed_device_uuid
+         AND target_device.account_uuid = NEW.removed_account_uuid
+         AND target_device.revoked_at IS NULL
+        INNER JOIN mls_deliveries delivery
+          ON delivery.delivery_uuid = NEW.delivery_uuid
+         AND delivery.conversation_uuid = NEW.conversation_uuid
+         AND delivery.sender_uuid = NEW.coordinator_account_uuid
+         AND delivery.packet_type = 'commit'
+        WHERE conversation.conversation_uuid = NEW.conversation_uuid
+          AND conversation.kind = 'group'
+          AND conversation.created_by = NEW.coordinator_account_uuid
+          AND group_info.created_by_device_uuid = NEW.coordinator_device_uuid
+      )
+    )
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'MLS group member removal may accept exactly one authorized Remove Commit');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mls_device_revocation_coordinators_block_group_epoch_conflicts
+BEFORE INSERT ON mls_device_revocation_coordinators
+WHEN EXISTS (
+  SELECT 1 FROM conversation_group_pending_invites pending
+  WHERE pending.conversation_uuid = NEW.conversation_uuid
+)
+OR EXISTS (
+  SELECT 1 FROM mls_group_member_removal_coordinators removal
+  WHERE removal.conversation_uuid = NEW.conversation_uuid
+    AND removal.delivery_uuid IS NULL
+)
+OR EXISTS (
+  SELECT 1 FROM mls_device_revocation_coordinators existing
+  WHERE existing.conversation_uuid = NEW.conversation_uuid
+    AND existing.revoked_device_uuid <> NEW.revoked_device_uuid
+    AND existing.delivery_uuid IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Another MLS group epoch change is already pending');
 END;
