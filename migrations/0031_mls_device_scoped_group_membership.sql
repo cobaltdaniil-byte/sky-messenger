@@ -73,6 +73,7 @@ FROM conversation_group_pending_invites;
 -- table being rebuilt below. Remove it before the drop and restore the new
 -- device-aware version only after both tables have been rebuilt.
 DROP TRIGGER IF EXISTS conversation_group_devices_require_creator_or_accepted_welcome;
+DROP TRIGGER IF EXISTS conversation_group_admins_require_joined_non_owner;
 DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_require_valid_claim;
 DROP TRIGGER IF EXISTS mls_group_member_removal_coordinators_commit_once;
 DROP TRIGGER IF EXISTS mls_device_revocation_coordinators_block_group_epoch_conflicts;
@@ -579,4 +580,27 @@ OR EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'Another MLS group epoch change is already pending');
+END;
+
+
+-- Restore the group-admin membership guard after rebuilding the device table.
+CREATE TRIGGER IF NOT EXISTS conversation_group_admins_require_joined_non_owner
+BEFORE INSERT ON conversation_group_admins
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM conversations c
+  INNER JOIN conversation_group_devices joined
+    ON joined.conversation_uuid = c.conversation_uuid
+   AND joined.account_uuid = NEW.account_uuid
+  INNER JOIN account_devices device
+    ON device.device_uuid = joined.device_uuid
+   AND device.account_uuid = joined.account_uuid
+   AND device.revoked_at IS NULL
+  WHERE c.conversation_uuid = NEW.conversation_uuid
+    AND c.kind = 'group'
+    AND c.created_by = NEW.granted_by_account_uuid
+    AND c.created_by <> NEW.account_uuid
+)
+BEGIN
+  SELECT RAISE(ABORT, 'conversation_group_admin_requires_joined_non_owner');
 END;
