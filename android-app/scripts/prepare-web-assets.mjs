@@ -59,6 +59,15 @@ const javascript = await Promise.all(
   jsFiles.map((name) => readFile(resolve(publicDir, "assets", name), "utf8"))
 );
 const appBundle = javascript.join("\n");
+const pinnedOpaqueServerKey = process.env.VITE_OPAQUE_SERVER_PUBLIC_KEY?.trim();
+if (!pinnedOpaqueServerKey) {
+  throw new Error("The Android build is missing the VDS OPAQUE server public-key pin.");
+}
+if (!appBundle.includes(pinnedOpaqueServerKey)) {
+  throw new Error("The production client bundle does not contain the exact VDS OPAQUE server public-key pin.");
+}
+console.log("OPAQUE_SERVER_PUBLIC_KEY_PINNED=true");
+
 for (const pluginName of ["SkyNativeMlsKey", "SkyAudioRoute"]) {
   if (!appBundle.includes(pluginName)) {
     throw new Error("The Android client bundle is missing the " + pluginName + " native bridge.");

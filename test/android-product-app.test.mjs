@@ -56,3 +56,16 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(manifest, /android\.permission\.CHANGE_NETWORK_STATE/);
   assert.match(manifest, /android\.permission\.WAKE_LOCK/);
 });
+
+
+test("Android release build retrieves the VDS OPAQUE pin over verified SSH and embeds the exact pin", () => {
+  const pinStep = workflow.indexOf("Load the pinned OPAQUE server public key from the verified VDS");
+  const buildStep = workflow.indexOf("Build the production SKY client");
+  assert.ok(pinStep >= 0 && buildStep > pinStep, "the VDS pin must be loaded before Vite builds the client");
+  assert.match(workflow, /EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX\+yXFb3tFgM7xTFPRtC9X8"/);
+  assert.match(workflow, /OPAQUE_SERVER_PUBLIC_KEY_B64/);
+  assert.match(workflow, /VITE_OPAQUE_SERVER_PUBLIC_KEY=/);
+  assert.match(prepare, /The Android build is missing the VDS OPAQUE server public-key pin/);
+  assert.match(prepare, /does not contain the exact VDS OPAQUE server public-key pin/);
+  assert.match(prepare, /OPAQUE_SERVER_PUBLIC_KEY_PINNED=true/);
+});
