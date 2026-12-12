@@ -52,4 +52,7 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(manifest, /android\.permission\.RECORD_AUDIO/);
   assert.match(manifest, /android\.permission\.CAMERA/);
   assert.match(manifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
+  assert.match(manifest, /android\.permission\.ACCESS_NETWORK_STATE/);
+  assert.match(manifest, /android\.permission\.CHANGE_NETWORK_STATE/);
+  assert.match(manifest, /android\.permission\.WAKE_LOCK/);
 });

@@ -147,3 +147,11 @@ test("the Android audio route plugin selects the earpiece or loudspeaker and res
   assert.match(activity, /registerPlugin\(SkyAudioRoutePlugin::class\.java\)/);
   assert.match(manifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
 });
+
+
+test("call history uses the authenticated live identity as a storage-key fallback and reports write failures", async () => {
+  const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  assert.match(source, /const accountPublicId = activeAccountPublicId \|\| liveAccountPublicId/);
+  assert.match(source, /Call history was not saved: no active account identity/);
+  assert.match(source, /Could not persist local call history/);
+});

@@ -3581,7 +3581,10 @@ const callController = new WebRtcCallController({
   },
 });
 function callHistoryStorageKey(): string | null {
-  return activeAccountPublicId ? "sky.call-history.v1:" + activeAccountPublicId : null;
+  // The live signaling identity remains authoritative during a call even if
+  // the account screen is transitioning or its local identity is being refreshed.
+  const accountPublicId = activeAccountPublicId || liveAccountPublicId;
+  return accountPublicId ? "sky.call-history.v1:" + accountPublicId : null;
 }
 
 function readCallHistoryEntries(): CallHistoryEntry[] {
@@ -3665,13 +3668,17 @@ function renderCallHistory(): void {
 
 function saveCallHistoryEntry(entry: CallHistoryEntry): void {
   const key = callHistoryStorageKey();
-  if (!key) return;
+  if (!key) {
+    console.warn("[SKY calls] Call history was not saved: no active account identity.");
+    return;
+  }
   const entries = readCallHistoryEntries().filter((item) => item.id !== entry.id);
   entries.unshift(entry);
   try {
     localStorage.setItem(key, JSON.stringify(entries.slice(0, 100)));
-  } catch {
-    // History is best-effort if browser storage is disabled or full.
+  } catch (error) {
+    // Keep storage failures visible during Android WebView diagnostics instead of silently dropping calls.
+    console.warn("[SKY calls] Could not persist local call history:", error);
   }
   renderCallHistory();
 }
