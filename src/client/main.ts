@@ -34,6 +34,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
+import { createVoiceCallingClient, type VoiceCallSnapshot } from "./voice-calling.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
@@ -298,8 +299,8 @@ app.innerHTML = `
                       <p id="conversation-subtitle">Защищённый чат</p>
                     </div>
                     <div class="conversation-header-actions">
-                      <button class="chat-header-action" type="button" disabled
-                        aria-label="Голосовой звонок — скоро" title="Голосовые звонки появятся после подключения медиосвязи">
+                      <button class="chat-header-action" id="voice-call-start" type="button" disabled
+                        aria-label="Позвонить" title="Начать голосовой звонок">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
                       </button>
                       <button class="chat-header-action" type="button" disabled
@@ -308,6 +309,21 @@ app.innerHTML = `
                       </button>
                     </div>
                   </header>
+                  <section class="voice-call-panel" id="voice-call-panel" hidden
+                    role="dialog" aria-modal="true" aria-labelledby="voice-call-title" aria-live="polite">
+                    <div class="voice-call-orb" aria-hidden="true">
+                      <svg viewBox="0 0 24 24"><path d="M7 3.8 10 3l2 4.7-2 1.8a14 14 0 0 0 4.5 4.5l1.8-2 4.7 2-.8 3a2 2 0 0 1-2.2 1.5A16 16 0 0 1 5.5 6a2 2 0 0 1 1.5-2.2Z"/></svg>
+                    </div>
+                    <h3 id="voice-call-title">Голосовой звонок</h3>
+                    <p class="voice-call-status" id="voice-call-status">Подготовка звонка…</p>
+                    <audio id="voice-call-remote-audio" autoplay playsinline></audio>
+                    <div class="voice-call-controls">
+                      <button class="voice-call-control voice-call-answer" id="voice-call-answer" type="button" hidden>Ответить</button>
+                      <button class="voice-call-control voice-call-decline" id="voice-call-decline" type="button" hidden>Отклонить</button>
+                      <button class="voice-call-control" id="voice-call-mute" type="button" hidden>Выключить микрофон</button>
+                      <button class="voice-call-control voice-call-end" id="voice-call-end" type="button" hidden>Завершить</button>
+                    </div>
+                  </section>
                 <section class="group-members-panel" id="group-members-panel" hidden
                   aria-labelledby="group-members-title">
                   <div class="group-members-heading">
@@ -1141,6 +1157,7 @@ let historyBackupBusy = false;
 let restoredHistoryMessages = new Map<string, MlsConversationDisplayMessage[]>();
 
 let liveSocket: WebSocket | null = null;
+let voiceCallingClient: ReturnType<typeof createVoiceCallingClient> | null = null;
 let liveReconnectTimer: number | null = null;
 let liveConnectTimeout: number | null = null;
 let liveHeartbeatTimer: number | null = null;
@@ -1266,6 +1283,7 @@ function openLiveEventsSocket(): void {
 
     // Keep an account-wide stock of device-bound KeyPackages ready before a chat is opened.
     void replenishMlsKeyPackagePool();
+    void voiceCallingClient?.refresh();
     // Reconcile active and background inboxes missed while this browser was offline or asleep.
     void refreshMessenger().then(() => syncBackgroundMlsConversations());
     if (activeConversation) {
@@ -1286,7 +1304,7 @@ function openLiveEventsSocket(): void {
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
     const value = event as Record<string, unknown>;
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
-         value.type !== "receipt.updated") ||
+         value.type !== "receipt.updated" && value.type !== "call.changed") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
     if (value.type === "conversation.changed" && value.conversationId === null) {
@@ -1294,6 +1312,11 @@ function openLiveEventsSocket(): void {
       // consumes one of our pre-published KeyPackages.
       void replenishMlsKeyPackagePool();
       void refreshMessenger();
+      return;
+    }
+
+    if (value.type === "call.changed") {
+      void voiceCallingClient?.refresh();
       return;
     }
 
@@ -1400,6 +1423,7 @@ function stopLiveEvents(): void {
   liveStopped = true;
   liveAccountPublicId = null;
   pauseLiveEvents();
+  void voiceCallingClient?.end();
 }
 
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
@@ -3346,6 +3370,15 @@ const conversationTitle = document.querySelector<HTMLElement>("#conversation-tit
 const conversationSubtitle = document.querySelector<HTMLElement>("#conversation-subtitle");
 const conversationAvatar = document.querySelector<HTMLButtonElement>("#conversation-avatar");
 const conversationHeaderActions = document.querySelector<HTMLElement>(".conversation-header-actions");
+const voiceCallStartButton = document.querySelector<HTMLButtonElement>("#voice-call-start");
+const voiceCallPanel = document.querySelector<HTMLElement>("#voice-call-panel");
+const voiceCallTitle = document.querySelector<HTMLElement>("#voice-call-title");
+const voiceCallStatus = document.querySelector<HTMLElement>("#voice-call-status");
+const voiceCallRemoteAudio = document.querySelector<HTMLAudioElement>("#voice-call-remote-audio");
+const voiceCallAnswerButton = document.querySelector<HTMLButtonElement>("#voice-call-answer");
+const voiceCallDeclineButton = document.querySelector<HTMLButtonElement>("#voice-call-decline");
+const voiceCallMuteButton = document.querySelector<HTMLButtonElement>("#voice-call-mute");
+const voiceCallEndButton = document.querySelector<HTMLButtonElement>("#voice-call-end");
 const conversationBackButton = document.querySelector<HTMLButtonElement>("#conversation-back-button");
 const chatEmptyPanel = document.querySelector<HTMLElement>("#chat-empty-panel");
 const groupInfoTrigger = document.querySelector<HTMLElement>("#group-info-trigger");
@@ -3363,6 +3396,86 @@ const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-messag
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 let acceptedContactDirections = new Map<string, ContactEntry["direction"]>();
+
+if (voiceCallPanel && voiceCallPanel.parentElement !== document.body) {
+  document.body.append(voiceCallPanel);
+}
+
+voiceCallingClient = createVoiceCallingClient({
+  getRemoteAudio: () => voiceCallRemoteAudio,
+  onChange: renderVoiceCall,
+});
+voiceCallStartButton?.addEventListener("click", async () => {
+  const conversation = activeConversation;
+  if (!conversation || conversation.kind !== "direct" || !voiceCallingClient) return;
+  voiceCallStartButton.disabled = true;
+  try {
+    await voiceCallingClient.start(conversation.conversation_uuid);
+  } catch {
+    // The call panel renders the actionable microphone/network error.
+  } finally {
+    renderVoiceCall(voiceCallingClient.getState());
+  }
+});
+voiceCallAnswerButton?.addEventListener("click", async () => {
+  if (!voiceCallingClient) return;
+  voiceCallAnswerButton.disabled = true;
+  try {
+    await voiceCallingClient.answer();
+  } catch {
+    // The call panel renders the error returned by the browser or server.
+  } finally {
+    voiceCallAnswerButton.disabled = false;
+  }
+});
+voiceCallDeclineButton?.addEventListener("click", async () => {
+  if (!voiceCallingClient) return;
+  voiceCallDeclineButton.disabled = true;
+  try { await voiceCallingClient.decline(); }
+  catch { /* a stale incoming call will disappear on the next refresh */ }
+  finally { voiceCallDeclineButton.disabled = false; }
+});
+voiceCallMuteButton?.addEventListener("click", () => voiceCallingClient?.toggleMute());
+voiceCallEndButton?.addEventListener("click", () => { void voiceCallingClient?.end(); });
+
+function renderVoiceCall(snapshot: VoiceCallSnapshot): void {
+  const incoming = snapshot.incomingCall;
+  const active = snapshot.activeCall;
+  const visible = Boolean(incoming || active || snapshot.phase === "error");
+  if (voiceCallPanel) voiceCallPanel.hidden = !visible;
+  if (voiceCallTitle) {
+    voiceCallTitle.textContent = incoming
+      ? incoming.peer.displayName || "Входящий звонок"
+      : active
+        ? active.peer.displayName || "Голосовой звонок"
+        : "Голосовой звонок";
+  }
+  if (voiceCallStatus) {
+    voiceCallStatus.textContent = snapshot.phase === "connected"
+      ? "Разговор"
+      : snapshot.phase === "connecting"
+        ? snapshot.message || "Соединяем с собеседником…"
+        : snapshot.phase === "ringing"
+          ? incoming ? "Входящий голосовой звонок" : "Вызываем собеседника…"
+          : snapshot.message || "";
+  }
+  if (voiceCallAnswerButton) voiceCallAnswerButton.hidden = !incoming;
+  if (voiceCallDeclineButton) voiceCallDeclineButton.hidden = !incoming;
+  if (voiceCallMuteButton) {
+    voiceCallMuteButton.hidden = !active;
+    voiceCallMuteButton.textContent = snapshot.muted ? "Включить микрофон" : "Выключить микрофон";
+    voiceCallMuteButton.setAttribute("aria-pressed", snapshot.muted ? "true" : "false");
+  }
+  if (voiceCallEndButton) voiceCallEndButton.hidden = !active;
+  if (voiceCallStartButton) {
+    const directChat = activeConversation?.kind === "direct";
+    voiceCallStartButton.disabled = !directChat || !activeDeviceSession ||
+      Boolean(incoming || active) || snapshot.phase === "connecting";
+    voiceCallStartButton.title = directChat
+      ? "Начать голосовой звонок"
+      : "Голосовые звонки доступны в личных чатах";
+  }
+}
 
 function clearRestoredHistoryMessages(): void {
   wipeMlsHistoryArchiveMap(restoredHistoryMessages);
@@ -5025,9 +5138,8 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       groupMembersList.replaceChildren();
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
       groupMembersStatus.textContent = "Не удалось обновить список участников: " + publicError(error);
-      // Do not remove the message field because roster lookup failed. It stays
-      // available for a draft, but updateMlsComposerAvailability keeps send
-      // disabled until the current device has a valid MLS join.
+      // A roster read failure must not hide the group composer. Drafts remain
+      // local; updateMlsComposerAvailability keeps send disabled until MLS join.
       updateMlsComposerAvailability(activeMlsJoined);
       if (!activeMlsJoined && mlsMessageStatus) {
         mlsMessageStatus.textContent =
@@ -5535,10 +5647,8 @@ function updateMlsComposerAvailability(joined: boolean): void {
   const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
   const canQueueDirectMessage = canQueueDirectConversationMessage();
   const canQueueGroupMessage = canQueuePendingGroupMessage();
-  // Keep the composer visible in an open group even while a roster refresh
-  // or device Welcome is pending. This only permits typing a local draft:
-  // the send button below still requires joined MLS state or the exact
-  // server-confirmed pending-invite flow.
+  // Keep the composer visible in an open group while a roster refresh
+  // or device Welcome is pending. This permits a local draft only.
   const canTypeGroupDraft = activeConversation?.kind === "group";
   const canTypeDraft = Boolean(
     activeConversation &&
@@ -5756,8 +5866,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
       !navigator.onLine) return;
   if (backgroundMlsSyncInFlight.has(conversationId)) {
-    // Do not lose a newer group/member event just because an older sync is
-    // still draining this conversation. Replay one fresh pass when it unlocks.
+    // Replay a fresh sync pass when a newer member/message event arrives mid-drain.
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
@@ -5850,8 +5959,18 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
       if (synced.acceptedWelcomes.length > 0) {
         activeGroupPendingRejoin = false;
-        activeGroupRosterVerified = true;
         pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+        if (conversation.kind === "group") {
+          // A Welcome ACK commits this device's membership on the server.
+          // The roster read made before the Welcome may have returned 404;
+          // re-fetch it now so composer gating uses the committed membership,
+          // not the stale pre-join snapshot.
+          activeGroupRosterVerified = false;
+          await refreshGroupMembers(conversation.conversation_uuid);
+          if (activeConversationId !== conversation.conversation_uuid) return;
+        } else {
+          activeGroupRosterVerified = true;
+        }
       }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
@@ -6562,6 +6681,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   }
   // Group chats stay focused on the conversation: call/video placeholders are not shown there.
   if (conversationHeaderActions) conversationHeaderActions.hidden = conversation.kind === "group";
+  if (voiceCallStartButton) {
+    voiceCallStartButton.hidden = conversation.kind !== "direct";
+    voiceCallStartButton.disabled = conversation.kind !== "direct" || !activeDeviceSession;
+  }
   // MLS KeyPackage publication is an internal device task, never a user action.
   if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsPublishButton) mlsPublishButton.hidden = true;
@@ -6663,6 +6786,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pageshow", () => {
   void refreshSessionLease();
   openLiveEventsSocket();
+  void voiceCallingClient?.refresh();
 });
 
 window.addEventListener("offline", () => {
