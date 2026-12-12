@@ -57,6 +57,26 @@ export class NodeLiveEventsHub {
     return delivered;
   }
 
+  publishAccount(accountUuid: string, event: unknown): number {
+    const prefix = accountUuid + ":";
+    const serialized = JSON.stringify(event);
+    let delivered = 0;
+    for (const [room, sockets] of this.rooms) {
+      if (!room.startsWith(prefix)) continue;
+      for (const socket of sockets) {
+        if (socket.readyState !== WebSocketClass.OPEN) continue;
+        try {
+          socket.send(serialized);
+          this.onTraffic?.(0, new TextEncoder().encode(serialized).byteLength);
+          delivered += 1;
+        } catch {
+          try { socket.close(1011, "Live delivery failed"); } catch { /* closed */ }
+        }
+      }
+    }
+    return delivered;
+  }
+
   closeAll(): void {
     for (const sockets of this.rooms.values()) {
       for (const socket of sockets) {

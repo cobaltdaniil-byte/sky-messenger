@@ -9,6 +9,7 @@ import app from "../src/index.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "../src/auth/handlers.js";
 import type { Env } from "../src/env.js";
 import { NodeLiveEventsHub } from "./live-events.js";
+import { NodeCallSignalingHub } from "./calls.js";
 import { PostgresD1Database } from "./postgres-d1-adapter.js";
 import { RuntimeMetricsCollector } from "./runtime-metrics.js";
 
@@ -192,6 +193,57 @@ async function start(): Promise<void> {
   const hub = new NodeLiveEventsHub((incomingBytes, outgoingBytes) => {
     runtimeMetrics.recordWebSocketTraffic(incomingBytes, outgoingBytes);
   });
+  const callSignaling = new NodeCallSignalingHub(
+    (accountUuid, event) => hub.publishAccount(accountUuid, event),
+    async (conversationId, callerAccountUuid) => {
+      const result = await pool.query<{
+        accountUuid: string;
+        publicId: string;
+        displayName: string;
+      }>(`
+        SELECT
+          peer.account_uuid AS "accountUuid",
+          peer_account.public_id AS "publicId",
+          peer_account.display_name AS "displayName"
+        FROM conversations conversation
+        INNER JOIN conversation_members mine
+          ON mine.conversation_uuid = conversation.conversation_uuid
+         AND mine.account_uuid = $2
+        INNER JOIN conversation_members peer
+          ON peer.conversation_uuid = conversation.conversation_uuid
+         AND peer.account_uuid <> mine.account_uuid
+        INNER JOIN accounts peer_account
+          ON peer_account.account_uuid = peer.account_uuid
+        WHERE conversation.conversation_uuid = $1
+          AND conversation.kind = 'direct'
+          AND (
+            SELECT COUNT(*) FROM conversation_members member
+            WHERE member.conversation_uuid = conversation.conversation_uuid
+          ) = 2
+          AND NOT EXISTS (
+            SELECT 1 FROM contact_requests blocked
+            WHERE blocked.status = 'blocked'
+              AND (
+                (blocked.requester_uuid = mine.account_uuid AND blocked.recipient_uuid = peer.account_uuid)
+                OR (blocked.requester_uuid = peer.account_uuid AND blocked.recipient_uuid = mine.account_uuid)
+              )
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM admin_principals principal
+            WHERE principal.opaque_user_identifier = peer.account_uuid
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM account_controls control
+            WHERE control.account_uuid = peer.account_uuid
+              AND control.status <> 'active'
+              AND (control.expires_at IS NULL OR control.expires_at > $3)
+          )
+        LIMIT 1
+      `,
+      [conversationId, callerAccountUuid, Date.now()]);
+      return result.rows[0] ?? null;
+    },
+  );
   const opaqueServerSetup = readSecretEnvironment("OPAQUE_SERVER_SETUP");
   const opaqueDummyRegistrationRecord = readSecretEnvironment("OPAQUE_DUMMY_REGISTRATION_RECORD");
   const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
@@ -229,6 +281,7 @@ async function start(): Promise<void> {
           database: "postgresql",
           databaseSchemaReady: ready,
           liveEventsConfigured: true,
+          callSignalingConfigured: true,
         }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
       } else {
         response = await app.fetch(request, env);
@@ -305,6 +358,17 @@ async function start(): Promise<void> {
 
         webSockets.handleUpgrade(incoming, socket, head, (webSocket) => {
           hub.accept(account.accountUuid + ":" + account.deviceId, webSocket);
+          webSocket.on("message", (data) => {
+            const payload = Array.isArray(data)
+              ? Buffer.concat(data).toString("utf8")
+              : Buffer.isBuffer(data)
+                ? data.toString("utf8")
+                : Buffer.from(data as ArrayBuffer).toString("utf8");
+            if (payload === "ping") return;
+            void callSignaling.handleMessage(account, webSocket, payload);
+          });
+          webSocket.on("close", () => callSignaling.onDisconnect(webSocket));
+          webSocket.on("error", () => callSignaling.onDisconnect(webSocket));
         });
       } catch {
         rejectUpgrade(socket, 503, "Live service unavailable");
@@ -321,6 +385,7 @@ async function start(): Promise<void> {
 
   const shutdown = async () => {
     server.close();
+    callSignaling.closeAll();
     hub.closeAll();
     webSockets.close();
     await runtimeMetrics.close();
