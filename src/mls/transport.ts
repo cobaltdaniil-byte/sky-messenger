@@ -703,8 +703,8 @@ async function listKeyPackages(
         FROM mls_key_packages kp
         INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
-        INNER JOIN conversation_members owner
-          ON owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
+        INNER JOIN conversation_members member
+          ON member.conversation_uuid = ? AND member.account_uuid = kp.account_uuid
         WHERE kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
@@ -726,10 +726,6 @@ async function listKeyPackages(
               )
             )
           )
-          AND EXISTS (
-            SELECT 1 FROM conversation_members owner
-            WHERE owner.conversation_uuid = ? AND owner.account_uuid = kp.account_uuid
-          )
           AND (
             NOT EXISTS (
               SELECT 1 FROM conversations group_conversation
@@ -742,13 +738,12 @@ async function listKeyPackages(
                 AND pending.account_uuid = kp.account_uuid
                 AND pending.device_uuid IS NULL
             )
-            OR kp.account_uuid <> ?
           )
         ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
-        now, account.deviceId, account.accountUuid, conversationId, conversationId,
-        conversationId, conversationId, conversationId, account.accountUuid, limit,
+        conversationId, now, account.deviceId, account.accountUuid, conversationId,
+        conversationId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,

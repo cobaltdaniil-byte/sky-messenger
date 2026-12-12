@@ -178,8 +178,8 @@ export interface MlsGroupManager {
 }
 
 type MlsGroupTransport =
-  Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery" | "requestGroupDeviceJoin"> &
-  Partial<Pick<MlsTransportApi, "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
+  Pick<MlsTransportApi, "sendDelivery" | "pollDeliveries" | "acknowledgeDelivery"> &
+  Partial<Pick<MlsTransportApi, "requestGroupDeviceJoin" | "claimDeviceRevocation" | "claimGroupMemberRemoval" | "finalizeGroupInvitation">>;
 
 export interface MlsGroupManagerOptions {
   session: ActiveDeviceSession;
