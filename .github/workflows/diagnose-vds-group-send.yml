@@ -217,6 +217,59 @@ jobs:
             INNER JOIN mls_deliveries d ON d.delivery_uuid = r.delivery_uuid
             INNER JOIN conversations c ON c.conversation_uuid = d.conversation_uuid
             WHERE c.kind = 'group' AND d.packet_type = 'application' AND r.delivered_at IS NOT NULL;
+          WITH group_rows AS (
+            SELECT c.conversation_uuid, c.created_at
+            FROM conversations c
+            WHERE c.kind = 'group'
+          ),
+          group_pipeline AS (
+            SELECT group_rows.conversation_uuid, group_rows.created_at,
+              (SELECT count(*) FROM conversation_members member
+               WHERE member.conversation_uuid = group_rows.conversation_uuid) AS member_accounts,
+              (SELECT count(*) FROM conversation_group_devices joined
+               WHERE joined.conversation_uuid = group_rows.conversation_uuid) AS joined_devices,
+              (SELECT count(*) FROM conversation_group_pending_invites pending
+               WHERE pending.conversation_uuid = group_rows.conversation_uuid) AS pending_invites,
+              (SELECT count(*) FROM conversation_group_pending_invites pending
+               INNER JOIN account_devices device
+                 ON device.account_uuid = pending.account_uuid AND device.revoked_at IS NULL
+               INNER JOIN mls_key_packages package
+                 ON package.account_uuid = device.account_uuid
+                AND package.device_uuid = device.device_uuid
+               WHERE pending.conversation_uuid = group_rows.conversation_uuid
+                 AND pending.device_uuid IS NULL
+                 AND package.claimed_at IS NULL
+                 AND package.expires_at > (extract(epoch from now()) * 1000)::bigint
+              ) AS available_target_packages,
+              (SELECT count(*) FROM mls_deliveries delivery
+               WHERE delivery.conversation_uuid = group_rows.conversation_uuid
+                 AND delivery.packet_type = 'application') AS application_deliveries,
+              (SELECT count(*) FROM mls_deliveries delivery
+               WHERE delivery.conversation_uuid = group_rows.conversation_uuid
+                 AND delivery.packet_type IN ('commit', 'welcome')) AS setup_deliveries,
+              (SELECT CASE WHEN device.revoked_at IS NULL THEN 1 ELSE 0 END
+               FROM conversation_groups metadata
+               LEFT JOIN account_devices device
+                 ON device.device_uuid = metadata.created_by_device_uuid
+               WHERE metadata.conversation_uuid = group_rows.conversation_uuid) AS creator_device_active,
+              (SELECT count(*) FROM conversation_group_devices joined
+               INNER JOIN conversation_groups metadata
+                 ON metadata.conversation_uuid = joined.conversation_uuid
+                AND metadata.created_by_device_uuid = joined.device_uuid
+               WHERE joined.conversation_uuid = group_rows.conversation_uuid) AS creator_device_joined
+            FROM group_rows
+          )
+          SELECT 'GROUP_PIPELINE=' || row_number() OVER (ORDER BY created_at, conversation_uuid) ||
+            ':members=' || member_accounts ||
+            ':joined_devices=' || joined_devices ||
+            ':creator_active=' || coalesce(creator_device_active, 0) ||
+            ':creator_joined=' || creator_device_joined ||
+            ':pending_invites=' || pending_invites ||
+            ':available_target_packages=' || available_target_packages ||
+            ':setup_deliveries=' || setup_deliveries ||
+            ':application_deliveries=' || application_deliveries
+          FROM group_pipeline
+          ORDER BY created_at, conversation_uuid;
           SELECT 'SCHEMA_LATEST_MIGRATION=' || coalesce(max(version), 'none')
             FROM sky_schema_migrations;
           SELECT 'POSTGRES_DIAGNOSTIC_PATH=' || current_database() || ':' ||
