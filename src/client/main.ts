@@ -3362,6 +3362,18 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+const mlsSendDove = mlsMessageSend?.querySelector<HTMLImageElement>(".mls-send-dove");
+const mlsSendDoveFallback = mlsMessageSend?.querySelector<HTMLElement>(".mls-send-dove-fallback");
+function showMlsSendDoveFallback(): void {
+  if (mlsSendDove) mlsSendDove.style.display = "none";
+  if (mlsSendDoveFallback) mlsSendDoveFallback.style.display = "inline";
+}
+if (mlsSendDove) {
+  mlsSendDove.addEventListener("error", showMlsSendDoveFallback, { once: true });
+  if (mlsSendDove.complete && mlsSendDove.naturalWidth === 0) {
+    showMlsSendDoveFallback();
+  }
+}
 
 function setMlsMessageStatus(
   message: string,
@@ -6509,16 +6521,6 @@ mlsMessageSend?.addEventListener("click", triggerMlsMessageSend);
 mlsMessageForm?.addEventListener("submit", triggerMlsMessageSend);
 
 async function sendMlsMessageFromComposer(): Promise<void> {
-  const sendDove = mlsMessageSend?.querySelector<HTMLImageElement>(".mls-send-dove");
-  const sendDoveFallback = mlsMessageSend?.querySelector<HTMLElement>(".mls-send-dove-fallback");
-  const showSendDoveFallback = (): void => {
-    if (sendDove) sendDove.style.display = "none";
-    if (sendDoveFallback) sendDoveFallback.style.display = "inline";
-  };
-  if (sendDove) {
-    sendDove.addEventListener("error", showSendDoveFallback, { once: true });
-    if (sendDove.complete && sendDove.naturalWidth === 0) showSendDoveFallback();
-  }
   const manager = mlsGroupManager;
   const conversationId = activeConversationId;
   if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
