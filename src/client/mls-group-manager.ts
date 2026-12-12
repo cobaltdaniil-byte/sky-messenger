@@ -960,7 +960,13 @@ function createGroupSession(
           removedLeafIndices.push(nodeIndex / 2);
         }
 
-        if (removedLeafIndices.length === 0 || normalizedDeviceId === null) {
+        if (removedLeafIndices.length === 0 || targetDeviceIds.size === 0) {
+          throw new Error("The selected account has no joined MLS leaf in this group");
+        }
+        // The server's durable removal coordinator picks the smallest device ID;
+        // use the same deterministic anchor regardless of MLS ratchet-tree order.
+        normalizedDeviceId = [...targetDeviceIds].sort()[0] ?? null;
+        if (normalizedDeviceId === null) {
           throw new Error("The selected account has no joined MLS leaf in this group");
         }
         if (normalizedDeviceId === activeDeviceId.toLowerCase()) {
