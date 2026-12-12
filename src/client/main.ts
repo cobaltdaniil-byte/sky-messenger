@@ -1061,9 +1061,12 @@ const navigatorWithWebAppInstall = navigator as NavigatorWithWebAppInstall;
 const supportsWebAppInstall = typeof navigatorWithWebAppInstall.install === "function";
 const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const capacitorPlatform = (window as Window & {
+  Capacitor?: { getPlatform?: () => string };
+}).Capacitor?.getPlatform?.();
 const isSkyNativeAndroidApp = Boolean(
   (window as Window & { __SKY_NATIVE_ANDROID_APP__?: boolean }).__SKY_NATIVE_ANDROID_APP__,
-);
+) || capacitorPlatform === "android";
 const isStandalonePwa = isSkyNativeAndroidApp ||
   window.matchMedia("(display-mode: standalone)").matches ||
   Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
@@ -3579,6 +3582,9 @@ const callController = new WebRtcCallController({
   onCallHistory(entry) {
     saveCallHistoryEntry(entry);
   },
+  // Browser-to-browser keeps the default all-candidates policy. The native
+  // Android APK temporarily tests TURN-only routing against its failed ICE path.
+  iceTransportPolicy: isSkyNativeAndroidApp ? "relay" : "all",
 });
 function callHistoryStorageKey(): string | null {
   // The live signaling identity remains authoritative during a call even if
