@@ -733,6 +733,23 @@ async function listKeyPackages(
                 AND group_conversation.kind = 'group'
             )
             OR EXISTS (
+              SELECT 1 FROM conversation_group_devices requester_joined
+              INNER JOIN account_devices requester_device
+                ON requester_device.device_uuid = requester_joined.device_uuid
+               AND requester_device.account_uuid = requester_joined.account_uuid
+               AND requester_device.revoked_at IS NULL
+              WHERE requester_joined.conversation_uuid = ?
+                AND requester_joined.account_uuid = ?
+                AND requester_joined.device_uuid = ?
+            )
+          )
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM conversations group_conversation
+              WHERE group_conversation.conversation_uuid = ?
+                AND group_conversation.kind = 'group'
+            )
+            OR EXISTS (
               SELECT 1 FROM conversation_group_pending_invites pending
               WHERE pending.conversation_uuid = ?
                 AND pending.account_uuid = kp.account_uuid
@@ -743,7 +760,8 @@ async function listKeyPackages(
         LIMIT ?
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
-        conversationId, conversationId, conversationId, limit,
+        conversationId, account.accountUuid, account.deviceId, conversationId,
+        conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
@@ -824,6 +842,23 @@ async function claimKeyPackage(
         WHERE requester.conversation_uuid = ?
           AND requester.account_uuid = ?
       )
+      AND (
+        NOT EXISTS (
+          SELECT 1 FROM conversations group_conversation
+          WHERE group_conversation.conversation_uuid = ?
+            AND group_conversation.kind = 'group'
+        )
+        OR EXISTS (
+          SELECT 1 FROM conversation_group_devices requester_joined
+          INNER JOIN account_devices requester_device
+            ON requester_device.device_uuid = requester_joined.device_uuid
+           AND requester_device.account_uuid = requester_joined.account_uuid
+           AND requester_device.revoked_at IS NULL
+          WHERE requester_joined.conversation_uuid = ?
+            AND requester_joined.account_uuid = ?
+            AND requester_joined.device_uuid = ?
+        )
+      )
       AND EXISTS (
         SELECT 1 FROM conversation_members owner
         WHERE owner.conversation_uuid = ?
@@ -846,8 +881,11 @@ async function claimKeyPackage(
     conversationId,
     account.accountUuid,
     conversationId,
-    account.accountUuid,
     conversationId,
+    account.accountUuid,
+    requester.deviceId,
+    conversationId,
+    account.accountUuid,
   ).run();
 
   // Repeating the same claim after a lost response is idempotent for that recipient.

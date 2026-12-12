@@ -4759,9 +4759,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     } else if (pendingInviteIsThisAccount && result.isJoinedDevice) {
       // An already-joined sibling device coordinates the new device's MLS leaf.
       activeInvitationRole = "initiator";
-    } else if (pendingInviteIsThisAccount || (result.isJoinedAccount && !result.isJoinedDevice)) {
-      // An invited account or a sibling device must publish its own KeyPackage
-      // and remain unable to send until its own targeted Welcome is accepted.
+    } else if (pendingInviteIsThisAccount ||
+        (result.isJoinedAccount && !result.isJoinedDevice && result.pendingInvite === null)) {
+      // An invited account or an available sibling-device slot publishes its
+      // own KeyPackage. A different outstanding invite is serialized first.
       activeInvitationRole = "recipient";
     } else {
       activeInvitationRole = null;
@@ -6031,24 +6032,30 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     const roster = activeGroupMembersResult;
     if (roster.isJoinedAccount && !roster.isJoinedDevice) {
       activeGroupPendingRejoin = true;
-      activeInvitationRole = "recipient";
-      if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
-        groupDeviceJoinInFlight.add(conversationId);
-        try {
-          await manager.requestGroupDeviceJoin(conversationId);
-          if (activeConversationId === conversationId) {
-            await refreshGroupMembers(conversationId);
+      if (roster.pendingInvite && roster.pendingInvite.publicId !== activeAccountPublicId) {
+        // Keep this device idle while a different member uses the single
+        // serialized Commit/Welcome slot.
+        activeInvitationRole = null;
+      } else {
+        activeInvitationRole = "recipient";
+        if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
+          groupDeviceJoinInFlight.add(conversationId);
+          try {
+            await manager.requestGroupDeviceJoin(conversationId);
+            if (activeConversationId === conversationId) {
+              await refreshGroupMembers(conversationId);
+            }
+          } catch (error) {
+            const message = publicError(error);
+            // Another serialized member invitation may be finishing. Its ACK or
+            // structural event will retry this device join; do not spin or weaken MLS.
+            if (!/group_invitation_pending/u.test(message)) {
+              console.warn("[SKY] Background group device join request failed:", message);
+              if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
+            }
+          } finally {
+            groupDeviceJoinInFlight.delete(conversationId);
           }
-        } catch (error) {
-          const message = publicError(error);
-          // Another serialized member invitation may be finishing. Its ACK or
-          // structural event will retry this device join; do not spin or weaken MLS.
-          if (!/group_invitation_pending/u.test(message)) {
-            console.warn("[SKY] Background group device join request failed:", message);
-            if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
-          }
-        } finally {
-          groupDeviceJoinInFlight.delete(conversationId);
         }
       }
     } else if (roster.pendingInvite?.publicId === activeAccountPublicId &&

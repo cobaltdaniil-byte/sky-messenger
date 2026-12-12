@@ -277,6 +277,12 @@ WHEN NOT EXISTS (
     AND c.kind = 'group'
     AND NEW.sender_uuid = NEW.recipient_uuid
     AND NEW.sender_device_uuid <> NEW.recipient_device_uuid
+    AND EXISTS (
+      SELECT 1 FROM conversation_group_pending_invites pending
+      WHERE pending.conversation_uuid = NEW.conversation_uuid
+        AND pending.account_uuid = NEW.recipient_uuid
+        AND pending.device_uuid IS NULL
+    )
     AND NOT EXISTS (
       SELECT 1 FROM conversation_group_devices already_joined
       WHERE already_joined.conversation_uuid = NEW.conversation_uuid
@@ -286,4 +292,73 @@ WHEN NOT EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'MLS device Welcome must target an active, claimed sibling device');
+END;
+
+
+-- Every named-group packet is attributed to one active device already present
+-- in the MLS epoch. The server cannot create packets on behalf of an arbitrary
+-- sibling device or forge the sender identity attached to a leaf.
+CREATE TRIGGER mls_deliveries_require_active_group_sender_device
+BEFORE INSERT ON mls_deliveries
+WHEN EXISTS (
+  SELECT 1 FROM conversations conversation
+  WHERE conversation.conversation_uuid = NEW.conversation_uuid
+    AND conversation.kind = 'group'
+)
+AND (
+  NEW.sender_device_uuid IS NULL
+  OR NOT EXISTS (
+    SELECT 1
+    FROM conversation_group_devices joined
+    INNER JOIN account_devices device
+      ON device.device_uuid = joined.device_uuid
+     AND device.account_uuid = joined.account_uuid
+     AND device.revoked_at IS NULL
+    WHERE joined.conversation_uuid = NEW.conversation_uuid
+      AND joined.account_uuid = NEW.sender_uuid
+      AND joined.device_uuid = NEW.sender_device_uuid
+  )
+  OR (
+    NEW.packet_type = 'welcome'
+    AND NOT EXISTS (
+      SELECT 1 FROM mls_key_packages package
+      WHERE package.package_uuid = NEW.key_package_uuid
+        AND package.claimed_by_account_uuid = NEW.sender_uuid
+        AND package.claimed_by_device_uuid = NEW.sender_device_uuid
+        AND package.claimed_at IS NOT NULL
+    )
+  )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'MLS group delivery must be bound to the joined sender device and claimed KeyPackage');
+END;
+
+DROP TRIGGER mls_delivery_exclusions_require_claimed_commit_package;
+CREATE TRIGGER mls_delivery_exclusions_require_claimed_commit_package
+BEFORE INSERT ON mls_delivery_exclusions
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM mls_deliveries delivery
+  INNER JOIN mls_key_packages package
+    ON package.package_uuid = NEW.key_package_uuid
+  INNER JOIN account_devices device
+    ON device.device_uuid = package.device_uuid
+   AND device.account_uuid = package.account_uuid
+   AND device.revoked_at IS NULL
+  INNER JOIN conversation_members member
+    ON member.conversation_uuid = delivery.conversation_uuid
+   AND member.account_uuid = NEW.excluded_account_uuid
+  WHERE delivery.delivery_uuid = NEW.delivery_uuid
+    AND delivery.packet_type = 'commit'
+    AND delivery.recipient_uuid IS NULL
+    AND delivery.key_package_uuid IS NULL
+    AND package.account_uuid = NEW.excluded_account_uuid
+    AND package.claimed_by_account_uuid = delivery.sender_uuid
+    AND package.claimed_by_device_uuid = delivery.sender_device_uuid
+    AND delivery.sender_device_uuid IS NOT NULL
+    AND package.claimed_at IS NOT NULL
+    AND package.expires_at > NEW.created_at
+)
+BEGIN
+  SELECT RAISE(ABORT, 'MLS Commit exclusion must match a claimed KeyPackage bound to the exact sender device');
 END;
