@@ -1,0 +1,166 @@
+name: External TURN relay verification
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - scripts/test-turn-public-allocation.mjs
+      - .github/workflows/turn-external-relay.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-turn-external-relay-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-public-turn:
+    name: Verify authenticated TURN allocation from outside VDS
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+      SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Wait for the paired VDS deployment
+        run: sleep 75
+
+      - name: Install TURN client and SSH tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq coturn sshpass
+
+      - name: Verify VDS identity and start a temporary relay echo peer
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$VPS_HOST" && -n "$VPS_SSH_PORT" && -n "$SSHPASS" ]] || {
+            echo "::error::VDS SSH secrets are missing."
+            exit 1
+          }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || {
+            echo "::error::VDS hostname has an invalid format."
+            exit 1
+          }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] &&
+            (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || {
+              echo "::error::VDS SSH port is invalid."
+              exit 1
+            }
+
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" \
+            2>/dev/null > "$RUNNER_TEMP/sky-vds-known-hosts"
+          test -s "$RUNNER_TEMP/sky-vds-known-hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/sky-vds-known-hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing to send credentials."
+            exit 1
+          }
+
+          ssh_to_vds() {
+            sshpass -e ssh \
+              -p "$VPS_SSH_PORT" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/sky-vds-known-hosts" \
+              -o PreferredAuthentications=password \
+              -o PubkeyAuthentication=no \
+              -o PasswordAuthentication=yes \
+              -o ConnectTimeout=10 \
+              -o LogLevel=ERROR \
+              root@"$VPS_HOST" "$@"
+          }
+
+          REMOTE_INFO="$(ssh_to_vds "set -eu
+            . /etc/sky-messenger/turn.env
+            LOCAL_IP=\$(ip -4 route get 1.1.1.1 | awk '{for (i=1; i<=NF; i++) if (\$i == \"src\") {print \$(i+1); exit}}')
+            printf '%s\\n%s\\n%s\\n' \"\$TURN_SHARED_SECRET\" \"\$TURN_PUBLIC_IP\" \"\$LOCAL_IP\"
+          ")"
+          mapfile -t TURN_INFO <<< "$REMOTE_INFO"
+          TURN_SHARED_SECRET="${TURN_INFO[0]:-}"
+          TURN_TEST_HOST="${TURN_INFO[1]:-}"
+          TURN_PEER_HOST="${TURN_INFO[2]:-}"
+
+          [[ "$TURN_SHARED_SECRET" =~ ^[0-9a-fA-F]{64}$ ]] || {
+            echo "::error::The protected TURN shared secret is missing or invalid."
+            exit 1
+          }
+          [[ "$TURN_TEST_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::The VDS TURN public address is invalid."
+            exit 1
+          }
+          [[ "$TURN_PEER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::The VDS relay interface address is invalid."
+            exit 1
+          }
+
+          echo "::add-mask::$TURN_SHARED_SECRET"
+          PEER_PORT="$(node --input-type=module -e 'import { randomInt } from "node:crypto"; process.stdout.write(String(randomInt(40000, 48000)))')"
+          PEER_TOKEN="sky-turn-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          PEER_PID_FILE="/tmp/${PEER_TOKEN}.pid"
+          PEER_LOG_FILE="/tmp/${PEER_TOKEN}.log"
+
+          {
+            printf 'TURN_SHARED_SECRET=%s\\n' "$TURN_SHARED_SECRET"
+            printf 'TURN_TEST_HOST=%s\\n' "$TURN_TEST_HOST"
+            printf 'TURN_PEER_HOST=%s\\n' "$TURN_PEER_HOST"
+            printf 'TURN_PEER_PORT=%s\\n' "$PEER_PORT"
+            printf 'TURN_PEER_PID_FILE=%s\\n' "$PEER_PID_FILE"
+            printf 'TURN_PEER_LOG_FILE=%s\\n' "$PEER_LOG_FILE"
+          } >> "$GITHUB_ENV"
+
+          ssh_to_vds "set -eu
+            nohup turnutils_peer -L '$TURN_PEER_HOST' -p '$PEER_PORT' \
+              > '$PEER_LOG_FILE' 2>&1 </dev/null &
+            echo \\$! > '$PEER_PID_FILE'
+            for attempt in \$(seq 1 25); do
+              if ss -lunH | grep -qE '[:.]$PEER_PORT[[:space:]]'; then
+                echo '[turn-check] Temporary external echo peer ready.'
+                exit 0
+              fi
+              sleep 0.2
+            done
+            echo '[turn-check] Temporary external echo peer did not start.' >&2
+            exit 1
+          "
+          echo "[turn-check] VDS identity verified; protected credentials loaded without printing."
+
+      - name: Verify authenticated TURN allocations and relayed echo from outside VDS
+        run: node scripts/test-turn-public-allocation.mjs
+
+      - name: Stop the temporary VDS echo peer
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${TURN_PEER_PID_FILE:-}" ]] || exit 0
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" \
+            2>/dev/null > "$RUNNER_TEMP/sky-vds-known-hosts"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/sky-vds-known-hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" "set -eu
+              if [[ -s '$TURN_PEER_PID_FILE' ]]; then
+                PEER_PID=\$(cat '$TURN_PEER_PID_FILE')
+                if [[ \"\$PEER_PID\" =~ ^[0-9]+$ ]]; then kill \"\$PEER_PID\" 2>/dev/null || true; fi
+              fi
+              rm -f '$TURN_PEER_PID_FILE' '$TURN_PEER_LOG_FILE'
+            " || echo "::warning::Could not stop the temporary VDS TURN test peer."
