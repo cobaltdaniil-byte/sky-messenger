@@ -32,6 +32,21 @@ test("the WebRTC controller loads TURN settings and handles ICE state changes", 
   assert.match(source, /track\.stop\(\)/);
 });
 
+test("Android WebView serializes remote ICE candidate updates and reports lifecycle/network transitions", async () => {
+  const controller = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  assert.match(controller, /remoteIceOperations: Promise<void>/);
+  assert.match(controller, /private queueRemoteIceCandidates\(/);
+  assert.match(controller, /call\.remoteIceOperations\.then\(async \(\) =>/);
+  assert.match(controller, /await call\.pc\.addIceCandidate\(candidate\)/);
+  assert.match(controller, /await this\.queueRemoteIceCandidates\(call, pending\)/);
+  assert.match(controller, /await this\.queueRemoteIceCandidates\(call, \[ice\]\)/);
+  assert.match(controller, /document\.addEventListener\("visibilitychange"/);
+  assert.match(controller, /window\.addEventListener\("offline"/);
+  assert.match(controller, /window\.addEventListener\("online"/);
+  assert.match(controller, /ICE stats types/);
+  assert.match(controller, /ICE transports/);
+});
+
 test("the call screen is full-screen and exposes reachable controls", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
