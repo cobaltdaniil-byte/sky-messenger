@@ -5958,8 +5958,18 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
       if (synced.acceptedWelcomes.length > 0) {
         activeGroupPendingRejoin = false;
-        activeGroupRosterVerified = true;
         pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+        if (conversation.kind === "group") {
+          // A Welcome ACK commits this device's membership on the server.
+          // The roster read made before the Welcome may have returned 404;
+          // re-fetch it now so composer gating uses the committed membership,
+          // not the stale pre-join snapshot.
+          activeGroupRosterVerified = false;
+          await refreshGroupMembers(conversation.conversation_uuid);
+          if (activeConversationId !== conversation.conversation_uuid) return;
+        } else {
+          activeGroupRosterVerified = true;
+        }
       }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
