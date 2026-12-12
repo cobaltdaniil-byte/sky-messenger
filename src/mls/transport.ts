@@ -2819,6 +2819,168 @@ async function acknowledgeDelivery(
     "SELECT kind FROM conversations WHERE conversation_uuid = ?",
   ).bind(conversationId).first<{ kind: string }>();
   const isGroup = conversation?.kind === "group";
+  const isDirect = conversation?.kind === "direct";
+
+  if (isDirect) {
+    const directWelcome = await db.prepare(`
+      SELECT sender_uuid, sender_device_uuid, recipient_uuid, recipient_device_uuid,
+        key_package_uuid, delivered_at
+      FROM mls_device_welcome_deliveries
+      WHERE delivery_uuid = ? AND conversation_uuid = ?
+        AND recipient_uuid = ? AND recipient_device_uuid = ?
+        AND expires_at > ?
+    `).bind(
+      deliveryId, conversationId, account.accountUuid, requestingDevice.deviceId, now,
+    ).first<{
+      sender_uuid: string;
+      sender_device_uuid: string;
+      recipient_uuid: string;
+      recipient_device_uuid: string;
+      key_package_uuid: string;
+      delivered_at: number | null;
+    }>();
+
+    if (directWelcome) {
+      if (directWelcome.delivered_at !== null) {
+        const joined = await db.prepare(`
+          SELECT 1 AS ok FROM mls_direct_device_memberships
+          WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+        `).bind(
+          conversationId, account.accountUuid, requestingDevice.deviceId,
+        ).first<{ ok: number }>();
+        if (!joined) return json({ error: "direct_device_welcome_join_incomplete" }, 503);
+        return json({
+          ok: true,
+          deliveredAt: directWelcome.delivered_at,
+          directJoined: true,
+          duplicate: true,
+        });
+      }
+
+      try {
+        await db.batch([
+          db.prepare(`
+            UPDATE mls_device_welcome_deliveries
+            SET delivered_at = COALESCE(delivered_at, ?)
+            WHERE delivery_uuid = ? AND conversation_uuid = ?
+              AND recipient_uuid = ? AND recipient_device_uuid = ?
+              AND delivered_at IS NULL
+              AND EXISTS (
+                SELECT 1 FROM mls_direct_device_pending_invites pending
+                WHERE pending.conversation_uuid = ?
+                  AND pending.account_uuid = ?
+                  AND pending.device_uuid = ?
+                  AND pending.key_package_uuid = mls_device_welcome_deliveries.key_package_uuid
+                  AND pending.source_device_uuid = mls_device_welcome_deliveries.sender_device_uuid
+                  AND pending.commit_delivery_uuid IS NOT NULL
+                  AND pending.device_welcome_delivery_uuid = mls_device_welcome_deliveries.delivery_uuid
+              )
+          `).bind(
+            now, deliveryId, conversationId, account.accountUuid, requestingDevice.deviceId,
+            conversationId, account.accountUuid, requestingDevice.deviceId,
+          ),
+          db.prepare(`
+            INSERT OR IGNORE INTO mls_direct_device_memberships
+              (conversation_uuid, account_uuid, device_uuid, joined_at)
+            SELECT pending.conversation_uuid, pending.account_uuid, pending.device_uuid, ?
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN mls_device_welcome_deliveries welcome
+              ON welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+             AND welcome.conversation_uuid = pending.conversation_uuid
+             AND welcome.recipient_uuid = pending.account_uuid
+             AND welcome.recipient_device_uuid = pending.device_uuid
+             AND welcome.key_package_uuid = pending.key_package_uuid
+             AND welcome.sender_device_uuid = pending.source_device_uuid
+             AND welcome.delivered_at IS NOT NULL
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = ?
+              AND pending.device_uuid = ?
+              AND pending.device_welcome_delivery_uuid = ?
+              AND pending.commit_delivery_uuid IS NOT NULL
+          `).bind(
+            now, conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
+          ),
+          // The new leaf joins at the Commit epoch carried by Welcome. Queue any
+          // application packets produced after that Commit so none are stranded
+          // between Welcome creation and the target device's successful ACK.
+          db.prepare(`
+            INSERT OR IGNORE INTO mls_device_delivery_receipts
+              (delivery_uuid, account_uuid, device_uuid)
+            SELECT application.delivery_uuid, pending.account_uuid, pending.device_uuid
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN mls_device_welcome_deliveries welcome
+              ON welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+             AND welcome.delivered_at IS NOT NULL
+            INNER JOIN mls_deliveries commit_delivery
+              ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid
+             AND commit_delivery.packet_type = 'commit'
+            INNER JOIN mls_deliveries application
+              ON application.conversation_uuid = pending.conversation_uuid
+             AND application.packet_type = 'application'
+             AND application.created_at >= commit_delivery.created_at
+             AND application.expires_at > ?
+            INNER JOIN account_devices device
+              ON device.device_uuid = pending.device_uuid
+             AND device.account_uuid = pending.account_uuid
+             AND device.revoked_at IS NULL
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = ?
+              AND pending.device_uuid = ?
+              AND pending.device_welcome_delivery_uuid = ?
+          `).bind(
+            now, conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
+          ),
+          db.prepare(`
+            DELETE FROM mls_direct_device_pending_invites
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND device_uuid = ? AND device_welcome_delivery_uuid = ?
+              AND EXISTS (
+                SELECT 1 FROM mls_direct_device_memberships joined
+                WHERE joined.conversation_uuid = mls_direct_device_pending_invites.conversation_uuid
+                  AND joined.account_uuid = mls_direct_device_pending_invites.account_uuid
+                  AND joined.device_uuid = mls_direct_device_pending_invites.device_uuid
+              )
+          `).bind(
+            conversationId, account.accountUuid, requestingDevice.deviceId, deliveryId,
+          ),
+        ]);
+      } catch {
+        return json({ error: "direct_device_welcome_acceptance_unavailable" }, 503);
+      }
+
+      const accepted = await db.prepare(`
+        SELECT welcome.delivered_at,
+          EXISTS (
+            SELECT 1 FROM mls_direct_device_memberships joined
+            WHERE joined.conversation_uuid = welcome.conversation_uuid
+              AND joined.account_uuid = welcome.recipient_uuid
+              AND joined.device_uuid = welcome.recipient_device_uuid
+          ) AS joined
+        FROM mls_device_welcome_deliveries welcome
+        WHERE welcome.delivery_uuid = ? AND welcome.conversation_uuid = ?
+          AND welcome.recipient_uuid = ? AND welcome.recipient_device_uuid = ?
+      `).bind(
+        deliveryId, conversationId, account.accountUuid, requestingDevice.deviceId,
+      ).first<{ delivered_at: number | null; joined: number }>();
+      if (!accepted || accepted.delivered_at === null || accepted.joined !== 1) {
+        return json({ error: "direct_device_welcome_join_incomplete" }, 503);
+      }
+      await publishLiveEventToDevices(env, [{
+        accountUuid: directWelcome.sender_uuid,
+        deviceId: directWelcome.sender_device_uuid,
+      }], {
+        type: "conversation.changed",
+        conversationId,
+        createdAt: now,
+      });
+      return json({
+        ok: true,
+        deliveredAt: accepted.delivered_at,
+        directJoined: true,
+        duplicate: false,
+      });
+    }
+  }
 
   if (isGroup) {
     const deviceWelcome = await db.prepare(`
