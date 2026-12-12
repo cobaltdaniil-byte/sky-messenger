@@ -217,6 +217,47 @@ export class WebRtcCallController {
     return element;
   }
 
+  private configureAudioSession(active: boolean): void {
+    const navigatorWithAudioSession = navigator as Navigator & {
+      audioSession?: { type: string };
+    };
+    const audioSession = navigatorWithAudioSession.audioSession;
+    if (!audioSession) {
+      this.setDiagnosticMetadata(
+        "Audio session",
+        active
+          ? "браузер не поддерживает выбор разговорного аудиорежима; используется системная маршрутизация"
+          : "не активна",
+      );
+      return;
+    }
+    try {
+      audioSession.type = active ? "play-and-record" : "auto";
+      this.setDiagnosticMetadata(
+        "Audio session",
+        active ? "play-and-record: запрос разговорного режима отправлен ОС" : "auto: сброшена после звонка",
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "режим недоступен";
+      this.setDiagnosticMetadata("Audio session", "не удалось изменить: " + detail);
+    }
+  }
+
+  private reportMicrophoneProcessing(track: MediaStreamTrack): void {
+    const settings = track.getSettings();
+    const describe = (value: boolean | undefined): string =>
+      value === true ? "включено" : value === false ? "выключено" : "не сообщается браузером";
+    this.setDiagnosticMetadata("Эхоподавление", describe(settings.echoCancellation));
+    this.setDiagnosticMetadata("Шумоподавление", describe(settings.noiseSuppression));
+    this.setDiagnosticMetadata("Автоусиление микрофона", describe(settings.autoGainControl));
+    this.recordDiagnostic(
+      "info",
+      "Обработка микрофона: эхоподавление — " + describe(settings.echoCancellation) +
+        "; шумоподавление — " + describe(settings.noiseSuppression) +
+        "; автоусиление — " + describe(settings.autoGainControl) + ".",
+    );
+  }
+
   async start(conversationId: string, peerName: string, media: SkyCallMedia): Promise<void> {
     if (this.call) {
       this.setStatus("Сначала заверши текущий звонок.");
@@ -556,12 +597,20 @@ export class WebRtcCallController {
   }
 
   private async acquireMedia(call: ActiveCall): Promise<void> {
+    // Ask supporting mobile browsers/OSes to use their communications audio route.
+    // Chrome Android currently does not expose AudioSession; native Android routing
+    // will provide deterministic earpiece/speaker selection in the packaged app.
+    this.configureAudioSession(true);
+
+    const supported = navigator.mediaDevices.getSupportedConstraints();
+    const audio: MediaTrackConstraints = {};
+    if (supported.echoCancellation) audio.echoCancellation = { ideal: true };
+    if (supported.noiseSuppression) audio.noiseSuppression = { ideal: true };
+    if (supported.autoGainControl) audio.autoGainControl = { ideal: true };
+    if (supported.channelCount) audio.channelCount = { ideal: 1 };
+
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+      audio,
       video: call.media === "video"
         ? { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, facingMode: call.cameraFacing }
         : false,
@@ -571,6 +620,8 @@ export class WebRtcCallController {
       throw new Error("Звонок уже завершён.");
     }
     call.localStream = stream;
+    const microphoneTrack = stream.getAudioTracks()[0];
+    if (microphoneTrack) this.reportMicrophoneProcessing(microphoneTrack);
     this.localVideo.srcObject = stream;
     this.localVideo.hidden = call.media !== "video";
     if (call.media === "video") void this.localVideo.play().catch(() => undefined);
@@ -1373,6 +1424,7 @@ export class WebRtcCallController {
       );
     }
     this.call = null;
+    this.configureAudioSession(false);
     this.miniPanel.hidden = true;
     if (call) {
       if (call.connectionTimer !== null) window.clearTimeout(call.connectionTimer);
