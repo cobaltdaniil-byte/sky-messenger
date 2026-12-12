@@ -3611,6 +3611,15 @@ async function refreshMessenger(): Promise<void> {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
     await openPendingGroupInvitesAutomatically(refreshSequence);
+    // Reconcile invitations that were already pending before this browser logged
+    // in or refreshed its chat list. The WebSocket may have opened before the
+    // device-scoped MLS manager was ready, so relying only on its "open" event
+    // leaves old creator-side invitations stuck at waiting_for_key_package.
+    // The queue skips the currently open group (handled by the active setup) and
+    // processes other groups serially without exposing MLS controls to the user.
+    if (mlsGroupManager && activeDeviceSession && groupConversationsAvailable) {
+      queueAllBackgroundGroupInvitations();
+    }
     // Recover durable ciphertext outboxes after login/page reload. Retry timers are
     // intentionally in-memory, but the queue itself survives in IndexedDB.
     void retryLoadedMlsConversationOutboxes(true);
