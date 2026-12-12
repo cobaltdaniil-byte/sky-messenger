@@ -76,7 +76,14 @@ export interface LoginFinishResult {
   /** Server currently stores the serialized JSON envelope in a TEXT column. */
   passwordKeyEnvelope: string;
   recoveryKeyEnvelope: string;
+  /** Optional for compatibility with API servers deployed before private-profile login support. */
+  privateProfileEnvelope?: string;
   recoveryConfigured: boolean;
+}
+
+export interface CurrentAccount extends PublicAccount {
+  /** Optional encrypted private profile returned only with the authenticated session. */
+  privateProfileEnvelope?: string;
 }
 
 export interface RecoveryStartInput {
@@ -351,6 +358,9 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
           account: parseAccount(body.account),
           passwordKeyEnvelope: expectString(body, "passwordKeyEnvelope"),
           recoveryKeyEnvelope: expectString(body, "recoveryKeyEnvelope"),
+          ...(typeof body.privateProfileEnvelope === "string"
+            ? { privateProfileEnvelope: body.privateProfileEnvelope }
+            : {}),
           recoveryConfigured: expectBoolean(body, "recoveryConfigured"),
         };
       });
@@ -409,10 +419,15 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
       });
     },
 
-    getCurrentAccount(): Promise<PublicAccount> {
+    getCurrentAccount(): Promise<CurrentAccount> {
       return get("/api/v1/auth/me", (value) => {
         const body = asRecord(value);
-        return parseAccount(body.account);
+        return {
+          ...parseAccount(body.account),
+          ...(typeof body.privateProfileEnvelope === "string"
+            ? { privateProfileEnvelope: body.privateProfileEnvelope }
+            : {}),
+        };
       });
     },
 

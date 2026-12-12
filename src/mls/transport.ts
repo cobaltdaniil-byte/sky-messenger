@@ -6,6 +6,39 @@ import { publishLiveEvent, publishLiveEventToDevices } from "../live-events.js";
 
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
+const DIRECT_DEVICE_INVITE_RETARGET_AFTER_MS = 60_000;
+
+/**
+ * A direct-device invite may be retargeted only before any MLS epoch change
+ * has started. The new device must already have a live, unclaimed KeyPackage;
+ * the old target must not have had a package claimed since this invite began.
+ */
+export function canRetargetUnadvancedDirectDeviceInvite(input: {
+  pendingAccountUuid: string;
+  pendingDeviceId: string;
+  pendingCreatedAt: number;
+  pendingSourceDeviceId: string | null;
+  pendingKeyPackageId: string | null;
+  pendingCommitDeliveryId: string | null;
+  pendingWelcomeDeliveryId: string | null;
+  requesterAccountUuid: string;
+  requesterDeviceId: string;
+  requesterHasFreshKeyPackage: boolean;
+  previousTargetPackageClaimedSincePending: boolean;
+  now: number;
+}): boolean {
+  return input.pendingAccountUuid === input.requesterAccountUuid &&
+    input.pendingDeviceId !== input.requesterDeviceId &&
+    Number.isSafeInteger(input.pendingCreatedAt) &&
+    input.now - input.pendingCreatedAt >= DIRECT_DEVICE_INVITE_RETARGET_AFTER_MS &&
+    input.pendingSourceDeviceId === null &&
+    input.pendingKeyPackageId === null &&
+    input.pendingCommitDeliveryId === null &&
+    input.pendingWelcomeDeliveryId === null &&
+    input.requesterHasFreshKeyPackage &&
+    !input.previousTargetPackageClaimedSincePending;
+}
+
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
 const KEY_PACKAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -577,6 +610,45 @@ async function publishKeyPackage(
     // remains available to the creator device on its next reconciliation.
   }
 
+  // A direct-device rejoin also needs to wake the already-joined sibling
+  // that owns this account's current MLS epoch. The ordinary direct-peer event
+  // below targets the other account and cannot wake our own source device.
+  try {
+    const pendingDirectRejoins = await db.prepare(`
+      SELECT DISTINCT pending.account_uuid, source_membership.device_uuid, pending.conversation_uuid
+      FROM mls_direct_device_pending_invites pending
+      INNER JOIN mls_direct_device_memberships source_membership
+        ON source_membership.conversation_uuid = pending.conversation_uuid
+       AND source_membership.account_uuid = pending.account_uuid
+       AND source_membership.device_uuid <> pending.device_uuid
+      INNER JOIN account_devices source_device
+        ON source_device.device_uuid = source_membership.device_uuid
+       AND source_device.account_uuid = source_membership.account_uuid
+       AND source_device.revoked_at IS NULL
+      WHERE pending.account_uuid = ?
+        AND pending.source_device_uuid IS NULL
+        AND pending.commit_delivery_uuid IS NULL
+        AND pending.device_welcome_delivery_uuid IS NULL
+    `).bind(account.accountUuid).all<{
+      account_uuid: string;
+      device_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(pendingDirectRejoins.results.map((pending) =>
+      publishLiveEventToDevices(env, [{
+        accountUuid: pending.account_uuid,
+        deviceId: pending.device_uuid,
+      }], {
+        type: "conversation.changed",
+        conversationId: pending.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // The pending invitation remains durable; the source device reconciles it
+    // on its next startup even if this best-effort wake-up is unavailable.
+  }
+
   // A direct-chat initiator waits for the recipient's first KeyPackage before
   // creating the MLS Commit + Welcome. Notify the other members when that
   // package is published so their active chat can discover it immediately.
@@ -750,12 +822,128 @@ async function requestDirectDeviceJoin(
   `).bind(conversationId, account.accountUuid, requester.deviceId).first<{ device_uuid: string }>();
   if (!sourceDevice) return json({ status: "source_required", duplicate: false });
 
-  const existing = await db.prepare(
-    "SELECT account_uuid, device_uuid FROM mls_direct_device_pending_invites WHERE conversation_uuid = ?",
-  ).bind(conversationId).first<{ account_uuid: string; device_uuid: string }>();
+  const existing = await db.prepare(`
+    SELECT account_uuid, device_uuid, created_at, source_device_uuid,
+      key_package_uuid, commit_delivery_uuid, device_welcome_delivery_uuid
+    FROM mls_direct_device_pending_invites
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).first<{
+    account_uuid: string;
+    device_uuid: string;
+    created_at: number;
+    source_device_uuid: string | null;
+    key_package_uuid: string | null;
+    commit_delivery_uuid: string | null;
+    device_welcome_delivery_uuid: string | null;
+  }>();
   if (existing) {
     if (existing.account_uuid === account.accountUuid && existing.device_uuid === requester.deviceId) {
       return json({ status: "pending", duplicate: true });
+    }
+
+    // A previous app install may have left an unadvanced invitation aimed at
+    // another device. Re-target it only after it has been idle for a minute,
+    // the new device has published its own KeyPackage, and no sibling has
+    // claimed the previous target's package. Once a KeyPackage is claimed or a
+    // Commit is persisted, the MLS epoch may already have advanced: never steal
+    // that invitation.
+    if (existing.account_uuid === account.accountUuid) {
+      const now = Date.now();
+      const [newTargetPackage, previousClaim] = await Promise.all([
+        db.prepare(`
+          SELECT 1 AS ok
+          FROM mls_key_packages
+          WHERE account_uuid = ? AND device_uuid = ?
+            AND claimed_at IS NULL AND expires_at > ?
+          LIMIT 1
+        `).bind(account.accountUuid, requester.deviceId, now).first<{ ok: number }>(),
+        db.prepare(`
+          SELECT 1 AS claimed
+          FROM mls_key_packages
+          WHERE account_uuid = ? AND device_uuid = ?
+            AND claimed_by_account_uuid = ? AND claimed_at IS NOT NULL
+            AND claimed_at >= ?
+          LIMIT 1
+        `).bind(
+          account.accountUuid, existing.device_uuid, account.accountUuid, existing.created_at,
+        ).first<{ claimed: number }>(),
+      ]);
+      const canRetarget = canRetargetUnadvancedDirectDeviceInvite({
+        pendingAccountUuid: existing.account_uuid,
+        pendingDeviceId: existing.device_uuid,
+        pendingCreatedAt: existing.created_at,
+        pendingSourceDeviceId: existing.source_device_uuid,
+        pendingKeyPackageId: existing.key_package_uuid,
+        pendingCommitDeliveryId: existing.commit_delivery_uuid,
+        pendingWelcomeDeliveryId: existing.device_welcome_delivery_uuid,
+        requesterAccountUuid: account.accountUuid,
+        requesterDeviceId: requester.deviceId,
+        requesterHasFreshKeyPackage: Boolean(newTargetPackage),
+        previousTargetPackageClaimedSincePending: Boolean(previousClaim),
+        now,
+      });
+      if (canRetarget) {
+        const retargeted = await db.prepare(`
+          UPDATE mls_direct_device_pending_invites
+          SET device_uuid = ?, created_at = ?
+          WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+            AND created_at = ?
+            AND source_device_uuid IS NULL AND key_package_uuid IS NULL
+            AND commit_delivery_uuid IS NULL AND device_welcome_delivery_uuid IS NULL
+            AND EXISTS (
+              SELECT 1 FROM mls_key_packages fresh
+              WHERE fresh.account_uuid = ? AND fresh.device_uuid = ?
+                AND fresh.claimed_at IS NULL AND fresh.expires_at > ?
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM mls_key_packages claimed
+              WHERE claimed.account_uuid = ? AND claimed.device_uuid = ?
+                AND claimed.claimed_by_account_uuid = ? AND claimed.claimed_at IS NOT NULL
+                AND claimed.claimed_at >= mls_direct_device_pending_invites.created_at
+            )
+        `).bind(
+          requester.deviceId, now,
+          conversationId, account.accountUuid, existing.device_uuid, existing.created_at,
+          account.accountUuid, requester.deviceId, now,
+          account.accountUuid, existing.device_uuid, account.accountUuid,
+        ).run();
+        if (retargeted.meta.changes === 1) {
+          await publishLiveEvent(env, [account.accountUuid], {
+            type: "conversation.changed",
+            conversationId,
+            createdAt: now,
+          });
+          return json({ status: "pending", duplicate: true, retargeted: true });
+        }
+      }
+
+      // Wake the already-joined source device even when this invite belongs to
+      // an older target. It can finish that exact Welcome; we never redirect a
+      // Commit that may already be in flight.
+      const sourceDevices = await db.prepare(`
+        SELECT membership.device_uuid
+        FROM mls_direct_device_memberships membership
+        INNER JOIN account_devices device
+          ON device.device_uuid = membership.device_uuid
+         AND device.account_uuid = membership.account_uuid
+         AND device.revoked_at IS NULL
+        WHERE membership.conversation_uuid = ?
+          AND membership.account_uuid = ?
+          AND membership.device_uuid <> ?
+        ORDER BY membership.joined_at ASC, membership.device_uuid ASC
+        LIMIT 1
+      `).bind(conversationId, account.accountUuid, existing.device_uuid)
+        .first<{ device_uuid: string }>();
+      if (sourceDevices) {
+        await publishLiveEventToDevices(env, [{
+          accountUuid: account.accountUuid,
+          deviceId: sourceDevices.device_uuid,
+        }], {
+          type: "conversation.changed",
+          conversationId,
+          createdAt: now,
+        });
+      }
     }
     return json({ error: "direct_device_invitation_pending" }, 409);
   }

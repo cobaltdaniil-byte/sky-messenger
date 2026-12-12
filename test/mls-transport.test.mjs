@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+import {
+  canRetargetUnadvancedDirectDeviceInvite,
+  handleMlsTransportRequest,
+} from "../.test-build/src/mls/transport.js";
 import { deviceRequestProofPayload } from "../.test-build/src/device-identity.js";
 import { defaultCredentialTypes, getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
 import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
@@ -519,6 +522,31 @@ class MemoryTransportDb {
                     conversation_uuid: id,
                   });
                 }
+              }
+            }
+          }
+          return { results };
+        }
+        if (sql.includes("FROM mls_direct_device_pending_invites pending") &&
+            sql.includes("INNER JOIN mls_direct_device_memberships source_membership")) {
+          const [pendingAccountUuid] = values;
+          const results = [];
+          for (const [id, pending] of db.directDevicePendingInvites) {
+            if (pending.accountUuid !== pendingAccountUuid ||
+                pending.sourceDeviceId !== null ||
+                pending.commitDeliveryId !== null ||
+                pending.welcomeDeliveryId !== null) continue;
+            const prefix = id + ":" + pending.accountUuid + ":";
+            for (const entry of db.directDeviceMemberships) {
+              if (!entry.startsWith(prefix)) continue;
+              const sourceDeviceId = entry.slice(prefix.length);
+              const sourceDevice = db.devices.get(sourceDeviceId);
+              if (sourceDeviceId !== pending.deviceId && sourceDevice?.active) {
+                results.push({
+                  account_uuid: pending.accountUuid,
+                  device_uuid: sourceDeviceId,
+                  conversation_uuid: id,
+                });
               }
             }
           }
@@ -1244,13 +1272,18 @@ async function makeDevice() {
   return { privateKey, publicKey };
 }
 
-async function attestationFor(privateKey, rawPayload) {
+async function attestationFor(
+  privateKey,
+  rawPayload,
+  attestedDeviceId = deviceId,
+  attestedPackageId = packageId,
+) {
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", rawPayload)).toString("base64url");
   const payload = encoder.encode([
     "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
     account.publicId,
-    deviceId,
-    packageId,
+    attestedDeviceId,
+    attestedPackageId,
     digest,
   ].join("\n"));
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, payload));
@@ -1711,6 +1744,115 @@ test("publishing a same-account group rejoin KeyPackage wakes the already-joined
   } finally {
     sibling.session.dispose();
     creator.session.dispose();
+  }
+});
+
+test("a stale unadvanced direct-device invite can be safely retargeted to a new device", () => {
+  const base = {
+    pendingAccountUuid: account.accountUuid,
+    pendingDeviceId: "623e4567-e89b-42d3-a456-426614174103",
+    pendingCreatedAt: 1_000,
+    pendingSourceDeviceId: null,
+    pendingKeyPackageId: null,
+    pendingCommitDeliveryId: null,
+    pendingWelcomeDeliveryId: null,
+    requesterAccountUuid: account.accountUuid,
+    requesterDeviceId: "623e4567-e89b-42d3-a456-426614174104",
+    requesterHasFreshKeyPackage: true,
+    previousTargetPackageClaimedSincePending: false,
+    now: 62_000,
+  };
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite(base), true);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 61_000 }), true);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 60_999 }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, previousTargetPackageClaimedSincePending: true,
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, pendingCommitDeliveryId: "123e4567-e89b-42d3-a456-426614174099",
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, pendingSourceDeviceId: "623e4567-e89b-42d3-a456-426614174105",
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, requesterHasFreshKeyPackage: false,
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, requesterAccountUuid: "different-account",
+  }), false);
+});
+
+test("publishing a KeyPackage wakes the source device for an existing direct-device Welcome", async () => {
+  const db = new MemoryTransportDb();
+  const sourceDeviceId = "623e4567-e89b-42d3-a456-426614174103";
+  const oldTargetDeviceId = "623e4567-e89b-42d3-a456-426614174104";
+  const publishingDeviceId = "623e4567-e89b-42d3-a456-426614174105";
+  const source = await makeRegisteredTestDevice(account, sourceDeviceId);
+  const oldTarget = await makeRegisteredTestDevice(account, oldTargetDeviceId);
+  const signing = await makeDevice();
+  const notifications = [];
+  db.currentAccount = { ...account, deviceId: publishingDeviceId };
+  db.device = {
+    deviceId: publishingDeviceId,
+    accountUuid: account.accountUuid,
+    publicKey: signing.publicKey,
+    active: true,
+  };
+  db.devices.set(sourceDeviceId, source.device);
+  db.devices.set(oldTargetDeviceId, oldTarget.device);
+  db.devices.set(publishingDeviceId, db.device);
+  db.liveSessions.set(sourceDeviceId, Date.now() + 60_000);
+  db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + sourceDeviceId);
+  db.directDevicePendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: account.accountUuid,
+    deviceId: oldTargetDeviceId,
+    sourceDeviceId: null,
+    keyPackageId: null,
+    commitDeliveryId: null,
+    welcomeDeliveryId: null,
+    createdAt: Date.now() - 120_000,
+  });
+
+  const env = {
+    DB: db,
+    LIVE_EVENTS: {
+      idFromName: (name) => name,
+      get: (name) => ({
+        async fetch(request) {
+          notifications.push({ room: name, event: await request.json() });
+          return Response.json({ ok: true, delivered: 1 });
+        },
+      }),
+    },
+  };
+  const payload = Uint8Array.from([2, 4, 6, 8]);
+  const signed = await attestationFor(signing.privateKey, payload, publishingDeviceId, packageId);
+  const request = makeRequest("/api/v1/mls/key-packages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-SKY-Package-ID": packageId,
+      "X-SKY-Device-ID": publishingDeviceId,
+      "X-SKY-Attestation": signed.signature,
+    },
+    body: payload,
+  });
+
+  try {
+    const response = await handleMlsTransportRequest(request, new URL(request.url), env);
+    assert.equal(response.status, 201);
+    assert.ok(
+      notifications.some((item) => item.room === account.accountUuid + ":" + sourceDeviceId),
+      "the already-joined sibling device must receive a conversation.changed wake-up",
+    );
+    assert.ok(
+      notifications.every((item) => item.event.type === "conversation.changed" &&
+        item.event.conversationId === conversationId),
+    );
+  } finally {
+    source.session.dispose();
+    oldTarget.session.dispose();
   }
 });
 

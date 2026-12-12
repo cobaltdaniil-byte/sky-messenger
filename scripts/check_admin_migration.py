@@ -124,14 +124,20 @@ for device_uuid, account_uuid in (
     ("40000000-0000-4000-8000-000000000011", "owner-account"),
     ("40000000-0000-4000-8000-000000000012", "user-account"),
 ):
+    # Both signing fields are unique per account and must be 43-character
+    # base64url-like fixtures. Give each legacy device its own deterministic
+    # values instead of reusing the same public key and fingerprint.
+    device_bytes = device_uuid.replace("-", "")
+    device_public_key = "A" + (device_bytes * 2)[:42]
+    device_fingerprint = "B" + (device_bytes * 2)[:42]
     connection.execute(
         """
         INSERT INTO account_devices (
           device_uuid, account_uuid, signing_public_key,
           signing_key_fingerprint, created_at, last_seen_at
-        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        ) VALUES (?, ?, ?, ?, 1, 1)
         """,
-        (device_uuid, account_uuid),
+        (device_uuid, account_uuid, device_public_key, device_fingerprint),
     )
 
 # 0027 removes legacy role-sync triggers and blocks old shadow messenger identities.
@@ -170,18 +176,23 @@ assert connection.execute(
 ).fetchone() == (0,)
 
 # Legacy admin device credentials are revoked, but rows and user history remain.
+# Use distinct device UUIDs: the earlier migration pass deliberately preserved
+# the first pair of legacy device rows.
 for device_uuid, account_uuid in (
-    ("40000000-0000-4000-8000-000000000011", "owner-account"),
-    ("40000000-0000-4000-8000-000000000012", "user-account"),
+    ("40000000-0000-4000-8000-000000000013", "owner-account"),
+    ("40000000-0000-4000-8000-000000000014", "user-account"),
 ):
+    device_bytes = device_uuid.replace("-", "")
+    device_public_key = "A" + (device_bytes * 2)[:42]
+    device_fingerprint = "B" + (device_bytes * 2)[:42]
     connection.execute(
         """
         INSERT INTO account_devices (
           device_uuid, account_uuid, signing_public_key,
           signing_key_fingerprint, created_at, last_seen_at
-        ) VALUES (?, ?, 'A' || printf('%042d', 0), 'B' || printf('%042d', 0), 1, 1)
+        ) VALUES (?, ?, ?, ?, 1, 1)
         """,
-        (device_uuid, account_uuid),
+        (device_uuid, account_uuid, device_public_key, device_fingerprint),
     )
 
 # 0027 removes the legacy role-sync triggers and locks only the shadow messenger rows.

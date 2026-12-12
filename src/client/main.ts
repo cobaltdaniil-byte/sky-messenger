@@ -1,5 +1,11 @@
 import "./styles.css";
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
+import {
+  copyMessagingDiagnosticReport,
+  hasMessagingDiagnostics,
+  recordMessagingDiagnostic,
+  saveMessagingDiagnosticReport,
+} from "./messaging-diagnostics.js";
 
 type SkyTheme = "light" | "dark";
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
@@ -36,7 +42,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, shouldAttemptMlsOutboxRetry, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -396,6 +402,11 @@ app.innerHTML = `
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
                 <p class="form-message" id="mls-message-status" role="alert" aria-live="assertive"></p>
+                <div class="mls-diagnostics-actions" id="mls-diagnostics-actions" hidden>
+                  <button class="small-action" id="mls-diagnostics-save" type="button">Сохранить отчёт</button>
+                  <button class="small-action" id="mls-diagnostics-copy" type="button">Скопировать отчёт</button>
+                  <span id="mls-diagnostics-feedback" role="status" aria-live="polite"></span>
+                </div>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
@@ -465,127 +476,187 @@ app.innerHTML = `
               </section>
             </section>
 
-            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
-              <div class="profile-heading">
-                <div>
-                  <p class="eyebrow">ПРОФИЛЬ И БЕЗОПАСНОСТЬ</p>
+            <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
+              <header class="settings-profile-hero">
+                <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview" aria-hidden="true">SK</div>
+                <div class="settings-profile-copy">
+                  <p class="eyebrow">МОЙ АККАУНТ</p>
                   <h2 id="account-heading">Настройки</h2>
+                  <p class="settings-profile-id" id="settings-profile-id">SKY ID · —</p>
+                  <p class="settings-profile-phone" id="settings-account-phone">Номер телефона загружается…</p>
                   <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
                 </div>
-              </div>
-              <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-theme-title">Оформление</h3>
-                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                <details class="settings-more-menu">
+                  <summary aria-label="Дополнительные действия" title="Дополнительные действия">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+                  </summary>
+                  <div class="settings-more-popover">
+                    <button class="settings-logout-button" id="logout-button" type="button">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
+                      Выйти из аккаунта
+                    </button>
                   </div>
-                </div>
-                <div class="settings-theme-options" role="group" aria-label="Тема приложения">
-                  <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
-                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Светлая</strong><small>Небесная</small></span>
-                  </button>
-                  <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
-                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
-                  </button>
-                </div>
-                <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+                </details>
+              </header>
+
+              <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
+                <button type="button" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="true" data-settings-tab="account">Аккаунт</button>
+                <button type="button" role="tab" id="settings-tab-chats" aria-controls="settings-panel-chats" aria-selected="false" data-settings-tab="chats">Настройки чатов</button>
+                <button type="button" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" data-settings-tab="privacy">Конфиденциальность</button>
+                <button type="button" role="tab" id="settings-tab-notifications" aria-controls="settings-panel-notifications" aria-selected="false" data-settings-tab="notifications">Уведомления</button>
+                <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device">Устройство</button>
+                <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language">Язык</button>
+              </nav>
+
+              <section class="settings-tab-panel" id="settings-panel-account" data-settings-panel="account" role="tabpanel" aria-labelledby="settings-tab-account">
+                <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-identity-title">Данные аккаунта</h3>
+                      <p>Эти данные видны тебе в настройках. Номер телефона остаётся приватным.</p>
+                    </div>
+                  </div>
+                  <div class="settings-identity-grid">
+                    <div class="settings-identity-field">
+                      <span>Имя</span>
+                      <strong id="settings-account-name">—</strong>
+                    </div>
+                    <div class="settings-identity-field">
+                      <span>SKY ID</span>
+                      <strong id="settings-account-id">—</strong>
+                    </div>
+                    <div class="settings-identity-field">
+                      <span>Номер телефона</span>
+                      <strong id="settings-account-phone-detail">—</strong>
+                    </div>
+                  </div>
+                  <div class="settings-identity-actions">
+                    <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
+                    <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
+                  </div>
+                </section>
+                <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="profile-avatar-title">Фотография профиля</h3>
+                      <p>Фото профиля будет видно людям, которые открывают твой профиль или переписку с тобой.</p>
+                    </div>
+                  </div>
+                  <div class="profile-avatar-actions">
+                    <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                    <button class="small-action" id="profile-avatar-choose" type="button">Изменить фотографию</button>
+                    <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить фотографию</button>
+                  </div>
+                  <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.</p>
+                </section>
               </section>
-              <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-identity-title">Мой аккаунт</h3>
-                    <p>Данные, по которым тебя могут найти в SKY.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-chats" data-settings-panel="chats" role="tabpanel" aria-labelledby="settings-tab-chats" hidden>
+                <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-theme-title">Оформление чатов</h3>
+                      <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                    </div>
                   </div>
-                </div>
-                <div class="settings-identity-grid">
-                  <div class="settings-identity-field">
-                    <span>Имя</span>
-                    <strong id="settings-account-name">—</strong>
+                  <div class="settings-theme-options" role="group" aria-label="Тема приложения">
+                    <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
+                      <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span><strong>Светлая</strong><small>Небесная</small></span>
+                    </button>
+                    <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
+                      <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span><strong>Тёмная</strong><small>Звёздная</small></span>
+                    </button>
                   </div>
-                  <div class="settings-identity-field">
-                    <span>SKY ID</span>
-                    <strong id="settings-account-id">—</strong>
-                  </div>
-                </div>
-                <div class="settings-identity-actions">
-                  <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
-                  <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
-                </div>
+                  <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+                </section>
               </section>
-              <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
-                    <p>Личные данные не должны становиться частью публичного профиля.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-privacy" data-settings-panel="privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" hidden>
+                <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3 id="settings-privacy-title">Конфиденциальность</h3>
+                      <p>Личные данные доступны только владельцу и не становятся частью публичного профиля.</p>
+                    </div>
                   </div>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
-                  <div>
-                    <strong>Номер телефона</strong>
-                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
+                  <div class="settings-privacy-row">
+                    <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
+                    <div>
+                      <strong>Номер телефона</strong>
+                      <p>Показывается тебе в настройках и хранится в зашифрованном приватном профиле. Собеседники не видят его в чатах и публичной карточке.</p>
+                    </div>
+                    <span class="settings-state-label">Скрыт</span>
                   </div>
-                  <span class="settings-state-label">Скрыт</span>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
-                  <div>
-                    <strong>Пароль и фраза восстановления</strong>
-                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                  <div class="settings-privacy-row">
+                    <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
+                    <div>
+                      <strong>Пароль и фраза восстановления</strong>
+                      <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                    </div>
+                    <span class="settings-state-label">Защищены</span>
                   </div>
-                  <span class="settings-state-label">Защищены</span>
-                </div>
+                </section>
               </section>
-              <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
-                <div class="profile-avatar-heading">
-                  <div>
-                    <h3 id="profile-avatar-title">Фото профиля</h3>
-                    <p>Это фото увидят другие пользователи SKY, открывшие твой профиль или переписку с тобой.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-notifications" data-settings-panel="notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" hidden>
+                <section class="settings-notifications-panel">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3>Уведомления на этом устройстве</h3>
+                      <p>Проверь системное разрешение Android для уведомлений SKY.</p>
+                    </div>
                   </div>
-                  <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
-                </div>
-                <div class="profile-avatar-actions">
-                  <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
-                  <button class="small-action" id="profile-avatar-choose" type="button">Загрузить аватар</button>
-                  <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить аватар</button>
-                </div>
-                <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">
-                  Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.
-                </p>
-              </section>
-              <section class="device-management-panel" aria-labelledby="device-management-title">
-                <div class="device-management-heading">
-                  <div>
-                    <h3 id="device-management-title">Устройства</h3>
-                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                  <div class="settings-notification-state">
+                    <span class="settings-notification-dot" id="settings-notification-dot" aria-hidden="true"></span>
+                    <div><strong id="settings-notification-permission">Проверяем разрешение…</strong><p id="settings-notification-status" class="form-message" role="status" aria-live="polite">Системное разрешение проверяется на этом устройстве.</p></div>
                   </div>
-                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
-                </div>
-                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
-                <div class="device-management-list" id="device-management-list">
-                  <p class="empty-state">Список появится после подтверждения устройства.</p>
-                </div>
+                  <button class="small-action" id="settings-notification-enable" type="button">Разрешить системные уведомления</button>
+                  <p class="privacy-note">Это управление системным разрешением приложения. Доставка push-уведомлений также требует настроенной серверной службы отправки.</p>
+                </section>
               </section>
-              <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
-                <div class="history-backup-heading">
-                  <h3 id="history-backup-title">Резервная копия истории</h3>
-                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
-                </div>
-                <div class="history-backup-actions">
-                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
-                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
-                </div>
-                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
-                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+
+              <section class="settings-tab-panel" id="settings-panel-device" data-settings-panel="device" role="tabpanel" aria-labelledby="settings-tab-device" hidden>
+                <section class="device-management-panel" aria-labelledby="device-management-title">
+                  <div class="device-management-heading">
+                    <div>
+                      <h3 id="device-management-title">Устройства аккаунта</h3>
+                      <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                    </div>
+                    <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                  </div>
+                  <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                  <div class="device-management-list" id="device-management-list"><p class="empty-state">Список появится после подтверждения устройства.</p></div>
+                </section>
+                <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                  <div class="history-backup-heading">
+                    <h3 id="history-backup-title">Резервная копия истории</h3>
+                    <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+                  </div>
+                  <div class="history-backup-actions">
+                    <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                    <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
+                  </div>
+                  <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                  <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+                </section>
+                <section class="settings-session-panel">
+                  <h3>Защита сеанса</h3>
+                  <p>На устройстве хранится только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются.</p>
+                </section>
               </section>
-              <section class="settings-session-panel" aria-labelledby="settings-session-title">
-                <div>
-                  <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
-                  <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
-                </div>
-                <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
+
+              <section class="settings-tab-panel" id="settings-panel-language" data-settings-panel="language" role="tabpanel" aria-labelledby="settings-tab-language" hidden>
+                <section class="settings-language-panel">
+                  <div class="settings-section-heading">
+                    <div>
+                      <h3>Язык приложения</h3>
+                      <p>Сейчас интерфейс SKY доступен на русском языке.</p>
+                    </div>
+                  </div>
+                  <div class="settings-language-option" aria-current="true"><span>Русский</span><strong>Выбран</strong></div>
+                </section>
               </section>
             </section>
 
@@ -1016,6 +1087,80 @@ contactProfileDialog.innerHTML = `
 app.append(contactSearchDialog, contactProfileDialog);
 
 const themeChoiceButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")];
+const settingsTabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]")];
+const settingsTabPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-panel]")];
+const settingsNotificationButton = document.querySelector<HTMLButtonElement>("#settings-notification-enable");
+const settingsNotificationPermission = document.querySelector<HTMLElement>("#settings-notification-permission");
+const settingsNotificationStatus = document.querySelector<HTMLElement>("#settings-notification-status");
+const settingsNotificationDot = document.querySelector<HTMLElement>("#settings-notification-dot");
+
+function refreshSettingsNotificationPermission(): void {
+  if (!settingsNotificationPermission || !settingsNotificationStatus ||
+      !settingsNotificationButton || !settingsNotificationDot) return;
+  if (!("Notification" in window)) {
+    settingsNotificationPermission.textContent = "Системное разрешение недоступно";
+    settingsNotificationStatus.textContent = "Эта среда не предоставляет SKY доступ к системным уведомлениям.";
+    settingsNotificationDot.dataset.state = "unsupported";
+    settingsNotificationButton.disabled = true;
+    return;
+  }
+  const permission = Notification.permission;
+  settingsNotificationDot.dataset.state = permission;
+  if (permission === "granted") {
+    settingsNotificationPermission.textContent = "Уведомления разрешены";
+    settingsNotificationStatus.textContent = "Android разрешил приложению показывать системные уведомления.";
+    settingsNotificationButton.textContent = "Разрешение включено";
+    settingsNotificationButton.disabled = true;
+  } else if (permission === "denied") {
+    settingsNotificationPermission.textContent = "Уведомления запрещены";
+    settingsNotificationStatus.textContent = "Разрешение отключено в Android. Измени его в системных настройках приложения SKY.";
+    settingsNotificationButton.textContent = "Открой настройки Android";
+    settingsNotificationButton.disabled = true;
+  } else {
+    settingsNotificationPermission.textContent = "Разрешение ещё не запрошено";
+    settingsNotificationStatus.textContent = "Нажми кнопку, чтобы разрешить SKY показывать системные уведомления.";
+    settingsNotificationButton.textContent = "Разрешить системные уведомления";
+    settingsNotificationButton.disabled = false;
+  }
+}
+
+settingsNotificationButton?.addEventListener("click", async () => {
+  if (!("Notification" in window)) {
+    refreshSettingsNotificationPermission();
+    return;
+  }
+  settingsNotificationButton.disabled = true;
+  if (settingsNotificationStatus) settingsNotificationStatus.textContent = "Запрашиваем разрешение Android…";
+  try {
+    await Notification.requestPermission();
+  } catch (error) {
+    if (settingsNotificationStatus) settingsNotificationStatus.textContent =
+      "Android не вернул результат запроса: " + publicError(error);
+  } finally {
+    refreshSettingsNotificationPermission();
+  }
+});
+
+function showSettingsTab(name: string): void {
+  const selected = settingsTabPanels.some((panel) => panel.dataset.settingsPanel === name)
+    ? name : "account";
+  for (const button of settingsTabButtons) {
+    const active = button.dataset.settingsTab === selected;
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  }
+  for (const panel of settingsTabPanels) {
+    panel.hidden = panel.dataset.settingsPanel !== selected;
+  }
+  if (selected === "notifications") refreshSettingsNotificationPermission();
+}
+
+settingsTabButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    showSettingsTab(button.dataset.settingsTab ?? "account");
+  });
+});
+showSettingsTab("account");
 const themeStatus = document.querySelector<HTMLElement>("#settings-theme-status");
 function applySkyTheme(theme: SkyTheme, persist = true): void {
   document.documentElement.dataset.theme = theme;
@@ -1184,6 +1329,9 @@ const accountHeading = document.querySelector<HTMLElement>("#account-heading");
 const accountCopy = document.querySelector<HTMLElement>("#account-copy");
 const settingsAccountName = document.querySelector<HTMLElement>("#settings-account-name");
 const settingsAccountId = document.querySelector<HTMLElement>("#settings-account-id");
+const settingsProfileId = document.querySelector<HTMLElement>("#settings-profile-id");
+const settingsAccountPhone = document.querySelector<HTMLElement>("#settings-account-phone");
+const settingsAccountPhoneDetail = document.querySelector<HTMLElement>("#settings-account-phone-detail");
 const settingsCopySkyIdButton = document.querySelector<HTMLButtonElement>("#settings-copy-sky-id");
 const settingsCopyStatus = document.querySelector<HTMLElement>("#settings-copy-status");
 const topAccountName = document.querySelector<HTMLElement>("#messenger-top-name");
@@ -1257,6 +1405,7 @@ let canRegister = false;
 let activeRecoveryDispose: (() => void) | null = null;
 let accountMasterKey: CryptoKey | null = null;
 let activeAccountPublicId: string | null = null;
+let activePrivateProfile: Record<string, unknown> = {};
 let activeAccountRole: "owner" | "admin" | "moderator" | "support" | "user" = "user";
 let adminRefreshBusy = false;
 let adminConsoleBusy = false;
@@ -1759,16 +1908,31 @@ function showAdminAccount(name: string, role: "owner" | "admin" | "moderator" | 
   void refreshAdminPanel();
 }
 
-function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user", verified = false): void {
+function formatPrivatePhoneNumber(profile: Record<string, unknown>): string {
+  const value = profile.phoneNumber;
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 64
+    ? value.trim()
+    : "Войдите снова, чтобы расшифровать номер";
+}
+
+function showAccount(
+  name: string,
+  id: string,
+  message: string,
+  role: "owner" | "admin" | "moderator" | "support" | "user" = "user",
+  verified = false,
+  privateProfile: Record<string, unknown> = activePrivateProfile,
+): void {
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (adminSetupPanel) adminSetupPanel.hidden = true;
   if (recoveryRoot) recoveryRoot.hidden = true;
 
   if (accountPanel) accountPanel.hidden = false;
-  if (accountHeading) accountHeading.textContent = "Настройки";
+  activePrivateProfile = privateProfile;
+  if (accountHeading) accountHeading.textContent = name;
   if (accountCopy) {
-    accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`));
+    accountCopy.textContent = "Личные данные и параметры SKY.";
     if (verified) accountCopy.append(createVerifiedBadge());
   }
   if (settingsAccountName) {
@@ -1776,6 +1940,10 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
     if (verified) settingsAccountName.append(createVerifiedBadge());
   }
   if (settingsAccountId) settingsAccountId.textContent = id;
+  if (settingsProfileId) settingsProfileId.textContent = "SKY ID · " + id;
+  const privatePhone = formatPrivatePhoneNumber(activePrivateProfile);
+  if (settingsAccountPhone) settingsAccountPhone.textContent = privatePhone;
+  if (settingsAccountPhoneDetail) settingsAccountPhoneDetail.textContent = privatePhone;
   if (settingsCopySkyIdButton) settingsCopySkyIdButton.disabled = !id;
   if (settingsCopyStatus) settingsCopyStatus.textContent = "";
   if (topAccountName) {
@@ -1795,6 +1963,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (profileAvatarPanel) profileAvatarPanel.hidden = role !== "user";
   if (adminNavButton) adminNavButton.hidden = role === "user";
   if (role === "user") void refreshOwnAvatarDisplay();
+  showSettingsTab("account");
 
   if (adminPortalMode === "login") {
     showMainView("admin");
@@ -3006,7 +3175,16 @@ async function restoreRememberedSession(): Promise<void> {
 
   accountMasterKey = stored.masterKey;
   activeAccountPublicId = account.id;
-  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified);
+  let privateProfile: Record<string, unknown> = {};
+  if (account.privateProfileEnvelope) {
+    try {
+      privateProfile = await authFlow.readPrivateProfile(stored.masterKey, account.privateProfileEnvelope);
+    } catch (error) {
+      console.warn("[SKY] Could not decrypt the private profile for the owner settings:", publicError(error));
+    }
+  }
+  activePrivateProfile = privateProfile;
+  showAccount(account.name, account.id, "Сессия восстановлена", account.role, account.verified, privateProfile);
   setStatus("Серверная сессия и локальный ключ подтверждены. Восстанавливаем устройство и переписки…", "online");
 
   try {
@@ -3732,6 +3910,36 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+const mlsDiagnosticsActions = document.querySelector<HTMLElement>("#mls-diagnostics-actions");
+const mlsDiagnosticsSaveButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-save");
+const mlsDiagnosticsCopyButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-copy");
+const mlsDiagnosticsFeedback = document.querySelector<HTMLElement>("#mls-diagnostics-feedback");
+
+function refreshMlsDiagnosticsControls(): void {
+  if (mlsDiagnosticsActions) mlsDiagnosticsActions.hidden = !hasMessagingDiagnostics();
+}
+
+window.addEventListener("sky:messaging-diagnostics-updated", refreshMlsDiagnosticsControls);
+refreshMlsDiagnosticsControls();
+
+mlsDiagnosticsSaveButton?.addEventListener("click", () => {
+  try {
+    saveMessagingDiagnosticReport();
+    if (mlsDiagnosticsFeedback) {
+      mlsDiagnosticsFeedback.textContent = "Подготовлен TXT-отчёт. Если загрузка не началась, скопируй отчёт кнопкой рядом.";
+    }
+  } catch (error) {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Не удалось сохранить файл: " + publicError(error);
+  }
+});
+
+mlsDiagnosticsCopyButton?.addEventListener("click", () => {
+  void copyMessagingDiagnosticReport().then(() => {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Отчёт скопирован. Вставь его сюда в чат.";
+  }).catch((error) => {
+    if (mlsDiagnosticsFeedback) mlsDiagnosticsFeedback.textContent = "Не удалось скопировать отчёт: " + publicError(error);
+  });
+});
 
 function setMlsMessageStatus(
   message: string,
@@ -3740,6 +3948,21 @@ function setMlsMessageStatus(
   if (!mlsMessageStatus) return;
   mlsMessageStatus.textContent = message;
   mlsMessageStatus.classList.toggle("is-error", tone === "error");
+  if (tone === "error" || /ОШИБКА|ОЖИДАНИЕ MLS|ОЖИДАНИЕ GROUP/u.test(message)) {
+    recordMessagingDiagnostic(
+      tone === "error" ? "error" : "warning",
+      tone === "error" ? "ui.message_error" : "ui.message_waiting",
+      message,
+      {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      },
+    );
+  }
+  refreshMlsDiagnosticsControls();
   if (tone === "error") mlsMessageStatus.title = message;
   else mlsMessageStatus.removeAttribute("title");
 }
@@ -4452,6 +4675,7 @@ groupCreateCancel?.addEventListener("click", () => {
 });
 
 groupCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
   const manager = mlsGroupManager;
   const session = activeDeviceSession;
   if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
@@ -4825,6 +5049,7 @@ const pendingBackgroundMlsSync = new Set<string>();
 const mlsOutboxRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
 const mlsOutboxRetryTimers = new Map<string, number>();
 const mlsOutboxRetryInFlight = new Set<string>();
+const mlsOutboxRetryNoLocalStateReported = new Set<string>();
 
 function clearMlsOutboxRetryTimer(conversationId: string): void {
   const timer = mlsOutboxRetryTimers.get(conversationId);
@@ -5054,14 +5279,19 @@ function flushPendingActiveMlsSync(): void {
   });
 }
 
+function resumePendingBackgroundMlsSync(conversationId: string): void {
+  if (!pendingBackgroundMlsSync.delete(conversationId)) return;
+  queueMicrotask(() => {
+    void syncBackgroundMlsConversation(conversationId);
+  });
+}
+
 function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
   if (busy) {
     mlsInvitationInFlight.add(conversationId);
   } else {
     mlsInvitationInFlight.delete(conversationId);
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      void syncBackgroundMlsConversation(conversationId);
-    }
+    resumePendingBackgroundMlsSync(conversationId);
     flushPendingActiveMlsSync();
   }
   if (activeConversationId !== conversationId) return;
@@ -5093,7 +5323,8 @@ async function waitForMlsGroupOperationIdle(
         "MLS-операция этой группы не завершилась вовремя " +
         "(sync=" + String(state.syncInFlight) +
         ", backgroundSync=" + String(state.backgroundSyncInFlight) +
-        ", send=" + String(state.sendInFlight) + "). " +
+        ", send=" + String(state.sendInFlight) +
+        ", backgroundSyncOwnsIdleSlot=" + String(state.backgroundSyncOwnsIdleSlot) + "). " +
         "Повтори действие после обновления переписки.",
       );
     }
@@ -5812,7 +6043,16 @@ async function inviteMlsKeyPackage(
       },
     );
     setTargetStatus("Передаём зашифрованные Commit и Welcome серверу…");
+    recordMessagingDiagnostic("info", "group_invitation.delivery_started", "Началась отправка зашифрованных MLS Commit и Welcome.", {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+    });
     const delivered = await flushMlsConversationOutbox(currentManager, conversationId);
+    recordMessagingDiagnostic("info", "group_invitation.delivery_completed", "Передача MLS-приглашения завершилась; отправлено пакетов: " + delivered + ".", {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+      packetCount: delivered,
+    });
     if (isTargetActive()) {
       setTargetStatus(targetKind === "group"
         ? "Защищённое приглашение отправлено. Ожидаем принятия участником."
@@ -5824,7 +6064,11 @@ async function inviteMlsKeyPackage(
     setTargetStatus("Сохраняем состояние приглашения…");
     invitationFlushed = true;
   } catch (error) {
-    const detail = publicError(error);
+    const detail = formatMlsDiagnosticError(error);
+    recordMessagingDiagnostic(isRetryableMlsOutboxError(error) ? "warning" : "error", "group_invitation.failed", detail, {
+      conversationKind: targetKind,
+      online: navigator.onLine,
+    });
     console.warn("[SKY] Background MLS invitation failed:", detail);
     if (isTargetActive()) {
       setMlsMessageStatus("ОШИБКА MLS_INVITATION_FAILED: " + detail, "error");
@@ -6012,7 +6256,9 @@ function queueAllBackgroundDirectDeviceInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "direct" &&
         conversation.conversation_uuid !== activeConversationId) {
-      void queueBackgroundDirectDeviceInvitation(conversation.conversation_uuid);
+      // All background invitation work must run inside the sync coordinator.
+      // It passes backgroundSyncOwnsIdleSlot=true so it cannot wait on itself.
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
     }
   }
 }
@@ -6021,7 +6267,9 @@ function queueAllBackgroundGroupInvitations(): void {
   for (const conversation of loadedConversations) {
     if (conversation.kind === "group" &&
         conversation.conversation_uuid !== activeConversationId) {
-      void queueBackgroundGroupInvitation(conversation.conversation_uuid);
+      // Never enter the invitation path directly from an event callback:
+      // first acquire the single background sync slot for this conversation.
+      void syncBackgroundMlsConversation(conversation.conversation_uuid);
     }
   }
 }
@@ -6449,7 +6697,48 @@ async function retryMlsConversationOutboxAutomatically(
 
   mlsOutboxRetryInFlight.add(conversationId);
   try {
+    // Do not call flush when this device has no local epoch. This is the normal
+    // state while it is waiting for its own personal Welcome; message drafts
+    // remain in their separate encrypted/local draft store until membership.
+    const localGroup = await loadMlsConversationGroup(manager, conversationId);
+    if (!localGroup) {
+      mlsOutboxRetrySchedules.delete(conversationId);
+      clearMlsOutboxRetryTimer(conversationId);
+      if (!mlsOutboxRetryNoLocalStateReported.has(conversationId)) {
+        mlsOutboxRetryNoLocalStateReported.add(conversationId);
+        recordMessagingDiagnostic("info", "send.outbox_retry_skipped_no_local_state",
+          "Повтор не запускался: на этом устройстве ещё нет локального MLS-состояния. Черновик сохранён до получения Welcome.", {
+            online: navigator.onLine,
+            mlsJoined: activeConversationId === conversationId ? activeMlsJoined : false,
+          });
+      }
+      return;
+    }
+    await localGroup.close();
+    mlsOutboxRetryNoLocalStateReported.delete(conversationId);
+
+    const activeConversationBlocked =
+      activeConversationId === conversationId && Boolean(activeConversation) && !activeMlsJoined;
+    if (!shouldAttemptMlsOutboxRetry({
+      online: navigator.onLine,
+      localGroupAvailable: true,
+      activeConversationBlocked,
+      alreadyInFlight: false,
+    })) return;
+
+    recordMessagingDiagnostic("info", "send.outbox_retry_started", "Автоматический повтор передачи ранее сохранённого MLS outbox.", {
+      conversationKind: activeConversation?.conversation_uuid === conversationId
+        ? activeConversation.kind : undefined,
+      online: navigator.onLine,
+      mlsJoined: activeConversationId === conversationId ? activeMlsJoined : true,
+    });
     const delivered = await flushMlsConversationOutbox(manager, conversationId);
+    recordMessagingDiagnostic("info", "send.outbox_retry_completed", "Автоматический повтор завершён; передано пакетов: " + delivered + ".", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      packetCount: delivered,
+    });
     mlsOutboxRetrySchedules.delete(conversationId);
     clearMlsOutboxRetryTimer(conversationId);
     if (activeConversationId === conversationId && mlsMessageStatus &&
@@ -6458,6 +6747,12 @@ async function retryMlsConversationOutboxAutomatically(
       mlsMessageStatus.removeAttribute("title");
     }
   } catch (error) {
+    recordMessagingDiagnostic(
+      isRetryableMlsOutboxError(error) ? "warning" : "error",
+      "send.outbox_retry_failed",
+      formatMlsDiagnosticError(error),
+      { conversationKind: activeConversation?.kind, online: navigator.onLine, mlsJoined: activeMlsJoined },
+    );
     if (isRetryableMlsOutboxError(error)) {
       scheduleMlsOutboxRetry(conversationId);
       if (activeConversationId === conversationId && mlsMessageStatus) {
@@ -6489,7 +6784,8 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
-  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
+  if (mlsSyncInFlight.has(conversationId) ||
+      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
@@ -6501,6 +6797,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
+  let acceptedWelcomeAny = false;
   try {
     await retryMlsConversationOutboxAutomatically(manager, conversationId);
     let cursor = backgroundMlsInboxCursors.get(conversationId);
@@ -6511,11 +6808,18 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
         deliveryLimit: 25,
       });
       acknowledgedAny ||= result.acknowledged > 0;
+      acceptedWelcomeAny ||= result.acceptedWelcomes.length > 0;
       if (result.nextCursor !== null) {
         cursor = result.nextCursor;
         backgroundMlsInboxCursors.set(conversationId, cursor);
       }
       if (result.acknowledged < 25 || result.nextCursor === null) break;
+    }
+    if (acceptedWelcomeAny) {
+      // The target device has just created its own local epoch. It is now safe
+      // to flush any already-encrypted packets that were waiting for this join.
+      mlsOutboxRetryNoLocalStateReported.delete(conversationId);
+      await retryMlsConversationOutboxAutomatically(manager, conversationId);
     }
     const backgroundConversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId);
@@ -6529,9 +6833,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   } finally {
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
-    }
+    resumePendingBackgroundMlsSync(conversationId);
   }
 }
 
@@ -6569,6 +6871,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      recordMessagingDiagnostic("info", "sync.started", "Начата синхронизация MLS входящих пакетов и ожидающих Welcome.", {
+        conversationKind: conversation.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
         ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
         // A pending Welcome for a sibling device must not interrupt this
@@ -6589,6 +6898,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         activeGroupPendingRejoin = false;
         activeGroupRosterVerified = true;
         pendingRejoinKeyPackagesPublished.delete(conversation.conversation_uuid);
+        mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
       }
       // The server roster is authoritative when this same device has been
       // removed and is now waiting for a fresh targeted Welcome. Its old local
@@ -6597,6 +6907,18 @@ async function syncActiveMlsConversation(): Promise<void> {
         conversationKind: conversation.kind,
         localMlsJoined: synced.joined,
         groupPendingRejoin: activeGroupPendingRejoin,
+      });
+      if (joined) mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
+      recordMessagingDiagnostic("info", "sync.completed", "Синхронизация MLS завершена. joined=" + joined + ", обработано=" + synced.processed + ", подтверждено=" + synced.acknowledged + ", Welcome принято=" + synced.acceptedWelcomes.length + ", Welcome пропущено=" + synced.skippedWelcomes.length + ".", {
+        conversationKind: conversation.kind,
+        online: navigator.onLine,
+        mlsJoined: joined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+        processed: synced.processed,
+        acknowledged: synced.acknowledged,
+        acceptedWelcomes: synced.acceptedWelcomes.length,
+        skippedWelcomes: synced.skippedWelcomes.length,
       });
       updateMlsComposerAvailability(joined);
       if (!joined && pendingMlsDraftSendConversationId === conversation.conversation_uuid) {
@@ -6710,6 +7032,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
         const detail = formatMlsDiagnosticError(error);
+        recordMessagingDiagnostic("error", "sync.failed", detail, {
+          conversationKind: conversation.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
         console.warn("[SKY] Background MLS synchronization failed:", detail);
         const syncCode = conversation.kind === "group"
           ? "MLS_GROUP_SYNC_FAILED"
@@ -6728,14 +7057,26 @@ async function syncActiveMlsConversation(): Promise<void> {
         message.authenticatedData.fill(0);
       }
       mlsSyncInFlight.delete(conversation.conversation_uuid);
+      resumePendingBackgroundMlsSync(conversation.conversation_uuid);
       mlsSyncBusy = mlsSyncInFlight.size > 0;
       if (mlsSyncButton) {
         mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) || mlsSyncBusy;
       }
       updateMlsComposerAvailability(activeMlsJoined);
+      if (activeMlsJoined) {
+        mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
+        void retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      }
       if (activeMlsJoined &&
           pendingMlsDraftSendConversationId === activeConversationId &&
           mlsMessageInput?.value.trim()) {
+        recordMessagingDiagnostic("info", "send.pending_draft_auto_resume", "MLS-синхронизация подтвердила членство устройства; запускаем автоматическую отправку ранее сохранённого черновика.", {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: true,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
         pendingMlsDraftSendConversationId = null;
         queueMicrotask(() => mlsMessageForm?.requestSubmit());
       }
@@ -7249,8 +7590,22 @@ let mlsMessageActionInFlight = false;
 
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
-  if (mlsMessageActionInFlight) return;
+  if (mlsMessageActionInFlight) {
+    recordMessagingDiagnostic("warning", "send.duplicate_tap", "Повторное нажатие проигнорировано: предыдущая отправка ещё выполняется.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
+    return;
+  }
   mlsMessageActionInFlight = true;
+  recordMessagingDiagnostic("info", "send.button_pressed", "Нажата кнопка отправки сообщения.", {
+    conversationKind: activeConversation?.kind,
+    online: navigator.onLine,
+    mlsJoined: activeMlsJoined,
+    groupRejoinPending: activeGroupPendingRejoin,
+    rosterVerified: activeGroupRosterVerified,
+  });
   setMlsMessageStatus("Нажатие принято. Проверяем защищённое подключение…");
   void sendMlsMessageFromComposer()
     .catch((error) => {
@@ -7275,6 +7630,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   const conversationId = activeConversationId;
   if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
 
+  recordMessagingDiagnostic("info", "send.attempt_started", "Начата проверка возможности отправить сообщение; содержимое текста не записывается.", {
+    conversationKind: activeConversation?.kind,
+    online: navigator.onLine,
+    mlsJoined: activeMlsJoined,
+    groupRejoinPending: activeGroupPendingRejoin,
+    rosterVerified: activeGroupRosterVerified,
+  });
   const text = mlsMessageInput.value;
   if (text.trim().length === 0) {
     setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
@@ -7305,6 +7667,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   if (pendingMlsDraftSendConversationId === conversationId) {
     try {
       await persistPendingMlsDraft(conversationId, text);
+      recordMessagingDiagnostic("info", "send.draft_saved_waiting_for_welcome", "Черновик обновлён в зашифрованном локальном хранилище; текущая отправка ожидает готового MLS-подключения.", {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
       if (activeConversationId === conversationId && activeConversation) {
         setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
       }
@@ -7327,6 +7696,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // never encrypted or delivered until sync confirms this device has joined.
       try {
         await persistPendingMlsDraft(conversationId, text);
+        recordMessagingDiagnostic("info", "send.draft_queued_before_membership", "Текст сохранён локально; MLS-шифрование и отправка на сервер ещё не выполнялись.", {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        });
       } catch (error) {
         setMlsMessageStatus(
           "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
@@ -7378,8 +7754,19 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   updateMlsComposerAvailability(activeMlsJoined);
   let queued = false;
   try {
+    recordMessagingDiagnostic("info", "send.wait_for_conversation_sync", "Ожидаем завершения синхронизации MLS этой переписки перед изменением состояния группы.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     // Serialize only this conversation against its own inbox sync.
     await waitForMlsConversationSyncIdle(conversationId);
+    recordMessagingDiagnostic("info", "send.conversation_sync_idle", "Синхронизация MLS завершена; проверяем членство устройства.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      groupRejoinPending: activeGroupPendingRejoin,
+    });
     if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
 
     if (!activeMlsJoined) {
@@ -7398,11 +7785,22 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       return;
     }
     plaintext = new TextEncoder().encode(submissionText);
+    recordMessagingDiagnostic("info", "send.mls_encrypt_start", "Устройство подтверждено участником MLS; начинаем шифрование и запись пакета в локальный outbox.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+      groupRejoinPending: activeGroupPendingRejoin,
+    });
     setMlsMessageStatus(directConversation
       ? "Отправляем сообщение…"
       : "Шифруем сообщение для участников группы…");
     await queueMlsConversationMessage(manager, conversationId, plaintext);
     queued = true;
+    recordMessagingDiagnostic("info", "send.mls_packet_persisted", "MLS-пакет создан и сохранён в зашифрованном локальном outbox.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     pendingMlsDraftSendConversationId = null;
     try {
       await removePendingMlsDraft(conversationId);
@@ -7415,8 +7813,19 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     setMlsMessageStatus(directConversation
       ? "Сообщение отправляется…"
       : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
+    recordMessagingDiagnostic("info", "send.server_delivery_started", "Началась передача уже зашифрованного пакета серверу.", {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     try {
       const delivered = await flushMlsConversationOutbox(manager, conversationId);
+      recordMessagingDiagnostic("info", "send.server_delivery_completed", "Передача outbox завершилась без ошибки; число переданных пакетов: " + delivered + ".", {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        packetCount: delivered,
+      });
       if (activeConversationId === conversationId) {
         setMlsMessageStatus(directConversation
           ? "Сообщение отправлено. Ждём подтверждения собеседника."
@@ -7425,6 +7834,17 @@ async function sendMlsMessageFromComposer(): Promise<void> {
         await syncActiveMlsConversation();
       }
     } catch (deliveryError) {
+      recordMessagingDiagnostic(
+        isRetryableMlsOutboxError(deliveryError) ? "warning" : "error",
+        "send.server_delivery_failed",
+        formatMlsDiagnosticError(deliveryError),
+        {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          packetCount: 0,
+        },
+      );
       if (activeConversationId === conversationId) {
         const detail = publicError(deliveryError);
         if (isRetryableMlsOutboxError(deliveryError)) {
@@ -7442,6 +7862,11 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       }
     }
   } catch (error) {
+    recordMessagingDiagnostic(queued ? "error" : "warning", "send.mls_prepare_failed", formatMlsDiagnosticError(error), {
+      conversationKind: activeConversation?.kind,
+      online: navigator.onLine,
+      mlsJoined: activeMlsJoined,
+    });
     if (activeConversationId === conversationId) {
       const detail = publicError(error);
       setMlsMessageStatus(
@@ -7455,6 +7880,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   } finally {
     plaintext.fill(0);
     mlsSendInFlight.delete(conversationId);
+    resumePendingBackgroundMlsSync(conversationId);
     updateMlsComposerAvailability(activeMlsJoined);
     flushPendingActiveMlsSync();
   }
@@ -7712,6 +8138,7 @@ recoveryForm?.addEventListener("submit", async (event) => {
 
   try {
     const recovered = await authFlow.recover({ login, recoveryPhrase });
+    activePrivateProfile = recovered.privateProfile;
     // The full recovery phrase has just been verified locally and used to sign
     // the server challenge. It allows a fresh device to prepare a local draft;
     // actual MLS sending remains blocked until this device accepts its Welcome.
@@ -7768,6 +8195,7 @@ loginForm?.addEventListener("submit", async (event) => {
     }
     recoveryProofAllowsLocalDrafts = false;
     const result = await authFlow.login({ login, password });
+    activePrivateProfile = result.privateProfile;
     const rememberMessage = await persistAccountKeyForDevice(result.account.id, result.masterKey);
     accountMasterKey = result.masterKey;
     activeAccountPublicId = result.account.id;
@@ -7852,6 +8280,7 @@ registerForm?.addEventListener("submit", async (event) => {
       container: recoveryRoot,
       onComplete: async (phrase) => {
         const completed = await pending.complete(phrase);
+        activePrivateProfile = completed.privateProfile;
         const rememberMessage = await persistAccountKeyForDevice(completed.account.id, completed.masterKey);
         accountMasterKey = completed.masterKey;
         activeAccountPublicId = completed.account.id;
@@ -8022,6 +8451,9 @@ async function logoutFromCurrentAccount(): Promise<void> {
   mlsGroupManager = null;
   accountMasterKey = null;
   activeAccountPublicId = null;
+  activePrivateProfile = {};
+  if (settingsAccountPhone) settingsAccountPhone.textContent = "";
+  if (settingsAccountPhoneDetail) settingsAccountPhoneDetail.textContent = "";
   activeAccountRole = "user";
   if (adminNavButton) adminNavButton.hidden = true;
   recoveryProofAllowsLocalDrafts = false;
@@ -8039,6 +8471,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   clearAllMlsConversationSyncRetries();
   clearMlsKeyPackagePoolRetry();
   mlsOutboxRetryInFlight.clear();
+  mlsOutboxRetryNoLocalStateReported.clear();
   pendingRejoinKeyPackagesPublished.clear();
   publishedMlsKeyPackages.clear();
   automaticGroupInvitationInFlight.clear();

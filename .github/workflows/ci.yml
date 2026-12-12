@@ -7,7 +7,7 @@ on:
     # Run once for each coherent PR code batch, plus open/reopen/ready transitions.
     # Do not add a parallel push trigger; the PR event is the single automatic CI source.
     types: [opened, reopened, ready_for_review, synchronize]
-    branches: [main]
+    branches: [main, feature/vds-node-migration]
     # Pure documentation updates do not need to rerun the full Worker + Chromium matrix.
     # Any PR that also changes source, tests, migrations, or workflow files still runs CI.
     paths-ignore:

@@ -1,5 +1,19 @@
 # SKY Messenger — журнал разработки
 
+## Актуальный checkpoint — 2026-12-13 (Android APK test 6)
+
+- Рабочая ветка: `fix/android-message-diagnostics-2026-12-13`, PR #19 Draft → `feature/vds-node-migration`; PR не слит, production/VDS не изменялись.
+- Кодовый HEAD, из которого собран APK: `35677aa26600ee7f411e6ee44aa8f516d4735e54`.
+- Android APK test 6: package ID `com.sky.messenger.app.icetest6`, build run #49024110622 — SUCCESS; APK artifact ID `16638033027`.
+- Проверки до упаковки: TypeScript + 370/370 Node tests PASS; VDS SSH host fingerprint и OPAQUE public-key pin проверены; Vite build, локальная упаковка assets, Gradle `:app:assembleDebug` — SUCCESS.
+- APK SHA-256: `25ff0d42ae93ce376061b3797a13bc4ecb2ce371591b92795c2be9817e28d8be`.
+- Настройки перестроены в шесть вкладок: аккаунт, настройки чатов, конфиденциальность, уведомления, устройство, язык. В шапке — аватар, имя, SKY ID и приватный телефон; выход расположен в меню ⋮. Существующие управление аватаром, темой, устройствами и резервной копией сохранены.
+- Телефон по-прежнему хранится в зашифрованном private-profile envelope; клиент расшифровывает его локально master key только для владельца. Авторизация и `/auth/me` теперь отдают только encrypted envelope. Для отображения номера на живом `msg.cobaltinc.ru` требуется отдельно выкатить backend изменения; в production это не сделано.
+- MLS outbox больше не запускает flush без локального состояния MLS или пока активная беседа заблокирована ожиданием Welcome. Добавлена дедупликация диагностики, проверка single-flight и возобновление outbox после принятия Welcome. Черновики и ключи не сбрасывались.
+- Ограничение проверки: сборка и 370 тестов зелёные, но реальное принятие персонального Welcome и доставка сообщений между APK и уже вошедшим браузером ещё должны быть проверены на устройствах. Это нельзя считать подтверждённым только по CI.
+- Следующий шаг: пользователь устанавливает APK test 6 и проверяет вход, шесть вкладок, профиль и отправку сначала в личном чате, затем в группе; при повторной ошибке присылает свежий журнал диагностики. Не сливать PR и не выкатывать backend на production без отдельного согласования.
+
+
 > Обязательный журнал непрерывности работы. Источник истины — GitHub, а не память чата.
 > Рабочая ветка: `feature/account-registration`. Не менять `main` и production без отдельного согласования.
 
@@ -2513,3 +2527,38 @@
 - Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
 - Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
 - The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
+
+
+## 13 декабря 2026 — сохраняемый журнал диагностики отправки сообщений в Android
+
+- Создана отдельная ветка `fix/android-message-diagnostics-2026-12-13` от `feature/vds-node-migration`; `main` и VDS production не изменяются.
+- Добавлен `src/client/messaging-diagnostics.ts`: до 250 событий хранятся локально в WebView и переживают перезапуск приложения. Журнал фиксирует runtime/network ошибки, статус MLS, ошибки синхронизации, приглашения и повторную отправку outbox.
+- В отправке сообщения отдельно отмечаются нажатие кнопки, ожидание MLS sync, подтверждённое членство устройства, создание и локальное сохранение зашифрованного пакета, передача серверу, результат доставки и автоматический повтор.
+- Для отложенного черновика отдельно фиксируются локальное зашифрованное сохранение до Welcome и автоматический запуск после подтверждения MLS membership. Это позволяет отличить «сообщение ещё не шифровалось» от «зашифрованный пакет уже ожидает доставки».
+- В интерфейс переписки добавлены «Сохранить отчёт» (TXT) и «Скопировать отчёт». Кнопки появляются после первой диагностической записи; отчёт можно отправить в поддержку/этот чат после перезапуска APK.
+- Конфиденциальность: диагностический API не принимает текст сообщения, account/device/conversation IDs или ключи; известные форматы токенов, UUID и телефонных номеров маскируются. В отчёт входят timestamp, этап, безопасное сообщение ошибки, HTTP status (когда он есть), состояние сети, вид чата, факт MLS membership, rejoin/roster state и счётчики синхронизации.
+- Следующий шаг: TypeScript + Node tests + Vite build на PR; затем отдельная APK-сборка с новым test package id, чтобы не перезаписывать установленный тестовый APK. До проверки на Samsung нельзя заявлять, что Android send исправлен. Никаких изменений базы данных, main, Cloudflare или production VDS не выполнялось.
+
+
+## Дополнительная диагностика MLS — фоновое приглашение ждало само себя
+
+- CI E2E run 535 подтвердил конкретную гонку: `queueAllBackgroundGroupInvitations` мог запускать приглашение напрямую с `backgroundSyncOwnsIdleSlot=false`, в то время как `backgroundMlsSyncInFlight` той же беседы уже был установлен. `waitForMlsGroupOperationIdle` поэтому ждал окончания фоновой синхронизации, а синхронизация не завершалась, пока не вернётся приглашение. В отчёте: `sync=false, backgroundSync=true, send=false`; серверные запросы при этом отвечали 200/201.
+- Исправлено в `src/client/main.ts` (коммит `9630df78c46363d4dbd421abf2d9f8ffb98a1c9f`): все фоновые group/direct приглашения запускаются через `syncBackgroundMlsConversation`, который передаёт флаг владения собственным sync slot. Сам фоновый координатор теперь откладывает работу, если этой беседой владеет foreground sync/send/invitation.
+- После снятия foreground sync/send/invitation busy-флага отложенная фоновая синхронизация один раз перезапускается через общий helper. Тайм-аут теперь также показывает `backgroundSyncOwnsIdleSlot`, чтобы следующий отчёт различал собственную и чужую синхронизацию.
+- Добавлен регрессионный тест в `test/mls-conversation-service.test.mjs` (коммиты `375fe971...` и `75f2b5be...`): запрещает обход фонового sync coordinator для group/direct приглашений и проверяет отложенный повтор после освобождения слота.
+- Изменения остаются в Draft PR №19 и отдельной ветке. Production VDS, `main` и текущий APK не менялись. Следующий шаг — CI, затем отдельная Android test-сборка с package suffix `.icetest5` после успешного E2E.
+
+
+## Диагностический Android APK для воспроизведения ошибки отправки — 13 декабря 2026
+
+- Задача владельца: получить APK, который сам записывает пользовательские действия и технические ошибки, чтобы владелец мог воспроизвести проблему групповой/личной отправки и прислать отчёт. Исправление групповой переписки не является условием получения этого диагностического APK.
+- `src/client/messaging-diagnostics.ts`: локальный журнал до 250 событий в WebView; сохраняется между перезапусками. Записывает нажатия кнопок/ссылок/элементов role=button, отправку форм, сетевые online/offline события, необработанные JS ошибки и Promise rejections; отдельно — MLS sync, Welcome, шифрование, outbox, серверную доставку и повторы.
+- Для действий UI хранятся технические id/name/data-action элемента и тип элемента. Значения полей форм, текст сообщений, ключи и ID аккаунта/устройства/переписки не собираются. Токены, UUID и телефонные номера маскируются в текстах ошибок.
+- Экспорт: «Сохранить отчёт» (TXT) и «Скопировать отчёт» доступны в переписке после первой диагностической записи. Действия появляются после первого нажатия; отчёт можно скопировать и вставить в этот чат.
+- Android identity выделена отдельно: `com.sky.messenger.app.icetest5`, label `SKY MESSENGER DIAGNOSTICS 5`, version suffix `-diagnostics-5`; предыдущий `.icetest4` не заменяется.
+- Android workflow разрешён для отдельной ветки `fix/android-message-diagnostics-2026-12-13` и реагирует на изменения диагностического модуля и соответствующих тестов.
+- GitHub Actions Android build #35 / run `49020881570` — SUCCESS. TypeScript + npm test, verified VDS OPAQUE public-key pin, Vite build, Android asset packaging, Android SDK 37 и Gradle assembleDebug прошли. Artifact ID `16637245008`, artifact name `sky-messenger-android-apk`.
+- Проверенный APK SHA-256: `e34180b0612d44605fe7777f08b54da2715e8550a45fb68e7a9b034eed992ed8`. ZIP checksum/artifact digest (GitHub): `24dc260d197516c6eec64b10cc813480f257862d39f77bf06b700daeb931e77d`.
+- Production VDS не изменялся; workflow только прочитал закреплённый OPAQUE public key через SSH после проверки host fingerprint. `main` не изменялся; PR №19 остаётся Draft.
+- Ограничение: браузерный трёхпользовательский E2E ранее остановился при восстановлении UI создания группы; позже добавлен `event.preventDefault()` в submit handler. Полный E2E после этой последней правки ещё не подтверждён. Это не мешает использовать APK для сбора следующего отчёта, но групповая отправка не объявляется исправленной.
+- Следующий шаг владельца: установить этот APK рядом с `.icetest4`, войти в SKY, открыть проблемную группу, нажать Send один раз, дождаться сообщения об ошибке/ожидании, затем скопировать или сохранить диагностический отчёт и прислать его. Не отправлять повторно много раз, пока не изучен первый отчёт.

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   acceptPendingMlsWelcomes,
   canEnableMlsMessageSend,
@@ -7,6 +8,7 @@ import {
   canInitializeCreatorOnlyMlsGroup,
   canQueuePendingMlsGroupMessage,
   canUseLocalMlsGroupState,
+  shouldAttemptMlsOutboxRetry,
   ensureMlsConversationGroup,
   findPendingDirectDeviceKeyPackage,
   flushMlsConversationOutbox,
@@ -31,6 +33,36 @@ const recipientPublicId = "987654321";
 const packageId = "723e4567-e89b-42d3-a456-426614174105";
 const deviceId = "223e4567-e89b-42d3-a456-426614174106";
 const operationId = "423e4567-e89b-42d3-a456-426614174106";
+
+const mainSource = readFileSync(new URL("../src/client/main.ts", import.meta.url), "utf8");
+
+test("background group and direct invitations always use their sync-owned coordinator", () => {
+  const functionBody = (name) => {
+    const match = mainSource.match(new RegExp(
+      "function " + name + "\\(\\): void \\{([\\s\\S]*?)\\n\\}",
+    ));
+    assert.ok(match, name + " must exist");
+    return match[1];
+  };
+
+  for (const [name, directInviteCall] of [
+    ["queueAllBackgroundGroupInvitations", "queueBackgroundGroupInvitation("],
+    ["queueAllBackgroundDirectDeviceInvitations", "queueBackgroundDirectDeviceInvitation("],
+  ]) {
+    const body = functionBody(name);
+    assert.equal(body.includes("syncBackgroundMlsConversation(conversation.conversation_uuid)"), true,
+      name + " must use the shared background sync owner");
+    assert.equal(body.includes(directInviteCall), false,
+      name + " must not bypass the background MLS sync owner");
+  }
+
+  assert.equal(mainSource.includes("if (mlsSyncInFlight.has(conversationId) ||"), true,
+    "background sync must defer while foreground sync owns the conversation");
+  assert.equal(mainSource.includes("function resumePendingBackgroundMlsSync(conversationId: string): void"), true);
+  assert.equal(mainSource.includes("resumePendingBackgroundMlsSync(conversation.conversation_uuid)"), true);
+  assert.equal(mainSource.includes("resumePendingBackgroundMlsSync(conversationId)"), true);
+});
+
 
 test("only the exact pending group invitee can queue a local Send intent before Welcome", () => {
   const pendingInvitee = {
@@ -134,6 +166,20 @@ test("an unverified group roster remains the first send blocker", () => {
     activeAccountPublicId: "123456789",
     pendingRejoin: true,
   }), "GROUP_ROSTER_NOT_VERIFIED");
+});
+
+test("outbox retry waits for local MLS state, Welcome acceptance, connectivity and the single-flight lock", () => {
+  const ready = {
+    online: true,
+    localGroupAvailable: true,
+    activeConversationBlocked: false,
+    alreadyInFlight: false,
+  };
+  assert.equal(shouldAttemptMlsOutboxRetry(ready), true);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, localGroupAvailable: false }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, activeConversationBlocked: true }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, online: false }), false);
+  assert.equal(shouldAttemptMlsOutboxRetry({ ...ready, alreadyInFlight: true }), false);
 });
 
 test("a locally joined group device can send when roster metadata is temporarily unavailable", () => {
