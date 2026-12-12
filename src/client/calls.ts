@@ -198,7 +198,7 @@ export class WebRtcCallController {
     this.endButton.addEventListener("click", () => this.end());
     this.muteButton.addEventListener("click", () => this.toggleMute());
     this.cameraButton.addEventListener("click", () => this.toggleCamera());
-    this.speakerButton.addEventListener("click", () => this.toggleRemoteAudio());
+    this.speakerButton.addEventListener("click", () => { void this.chooseAudioOutput(); });
     this.switchCameraButton.addEventListener("click", () => { void this.switchCamera(); });
     this.minimizeButton.addEventListener("click", () => this.minimize());
     this.miniOpenButton.addEventListener("click", () => this.openDialog());
@@ -864,15 +864,46 @@ export class WebRtcCallController {
     }
   }
 
-  private toggleRemoteAudio(): void {
+  private async chooseAudioOutput(): Promise<void> {
     const call = this.call;
     if (!call) return;
-    call.remoteAudioEnabled = !call.remoteAudioEnabled;
-    this.remoteAudio.muted = !call.remoteAudioEnabled;
-    this.speakerButton.classList.toggle("is-selected", !call.remoteAudioEnabled);
-    this.speakerButton.setAttribute("aria-pressed", String(!call.remoteAudioEnabled));
-    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
-      call.remoteAudioEnabled ? "Звук" : "Звук выкл.";
+    const audio = this.remoteAudio as HTMLAudioElement & {
+      setSinkId?: (deviceId: string) => Promise<void>;
+    };
+    const devices = navigator.mediaDevices as MediaDevices & {
+      selectAudioOutput?: () => Promise<MediaDeviceInfo>;
+    };
+    if (typeof audio.setSinkId !== "function") {
+      this.setStatus("Этот браузер не позволяет переключать динамик из веб-приложения. На телефоне используй системный переключатель звука.");
+      return;
+    }
+    try {
+      let selected: MediaDeviceInfo | null = null;
+      if (typeof devices.selectAudioOutput === "function") {
+        selected = await devices.selectAudioOutput();
+      } else {
+        const outputs = (await devices.enumerateDevices()).filter((device) => device.kind === "audiooutput");
+        selected = outputs.find((device) => /speaker|loudspeaker|динамик/i.test(device.label)) ?? null;
+      }
+      if (this.call !== call) return;
+      if (!selected) {
+        this.setStatus("Браузер не предоставил отдельное устройство громкой связи.");
+        return;
+      }
+      await audio.setSinkId(selected.deviceId);
+      if (this.call !== call) return;
+      const speakerSelected = /speaker|loudspeaker|динамик/i.test(selected.label);
+      this.speakerButton.classList.toggle("is-selected", speakerSelected);
+      this.speakerButton.setAttribute("aria-pressed", String(speakerSelected));
+      this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
+        speakerSelected ? "Громкая связь" : "Выход звука";
+      this.setStatus(speakerSelected
+        ? "Звук собеседника идёт через выбранный динамик."
+        : "Выбран аудиовыход: " + (selected.label || "устройство браузера") + ".");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "устройство не выбрано";
+      this.setStatus("Не удалось переключить аудиовыход: " + message);
+    }
   }
 
   private renderActions(state: "closed" | "incoming" | "outgoing" | "active", media: SkyCallMedia): void {
@@ -895,7 +926,7 @@ export class WebRtcCallController {
     this.speakerButton.setAttribute("aria-pressed", "false");
     this.cameraButton.setAttribute("aria-pressed", "false");
     this.muteButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Микрофон";
-    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Звук";
+    this.speakerButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Громкая связь";
     this.cameraButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent = "Камера";
     this.endButton.querySelector<HTMLElement>(".sky-call-control-label")!.textContent =
       state === "outgoing" ? "Отменить вызов" : "Завершить";
