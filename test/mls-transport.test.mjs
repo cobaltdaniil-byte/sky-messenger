@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMlsTransportRequest } from "../.test-build/src/mls/transport.js";
+import {
+  canRetargetUnadvancedDirectDeviceInvite,
+  handleMlsTransportRequest,
+} from "../.test-build/src/mls/transport.js";
 import { deviceRequestProofPayload } from "../.test-build/src/device-identity.js";
 import { defaultCredentialTypes, getCiphersuiteImpl, generateSignatureKeyPair } from "ts-mls";
 import { createDeviceKeyPackage } from "../.test-build/src/client/mls-key-package.js";
@@ -1712,6 +1715,41 @@ test("publishing a same-account group rejoin KeyPackage wakes the already-joined
     sibling.session.dispose();
     creator.session.dispose();
   }
+});
+
+test("a stale unadvanced direct-device invite can be safely retargeted to a new device", () => {
+  const base = {
+    pendingAccountUuid: account.accountUuid,
+    pendingDeviceId: "623e4567-e89b-42d3-a456-426614174103",
+    pendingCreatedAt: 1_000,
+    pendingSourceDeviceId: null,
+    pendingKeyPackageId: null,
+    pendingCommitDeliveryId: null,
+    pendingWelcomeDeliveryId: null,
+    requesterAccountUuid: account.accountUuid,
+    requesterDeviceId: "623e4567-e89b-42d3-a456-426614174104",
+    requesterHasFreshKeyPackage: true,
+    previousTargetPackageClaimedSincePending: false,
+    now: 62_000,
+  };
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite(base), true);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 61_000 }), true);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 60_999 }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, previousTargetPackageClaimedSincePending: true,
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, pendingCommitDeliveryId: "123e4567-e89b-42d3-a456-426614174099",
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, pendingSourceDeviceId: "623e4567-e89b-42d3-a456-426614174105",
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, requesterHasFreshKeyPackage: false,
+  }), false);
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
+    ...base, requesterAccountUuid: "different-account",
+  }), false);
 });
 
 test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {
