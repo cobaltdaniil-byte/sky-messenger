@@ -907,9 +907,9 @@ async function listKeyPackages(
         LIMIT ?
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
+        conversationId, conversationId, conversationId, account.deviceId,
         conversationId, conversationId, conversationId, account.accountUuid,
-        account.deviceId, conversationId, conversationId, conversationId,
-        conversationId, account.accountUuid, account.deviceId, conversationId, limit,
+        account.deviceId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
@@ -3199,7 +3199,7 @@ export async function handleMlsTransportRequest(
   const listPackages = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages$/i);
   const claimPackage = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/key-packages\/([0-9a-f-]{36})\/claim$/i);
   const groupDeviceJoin = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-join$/i);
-  const directDeviceJoin = path.match(/^\\/api\\/v1\\/conversations\\/([0-9a-f-]{36})\\/mls\\/direct-device-join$/i);
+  const directDeviceJoin = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/direct-device-join$/i);
   const deliveries = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/deliveries$/i);
   const groupInvitationFinalize = path.match(new RegExp("^/api/v1/conversations/([0-9a-f-]{36})/mls/group-invitations/finalize$", "i"));
   const revocationClaim = path.match(/^\/api\/v1\/conversations\/([0-9a-f-]{36})\/mls\/device-revocations\/([0-9a-f-]{36})\/claim$/i);
