@@ -6655,6 +6655,13 @@ async function syncActiveMlsConversation(): Promise<void> {
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      recordMessagingDiagnostic("info", "sync.started", "Начата синхронизация MLS входящих пакетов и ожидающих Welcome.", {
+        conversationKind: conversation.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
         ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
         // A pending Welcome for a sibling device must not interrupt this
