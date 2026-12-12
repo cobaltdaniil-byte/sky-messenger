@@ -1,3 +1,5 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
 export type SkyCallMedia = "audio" | "video";
 type SkyAudioRoute = "earpiece" | "speaker";
 
@@ -5,6 +7,8 @@ interface NativeSkyAudioRoutePlugin {
   setRoute(options: { route: SkyAudioRoute }): Promise<{ route?: string; deviceName?: string; success?: boolean }>;
   clearRoute(): Promise<void>;
 }
+
+const NativeSkyAudioRoute = registerPlugin<NativeSkyAudioRoutePlugin>("SkyAudioRoute");
 
 export interface SkyCallSignal {
   type: string;
@@ -1172,12 +1176,9 @@ export class WebRtcCallController {
   }
 
   private getNativeAudioRoutePlugin(): NativeSkyAudioRoutePlugin | null {
-    const nativeWindow = window as Window & {
-      SkyNativeAudioRoute?: NativeSkyAudioRoutePlugin;
-      Capacitor?: { Plugins?: { SkyAudioRoute?: NativeSkyAudioRoutePlugin } };
-    };
-    return nativeWindow.SkyNativeAudioRoute ??
-      nativeWindow.Capacitor?.Plugins?.SkyAudioRoute ?? null;
+    // Custom Capacitor plugins are exposed to JavaScript through registerPlugin(),
+    // not by reading the legacy window.Capacitor.Plugins namespace.
+    return Capacitor.getPlatform() === "android" ? NativeSkyAudioRoute : null;
   }
 
   private updateAudioRouteUi(): void {
