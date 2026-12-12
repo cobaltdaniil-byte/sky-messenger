@@ -20,6 +20,12 @@ test("the WebRTC controller loads TURN settings and handles ICE state changes", 
   assert.match(source, /setRemoteDescription/);
   assert.match(source, /addIceCandidate/);
   assert.match(source, /iceConnectionState/);
+  assert.match(source, /private async recordIceConnectionStats/);
+  assert.match(source, /pc\.getStats\(\)/);
+  assert.match(source, /selectedCandidatePairId/);
+  assert.match(source, /relayProtocol/);
+  assert.match(source, /private async finalizeIceFailure/);
+  assert.match(source, /void this\.recordIceConnectionStats\(call, "disconnected"\)/);
     assert.match(source, /type === "call\.accepted"[\s\S]*?renderActions\("active"/);
   assert.match(source, /connection_timeout/);
   assert.match(source, /type: "call\.connected"/);
@@ -91,6 +97,22 @@ test("the call screen is full-screen and exposes reachable controls", async () =
   assert.match(styles, /\.sky-call-dialog\s*\{[\s\S]*?inset: 0/);
   assert.match(styles, /\.sky-call-control-icon/);
   assert.match(styles, /\.sky-call-mini\s*\{/);
+});
+
+
+test("failed WebRTC calls capture ICE candidate pairs and transport counters before closing", async () => {
+  const controller = await readFile(new URL("../src/client/calls.ts", import.meta.url), "utf8");
+  assert.match(controller, /candidate-pair/);
+  assert.match(controller, /localCandidateId/);
+  assert.match(controller, /remoteCandidateId/);
+  assert.match(controller, /requestsSent/);
+  assert.match(controller, /responsesReceived/);
+  assert.match(controller, /currentRoundTripTime/);
+  assert.match(controller, /bytesReceived/);
+  assert.match(controller, /ICE-пара/);
+  assert.match(controller, /await this\.recordIceConnectionStats\(call, "failure"\)/);
+  assert.match(controller, /await this\.call\.iceFailurePromise/);
+  assert.doesNotMatch(controller, /candidate\.address/);
 });
 
 test("secondary TURN probe timeouts after connection are reported as non-fatal warnings", async () => {
