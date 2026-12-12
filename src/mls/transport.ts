@@ -2419,8 +2419,50 @@ async function pollDeliveries(
     limit,
   ).all<OpaqueRow>();
 
+  const deviceWelcomeRows = await db.prepare(`
+    SELECT welcome.delivery_uuid, welcome.client_message_id,
+      'welcome' AS packet_type, welcome.payload, welcome.payload_sha256,
+      welcome.created_at, welcome.expires_at, welcome.key_package_uuid,
+      sender.public_id AS sender_public_id
+    FROM mls_device_welcome_deliveries welcome
+    INNER JOIN conversation_group_pending_invites pending
+      ON pending.device_welcome_delivery_uuid = welcome.delivery_uuid
+     AND pending.conversation_uuid = welcome.conversation_uuid
+     AND pending.account_uuid = welcome.recipient_uuid
+     AND pending.device_uuid = welcome.recipient_device_uuid
+     AND pending.key_package_uuid = welcome.key_package_uuid
+    INNER JOIN accounts sender ON sender.account_uuid = welcome.sender_uuid
+    WHERE welcome.conversation_uuid = ?
+      AND welcome.recipient_uuid = ?
+      AND welcome.recipient_device_uuid = ?
+      AND welcome.delivered_at IS NULL
+      AND welcome.expires_at > ?
+      AND (
+        welcome.created_at > ?
+        OR (welcome.created_at = ? AND welcome.delivery_uuid > ?)
+      )
+    ORDER BY welcome.created_at ASC, welcome.delivery_uuid ASC
+    LIMIT ?
+  `).bind(
+    conversationId,
+    account.accountUuid,
+    requestingDevice.deviceId,
+    now,
+    cursor.createdAt,
+    cursor.createdAt,
+    cursor.deliveryId,
+    limit,
+  ).all<OpaqueRow>();
+
+  const mergedRows = [...rows.results, ...deviceWelcomeRows.results]
+    .sort((left, right) =>
+      Number(left.created_at) - Number(right.created_at) ||
+      String(left.delivery_uuid).localeCompare(String(right.delivery_uuid)),
+    )
+    .slice(0, limit);
+
   const deliveries = [];
-  for (const row of rows.results) {
+  for (const row of mergedRows) {
     const payload = asBytes(row.payload);
     if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
       return json({ error: "delivery_storage_invalid" }, 503);
@@ -2438,13 +2480,12 @@ async function pollDeliveries(
     });
   }
 
-  const last = rows.results.at(-1);
+  const last = mergedRows.at(-1);
   const nextCursor = last
     ? `${String(last.created_at)}:${String(last.delivery_uuid)}`
     : null;
   return json({ deliveries, nextCursor });
 }
-
 async function acknowledgeDelivery(
   request: Request,
   url: URL,
