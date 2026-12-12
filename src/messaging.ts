@@ -1764,14 +1764,12 @@ WHERE conversation_uuid = ?
   const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
   if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
     const conversationId = groupMembersMatch[1].toLowerCase();
-    if (!(await member(env, conversationId, account.accountUuid))) {
-      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
-    }
     if (!account.deviceId) {
       return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
     }
-    // A pending invitee needs the roster to process its targeted MLS Welcome.
-    // Grant only this read-only bootstrap access; sending still requires membership.
+    // An invitee may need the roster before it is added to conversation_members
+    // so the client can process the targeted MLS Welcome. This grants read-only
+    // bootstrap access; the write branches below still require the creator device.
     if (!(await member(env, conversationId, account.accountUuid)) &&
         !(await pendingGroupInvite(env, conversationId, account.accountUuid))) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
