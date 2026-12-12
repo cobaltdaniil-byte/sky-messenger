@@ -35,7 +35,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -1289,11 +1289,15 @@ function openLiveEventsSocket(): void {
          value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
-    if (value.type === "conversation.changed" && value.conversationId === null) {
-      // The server emits this account-wide invalidation after another member
-      // consumes one of our pre-published KeyPackages.
+    if (shouldReconcileMlsGroupsAfterAccountWideChange(
+      value.type,
+      value.conversationId,
+    )) {
+      // Publishing a device KeyPackage invalidates the account-wide view.
+      // Wake the sibling device's group coordinator immediately; waiting only
+      // for an unrelated conversation event can leave a rejoin without Welcome.
       void replenishMlsKeyPackagePool();
-      void refreshMessenger();
+      scheduleAccountWideMlsGroupReconciliation();
       return;
     }
 
@@ -5475,6 +5479,51 @@ function queueAllBackgroundGroupInvitations(): void {
       void queueBackgroundGroupInvitation(conversation.conversation_uuid);
     }
   }
+}
+
+let accountWideMlsGroupReconciliationRunning = false;
+let accountWideMlsGroupReconciliationPending = false;
+
+/**
+ * A newly published device KeyPackage invalidates the account-wide MLS view.
+ * Reconcile every pending group, including the currently open group, so an
+ * already-joined sibling device creates the targeted Commit + Welcome.
+ */
+function scheduleAccountWideMlsGroupReconciliation(): void {
+  accountWideMlsGroupReconciliationPending = true;
+  if (accountWideMlsGroupReconciliationRunning) return;
+
+  accountWideMlsGroupReconciliationRunning = true;
+  void (async () => {
+    try {
+      while (accountWideMlsGroupReconciliationPending) {
+        accountWideMlsGroupReconciliationPending = false;
+        try {
+          await refreshMessenger();
+        } catch (error) {
+          console.warn("[SKY] Account-wide conversation refresh failed:", publicError(error));
+        }
+
+        // Background groups are coordinated by their already-joined device;
+        // the currently open group needs an explicit roster refresh instead.
+        queueAllBackgroundGroupInvitations();
+        const activeGroupId = activeConversation?.kind === "group"
+          ? activeConversationId
+          : null;
+        if (activeGroupId) {
+          await refreshGroupMembers(activeGroupId);
+          if (activeConversationId === activeGroupId) {
+            await runAutomaticMlsConversationSetup(activeGroupId);
+          }
+        }
+      }
+    } finally {
+      accountWideMlsGroupReconciliationRunning = false;
+      if (accountWideMlsGroupReconciliationPending) {
+        scheduleAccountWideMlsGroupReconciliation();
+      }
+    }
+  })();
 }
 
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
