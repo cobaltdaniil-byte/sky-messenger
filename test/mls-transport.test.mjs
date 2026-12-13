@@ -155,6 +155,7 @@ class MemoryTransportDb {
     this.nonces = new Map();
     this.packages = new Map();
     this.deliveries = new Map();
+    this.deviceWelcomeDeliveries = new Map();
     this.exclusions = new Map();
     this.coordinators = new Map();
     this.groupMemberRemovalCoordinators = new Map();
@@ -766,6 +767,40 @@ class MemoryTransportDb {
                 payload_sha256: item.digest,
                 created_at: item.createdAt,
                 expires_at: item.expiresAt,
+              })),
+          };
+        }
+        if (sql.includes("FROM mls_device_welcome_deliveries welcome")) {
+          const [conversation, recipientUuid, recipientDeviceId, now, afterAt, sameAt, afterId, limit] = values;
+          return {
+            results: [...db.deviceWelcomeDeliveries.values()]
+              .filter((item) => {
+                const pending = db.directDevicePendingInvites.get(item.conversationId);
+                const after = item.createdAt > afterAt ||
+                  (item.createdAt === sameAt && item.deliveryId > afterId);
+                return item.conversationId === conversation &&
+                  item.recipientUuid === recipientUuid &&
+                  item.recipientDeviceId === recipientDeviceId &&
+                  item.deliveredAt === null &&
+                  item.expiresAt > now &&
+                  pending?.accountUuid === recipientUuid &&
+                  pending.deviceId === recipientDeviceId &&
+                  pending.keyPackageId === item.keyPackageUuid &&
+                  pending.welcomeDeliveryId === item.deliveryId &&
+                  after;
+              })
+              .sort((a, b) => a.createdAt - b.createdAt || a.deliveryId.localeCompare(b.deliveryId))
+              .slice(0, limit)
+              .map((item) => ({
+                delivery_uuid: item.deliveryId,
+                client_message_id: item.clientMessageId,
+                packet_type: "welcome",
+                payload: Array.from(item.payload),
+                payload_sha256: item.digest,
+                created_at: item.createdAt,
+                expires_at: item.expiresAt,
+                key_package_uuid: item.keyPackageUuid,
+                sender_public_id: [...db.publicIds.entries()].find(([, uuid]) => uuid === item.senderUuid)?.[0] ?? account.publicId,
               })),
           };
         }
@@ -2622,22 +2657,25 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
 });
 
 
-test("Welcome-only polling finds a targeted Welcome beyond a full page of old messages", async () => {
+test("Welcome-only polling finds an addressed sibling-device Welcome beyond a full page of old messages", async () => {
   const db = new MemoryTransportDb();
-  const recipientAccount = {
-    accountUuid: "welcome-filter-recipient",
-    publicId: "987654321",
-    displayName: "Welcome recipient",
-  };
-  const sender = await makeRegisteredTestDevice(account, deviceId);
-  const recipient = await makeRegisteredTestDevice(
-    recipientAccount,
-    "123e4567-e89b-42d3-a456-426614174110",
+  const source = await makeRegisteredTestDevice(
+    account,
+    "723e4567-e89b-42d3-a456-426614174211",
   );
-  activateTestDevice(db, account, sender);
-  activateTestDevice(db, recipientAccount, recipient);
-  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
-  db.publicIds.set(recipientAccount.publicId, recipientAccount.accountUuid);
+  const target = await makeRegisteredTestDevice(
+    account,
+    "723e4567-e89b-42d3-a456-426614174212",
+  );
+  activateTestDevice(db, account, source);
+  activateTestDevice(db, account, target);
+  db.devices.set(source.device.deviceId, source.device);
+  db.devices.set(target.device.deviceId, target.device);
+  db.liveSessions.set(source.device.deviceId, Date.now() + 60_000);
+  db.liveSessions.set(target.device.deviceId, Date.now() + 60_000);
+  db.directDeviceMemberships.add(
+    conversationId + ":" + account.accountUuid + ":" + source.device.deviceId,
+  );
 
   const now = Date.now();
   for (let index = 0; index < 60; index += 1) {
@@ -2654,10 +2692,10 @@ test("Welcome-only polling finds a targeted Welcome beyond a full page of old me
       createdAt: now - 60_000 + index,
       expiresAt: now + 60_000,
     });
-    db.receipts.set(id + ":" + recipient.device.deviceId, {
+    db.receipts.set(id + ":" + target.device.deviceId, {
       deliveryId: id,
-      accountUuid: recipientAccount.accountUuid,
-      deviceId: recipient.device.deviceId,
+      accountUuid: account.accountUuid,
+      deviceId: target.device.deviceId,
       deliveredAt: null,
       readAt: null,
     });
@@ -2665,30 +2703,38 @@ test("Welcome-only polling finds a targeted Welcome beyond a full page of old me
 
   const welcomeId = "323e4567-e89b-42d3-a456-426614174199";
   const welcomePayload = Uint8Array.from([9, 8, 7, 6]);
-  db.deliveries.set(welcomeId, {
+  const welcomeDigest = Buffer.from(
+    await crypto.subtle.digest("SHA-256", welcomePayload),
+  ).toString("base64url");
+  db.deviceWelcomeDeliveries.set(welcomeId, {
     deliveryId: welcomeId,
     conversationId,
     senderUuid: account.accountUuid,
-    recipientUuid: recipientAccount.accountUuid,
+    senderDeviceUuid: source.device.deviceId,
+    recipientUuid: account.accountUuid,
+    recipientDeviceId: target.device.deviceId,
     keyPackageUuid: packageId,
-    clientMessageId: "targeted-welcome-client-message-0001",
-    packetType: "welcome",
+    clientMessageId: "targeted-sibling-welcome-client-message-0001",
     payload: welcomePayload,
-    digest: Buffer.from(await crypto.subtle.digest("SHA-256", welcomePayload)).toString("base64url"),
+    digest: welcomeDigest,
     createdAt: now,
     expiresAt: now + 60_000,
-  });
-  db.receipts.set(welcomeId + ":" + recipient.device.deviceId, {
-    deliveryId: welcomeId,
-    accountUuid: recipientAccount.accountUuid,
-    deviceId: recipient.device.deviceId,
     deliveredAt: null,
-    readAt: null,
+  });
+  db.directDevicePendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: account.accountUuid,
+    deviceId: target.device.deviceId,
+    sourceDeviceId: source.device.deviceId,
+    keyPackageId: packageId,
+    commitDeliveryId: "423e4567-e89b-42d3-a456-426614174199",
+    welcomeDeliveryId: welcomeId,
+    createdAt: now - 10_000,
   });
 
   try {
     const ordinaryPath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50`;
-    const ordinaryRequest = await makeSignedDeviceRequest(ordinaryPath, recipient.session);
+    const ordinaryRequest = await makeSignedDeviceRequest(ordinaryPath, target.session);
     const ordinaryResponse = await handleMlsTransportRequest(
       ordinaryRequest, new URL(ordinaryRequest.url), { DB: db },
     );
@@ -2697,10 +2743,10 @@ test("Welcome-only polling finds a targeted Welcome beyond a full page of old me
     assert.equal(ordinary.deliveries.length, 50);
     assert.ok(ordinary.deliveries.every((item) => item.type === "application"));
     assert.equal(ordinary.deliveries.some((item) => item.deliveryId === welcomeId), false,
-      "the ordinary first page intentionally does not contain the later Welcome");
+      "the ordinary first page intentionally does not contain the later targeted device Welcome");
 
     const welcomePath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=welcome`;
-    const welcomeRequest = await makeSignedDeviceRequest(welcomePath, recipient.session);
+    const welcomeRequest = await makeSignedDeviceRequest(welcomePath, target.session);
     const welcomeResponse = await handleMlsTransportRequest(
       welcomeRequest, new URL(welcomeRequest.url), { DB: db },
     );
@@ -2710,17 +2756,18 @@ test("Welcome-only polling finds a targeted Welcome beyond a full page of old me
     assert.equal(result.deliveries[0].deliveryId, welcomeId);
     assert.equal(result.deliveries[0].type, "welcome");
     assert.equal(result.deliveries[0].keyPackageId, packageId);
+    assert.equal(result.deliveries[0].senderPublicId, account.publicId);
     assert.equal(result.nextCursor, `${now}:${welcomeId}`);
 
     const invalidTypePath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=unknown`;
-    const invalidTypeRequest = await makeSignedDeviceRequest(invalidTypePath, recipient.session);
+    const invalidTypeRequest = await makeSignedDeviceRequest(invalidTypePath, target.session);
     const invalidType = await handleMlsTransportRequest(
       invalidTypeRequest, new URL(invalidTypeRequest.url), { DB: db },
     );
     assert.equal(invalidType.status, 400);
   } finally {
-    sender.session.dispose();
-    recipient.session.dispose();
+    source.session.dispose();
+    target.session.dispose();
   }
 });
 
