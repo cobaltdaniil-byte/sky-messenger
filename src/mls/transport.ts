@@ -976,7 +976,7 @@ async function listKeyPackages(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.deviceId, account.accountUuid,
         conversationId, account.accountUuid, conversationId,
-        conversationId, conversationId, conversationId, account.accountUuid,
+        conversationId, conversationId, account.accountUuid,
         account.deviceId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
     : await db.prepare(`
