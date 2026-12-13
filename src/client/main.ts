@@ -7435,6 +7435,13 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
             !groupDeviceJoinInFlight.has(conversationId)) {
           groupDeviceJoinInFlight.add(conversationId);
           try {
+            // Publish this device's KeyPackage before waking the joined
+            // sibling. Otherwise the source can receive conversation.changed,
+            // look for a package before it exists, and miss the first rejoin
+            // attempt. The server event is only a wake-up; MLS keys stay local.
+            await publishActiveMlsKeyPackage();
+            if (activeConversationId !== conversationId ||
+                activeConversation?.conversation_uuid !== conversationId) return;
             // Replaying the same-account pending request is idempotent. The
             // server re-sends a small conversation.changed wake-up so a missed
             // notification cannot strand the sibling that owns the group epoch.
