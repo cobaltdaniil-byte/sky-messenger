@@ -30,6 +30,7 @@ class AndroidKeyStoreVaultKeyProvider {
     /** Returns an existing key only. A missing alias never causes a replacement key to be generated. */
     @Synchronized
     fun getExisting(accountPublicId: String): SecretKey? {
+        validateAccountId(accountPublicId)
         val keyStore = loadKeyStore()
         val alias = aliasFor(accountPublicId)
         if (!keyStore.containsAlias(alias)) return null
