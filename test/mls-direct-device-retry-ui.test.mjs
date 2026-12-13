@@ -62,3 +62,22 @@ test("foreground sync waits for an already-running background sync of the same g
   const setup = main.slice(setupStart, setupEnd);
   assert.match(setup, /backgroundMlsSyncInFlight\.has\(conversationId\)/);
 });
+
+
+test("automatic setup exits after a foreground sync is deferred behind background inbox work", () => {
+  const start = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
+  const end = main.indexOf("\nfunction conversationInitials", start);
+  assert.ok(start >= 0 && end > start);
+  const setup = main.slice(start, end);
+  const directStart = setup.indexOf('if (conversation.kind === "direct")');
+  const directEnd = setup.indexOf('if (conversation.kind === "direct" && !activeMlsJoined', directStart);
+  assert.ok(directStart >= 0 && directEnd > directStart);
+  const direct = setup.slice(directStart, directEnd);
+  assert.match(direct, /await syncActiveMlsConversation\(\)[\s\S]*backgroundMlsSyncInFlight\.has\(conversationId\)/);
+
+  const syncStart = setup.indexOf("if (!directConversationSynced) await syncActiveMlsConversation();");
+  const syncEnd = setup.indexOf("const creatorGroupNeedsInitialState", syncStart);
+  assert.ok(syncStart >= 0 && syncEnd > syncStart);
+  const afterSync = setup.slice(syncStart, syncEnd);
+  assert.match(afterSync, /backgroundMlsSyncInFlight\.has\(conversationId\)/);
+});
