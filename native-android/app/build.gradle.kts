@@ -8,7 +8,11 @@ val nativeVersionCode = (System.getenv("SKY_NATIVE_VERSION_CODE")?.toIntOrNull()
 
 android {
     namespace = "com.sky.messenger.nativeapp"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         // Reserved to replace the frozen 1.4.4 app as an in-place update only
