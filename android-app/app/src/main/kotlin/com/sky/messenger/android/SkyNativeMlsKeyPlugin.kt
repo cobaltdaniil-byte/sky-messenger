@@ -64,6 +64,19 @@ class SkyNativeMlsKeyPlugin : Plugin() {
         }
     }
 
+    /** Read-only hardware identity for the human-readable My devices screen. */
+    @PluginMethod
+    fun getDeviceInfo(call: PluginCall) {
+        runNative(call) {
+            JSObject().apply {
+                put("manufacturer", Build.MANUFACTURER ?: "")
+                put("model", Build.MODEL ?: "")
+                put("androidRelease", Build.VERSION.RELEASE ?: "")
+                put("isTablet", context.resources.configuration.smallestScreenWidthDp >= 600)
+            }
+        }
+    }
+
     private fun probe(label: String, operation: () -> String): String {
         return try {
             label + ": OK (" + operation() + ")"
