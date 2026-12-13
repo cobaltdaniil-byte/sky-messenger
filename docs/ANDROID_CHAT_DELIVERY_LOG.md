@@ -290,3 +290,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Node 22, dependency installation, Chromium installation and isolated local Worker/D1 preparation completed successfully.
 - The combined `npm run check` step is now active; no failed step has been reported at this checkpoint.
 - Wait for terminal result. The test should now pass the Settings logout-menu interaction and proceed to the group/direct PWA messaging E2E.
+
+
+## Checkpoint: latest E2E run active without a reported failure
+- Run `49107927791` remains in its combined `npm run check` step.
+- The GitHub Actions job currently reports no failed steps. Its live log endpoint still returns 404 while the step is running.
+- No application code changes have been made during this run. Inspect the terminal log when it becomes available, especially whether the PWA logout test passed and the three-user group messaging scenario started.
