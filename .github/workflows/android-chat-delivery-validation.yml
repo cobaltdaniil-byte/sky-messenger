@@ -1,0 +1,61 @@
+name: Validate Android direct and group chat delivery
+
+on:
+  push:
+    branches:
+      - fix/android-chat-delivery-2026-12-13
+    paths:
+      - ".github/workflows/android-chat-delivery-validation.yml"
+      - "src/**"
+      - "server/**"
+      - "migrations/**"
+      - "scripts/**"
+      - "test/**"
+      - "android-app/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig*.json"
+      - "vite.config.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-chat-delivery-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify direct and group messaging end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact Android repair commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+
+      - name: Install Chromium for browser messaging E2E
+        run: npx playwright install --with-deps chromium
+
+      - name: Prepare isolated local Worker and D1 database
+        run: npm run local:check
+
+      - name: Run typecheck, unit tests, migrations, Worker and browser E2E
+        run: npm run check
+
+      - name: Report acceptance scope
+        if: success()
+        run: |
+          echo "TypeScript, unit tests, D1 migrations, Worker dry-run, MLS browser E2E and three-user PWA messaging E2E passed."
+          echo "This validates the browser messaging core, not a physical Android handset."
