@@ -13,7 +13,7 @@ android {
         minSdk = 33
         targetSdk = 37
         versionCode = skyBuildNumber
-        versionName = "1.4.2"
+        versionName = "1.4.3"
         manifestPlaceholders["appLabel"] = "SKY MESSENGER"
     }
 
