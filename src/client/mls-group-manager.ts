@@ -1832,7 +1832,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       }
     },
 
-    async listPendingWelcomes(conversationId, limit = 50, after) {
+    async listPendingWelcomes(conversationId, limit = 50, _after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
         throw new Error("Invalid MLS conversation ID");
       }
@@ -1939,7 +1939,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       };
     },
 
-    async acceptWelcomeDelivery(conversationId, deliveryId, after) {
+    async acceptWelcomeDelivery(conversationId, deliveryId, _after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId) || !DELIVERY_ID_PATTERN.test(deliveryId)) {
         throw new Error("Invalid MLS Welcome delivery identity");
       }
