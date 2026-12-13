@@ -78,7 +78,7 @@ test("device inventory folds revoked history and does not rescan every revoked d
   assert.match(main, /Отключённые устройства \(/);
   assert.match(main, /Активных устройств:/);
   const start = main.indexOf("async function refreshDeviceManagement(): Promise<void> {");
-  const end = main.indexOf("\\nasync function revokeManagedDevice", start);
+  const end = main.indexOf("async function revokeManagedDevice", start);
   assert.ok(start >= 0 && end > start);
   const refresh = main.slice(start, end);
   assert.doesNotMatch(refresh, /attemptManagedDeviceMlsCleanup/);
