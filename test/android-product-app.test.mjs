@@ -74,6 +74,23 @@ test("Android diagnostic journal records interface taps, form submits and messag
   assert.match(diagnostics, /navigator\.onLine/);
 });
 
+test("device inventory folds revoked history and does not rescan every revoked device on refresh", () => {
+  assert.match(main, /Отключённые устройства \(/);
+  assert.match(main, /Активных устройств:/);
+  const start = main.indexOf("async function refreshDeviceManagement(): Promise<void> {");
+  const end = main.indexOf("\\nasync function revokeManagedDevice", start);
+  assert.ok(start >= 0 && end > start);
+  const refresh = main.slice(start, end);
+  assert.doesNotMatch(refresh, /attemptManagedDeviceMlsCleanup/);
+  assert.match(main, /На этом устройстве нет локальных копий MLS-групп/);
+});
+
+test("message diagnostics use Russian labels rather than raw localization keys", () => {
+  assert.match(main, /Ожидание защищённого подключения/);
+  assert.match(main, /Ошибка сообщения/);
+  assert.doesNotMatch(main, /"ui\\.message_waiting"/);
+});
+
 test("direct and group chat MLS failures are visible and pending drafts are encrypted on-device", () => {
   assert.match(main, /MLS_DIRECT_SYNC_FAILED/);
   assert.match(main, /MLS_GROUP_SYNC_FAILED/);

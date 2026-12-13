@@ -14,7 +14,7 @@ interface NativeSkyAudioRoutePlugin {
   clearRoute(): Promise<{ success?: boolean; cleared?: boolean }>;
 }
 
-const isAndroidNativeApp =
+export const isSkyAndroidNativeApp =
   typeof window !== "undefined" &&
   Capacitor.isNativePlatform() &&
   Capacitor.getPlatform() === "android";
@@ -23,7 +23,7 @@ const isAndroidNativeApp =
  * Browser/PWA stays on the software-key path. The installed Android package
  * alone opts into the account/device-scoped native AndroidKeyStore bridge.
  */
-const nativeMlsKeyPlugin = isAndroidNativeApp
+const nativeMlsKeyPlugin = isSkyAndroidNativeApp
   ? registerPlugin<CapacitorNativeMlsKeyPlugin>("SkyNativeMlsKey")
   : null;
 
@@ -41,7 +41,7 @@ export const androidNativeMlsKeyBridge: NativeMlsKeyBridge | null = nativeMlsKey
   ? createCapacitorNativeMlsKeyBridge(nativeMlsKeyPlugin)
   : null;
 
-if (isAndroidNativeApp) {
+if (isSkyAndroidNativeApp) {
   Object.defineProperty(window, "__SKY_NATIVE_ANDROID_APP__", {
     configurable: false,
     enumerable: false,

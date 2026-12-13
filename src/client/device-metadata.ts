@@ -45,21 +45,25 @@ function androidModelFromUserAgent(userAgent: string): string {
 export function createDeviceDisplayMetadata(
   userAgent: string,
   nativeAndroid: NativeAndroidDeviceInfo | null = null,
+  isNativeAndroidApp = false,
 ): DeviceDisplayMetadata {
   const ua = cleanLabel(userAgent, 1024);
-  if (nativeAndroid) {
+  if (nativeAndroid || isNativeAndroidApp) {
     const rawManufacturer = cleanLabel(nativeAndroid.manufacturer, 32);
     const manufacturer = rawManufacturer
       ? rawManufacturer.charAt(0).toUpperCase() + rawManufacturer.slice(1).toLowerCase()
       : "";
-    const model = cleanLabel(nativeAndroid.model, 64);
+    const model = cleanLabel(nativeAndroid?.model, 64) || androidModelFromUserAgent(ua);
     const combinedModel = [manufacturer, model]
       .filter(Boolean)
       .filter((part, index, all) => index === 0 || part.toLowerCase() !== all[0]?.toLowerCase())
       .join(" ");
-    const release = cleanLabel(nativeAndroid.androidRelease, 20);
+    const release = cleanLabel(nativeAndroid?.androidRelease, 20) ||
+      cleanLabel(ua.match(/Android\\s+([0-9.]+)/iu)?.[1], 20);
+    const isTablet = nativeAndroid?.isTablet ??
+      /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(ua);
     return {
-      deviceType: nativeAndroid.isTablet ? "tablet" : "phone",
+      deviceType: isTablet ? "tablet" : "phone",
       platformName: release ? "Android " + release : "Android",
       modelName: combinedModel || model || "Android-телефон",
       browserName: "Приложение SKY",
@@ -75,7 +79,9 @@ export function createDeviceDisplayMetadata(
   if (/Android/iu.test(ua)) {
     const release = cleanLabel(ua.match(/Android\s+([0-9.]+)/iu)?.[1], 20);
     return {
-      deviceType: /Mobile/iu.test(ua) ? "phone" : "tablet",
+      deviceType: /Mobile|\\bwv\\b/iu.test(ua)
+        ? "phone"
+        : /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(ua) ? "tablet" : "tablet",
       platformName: release ? "Android " + release : "Android",
       modelName: androidModelFromUserAgent(ua) || "Android-устройство",
       browserName: browserName(ua),

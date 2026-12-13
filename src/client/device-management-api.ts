@@ -66,7 +66,17 @@ function expectDisplayLabel(record: ApiRecord, key: string, maximum: number): st
   return value;
 }
 
-function normalizeDeviceType(value: unknown): ManagedDevice["deviceType"] {
+function normalizeDeviceType(
+  value: unknown,
+  platformName = "",
+  modelName = "",
+  browserName = "",
+): ManagedDevice["deviceType"] {
+  if (value === "browser" &&
+      (/^Android(?:\\s|$)/iu.test(platformName) ||
+       browserName === "Приложение SKY")) {
+    return /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(modelName) ? "tablet" : "phone";
+  }
   if (value === "unknown" || value === "phone" || value === "tablet" ||
       value === "computer" || value === "browser") return value;
 
@@ -91,6 +101,9 @@ function parseDevice(value: unknown): ManagedDevice {
   if (typeof device.isCurrentDevice !== "boolean") {
     throw new DeviceManagementApiError(502, "invalid_response", "Сервер не подтвердил текущее устройство.");
   }
+  const platformName = expectDisplayLabel(device, "platformName", 80);
+  const modelName = expectDisplayLabel(device, "modelName", 100);
+  const browserName = expectDisplayLabel(device, "browserName", 80);
   return {
     id: expectString(device, "id"),
     fingerprint: expectString(device, "fingerprint"),
@@ -98,10 +111,10 @@ function parseDevice(value: unknown): ManagedDevice {
     lastSeenAt: expectTimestamp(device, "lastSeenAt"),
     revokedAt,
     isCurrentDevice: device.isCurrentDevice,
-    deviceType: normalizeDeviceType(device.deviceType),
-    platformName: expectDisplayLabel(device, "platformName", 80),
-    modelName: expectDisplayLabel(device, "modelName", 100),
-    browserName: expectDisplayLabel(device, "browserName", 80),
+    deviceType: normalizeDeviceType(device.deviceType, platformName, modelName, browserName),
+    platformName,
+    modelName,
+    browserName,
   };
 }
 

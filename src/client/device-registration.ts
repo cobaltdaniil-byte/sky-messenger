@@ -16,7 +16,11 @@ import {
   type NativeMlsKeyScope,
 } from "./mls-native-key-handles.js";
 import { createNativeEd25519SignatureProvider } from "./mls-native-signature-provider.js";
-import { androidNativeMlsKeyBridge, getNativeAndroidDeviceInfo } from "./android-native-runtime.js";
+import {
+  androidNativeMlsKeyBridge,
+  getNativeAndroidDeviceInfo,
+  isSkyAndroidNativeApp,
+} from "./android-native-runtime.js";
 import { createDeviceDisplayMetadata } from "./device-metadata.js";
 import {
   createIndexedDbDeviceKeyStore,
@@ -267,6 +271,7 @@ export function createDeviceRegistrationManager(
         const deviceInfo = createDeviceDisplayMetadata(
           typeof navigator === "undefined" ? "" : navigator.userAgent,
           await getNativeAndroidDeviceInfo(),
+          isSkyAndroidNativeApp,
         );
 
         const registration = await postJson(

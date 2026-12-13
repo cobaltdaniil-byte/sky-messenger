@@ -2912,7 +2912,16 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
     return;
   }
 
-  for (const device of devices) {
+  const activeDevices = devices
+    .filter((device) => device.revokedAt === null)
+    .sort((left, right) =>
+      Number(right.isCurrentDevice) - Number(left.isCurrentDevice) ||
+      right.lastSeenAt - left.lastSeenAt);
+  const revokedDevices = devices
+    .filter((device) => device.revokedAt !== null)
+    .sort((left, right) => (right.revokedAt ?? 0) - (left.revokedAt ?? 0));
+
+  const appendDevice = (device: ManagedDevice, parent: HTMLElement): void => {
     const item = document.createElement("article");
     item.className = "messenger-item device-item";
     item.dataset.deviceId = device.id;
@@ -2974,10 +2983,21 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
       item.append(retryButton);
     }
 
-    deviceManagementList.append(item);
+    parent.append(item);
+  };
+
+  for (const device of activeDevices) appendDevice(device, deviceManagementList);
+
+  if (revokedDevices.length > 0) {
+    const history = document.createElement("details");
+    history.className = "device-history";
+    const summary = document.createElement("summary");
+    summary.textContent = "Отключённые устройства (" + revokedDevices.length + ")";
+    history.append(summary);
+    for (const device of revokedDevices) appendDevice(device, history);
+    deviceManagementList.append(history);
   }
 }
-
 function setDeviceManagementBusy(value: boolean): void {
   deviceManagementBusy = value;
   if (deviceManagementRefreshButton) deviceManagementRefreshButton.disabled = value || !activeDeviceSession;
@@ -3001,8 +3021,7 @@ async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string>
     ).length;
     const removedLeaves = result.groups.reduce((total, group) => total + group.removedLeafIndices.length, 0);
     if (result.groups.length === 0) {
-      return "Проверка MLS завершена: просмотрено локальных групп: " + result.scannedConversationGroups +
-        ". Leaf этого устройства в них не найден. Группы, сохранённые только на других устройствах аккаунта, здесь не проверялись.";
+      return "На этом устройстве нет локальных копий MLS-групп, требующих обновления. Остальные устройства проверяют свои защищённые группы отдельно.";
     }
     return "Проверка MLS завершена: локальных групп с Remove Commit: " + result.groups.length +
       "; исключено leaf: " + removedLeaves +
@@ -3035,21 +3054,13 @@ async function refreshDeviceManagement(): Promise<void> {
   try {
     const devices = await deviceManagementApi.listDevices();
     renderManagedDevices(devices);
-    const revokedDevices = devices.filter((device) =>
-      device.revokedAt !== null && !device.isCurrentDevice
-    );
-    const automaticChecks: string[] = [];
-    for (const device of revokedDevices) {
-      automaticChecks.push(await attemptManagedDeviceMlsCleanup(device.id));
-    }
+    const activeCount = devices.filter((device) => device.revokedAt === null).length;
+    const revokedCount = devices.length - activeCount;
     if (deviceManagementStatus) {
-      const inventorySummary = devices.length === 1
-        ? "Найдено одно устройство. Текущую сессию нельзя отозвать из неё самой."
-        : `Найдено устройств: ${devices.length}. Текущее устройство отмечено отдельно.`;
-      const revocationSummary = automaticChecks.length > 0
-        ? " Проверка MLS для отозванных устройств: " + automaticChecks.join(" ")
-        : "";
-      deviceManagementStatus.textContent = inventorySummary + revocationSummary;
+      deviceManagementStatus.textContent =
+        "Активных устройств: " + activeCount +
+        ". Отключённых: " + revokedCount +
+        ". Текущее устройство отмечено отдельно.";
     }
   } catch (error) {
     if (deviceManagementStatus) {
@@ -3064,7 +3075,6 @@ async function refreshDeviceManagement(): Promise<void> {
     setDeviceManagementBusy(false);
   }
 }
-
 async function revokeManagedDevice(deviceId: string): Promise<void> {
   if (deviceManagementBusy) return;
   setDeviceManagementBusy(true);
@@ -4108,7 +4118,7 @@ function setMlsMessageStatus(
   if (tone === "error" || /ОШИБКА|ОЖИДАНИЕ MLS|ОЖИДАНИЕ GROUP/u.test(message)) {
     recordMessagingDiagnostic(
       tone === "error" ? "error" : "warning",
-      tone === "error" ? "ui.message_error" : "ui.message_waiting",
+      tone === "error" ? "Ошибка сообщения" : "Ожидание защищённого подключения",
       message,
       {
         conversationKind: activeConversation?.kind,
@@ -7543,7 +7553,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
         setMlsMessageStatus(
-          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это приложение ожидает персональное приглашение от уже подключённого устройства этого аккаунта. Открой прежнее приложение SKY и эту переписку, чтобы оно завершило подключение; черновик отправится автоматически после Welcome. Подробность сервера: " +
+          "ОЖИДАНИЕ ЗАЩИЩЁННОГО ПОДКЛЮЧЕНИЯ: подключаем это устройство к личной переписке. Сохранённое сообщение останется в черновике и отправится автоматически после завершения подключения. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
         scheduleMlsConversationSyncRetry(conversationId);

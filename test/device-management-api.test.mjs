@@ -56,6 +56,19 @@ test("device management preserves human-readable platform, phone model and brows
   assert.equal(result.browserName, "Яндекс Браузер");
 });
 
+test("an Android app device saved by an older client is not displayed as a browser", async () => {
+  const api = createDeviceManagementApi(async () => new Response(JSON.stringify({
+    devices: [device({
+      deviceType: "browser",
+      platformName: "Android 17",
+      modelName: "Samsung SM-S721B",
+      browserName: "Приложение SKY",
+    })],
+  }), { status: 200 }));
+  const [result] = await api.listDevices();
+  assert.equal(result.deviceType, "phone");
+});
+
 test("device management rejects malformed metadata instead of rendering untrusted values", async () => {
   const api = createDeviceManagementApi(async () => new Response(JSON.stringify({
     devices: [device({ isCurrentDevice: "yes" })],
