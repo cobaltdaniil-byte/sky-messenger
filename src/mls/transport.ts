@@ -2245,6 +2245,32 @@ async function sendDelivery(
         deliveryId, now, conversationId, account.accountUuid,
         revocationTargetDeviceId, senderDeviceUuid, deliveryId, conversationId, account.accountUuid,
       ));
+      statements.push(db.prepare(`
+        DELETE FROM conversation_group_devices
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid = ?
+          )
+      `).bind(
+        conversationId, account.accountUuid, revocationTargetDeviceId,
+        conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+      ));
+      statements.push(db.prepare(`
+        DELETE FROM mls_direct_device_memberships
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid = ?
+          )
+      `).bind(
+        conversationId, account.accountUuid, revocationTargetDeviceId,
+        conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+      ));
     }
     if (groupMemberRemovalTargetPublicId !== null) {
       statements.push(db.prepare(`
