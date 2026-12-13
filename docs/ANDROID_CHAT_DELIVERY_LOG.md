@@ -141,3 +141,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Its single `npm run check` step is still running. No failed step has been reported.
 - GitHub Actions does not provide the live job log while this step is active (the log endpoint returns 404 until it is available); do not infer a failure from the missing live log.
 - Avoid duplicate runs. Inspect this same run's final conclusion and log when it completes.
+
+
+## Checkpoint: same full validation step still active
+- Follow-up checks on run `49106423720` continue to show the same `npm run check` step in progress and no reported failed steps.
+- The run's `updated_at` field has not advanced while the shell step runs; the job endpoint still reports it as active.
+- Continue following this exact run. Do not start another run or alter the application while the browser E2E is in progress.
