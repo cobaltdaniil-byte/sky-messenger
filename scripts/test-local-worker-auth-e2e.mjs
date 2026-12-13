@@ -249,6 +249,7 @@ function createAuthClient(baseUrl, serverPublicKey) {
         );
         return latestKeyMaterial;
       },
+      decryptPrivateProfile,
       restoreMasterKeyFromPassword: async (exportKey, envelope) => {
         const { restoreMasterKeyFromPassword } = await import(
           "../.test-build/src/client/key-envelopes.js"
