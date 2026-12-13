@@ -23,6 +23,7 @@ export interface AvailableMlsKeyPackage {
   createdAt: number;
   expiresAt: number;
   directDeviceJoinRequested: boolean;
+  groupDeviceJoinRequested: boolean;
 }
 
 export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
@@ -265,8 +266,10 @@ function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
       typeof value.expiresAt !== "number" || !Number.isSafeInteger(value.expiresAt)) {
     throw new Error("Сервер вернул некорректные данные MLS KeyPackage.");
   }
-  if (value.directDeviceJoinRequested !== undefined &&
-      typeof value.directDeviceJoinRequested !== "boolean") {
+  if ((value.directDeviceJoinRequested !== undefined &&
+       typeof value.directDeviceJoinRequested !== "boolean") ||
+      (value.groupDeviceJoinRequested !== undefined &&
+       typeof value.groupDeviceJoinRequested !== "boolean")) {
     throw new Error("Сервер вернул некорректный статус подключения устройства.");
   }
   return {
@@ -279,6 +282,7 @@ function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
     createdAt: value.createdAt,
     expiresAt: value.expiresAt,
     directDeviceJoinRequested: value.directDeviceJoinRequested === true,
+    groupDeviceJoinRequested: value.groupDeviceJoinRequested === true,
   };
 }
 
