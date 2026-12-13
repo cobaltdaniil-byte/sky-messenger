@@ -54,8 +54,8 @@ test("settings opens on the settings home and avatar rendering preserves the cam
   const accountEnd = main.indexOf("\n\n\nfunction formatRuntimeBytes", accountStart);
   assert.ok(accountStart >= 0 && accountEnd > accountStart);
   const showAccount = main.slice(accountStart, accountEnd);
-  assert.match(showAccount, /showSettingsTab\\("home"\\)/);
-  assert.doesNotMatch(showAccount, /showSettingsTab\\("account"\\)/);
+  assert.match(showAccount, /showSettingsTab\("home"\)/);
+  assert.doesNotMatch(showAccount, /showSettingsTab\("account"\)/);
 
   const avatarStart = main.indexOf("function renderAvatarImage(");
   const avatarEnd = main.indexOf("\nasync function refreshOwnAvatarDisplay", avatarStart);
@@ -66,10 +66,10 @@ test("settings opens on the settings home and avatar rendering preserves the cam
 });
 
 test("chat list and message history have dedicated touch scrolling in Android WebView", () => {
-  assert.match(styles, /#conversation-list\\s*\\{[^}]*overflow-y:\\s*auto/s);
-  assert.match(styles, /#conversation-list\\s*\\{[^}]*touch-action:\\s*pan-y/s);
-  assert.match(styles, /#message-history\\s*\\{[^}]*overflow-y:\\s*auto/s);
-  assert.match(styles, /#message-history\\s*\\{[^}]*-webkit-overflow-scrolling:\\s*touch/s);
+  assert.match(styles, /#conversation-list\s*\{[^}]*overflow-y:\s*auto/s);
+  assert.match(styles, /#conversation-list\s*\{[^}]*touch-action:\s*pan-y/s);
+  assert.match(styles, /#message-history\s*\{[^}]*overflow-y:\s*auto/s);
+  assert.match(styles, /#message-history\s*\{[^}]*-webkit-overflow-scrolling:\s*touch/s);
 });
 
 test("MLS outbox delivery is gated on local state and rejoins before resuming drafts", () => {
@@ -155,7 +155,7 @@ test("APK carries local client assets and keeps same-origin SKY API without remo
 });
 
 test("native Android shell disables PWA service worker and install prompt only in the APK", () => {
-  assert.match(runtime, /Capacitor\.isNativePlatform\(\)/);
+  assert.match(runtime, /Capacitor\.getPlatform\(\) === "android"/);
   assert.match(runtime, /__SKY_NATIVE_ANDROID_APP__/);
   assert.match(main, /const isSkyNativeAndroidApp = Boolean\(/);
   assert.match(main, /if \(!isSkyNativeAndroidApp && "serviceWorker" in navigator/);
