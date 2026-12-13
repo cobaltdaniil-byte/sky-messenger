@@ -1583,6 +1583,47 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
   }
 });
 
+test("a revoked target can cancel its own pending group Welcome without disturbing other epoch changes", async () => {
+  const db = new MemoryTransportDb();
+  db.groupSchemaAvailable = true;
+  const groupConversationId = "123e4567-e89b-42d3-a456-426614174030";
+  db.groupConversations.add(groupConversationId);
+  db.members.add(groupConversationId + ":" + account.accountUuid);
+
+  const coordinator = await makeRegisteredTestDevice(account, "123e4567-e89b-42d3-a456-426614174031");
+  const target = await makeRegisteredTestDevice(account, "123e4567-e89b-42d3-a456-426614174032");
+  target.device.active = false;
+  activateTestDevice(db, account, coordinator);
+  db.devices.set(target.device.deviceId, target.device);
+  db.groupDevices.add(groupConversationId + ":" + account.accountUuid + ":" + coordinator.device.deviceId);
+  db.groupPendingInvites.set(groupConversationId, {
+    conversationId: groupConversationId,
+    accountUuid: account.accountUuid,
+    deviceId: target.device.deviceId,
+    keyPackageId: packageId,
+    commitDeliveryId: "stale-group-commit",
+    welcomeDeliveryId: "stale-group-welcome",
+    createdAt: Date.now(),
+  });
+
+  const claimPath = `${CONVERSATION_PREFIX}${groupConversationId}/mls/device-revocations/${target.device.deviceId}/claim`;
+  try {
+    const request = await makeSignedDeviceRequest(claimPath, coordinator.session, { method: "POST" });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, "claimed");
+    assert.equal(db.groupPendingInvites.has(groupConversationId), false,
+      "The revoked device's unaccepted group Welcome must not block a replacement device.");
+    assert.equal(
+      db.coordinators.get(groupConversationId + ":" + target.device.deviceId)?.coordinatorDeviceId,
+      coordinator.device.deviceId,
+    );
+  } finally {
+    coordinator.session.signatureKeyPair.signKey.fill(0);
+    target.session.signatureKeyPair.signKey.fill(0);
+  }
+});
+
 test("group member removal claim is restricted to the original creator device and serializes epoch changes", async () => {
   const db = new MemoryTransportDb();
   db.groupSchemaAvailable = true;
