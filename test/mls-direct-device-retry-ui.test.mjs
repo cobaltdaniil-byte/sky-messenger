@@ -11,3 +11,13 @@ test("direct chat retries peer KeyPackage discovery after a missed live event", 
   assert.match(retryBranch, /if \(!peerPackage\)/);
   assert.match(retryBranch, /scheduleMlsConversationSyncRetry\(conversation\.conversation_uuid\)/);
 });
+
+test("group-device rejoin retries the existing invite to wake its source device", () => {
+  const start = main.indexOf("if (roster.isJoinedAccount && !roster.isJoinedDevice)");
+  const end = main.indexOf("} else if (roster.pendingInvite?.publicId === activeAccountPublicId", start);
+  assert.ok(start >= 0 && end > start);
+  const retryBranch = main.slice(start, end);
+  assert.match(retryBranch, /roster\.pendingInvite\.publicId === activeAccountPublicId/);
+  assert.match(retryBranch, /manager\.requestGroupDeviceJoin\(conversationId\)/);
+  assert.match(retryBranch, /scheduleMlsConversationSyncRetry\(conversationId\)/);
+});
