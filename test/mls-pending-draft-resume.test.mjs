@@ -23,3 +23,12 @@ test("pending drafts auto-resume only after the same conversation is joined and 
   assert.match(resume, /mlsMessageForm\.requestSubmit\(\)/);
   assert.match(resume, /pendingMlsDraftSendConversationId = null/);
 });
+
+
+test("send-action in-flight state is isolated per conversation", () => {
+  assert.match(main, /const mlsMessageActionInFlight = new Set<string>\(\)/);
+  assert.match(main, /mlsMessageActionInFlight\.has\(conversationId\)/);
+  assert.match(main, /mlsMessageActionInFlight\.add\(conversationId\)/);
+  assert.match(main, /mlsMessageActionInFlight\.delete\(conversationId\)/);
+  assert.doesNotMatch(main, /(?:let|var) mlsMessageActionInFlight = (?:true|false)/);
+});
