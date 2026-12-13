@@ -28,7 +28,7 @@ import {
   type AdminBot,
   type AdminRuntimeMetrics,
 } from "./admin-console-api.js";
-import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
+import { createKeyedCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
 import { adminAuthFlow } from "./admin-auth-flow.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
@@ -5127,7 +5127,6 @@ function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): stri
 }
 let activeInvitationRole: "initiator" | "recipient" | null = null;
 let activeMlsInboxCursor: string | undefined;
-let mlsSyncBusy = false;
 const mlsSyncInFlight = new Set<string>();
 const mlsSyncRetryTimers = new Map<string, number>();
 const mlsSyncRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
@@ -5311,7 +5310,8 @@ function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
   }
   if (activeConversationId !== conversationId) return;
   if (mlsSyncButton) {
-    mlsSyncButton.disabled = busy || mlsSyncBusy;
+    mlsSyncButton.disabled = busy ||
+      Boolean(activeConversationId && mlsSyncInFlight.has(activeConversationId));
   }
   if (mlsRefreshPackagesButton) {
     mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
@@ -6675,7 +6675,7 @@ async function refreshActiveMlsMessageReceipts(): Promise<void> {
   }
 }
 
-const mlsSyncRunner = createCoalescedAsyncRunner();
+const mlsSyncRunners = createKeyedCoalescedAsyncRunner<string>();
 
 function isRetryableMlsOutboxError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : "";
@@ -6853,6 +6853,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
     resumePendingBackgroundMlsSync(conversationId);
+    flushPendingActiveMlsSync();
   }
 }
 
@@ -6867,24 +6868,27 @@ function syncBackgroundMlsConversations(): void {
 }
 
 async function syncActiveMlsConversation(): Promise<void> {
-  await mlsSyncRunner.run(async () => {
+  const requestedConversationId = activeConversationId;
+  const requestedConversation = activeConversation;
+  if (!requestedConversationId || !requestedConversation) return;
+
+  // Serialize only this conversation. A stalled poll in one group must not
+  // block another group's inbox, Welcome or composer reconciliation.
+  await mlsSyncRunners.run(requestedConversationId, async () => {
     const manager = mlsGroupManager;
-    const conversation = activeConversation;
-    if (!conversation || !activeConversationId ||
-        document.visibilityState !== "visible") return;
+    const conversation = requestedConversation;
+    if (activeConversationId !== requestedConversationId ||
+        activeConversation !== requestedConversation ||
+        !isActiveConversationViewVisible()) return;
     if (!manager || !mlsSetupStatus) return;
-    if (mlsSyncBusy) {
-      pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
-      return;
-    }
-    if (isMlsSendBusy(conversation.conversation_uuid) ||
-        isMlsInvitationBusy(conversation.conversation_uuid)) {
+    if (mlsSyncInFlight.has(requestedConversationId) ||
+        isMlsSendBusy(requestedConversationId) ||
+        isMlsInvitationBusy(requestedConversationId)) {
       // The event has been received; retry once this conversation's own
       // send/invitation transaction releases its MLS state lock.
       pendingActiveMlsSyncConversationId = conversation.conversation_uuid;
       return;
     }
-    mlsSyncBusy = true;
     mlsSyncInFlight.add(conversation.conversation_uuid);
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
@@ -7077,17 +7081,22 @@ async function syncActiveMlsConversation(): Promise<void> {
       }
       mlsSyncInFlight.delete(conversation.conversation_uuid);
       resumePendingBackgroundMlsSync(conversation.conversation_uuid);
-      mlsSyncBusy = mlsSyncInFlight.size > 0;
+      flushPendingActiveMlsSync();
       if (mlsSyncButton) {
-        mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) || mlsSyncBusy;
+        mlsSyncButton.disabled = isMlsInvitationBusy(activeConversationId) ||
+          Boolean(activeConversationId && mlsSyncInFlight.has(activeConversationId));
       }
-      updateMlsComposerAvailability(activeMlsJoined);
-      if (activeMlsJoined) {
+      const conversationIsStillActive =
+        activeConversationId === conversation.conversation_uuid;
+      if (conversationIsStillActive) {
+        updateMlsComposerAvailability(activeMlsJoined);
+      }
+      if (conversationIsStillActive && activeMlsJoined) {
         mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
         void retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       }
-      if (activeMlsJoined &&
-          pendingMlsDraftSendConversationId === activeConversationId &&
+      if (conversationIsStillActive && activeMlsJoined &&
+          pendingMlsDraftSendConversationId === conversation.conversation_uuid &&
           mlsMessageInput?.value.trim()) {
         recordMessagingDiagnostic("info", "send.pending_draft_auto_resume", "MLS-синхронизация подтвердила членство устройства; запускаем автоматическую отправку ранее сохранённого черновика.", {
           conversationKind: activeConversation?.kind,
@@ -7097,7 +7106,12 @@ async function syncActiveMlsConversation(): Promise<void> {
           rosterVerified: activeGroupRosterVerified,
         });
         pendingMlsDraftSendConversationId = null;
-        queueMicrotask(() => mlsMessageForm?.requestSubmit());
+        const resumedConversationId = conversation.conversation_uuid;
+        queueMicrotask(() => {
+          if (activeConversationId !== resumedConversationId ||
+              !activeMlsJoined || !mlsMessageInput?.value.trim()) return;
+          mlsMessageForm?.requestSubmit();
+        });
       }
     }
   
