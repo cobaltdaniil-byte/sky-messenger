@@ -79,7 +79,7 @@ jobs:
       - name: Compile native Android sources and unit tests
         env:
           SKY_NATIVE_VERSION_CODE: "1000"
-        run: gradle --no-daemon -p native-android :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon --stacktrace --console=plain --info --max-workers=2 -p native-android :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify native package identity, signature and absence of WebView bundle
         env:
