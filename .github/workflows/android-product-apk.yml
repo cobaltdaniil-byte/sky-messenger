@@ -27,6 +27,7 @@ on:
       - "src/client/android-native-runtime.ts"
       - "src/client/device-registration.ts"
       - "test/messenger-search-ui.test.mjs"
+      - "test/messenger-contact-ui.test.mjs"
       - "test/android-product-app.test.mjs"
       - "test/calls-client.test.mjs"
       - "package.json"
