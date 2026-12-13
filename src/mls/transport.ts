@@ -1346,8 +1346,12 @@ async function claimDeviceRevocation(
 
   const groupOperationPending = await db.prepare(`
     SELECT 1 AS pending
-    FROM conversation_group_pending_invites
-    WHERE conversation_uuid = ?
+    FROM conversation_group_pending_invites pending
+    WHERE pending.conversation_uuid = ?
+      AND NOT (
+        pending.account_uuid = ?
+        AND COALESCE(pending.device_uuid, '') = ?
+      )
     UNION ALL
     SELECT 1 AS pending
     FROM mls_group_member_removal_coordinators
@@ -1357,7 +1361,10 @@ async function claimDeviceRevocation(
     FROM mls_device_revocation_coordinators
     WHERE conversation_uuid = ? AND revoked_device_uuid <> ? AND delivery_uuid IS NULL
     LIMIT 1
-  `).bind(conversationId, conversationId, conversationId, targetDeviceId).first<{ pending: number }>();
+  `).bind(
+    conversationId, account.accountUuid, targetDeviceId,
+    conversationId, conversationId, targetDeviceId,
+  ).first<{ pending: number }>();
   if (groupOperationPending) {
     return json({
       error: "group_operation_pending",
@@ -1427,6 +1434,32 @@ async function claimDeviceRevocation(
         requester.deviceId, account.accountUuid,
         targetDeviceId, account.accountUuid,
         conversationId, account.accountUuid,
+      ),
+      db.prepare(`
+        DELETE FROM conversation_group_pending_invites
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid IS NULL
+          )
+      `).bind(
+        conversationId, account.accountUuid, targetDeviceId,
+        conversationId, account.accountUuid, targetDeviceId, requester.deviceId,
+      ),
+      db.prepare(`
+        DELETE FROM mls_direct_device_pending_invites
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid IS NULL
+          )
+      `).bind(
+        conversationId, account.accountUuid, targetDeviceId,
+        conversationId, account.accountUuid, targetDeviceId, requester.deviceId,
       ),
     ]);
   } catch {
