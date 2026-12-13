@@ -921,6 +921,7 @@ async function listKeyPackages(
                 SELECT 1 FROM mls_direct_device_memberships source
                 WHERE source.conversation_uuid = ?
                   AND source.device_uuid = ?
+                  AND source.account_uuid = ?
               )
               AND NOT EXISTS (
                 SELECT 1 FROM mls_direct_device_memberships joined
@@ -964,7 +965,7 @@ async function listKeyPackages(
         LIMIT ?
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
-        conversationId, conversationId, conversationId, account.deviceId,
+        conversationId, conversationId, conversationId, account.deviceId, account.accountUuid,
         conversationId, conversationId, conversationId, account.accountUuid,
         account.deviceId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
@@ -1051,6 +1052,7 @@ async function claimKeyPackage(
               SELECT 1 FROM mls_direct_device_memberships source
               WHERE source.conversation_uuid = pending.conversation_uuid
                 AND source.device_uuid = ?
+                AND source.account_uuid = ?
             )
             AND NOT EXISTS (
               SELECT 1 FROM mls_direct_device_memberships joined
@@ -1105,6 +1107,7 @@ async function claimKeyPackage(
     account.accountUuid,
     conversationId,
     requester.deviceId,
+    account.accountUuid,
     conversationId,
     account.accountUuid,
     conversationId,
@@ -1801,6 +1804,7 @@ async function sendDelivery(
               SELECT 1 FROM mls_direct_device_memberships source
               WHERE source.conversation_uuid = pending.conversation_uuid
                 AND source.device_uuid = ?
+                AND source.account_uuid = ?
             )
         ))
         AND (NOT EXISTS (
@@ -1824,6 +1828,7 @@ async function sendDelivery(
       conversationId,
       conversationId,
       senderDeviceUuid,
+      account.accountUuid,
       conversationId,
       conversationId,
     ).first<{ account_uuid: string; device_uuid: string }>();
