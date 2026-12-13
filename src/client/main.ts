@@ -5892,7 +5892,11 @@ function queueBackgroundGroupInvitation(
         roster.pendingInvite.publicId === activeAccountPublicId &&
         roster.isJoinedDevice,
       );
-      if ((!roster.isCreatorDevice && !isSelfDeviceJoin) || !roster.pendingInvite ||
+      const isExistingMemberDeviceRejoin = Boolean(
+        roster.pendingInvite?.deviceRejoin && roster.isJoinedDevice,
+      );
+      if ((!roster.isCreatorDevice && !isSelfDeviceJoin && !isExistingMemberDeviceRejoin) ||
+          !roster.pendingInvite ||
           roster.pendingInvite.stage !== "waiting_for_key_package") {
         return;
       }
@@ -5970,23 +5974,23 @@ function queueBackgroundDirectDeviceInvitation(
         activeConversationId === conversationId || isMlsInvitationBusy(conversationId)) return;
 
     try {
-      const siblingPackage = await findPendingDirectDeviceKeyPackage(
+      const pendingDevicePackage = await findPendingDirectDeviceKeyPackage(
         manager,
         conversationId,
         accountPublicId,
         session.deviceId,
+        conversation.other_public_id,
       );
-      if (!siblingPackage) return;
+      if (!pendingDevicePackage) return;
 
-      // A direct rejoin targets another device of this account only. The
-      // invitation ledger, MLS lock and durable outbox remain the same as the
-      // foreground path; no second epoch is created.
-      const invitationKey = conversationId + ":device:" + siblingPackage.packageId;
+      // An existing direct-chat member can add either a sibling device or the
+      // peer's newly registered device to the current MLS epoch.
+      const invitationKey = conversationId + ":device:" + pendingDevicePackage.packageId;
       if (directMlsInvitationsStarted.has(invitationKey)) return;
       directMlsInvitationsStarted.add(invitationKey);
 
       const invited = await inviteMlsKeyPackage(
-        siblingPackage,
+        pendingDevicePackage,
         conversationId,
         backgroundSyncOwnsIdleSlot,
       );
@@ -6099,8 +6103,14 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const conversation = activeConversation;
   const canCoordinateDirectDeviceJoin =
     conversation?.kind === "direct" && activeMlsJoined;
+  const canCoordinateGroupDeviceRejoin =
+    conversation?.kind === "group" &&
+    activeMlsJoined &&
+    activeGroupMembersResult?.pendingInvite?.deviceRejoin === true;
   if (!manager || !conversation ||
-      (activeInvitationRole !== "initiator" && !canCoordinateDirectDeviceJoin) ||
+      (activeInvitationRole !== "initiator" &&
+        !canCoordinateDirectDeviceJoin &&
+        !canCoordinateGroupDeviceRejoin) ||
       !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy ||
       isMlsInvitationBusy(conversation.conversation_uuid)) return;
   mlsPackageListBusy = true;
@@ -6132,11 +6142,24 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
         return;
       }
 
-      // Existing direct-chat setup is still used when this is the first device
-      // for this account in the conversation.
-      if (activeMlsJoined || activeInvitationRole !== "initiator") return;
       const peerPackage = packages.find((item) =>
         item.ownerPublicId === conversation.other_public_id);
+      if (activeMlsJoined) {
+        // A connected participant can issue a normal MLS Commit + Welcome to
+        // the peer's new device. Same-account rejoin remains preferred above.
+        if (peerPackage) {
+          const invitationKey = conversation.conversation_uuid + ":peer-device:" + peerPackage.packageId;
+          if (directMlsInvitationsStarted.has(invitationKey)) return;
+          directMlsInvitationsStarted.add(invitationKey);
+          const invited = await inviteMlsKeyPackage(peerPackage);
+          if (!invited) directMlsInvitationsStarted.delete(invitationKey);
+        }
+        return;
+      }
+
+      // Existing direct-chat setup is still used when this is the first device
+      // for this account in the conversation.
+      if (activeInvitationRole !== "initiator") return;
       if (!peerPackage) {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
         return;
