@@ -4453,6 +4453,7 @@ groupCreateCancel?.addEventListener("click", () => {
 });
 
 groupCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
   const manager = mlsGroupManager;
   const session = activeDeviceSession;
   if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
@@ -5038,6 +5039,13 @@ function isMlsInvitationBusy(conversationId: string | null | undefined): boolean
   return Boolean(conversationId && mlsInvitationInFlight.has(conversationId));
 }
 
+function resumePendingBackgroundMlsSync(conversationId: string): void {
+  if (!pendingBackgroundMlsSync.delete(conversationId)) return;
+  queueMicrotask(() => {
+    void syncBackgroundMlsConversation(conversationId);
+  });
+}
+
 function flushPendingActiveMlsSync(): void {
   const pendingConversationId = pendingActiveMlsSyncConversationId;
   if (!pendingConversationId ||
@@ -5060,9 +5068,7 @@ function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
     mlsInvitationInFlight.add(conversationId);
   } else {
     mlsInvitationInFlight.delete(conversationId);
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      void syncBackgroundMlsConversation(conversationId);
-    }
+    resumePendingBackgroundMlsSync(conversationId);
     flushPendingActiveMlsSync();
   }
   if (activeConversationId !== conversationId) return;
@@ -5246,6 +5252,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
   const requestId = ++groupMembersRequestSequence;
   groupMembersPanel.hidden = !groupDetailsExpanded;
   if (groupMembersRefresh) groupMembersRefresh.disabled = true;
+  // A refresh invalidates the previously rendered invite controls immediately.
+  // Otherwise an old roster can remain actionable while a newer refresh runs.
+  if (groupMemberAddForm) groupMemberAddForm.hidden = true;
+  if (groupMemberAddSelect) groupMemberAddSelect.disabled = true;
+  if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
   groupMembersStatus.textContent = "Обновляем список участников…";
   try {
     // A re-invited account may open its stale group-list entry a moment
@@ -5292,6 +5303,12 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       (pendingInviteIsThisAccount && !result.isJoinedDevice) ||
       (result.isJoinedAccount && !result.isJoinedDevice),
     );
+    if (activeGroupPendingRejoin) {
+      // The server roster has confirmed this device must rejoin. Keep the
+      // previous encrypted history, but never let its stale local epoch
+      // authorize new sends or the old outbox while a fresh Welcome is pending.
+      activeMlsJoined = false;
+    }
     if (result.isCreatorDevice) {
       activeInvitationRole = "initiator";
     } else if (pendingInviteIsThisAccount && result.isJoinedDevice) {
@@ -5499,6 +5516,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
     await refreshGroupInviteLinkInfo(conversationId);
     await refreshGroupJoinRequests(conversationId);
+    // A newer roster refresh may have started while the auxiliary group
+    // requests were in flight. Never let this stale response rebuild the form
+    // or clear a contact selected against the newer roster.
+    if (requestId !== groupMembersRequestSequence ||
+        activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     const canInvite = result.canInvite && result.isCreatorDevice &&
       Boolean(mlsGroupManager && activeDeviceSession);
@@ -5526,6 +5548,13 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         contact.other_public_id === selectedMemberPublicId)) {
         groupMemberAddSelect.value = selectedMemberPublicId;
         groupMemberSelections.set(conversationId, selectedMemberPublicId);
+      } else if (selectedMemberPublicId && acceptedContacts.some((contact) =>
+        contact.status === "accepted" && contact.other_public_id === selectedMemberPublicId)) {
+        // A transient roster response may still show this contact as joined
+        // while a removal/re-invite transition is settling. Keep the explicit
+        // local choice; a later confirmed roster can restore it when the
+        // contact becomes addable again. Successful Add clears this marker.
+        groupMemberSelections.set(conversationId, selectedMemberPublicId);
       } else {
         groupMemberSelections.delete(conversationId);
       }
@@ -5552,6 +5581,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId === conversationId) {
       activeGroupMembersResult = null;
       activeGroupRosterVerified = false;
+      // A stale local ClientState cannot authorize traffic while the server
+      // roster is unavailable: fail closed until it is verified again.
+      activeMlsJoined = false;
+      updateMlsComposerAvailability(false);
       // Preserve a previously confirmed rejoin requirement across a transient
       // roster error. Do not clear the security gate until a fresh roster or a
       // targeted Welcome confirms that this device has rejoined.
@@ -5887,7 +5920,11 @@ function queueBackgroundGroupInvitation(
         roster.pendingInvite.publicId === activeAccountPublicId &&
         roster.isJoinedDevice,
       );
-      if ((!roster.isCreatorDevice && !isSelfDeviceJoin) || !roster.pendingInvite ||
+      const isExistingMemberDeviceRejoin = Boolean(
+        roster.pendingInvite?.deviceRejoin && roster.isJoinedDevice,
+      );
+      if ((!roster.isCreatorDevice && !isSelfDeviceJoin && !isExistingMemberDeviceRejoin) ||
+          !roster.pendingInvite ||
           roster.pendingInvite.stage !== "waiting_for_key_package") {
         return;
       }
@@ -5935,11 +5972,13 @@ function queueBackgroundGroupInvitation(
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -5963,23 +6002,31 @@ function queueBackgroundDirectDeviceInvitation(
         activeConversationId === conversationId || isMlsInvitationBusy(conversationId)) return;
 
     try {
-      const siblingPackage = await findPendingDirectDeviceKeyPackage(
+      const pendingDevicePackage = await findPendingDirectDeviceKeyPackage(
         manager,
         conversationId,
         accountPublicId,
         session.deviceId,
+        conversation.other_public_id ?? undefined,
       );
-      if (!siblingPackage) return;
+      if (!pendingDevicePackage) {
+        // Android WebView can miss the one-time conversation.changed event,
+        // or receive it before the target device publishes its KeyPackage.
+        // Retry the background reconciliation instead of stranding the join.
+        if (isSkyNativeAndroidApp) {
+          scheduleBackgroundGroupInvitationRetry(conversationId, 30_000);
+        }
+        return;
+      }
 
-      // A direct rejoin targets another device of this account only. The
-      // invitation ledger, MLS lock and durable outbox remain the same as the
-      // foreground path; no second epoch is created.
-      const invitationKey = conversationId + ":device:" + siblingPackage.packageId;
+      // An existing direct-chat member can add either a sibling device or the
+      // peer's newly registered device to the current MLS epoch.
+      const invitationKey = conversationId + ":device:" + pendingDevicePackage.packageId;
       if (directMlsInvitationsStarted.has(invitationKey)) return;
       directMlsInvitationsStarted.add(invitationKey);
 
       const invited = await inviteMlsKeyPackage(
-        siblingPackage,
+        pendingDevicePackage,
         conversationId,
         backgroundSyncOwnsIdleSlot,
       );
@@ -6004,11 +6051,13 @@ function queueBackgroundDirectDeviceInvitation(
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -6090,8 +6139,14 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const conversation = activeConversation;
   const canCoordinateDirectDeviceJoin =
     conversation?.kind === "direct" && activeMlsJoined;
+  const canCoordinateGroupDeviceRejoin =
+    conversation?.kind === "group" &&
+    activeMlsJoined &&
+    activeGroupMembersResult?.pendingInvite?.deviceRejoin === true;
   if (!manager || !conversation ||
-      (activeInvitationRole !== "initiator" && !canCoordinateDirectDeviceJoin) ||
+      (activeInvitationRole !== "initiator" &&
+        !canCoordinateDirectDeviceJoin &&
+        !canCoordinateGroupDeviceRejoin) ||
       !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy ||
       isMlsInvitationBusy(conversation.conversation_uuid)) return;
   mlsPackageListBusy = true;
@@ -6123,11 +6178,33 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
         return;
       }
 
-      // Existing direct-chat setup is still used when this is the first device
-      // for this account in the conversation.
-      if (activeMlsJoined || activeInvitationRole !== "initiator") return;
       const peerPackage = packages.find((item) =>
         item.ownerPublicId === conversation.other_public_id);
+      if (activeMlsJoined) {
+        // A connected participant can issue a normal MLS Commit + Welcome to
+        // the peer's new device. Same-account rejoin remains preferred above.
+        if (peerPackage) {
+          const invitationKey = conversation.conversation_uuid + ":peer-device:" + peerPackage.packageId;
+          if (directMlsInvitationsStarted.has(invitationKey)) return;
+          directMlsInvitationsStarted.add(invitationKey);
+          const invited = await inviteMlsKeyPackage(peerPackage);
+          if (!invited) {
+            directMlsInvitationsStarted.delete(invitationKey);
+            if (isSkyNativeAndroidApp) {
+              scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+            }
+          }
+        } else if (isSkyNativeAndroidApp) {
+          // A peer may publish its KeyPackage after the live event was missed.
+          // Recheck from the foreground APK with bounded exponential backoff.
+          scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+        }
+        return;
+      }
+
+      // Existing direct-chat setup is still used when this is the first device
+      // for this account in the conversation.
+      if (activeInvitationRole !== "initiator") return;
       if (!peerPackage) {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
         return;
@@ -6154,12 +6231,17 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       // The first lookup can race the invitee's startup KeyPackage publication.
       // Keep reconciling with bounded backoff instead of waiting forever for
       // the one live invalidation event to arrive.
-      if (shouldRetryMlsGroupKeyPackageDiscovery(
-        conversation.kind,
-        activeInvitationRole,
-        pendingInvite.stage,
-        false,
-      )) {
+      if (
+        (isSkyNativeAndroidApp && pendingInvite.deviceRejoin === true) ||
+        shouldRetryMlsGroupKeyPackageDiscovery(
+          conversation.kind,
+          activeInvitationRole,
+          pendingInvite.stage,
+          false,
+        )
+      ) {
+        // Android rejoin is not creator-only: any currently joined group
+        // device must keep checking for the exact rejoining device's package.
         scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
       }
       return;
@@ -6209,10 +6291,15 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || activeInvitationRole !== "recipient" ||
+  // A direct-chat invitation role belongs to the account that created the
+  // conversation, not to each device. A fresh sibling device can therefore
+  // be labelled "initiator" while still needing a targeted Welcome.
+  const canPublishDirectDeviceJoin = conversation?.kind === "direct" && !activeMlsJoined;
+  if (!manager || !conversation ||
+      (activeInvitationRole !== "recipient" && !canPublishDirectDeviceJoin) ||
       !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
   const conversationId = conversation.conversation_uuid;
-  const isPendingRejoin = activeGroupPendingRejoin;
+  const isPendingRejoin = activeGroupPendingRejoin || canPublishDirectDeviceJoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
   // Welcome. Ignore that old cache once, but remember the fresh package so
@@ -6492,13 +6579,12 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
       !navigator.onLine) return;
-  if (backgroundMlsSyncInFlight.has(conversationId)) {
-    // Do not lose a newer group/member event just because an older sync is
-    // still draining this conversation. Replay one fresh pass when it unlocks.
-    pendingBackgroundMlsSync.add(conversationId);
-    return;
-  }
-  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
+  if (backgroundMlsSyncInFlight.has(conversationId) ||
+      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId) ||
+      backgroundGroupInvitationTasks.has(conversationId) ||
+      backgroundDirectDeviceInvitationTasks.has(conversationId)) {
+    // Do not compete with another inbox pass, send, or Commit/Welcome operation.
+    // The operation finalizer releases this deferred pass after its MLS lock clears.
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
@@ -6510,6 +6596,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
+  let shouldReconcileInvitation = false;
   try {
     await retryMlsConversationOutboxAutomatically(manager, conversationId);
     let cursor = backgroundMlsInboxCursors.get(conversationId);
@@ -6528,18 +6615,25 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     }
     const backgroundConversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId);
-    if (backgroundConversation?.kind === "group") {
-      await queueBackgroundGroupInvitation(conversationId, true);
-    } else if (backgroundConversation?.kind === "direct") {
-      await queueBackgroundDirectDeviceInvitation(conversationId, true);
-    }
+    shouldReconcileInvitation = backgroundConversation?.kind === "group" ||
+      backgroundConversation?.kind === "direct";
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
   } finally {
+    // Release the inbox-sync reservation before starting an invitation. A queued
+    // invitation may be waiting for this reservation to clear.
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
-    if (pendingBackgroundMlsSync.delete(conversationId)) {
-      queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
+    resumePendingBackgroundMlsSync(conversationId);
+  }
+
+  if (shouldReconcileInvitation) {
+    const backgroundConversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId);
+    if (backgroundConversation?.kind === "group") {
+      await queueBackgroundGroupInvitation(conversationId);
+    } else if (backgroundConversation?.kind === "direct") {
+      await queueBackgroundDirectDeviceInvitation(conversationId);
     }
   }
 }
@@ -6576,17 +6670,26 @@ async function syncActiveMlsConversation(): Promise<void> {
     mlsSyncInFlight.add(conversation.conversation_uuid);
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
+    const requireFreshGroupWelcome =
+      conversation.kind === "group" &&
+      (activeGroupPendingRejoin || !activeGroupRosterVerified);
+    if (requireFreshGroupWelcome) {
+      // An old epoch is useful for displaying local history only. Its outbox
+      // and inbox endpoints are no longer authorized after removal from MLS.
+      activeMlsJoined = false;
+      updateMlsComposerAvailability(false);
+    }
     try {
-      await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      if (!requireFreshGroupWelcome) {
+        await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      }
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
         ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
-        // A pending Welcome for a sibling device must not interrupt this
-        // device's composer. Require a fresh Welcome only for a server-confirmed
-        // rejoin of the current account after group removal.
-        // Direct chats retain the original strict Welcome behavior; only a
-        // roster-verified group can safely skip a Welcome for a sibling device.
+        // A removed-and-reinvited device must accept a fresh Welcome before
+        // touching the old epoch's server inbox or queued ciphertext.
+        // Direct chats retain their original Welcome behavior.
         ...(conversation.kind === "group"
-          ? { requireFreshWelcome: activeGroupPendingRejoin }
+          ? { requireFreshWelcome: requireFreshGroupWelcome }
           : {}),
       });
       if (activeConversationId !== conversation.conversation_uuid) return;
@@ -6605,7 +6708,7 @@ async function syncActiveMlsConversation(): Promise<void> {
       const joined = canUseLocalMlsGroupState({
         conversationKind: conversation.kind,
         localMlsJoined: synced.joined,
-        groupPendingRejoin: activeGroupPendingRejoin,
+        groupPendingRejoin: activeGroupPendingRejoin || !activeGroupRosterVerified,
       });
       updateMlsComposerAvailability(joined);
       if (!joined && pendingMlsDraftSendConversationId === conversation.conversation_uuid) {
@@ -6833,12 +6936,16 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     let existingDeviceStateMissing = false;
     let joinCheckFailed = false;
     try {
+      // The server can retarget an old, unadvanced invitation only when this
+      // device's fresh KeyPackage already exists. Publish before requesting
+      // the sibling Welcome; a 409 before publication can strand the join.
+      await publishActiveMlsKeyPackage();
+      if (activeConversationId !== conversationId || activeConversation !== conversation) return;
       const join = await manager.requestDirectDeviceJoin(conversationId);
       if (activeConversationId !== conversationId || activeConversation !== conversation) return;
       if (join.status === "pending") {
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else if (join.status === "joined") {
         // Server membership without a local ClientState means this device lost
@@ -6867,7 +6974,6 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
           "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это устройство ждёт Welcome от другого устройства аккаунта. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;
@@ -6902,6 +7008,11 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
           groupDeviceJoinInFlight.add(conversationId);
           try {
+            // Publish before waking the already-joined sibling. It may inspect
+            // KeyPackages immediately after the conversation.changed event.
+            await publishActiveMlsKeyPackage();
+            if (activeConversationId !== conversationId ||
+                activeConversation?.conversation_uuid !== conversationId) return;
             await manager.requestGroupDeviceJoin(conversationId);
             if (activeConversationId === conversationId) {
               await refreshGroupMembers(conversationId);
@@ -6935,6 +7046,17 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
       activeInvitationRole = "initiator";
       activeGroupPendingRejoin = false;
     }
+  }
+
+  if (
+    isSkyNativeAndroidApp &&
+    conversation.kind === "group" &&
+    activeGroupPendingRejoin &&
+    !activeMlsJoined
+  ) {
+    // Keep polling the current MLS epoch for a targeted Welcome. The old
+    // local epoch remains history-only until this exact device accepts it.
+    scheduleMlsConversationSyncRetry(conversationId);
   }
 
   if (!directConversationSynced) await syncActiveMlsConversation();
@@ -7009,6 +7131,15 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   }
   if (conversation.kind === "direct" && activeMlsJoined) {
     await refreshAvailableMlsKeyPackages();
+  } else if (
+    isSkyNativeAndroidApp &&
+    conversation.kind === "group" &&
+    activeMlsJoined &&
+    activeGroupMembersResult?.pendingInvite?.deviceRejoin === true
+  ) {
+    // Any joined Android group participant can coordinate a device Welcome;
+    // do not wait for the creator-only invitation role.
+    await refreshAvailableMlsKeyPackages();
   } else if (activeInvitationRole === "recipient") {
     if (!activeMlsJoined) await publishActiveMlsKeyPackage();
   } else if (shouldDiscoverMlsKeyPackages(
@@ -7020,6 +7151,12 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     // The creator looks for a package only while the exact serialized invite
     // is waiting for one. Stop polling as soon as Commit/Welcome advances it.
     await refreshAvailableMlsKeyPackages();
+  }
+
+  if (isSkyNativeAndroidApp && conversation.kind === "group" && activeMlsJoined) {
+    // A group device rejoin must still be found if WebSocket invalidation was
+    // missed. Only the currently open Android group is polled, with backoff.
+    scheduleMlsConversationSyncRetry(conversationId);
   }
 }
 

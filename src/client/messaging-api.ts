@@ -66,6 +66,7 @@ export interface GroupPendingInvite {
   publicId: string;
   displayName: string;
   stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+  deviceRejoin?: boolean;
 }
 
 export interface GroupInviteLinkInfo {

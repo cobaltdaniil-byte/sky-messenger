@@ -84,3 +84,25 @@ test("Android release build retrieves the VDS OPAQUE pin over verified SSH and e
   assert.match(prepare, /does not contain the exact VDS OPAQUE server public-key pin/);
   assert.match(prepare, /OPAQUE_SERVER_PUBLIC_KEY_PINNED=true/);
 });
+
+test("Android APK recovers direct and group MLS Welcome when live invalidations are missed", () => {
+  const backgroundDirect = main.slice(
+    main.indexOf("function queueBackgroundDirectDeviceInvitation("),
+    main.indexOf("function queueAllBackgroundDirectDeviceInvitations("),
+  );
+  assert.match(backgroundDirect, /if \(!pendingDevicePackage\) \{[\s\S]*?isSkyNativeAndroidApp[\s\S]*?scheduleBackgroundGroupInvitationRetry\(conversationId, 30_000\)/u);
+
+  const activePackages = main.slice(
+    main.indexOf("async function refreshAvailableMlsKeyPackages()"),
+    main.indexOf("async function publishActiveMlsKeyPackage()"),
+  );
+  assert.match(activePackages, /else if \(isSkyNativeAndroidApp\) \{[\s\S]*?scheduleMlsConversationSyncRetry\(conversation\.conversation_uuid\)/u);
+  assert.match(activePackages, /isSkyNativeAndroidApp && pendingInvite\.deviceRejoin === true/u);
+
+  const setup = main.slice(
+    main.indexOf("async function runAutomaticMlsConversationSetup("),
+    main.indexOf("function conversationInitials("),
+  );
+  assert.match(setup, /isSkyNativeAndroidApp[\s\S]*?activeGroupPendingRejoin[\s\S]*?scheduleMlsConversationSyncRetry\(conversationId\)/u);
+  assert.match(setup, /activeGroupMembersResult\?\.pendingInvite\?\.deviceRejoin === true[\s\S]*?refreshAvailableMlsKeyPackages\(\)/u);
+});

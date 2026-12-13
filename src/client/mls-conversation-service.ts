@@ -658,6 +658,21 @@ export async function syncMlsConversation(
   }
 
   try {
+    if (options.requireFreshWelcome === true && acceptedWelcomes.length === 0) {
+      // The previous local epoch remains useful for rendering its encrypted
+      // history, but the server has revoked this device's membership. Do not
+      // poll or acknowledge application deliveries with that stale epoch.
+      const messages = await group.listStoredMessages(conversationId, messageLimit);
+      return {
+        joined: false,
+        acceptedWelcomes,
+        skippedWelcomes,
+        processed: 0,
+        acknowledged: 0,
+        nextCursor: null,
+        messages,
+      };
+    }
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
     // A skipped Welcome may belong to a sibling device of an account that is
@@ -685,6 +700,7 @@ export async function findPendingDirectDeviceKeyPackage(
   conversationId: string,
   activeAccountPublicId: string,
   activeDeviceId: string,
+  peerAccountPublicId?: string,
 ): Promise<AvailableMlsKeyPackage | null> {
   const localGroup = await loadMlsConversationGroup(manager, conversationId);
   if (!localGroup) return null;
@@ -692,9 +708,17 @@ export async function findPendingDirectDeviceKeyPackage(
   // Release the state lock before the authenticated server KeyPackage query.
   await localGroup.close();
   const packages = await manager.listKeyPackages(conversationId, 20);
-  return packages.find((item) =>
+  const siblingPackage = packages.find((item) =>
     item.ownerPublicId === activeAccountPublicId &&
-    item.deviceId !== activeDeviceId) ?? null;
+    item.deviceId !== activeDeviceId);
+  if (siblingPackage) return siblingPackage;
+
+  // A direct-chat peer can add a newly registered device to the existing MLS
+  // epoch too. The server exposes only active, unclaimed packages belonging
+  // to a conversation member.
+  if (!peerAccountPublicId) return null;
+  return packages.find((item) =>
+    item.ownerPublicId === peerAccountPublicId) ?? null;
 }
 
 
