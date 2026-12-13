@@ -35,3 +35,26 @@ export function createCoalescedAsyncRunner(): CoalescedAsyncRunner {
     },
   };
 }
+
+
+export interface KeyedCoalescedAsyncRunner<K> {
+  run(key: K, task: () => Promise<void>): Promise<void>;
+}
+
+/**
+ * Coalesces duplicate work for the same key without serializing unrelated
+ * conversations. MLS inbox sync for group A must never hold group B's slot.
+ */
+export function createKeyedCoalescedAsyncRunner<K>(): KeyedCoalescedAsyncRunner<K> {
+  const runners = new Map<K, CoalescedAsyncRunner>();
+  return {
+    run(key, task) {
+      let runner = runners.get(key);
+      if (!runner) {
+        runner = createCoalescedAsyncRunner();
+        runners.set(key, runner);
+      }
+      return runner.run(task);
+    },
+  };
+}

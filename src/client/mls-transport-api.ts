@@ -22,6 +22,8 @@ export interface AvailableMlsKeyPackage {
   digest: string;
   createdAt: number;
   expiresAt: number;
+  directDeviceJoinRequested: boolean;
+  groupDeviceJoinRequested: boolean;
 }
 
 export interface ClaimedMlsKeyPackage extends AvailableMlsKeyPackage {
@@ -121,6 +123,7 @@ export interface MlsTransportApi {
     conversationId: string,
     after?: string,
     limit?: number,
+    packetType?: MlsPacketType,
   ): Promise<{ deliveries: PolledMlsDelivery[]; nextCursor: string | null }>;
   acknowledgeDelivery(conversationId: string, deliveryId: string): Promise<void>;
   markConversationRead(conversationId: string): Promise<{ readAt: number; marked: number }>;
@@ -263,6 +266,12 @@ function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
       typeof value.expiresAt !== "number" || !Number.isSafeInteger(value.expiresAt)) {
     throw new Error("Сервер вернул некорректные данные MLS KeyPackage.");
   }
+  if ((value.directDeviceJoinRequested !== undefined &&
+       typeof value.directDeviceJoinRequested !== "boolean") ||
+      (value.groupDeviceJoinRequested !== undefined &&
+       typeof value.groupDeviceJoinRequested !== "boolean")) {
+    throw new Error("Сервер вернул некорректный статус подключения устройства.");
+  }
   return {
     packageId: value.packageId,
     ownerPublicId: value.ownerPublicId,
@@ -272,6 +281,8 @@ function parsePackageMetadata(value: unknown): AvailableMlsKeyPackage {
     digest: value.digest,
     createdAt: value.createdAt,
     expiresAt: value.expiresAt,
+    directDeviceJoinRequested: value.directDeviceJoinRequested === true,
+    groupDeviceJoinRequested: value.groupDeviceJoinRequested === true,
   };
 }
 
@@ -720,10 +731,14 @@ export function createMlsTransportApi(
       }
     },
 
-    async pollDeliveries(conversationId, after, limit = 25) {
+    async pollDeliveries(conversationId, after, limit = 25, packetType) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("Invalid MLS delivery page size");
+      if (packetType !== undefined && !PACKET_TYPES.has(packetType)) {
+        throw new Error("Invalid MLS delivery packet type filter");
+      }
       const query = new URLSearchParams({ limit: String(limit) });
       if (after !== undefined) query.set("after", after);
+      if (packetType !== undefined) query.set("type", packetType);
       const deliveryPath = conversationPath(conversationId, `deliveries?${query.toString()}`);
       const emptyBodyDigest = await digestBytes(new Uint8Array(0));
       const deviceHeaders = await signedDeviceHeaders("GET", deliveryPath, emptyBodyDigest);
