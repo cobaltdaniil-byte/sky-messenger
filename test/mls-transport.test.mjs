@@ -757,12 +757,13 @@ class MemoryTransportDb {
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
           const groupQuery = db.groupSchemaAvailable;
-          const conversation = values[4];
-          const requester = groupQuery ? values[7] : values[5];
-          const now = groupQuery ? values[5] : values[6];
-          const currentDeviceId = groupQuery ? values[6] : values[3];
-          const markerRequester = values[1];
-          const markerDevice = values[3];
+          const conversation = groupQuery ? values[6] : values[4];
+          const requester = groupQuery ? values[9] : values[5];
+          const now = groupQuery ? values[7] : values[6];
+          const currentDeviceId = groupQuery ? values[8] : values[3];
+          const groupMarkerRequester = groupQuery ? values[1] : null;
+          const markerRequester = groupQuery ? values[3] : values[1];
+          const markerDevice = groupQuery ? values[5] : values[3];
           const isGroupConversation = groupQuery && db.groupConversations.has(conversation);
           const pending = db.groupPendingInvites.get(conversation) ??
             db.groupPendingInvites.get(requester) ?? null;
@@ -797,8 +798,20 @@ class MemoryTransportDb {
                   conversation + ":" + markerRequester + ":" + markerDevice,
                 )
               ),
+              groupDeviceJoinRequested: Boolean(
+                groupQuery &&
+                pending?.accountUuid === item.accountUuid &&
+                pending.deviceId === null &&
+                item.accountUuid !== groupMarkerRequester &&
+                [...db.groupDevices].some((entry) =>
+                  entry.startsWith(conversation + ":" + item.accountUuid + ":") &&
+                  !entry.endsWith(":" + item.deviceId)
+                )
+              ),
             }))
-            .sort((a, b) => Number(b.directDeviceJoinRequested) - Number(a.directDeviceJoinRequested) ||
+            .sort((a, b) =>
+              Number(b.groupDeviceJoinRequested) - Number(a.groupDeviceJoinRequested) ||
+              Number(b.directDeviceJoinRequested) - Number(a.directDeviceJoinRequested) ||
               (sql.includes("kp.created_at DESC")
                 ? b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId)
                 : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId)));
@@ -813,6 +826,7 @@ class MemoryTransportDb {
               created_at: item.createdAt,
               expires_at: item.expiresAt,
               direct_device_join_requested: item.directDeviceJoinRequested ? 1 : 0,
+              group_device_join_requested: item.groupDeviceJoinRequested ? 1 : 0,
             })),
           };
         }
