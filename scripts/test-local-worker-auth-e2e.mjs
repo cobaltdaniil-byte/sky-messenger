@@ -487,15 +487,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       refreshedSessionCookie.expires - Date.now() / 1000 > 360 * 24 * 60 * 60,
       "Opening SKY again must renew the long-lived session cookie",
     );
-    assert.ok(
-      (await page.locator("#account-copy").textContent())?.includes(accountId),
-      "A trusted browser reload must restore the same account",
-    );
     await page.waitForFunction(
-      () => document.querySelector("#server-status")?.textContent
-        ?.includes("Сессия восстановлена автоматически") === true,
-      null,
+      (expectedAccountId) =>
+        document.querySelector("#settings-account-id")?.textContent?.trim() === expectedAccountId &&
+        document.querySelector("#server-status")?.textContent
+          ?.includes("Сессия восстановлена автоматически") === true,
+      accountId,
       { timeout: 30000 },
+    );
+    assert.equal(
+      (await page.locator("#settings-account-id").textContent())?.trim(),
+      accountId,
+      "A trusted browser reload must restore the same account",
     );
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/auth/me" && response.status === 200
