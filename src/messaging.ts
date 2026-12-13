@@ -1955,14 +1955,32 @@ WHERE conversation_uuid = ?
             CASE
               WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
               ELSE 'waiting_for_welcome_ack'
-            END AS stage
+            END AS stage,
+            CASE
+              WHEN conversation.created_by = pending.account_uuid
+                OR EXISTS (
+                  SELECT 1 FROM conversation_group_devices prior
+                  WHERE prior.conversation_uuid = pending.conversation_uuid
+                    AND prior.account_uuid = pending.account_uuid
+                )
+                OR EXISTS (
+                  SELECT 1 FROM mls_device_revocation_coordinators revoked
+                  WHERE revoked.conversation_uuid = pending.conversation_uuid
+                    AND revoked.account_uuid = pending.account_uuid
+                    AND revoked.committed_at IS NOT NULL
+                )
+              THEN 1 ELSE 0
+            END AS device_rejoin
           FROM conversation_group_pending_invites pending
           INNER JOIN accounts account ON account.account_uuid = pending.account_uuid
+          INNER JOIN conversations conversation
+            ON conversation.conversation_uuid = pending.conversation_uuid
           WHERE pending.conversation_uuid = ?
         `).bind(conversationId).first<{
           public_id: string;
           display_name: string;
           stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+          device_rejoin: number | boolean;
         }>();
         const adminDevicePromise = adminRolesAvailable
           ? env.DB.prepare(`
@@ -2022,6 +2040,7 @@ WHERE conversation_uuid = ?
             publicId: pendingInvite.public_id,
             displayName: pendingInvite.display_name,
             stage: pendingInvite.stage,
+            deviceRejoin: Boolean(pendingInvite.device_rejoin),
           } : null,
           isCreatorDevice: creatorDevice,
           isJoinedDevice: Boolean(joinedDevice),

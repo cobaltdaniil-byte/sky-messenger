@@ -221,7 +221,7 @@ class MemoryTransportDb {
           const [
             conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId,
             now, senderDeviceForExclusion, requesterAccountUuid, pendingConversation,
-            directPendingConversation, directSourceDeviceId,
+            directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
             groupConversation, pendingGroupConversation,
           ] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
@@ -231,7 +231,7 @@ class MemoryTransportDb {
           const pendingGroupInvite = db.groupPendingInvites.get(pendingGroupConversation);
           const pendingDirectInvite = db.directDevicePendingInvites.get(directPendingConversation);
           const directSourceJoined = db.directDeviceMemberships.has(
-            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+            directPendingConversation + ":" + directSourceAccountUuid + ":" + directSourceDeviceId,
           );
           const queryConditions = {
             packageFound: Boolean(pkg),
@@ -651,6 +651,10 @@ class MemoryTransportDb {
                 item.deviceId !== currentDeviceId &&
                 db.members.has(conversation + ":" + item.accountUuid) &&
                 (!isGroupConversation || sourceDeviceJoined) &&
+                (item.accountUuid === requester ||
+                  !db.directDeviceMemberships.has(
+                    conversation + ":" + item.accountUuid + ":" + item.deviceId,
+                  )) &&
                 (item.accountUuid !== requester ||
                   (pending?.accountUuid === requester && pending.deviceId === null &&
                     !db.groupDevices.has(conversation + ":" + requester + ":" + item.deviceId))) &&
@@ -895,8 +899,10 @@ class MemoryTransportDb {
         if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
           const [
             claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
-            requesterAccountUuid, pendingConversation, pendingAccountUuid,
-            directPendingConversation, directSourceDeviceId,
+            requesterAccountUuid,
+            pendingConversation, pendingAccountUuid,
+            directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
+            peerJoinedAccountUuid, peerJoinedConversation,
             requesterConversation, requesterAccountForMembership,
             groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
             ownerConversation,
@@ -910,7 +916,7 @@ class MemoryTransportDb {
             requesterJoinedConversation + ":" + requesterJoinedAccount + ":" + requesterJoinedDevice,
           );
           const directSourceJoined = db.directDeviceMemberships.has(
-            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+            directPendingConversation + ":" + directSourceAccountUuid + ":" + directSourceDeviceId,
           );
           const groupSameAccountJoinAllowed =
             pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
@@ -920,6 +926,12 @@ class MemoryTransportDb {
             directPending.deviceId === item?.deviceId &&
             directPending.sourceDeviceId === directSourceDeviceId &&
             directSourceJoined;
+          const peerDeviceAlreadyJoined = Boolean(
+            item && item.accountUuid !== peerJoinedAccountUuid &&
+            db.directDeviceMemberships.has(
+              peerJoinedConversation + ":" + item.accountUuid + ":" + item.deviceId,
+            ),
+          );
           const canClaim = item &&
             item.claimedAt === null &&
             item.expiresAt > now &&
@@ -928,6 +940,7 @@ class MemoryTransportDb {
             (item.accountUuid !== requesterAccountUuid ||
               groupSameAccountJoinAllowed ||
               directSameAccountJoinAllowed) &&
+            !peerDeviceAlreadyJoined &&
             requesterAccountForMembership === claimer &&
             ownerConversation === requesterConversation &&
             db.members.has(requesterConversation + ":" + requesterAccountForMembership) &&
@@ -2600,6 +2613,23 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.equal(repeatedClaim.packageId, claimed.packageId);
     assert.deepEqual(repeatedClaim.publicPackage, claimed.publicPackage);
     assert.equal(db.packages.size, 21);
+
+    // Once the peer device has actually joined this direct MLS conversation,
+    // its still-unclaimed KeyPackages must neither be listed nor claimable.
+    // Re-adding that leaf would fail with "signature keys not unique".
+    db.groupSchemaAvailable = true;
+    db.directDeviceMemberships.add(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
+    );
+    const staleSameDevicePackageId = "623e4567-e89b-42d3-a456-426614174200";
+    const afterJoin = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(afterJoin.length, 0,
+      "an already-joined peer device must not be offered again as an MLS invitee");
+    await assert.rejects(
+      () => apiA.claimKeyPackage(conversationId, staleSameDevicePackageId),
+      /key_package_not_available/u,
+      "the claim endpoint must reject a stale package for an already-joined peer device",
+    );
 
     const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
     await assert.rejects(
