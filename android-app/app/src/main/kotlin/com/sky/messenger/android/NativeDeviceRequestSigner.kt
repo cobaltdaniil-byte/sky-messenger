@@ -33,13 +33,13 @@ class NativeDeviceRequestSigner(
         body: ByteArray,
         requestBinding: String = "",
     ): Map<String, String> {
-        require(method.isNotBlank() && method.none { it == '\\n' || it == '\\r' }) {
+        require(method.isNotBlank() && method.none { it.code == 10 || it.code == 13 }) {
             "Invalid HTTP method"
         }
-        require(path.startsWith("/") && path.none { it == '\\n' || it == '\\r' }) {
+        require(path.startsWith("/") && path.none { it.code == 10 || it.code == 13 }) {
             "Invalid API path"
         }
-        require(requestBinding.none { it == '\\n' || it == '\\r' }) {
+        require(requestBinding.none { it.code == 10 || it.code == 13 }) {
             "Invalid request binding"
         }
 
@@ -95,8 +95,7 @@ class NativeDeviceRequestSigner(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             RegexOption.IGNORE_CASE,
         )
-        val NONCE_PATTERN = UUID_PATTERN
-        val UUID_PATTERN = Regex(
+        val NONCE_PATTERN = Regex(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             RegexOption.IGNORE_CASE,
         )
