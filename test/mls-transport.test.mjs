@@ -799,7 +799,7 @@ class MemoryTransportDb {
               ),
             }))
             .sort((a, b) => Number(b.directDeviceJoinRequested) - Number(a.directDeviceJoinRequested) ||
-              (sql.includes("ORDER BY kp.created_at DESC")
+              (sql.includes("kp.created_at DESC")
                 ? b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId)
                 : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId)));
           return {
