@@ -1132,7 +1132,7 @@ async function listKeyPackages(
                 AND pending.device_uuid IS NULL
             )
           )
-        ORDER BY kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
         conversationId, account.accountUuid, account.accountUuid, account.deviceId,
@@ -1140,7 +1140,7 @@ async function listKeyPackages(
         conversationId, conversationId, conversationId, account.deviceId,
         conversationId, conversationId, conversationId, account.accountUuid,
         account.deviceId, conversationId, conversationId, limit,
-      .all<OpaqueRow>()
+      ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
           d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
@@ -1179,7 +1179,7 @@ async function listKeyPackages(
           AND kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
-        ORDER BY kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
         conversationId, account.accountUuid, account.accountUuid, account.deviceId,
