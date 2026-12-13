@@ -56,3 +56,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Acceptance criteria explicitly cover direct send/receive, second-device Welcome + queued send, group send/receive, reconnect after app restart, and duplicate-safe delivery.
 - PR #21's initial Actions query returned no runs yet; validation is not claimed. Check PR-specific workflow runs next.
 - Current repair branch head before this log update: `626c8d44a0ad08d20c7d629b927190bb77e1af21`.
+
+
+## Checkpoint: CI gating state
+- Draft PR #21 is open against `feature/vds-node-migration`; it remains unmerged and un-deployed.
+- At the latest check, PR #21 had zero check runs and no commit statuses. No validation result is claimed.
+- The CI workflow listens for PR opened/reopened/ready/synchronize events on `main` and `feature/vds-node-migration`. Its verify job runs the test/check suite; other jobs can deploy an isolated Preview Worker, so do not trigger `workflow_dispatch` blindly because that path also enables Preview migration/deployment work.
+- Next: inspect the completed PR #20 run #642 and run PR #21 CI using a safe PR event once the VDS dependency is understood.
