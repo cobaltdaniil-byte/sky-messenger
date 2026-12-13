@@ -6374,14 +6374,19 @@ function queueBackgroundGroupInvitation(
         roster.pendingInvite.publicId === activeAccountPublicId &&
         roster.isJoinedDevice,
       );
-      if ((!roster.isCreatorDevice && !isSelfDeviceJoin) || !roster.pendingInvite ||
+      if (!roster.pendingInvite ||
           roster.pendingInvite.stage !== "waiting_for_key_package") {
         return;
       }
 
       const packages = await manager.listKeyPackages(conversationId, 20);
-      const inviteePackage = packages.find((item) =>
+      const peerDevicePackage = packages.find((item) =>
+        item.groupDeviceJoinRequested &&
         item.ownerPublicId === roster.pendingInvite!.publicId);
+      const inviteePackage = peerDevicePackage ??
+        ((roster.isCreatorDevice || isSelfDeviceJoin)
+          ? packages.find((item) => item.ownerPublicId === roster.pendingInvite!.publicId)
+          : undefined);
       if (!inviteePackage) {
         scheduleBackgroundGroupInvitationRetry(conversationId, 30_000);
         return;
@@ -6593,9 +6598,13 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const conversation = activeConversation;
   const canCoordinateDirectDeviceJoin =
     conversation?.kind === "direct" && activeMlsJoined;
+  const canCoordinateGroupDeviceJoin =
+    conversation?.kind === "group" && activeMlsJoined &&
+    Boolean(activeGroupMembersResult?.pendingInvite);
   const conversationId = conversation?.conversation_uuid;
   if (!manager || !conversation || !conversationId ||
-      (activeInvitationRole !== "initiator" && !canCoordinateDirectDeviceJoin) ||
+      (activeInvitationRole !== "initiator" &&
+       !canCoordinateDirectDeviceJoin && !canCoordinateGroupDeviceJoin) ||
       !mlsKeyPackageList || !mlsSetupStatus ||
       mlsPackageListInFlight.has(conversationId) ||
       isMlsInvitationBusy(conversationId)) return;
@@ -6681,10 +6690,17 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       return;
     }
 
-    // The server exposes one serialized pending member. Invite only a package
-    // belonging to that exact SKY ID; never offer an arbitrary device picker.
-    const inviteePackage = packages.find((item) =>
-      item.ownerPublicId === pendingInvite.publicId);
+    // The server exposes one serialized pending member. A joined group peer
+    // may coordinate only the exact KeyPackage marked as a device rejoin for
+    // that existing member; normal new-member invitations remain creator-only.
+    const peerDevicePackage = activeMlsJoined
+      ? packages.find((item) =>
+          item.groupDeviceJoinRequested && item.ownerPublicId === pendingInvite.publicId)
+      : undefined;
+    const inviteePackage = peerDevicePackage ??
+      (activeInvitationRole === "initiator"
+        ? packages.find((item) => item.ownerPublicId === pendingInvite.publicId)
+        : undefined);
     if (!inviteePackage) {
       // The first lookup can race the invitee's startup KeyPackage publication.
       // Keep reconciling with bounded backoff instead of waiting forever for
