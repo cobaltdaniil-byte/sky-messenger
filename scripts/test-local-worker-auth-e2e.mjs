@@ -1668,6 +1668,39 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
+    const peerOutboundGroupMessage = encoder.encode("SKY group message from the new device E2E");
+    const peerOutboundAssociatedData = encoder.encode("SKY named MLS group E2E");
+    try {
+      await queueMlsConversationMessage(
+        peerSecondaryManager,
+        groupCreationInput.conversationId,
+        peerOutboundGroupMessage,
+        peerOutboundAssociatedData,
+      );
+    } finally {
+      peerOutboundGroupMessage.fill(0);
+      peerOutboundAssociatedData.fill(0);
+    }
+    assert.equal(
+      await flushMlsConversationOutbox(peerSecondaryManager, groupCreationInput.conversationId),
+      1,
+      "The newly authenticated device must be able to send an encrypted group message",
+    );
+    const creatorReceivedPeerMessage = await syncMlsConversation(
+      accountGroupManager, groupCreationInput.conversationId,
+    );
+    try {
+      assert.ok(creatorReceivedPeerMessage.messages.some((item) =>
+        item.direction === "inbound" &&
+        decoder.decode(item.message) === "SKY group message from the new device E2E",
+      ), "Another group member must decrypt a message sent by the newly authenticated device");
+    } finally {
+      for (const item of creatorReceivedPeerMessage.messages) {
+        item.message.fill(0);
+        item.authenticatedData.fill(0);
+      }
+    }
+
     await assert.rejects(
       () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
       /not_authenticated/u,
@@ -1728,10 +1761,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(revokedSessionResponse.status, 401,
       "The old app's cookie must remain invalid after explicit device revocation");
     const packagesAfterRevoke = await accountObserverTransport.listKeyPackages(conversationId, 20);
-    assert.equal(
+    assert.ok(
       packagesAfterRevoke.some((item) => item.packageId === secondaryPackageId),
-      false,
-      "Revoking a device must delete its published KeyPackages",
+      "The currently authenticated device's KeyPackage must remain available after revoking the old device",
     );
 
     const revokedTransport = createMlsTransportApi(peerClient.network.fetcher, peerSession);
