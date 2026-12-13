@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/vds-node-migration
+      - fix/mls-device-welcome-rejoin-2026-12-13
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
@@ -12,6 +13,8 @@ on:
       - "src/client/calls.ts"
       - "src/client/android-native-runtime.ts"
       - "src/client/device-registration.ts"
+      - "src/client/android-native-runtime.ts"
+      - "src/client/mls-*.ts"
       - "test/messenger-search-ui.test.mjs"
       - "test/android-product-app.test.mjs"
       - "test/calls-client.test.mjs"
