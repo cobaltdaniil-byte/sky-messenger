@@ -247,7 +247,7 @@ jobs:
           APK_SIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           test -x "$APK_SIGNER"
           "$APK_SIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
-          ACTUAL_CERT_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print toupper($2); exit}' "$RUNNER_TEMP/apk-signature.txt")"
+          ACTUAL_CERT_SHA256="$(awk -F': ' '/certificate SHA-256 digest:/{print toupper($NF); exit}' "$RUNNER_TEMP/apk-signature.txt")"
           EXPECTED_CERT_SHA256="$(printf '%s' "$SKY_RELEASE_CERT_SHA256" | tr '[:lower:]' '[:upper:]')"
           [[ -n "$ACTUAL_CERT_SHA256" && "$ACTUAL_CERT_SHA256" == "$EXPECTED_CERT_SHA256" ]] || {
             echo "::error::APK signature does not match the persistent SKY release certificate."
