@@ -571,8 +571,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     };
     const welcomeCursor = `${String(welcomeCreatedAt - 1)}:323e4567-e89b-42d3-a456-426614174007`;
     const pendingWelcomes = await managerB.listPendingWelcomes(conversationId, 50, welcomeCursor);
-    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
-      "pending Welcome metadata must be read from the active inbox cursor");
+    assert.equal(deliveryPollCursors.at(-1), undefined,
+      "targeted Welcome metadata must use its own cursor, independent of ordinary inbox history");
     assert.deepEqual(pendingWelcomes, [{
       deliveryId: welcomeDeliveryId,
       senderPublicId: accountA,
@@ -600,8 +600,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       /simulated ACK failure before server commit/u,
       "a lost Welcome ACK must not undo the locally committed group state",
     );
-    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
-      "the first Welcome payload lookup must reuse the metadata page cursor");
+    assert.equal(deliveryPollCursors.at(-1), undefined,
+      "targeted Welcome payload lookup must restart its own filtered inbox");
     const pollsAfterCommittedAckResponseLoss = deliveryPollCursors.length;
     const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor);
     assert.equal(deliveryPollCursors.length, pollsAfterCommittedAckResponseLoss,
@@ -1505,11 +1505,16 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   const keyPackageId = "823e4567-e89b-42d3-a456-426614174109";
   let acknowledgements = 0;
   let requestedAfter;
+  let requestedPacketType;
   const transport = {
-    async pollDeliveries(_conversationId, after) {
+    async pollDeliveries(_conversationId, after, _limit, packetType) {
       requestedAfter = after;
+      requestedPacketType = packetType;
+      if (packetType === "welcome" && after !== undefined) {
+        return { deliveries: [], nextCursor: null };
+      }
       return {
-        deliveries: [{
+        deliveries: packetType === "welcome" ? [{
           deliveryId,
           clientMessageId: "WELCOME-DEVICE-0001",
           type: "welcome",
@@ -1520,8 +1525,10 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
           message: { wireformat: wireformats.mls_welcome, welcome: {} },
           createdAt: 1_800_000_000_000,
           expiresAt: 1_800_060_000_000,
-        }],
-        nextCursor: "1800060000000:323e4567-e89b-42d3-a456-426614174109",
+        }] : [],
+        nextCursor: packetType === "welcome"
+          ? "1800060000000:323e4567-e89b-42d3-a456-426614174109"
+          : null,
       };
     },
     async acknowledgeDelivery() {
@@ -1544,8 +1551,10 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   try {
     const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-before-welcome");
     assert.equal(pending.length, 1);
-    assert.equal(requestedAfter, "cursor-before-welcome",
-      "Welcome lookup must use the same pagination cursor as normal inbox sync");
+    assert.equal(requestedAfter, undefined,
+      "Welcome lookup must not inherit the ordinary inbox cursor");
+    assert.equal(requestedPacketType, "welcome",
+      "pending Welcome lookup must use the dedicated filtered inbox");
 
     group = await createMlsConversationGroup(manager, conversationId);
     const inbox = await group.syncInbox(conversationId, "cursor-before-welcome", 10);

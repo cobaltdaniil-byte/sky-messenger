@@ -249,6 +249,7 @@ function createAuthClient(baseUrl, serverPublicKey) {
         );
         return latestKeyMaterial;
       },
+      decryptPrivateProfile,
       restoreMasterKeyFromPassword: async (exportKey, envelope) => {
         const { restoreMasterKeyFromPassword } = await import(
           "../.test-build/src/client/key-envelopes.js"
@@ -438,10 +439,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(await page.locator("#main-view-profile").isVisible(), true,
       "The Profile navigation item must expose account and device controls");
     await page.locator('[data-main-nav="chats"]').click();
-    const createdAccountText = await page.locator("#account-copy").textContent();
-    assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
-    const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
-    assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
+    const createdAccountText = await page.locator("#settings-account-id").textContent();
+    const accountId = createdAccountText?.trim();
+    assert.match(accountId ?? "", /^[0-9]{9}$/u,
+      "PWA registration must return a nine-digit SKY ID in the account identity field");
     const rememberedRecords = await inspectRememberedAccountKeyRecords(page);
     assert.equal(rememberedRecords.length, 1,
       "Registration must automatically persist exactly one account key");
@@ -2570,6 +2571,7 @@ async function runThreeUserPwaMessagingE2E(
     e2eStage = "open the newly accepted direct conversation on account A";
     await openConversation(pageA, "SKY Local User");
 
+    e2eStage = "queue a direct draft while targeted Welcome is pending";
     const earlyDraft = "PWA draft typed before the peer opens the chat";
     const earlyDraftDeliveryPostsBefore = groupMlsNetworkEvents.filter((event) =>
       event.page === 0 &&
@@ -2585,8 +2587,11 @@ async function runThreeUserPwaMessagingE2E(
     );
     await pageA.locator("#mls-message-send").click();
     await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.") === true,
+      () => {
+        const status = document.querySelector("#mls-message-status")?.textContent ?? "";
+        return status.includes("ОЖИДАНИЕ MLS_DIRECT_WELCOME") ||
+          status.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.");
+      },
       null,
       { timeout: 5000 },
     );
@@ -2742,8 +2747,11 @@ async function runThreeUserPwaMessagingE2E(
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Нет подтверждения от сервера.") === true,
+      () => {
+        const status = document.querySelector("#group-create-status")?.textContent ?? "";
+        return status.includes("Нет подтверждения от сервера.") ||
+          status.includes("Есть незавершённая попытка создания группы.");
+      },
       null,
       { timeout: 15000 },
     );

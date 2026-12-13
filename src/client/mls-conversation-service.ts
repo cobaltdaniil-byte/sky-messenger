@@ -114,6 +114,23 @@ export function canUseLocalMlsGroupState(input: {
 }
 
 /**
+ * Automatic outbox delivery is useful only when this device has the local MLS
+ * epoch and the currently open conversation is not waiting for a fresh Welcome.
+ * Plaintext drafts remain separate and are resumed by the membership sync path.
+ */
+export function shouldAttemptMlsOutboxRetry(input: {
+  online: boolean;
+  localGroupAvailable: boolean;
+  activeConversationBlocked: boolean;
+  alreadyInFlight: boolean;
+}): boolean {
+  return input.online &&
+    input.localGroupAvailable &&
+    !input.activeConversationBlocked &&
+    !input.alreadyInFlight;
+}
+
+/**
  * A group creator discovers KeyPackages only while the exact pending invite
  * still waits for one. Once Welcome is issued or acknowledged, polling the
  * package endpoint is unnecessary and can exhaust the MLS delivery rate limit.

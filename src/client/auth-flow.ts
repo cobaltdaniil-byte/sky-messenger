@@ -56,6 +56,7 @@ export interface BeginOwnerRegistrationInput extends BeginRegistrationInput {
 export interface CompletedRegistration {
   account: PublicAccount;
   masterKey: CryptoKey;
+  privateProfile: Record<string, unknown>;
   message: string;
 }
 
@@ -76,6 +77,8 @@ export interface AuthenticatedClient {
   masterKey: CryptoKey;
   recoveryKeyEnvelope: string;
   recoveryConfigured: boolean;
+  /** Decrypted locally with the account master key; never fetched as plaintext. */
+  privateProfile: Record<string, unknown>;
 }
 
 export interface RecoveredClient extends AuthenticatedClient {
@@ -373,11 +376,13 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
               : await dependencies.api.finishRegistration(finishInput);
 
             const masterKey = keyMaterial.masterKey;
+            const registeredPrivateProfile = privateProfile;
             dispose();
 
             return {
               account: result.account,
               masterKey,
+              privateProfile: registeredPrivateProfile,
               message: result.message,
             };
           } finally {
@@ -390,6 +395,13 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
     };
 
   return {
+    readPrivateProfile(masterKey: CryptoKey, serializedEnvelope: string): Promise<Record<string, unknown>> {
+      return dependencies.envelopes.decryptPrivateProfile(
+        masterKey,
+        parseStoredEnvelope(serializedEnvelope),
+      );
+    },
+
     beginRegistration(input: BeginRegistrationInput): Promise<PendingRegistration> {
       return beginRegistration(input);
     },
@@ -425,12 +437,23 @@ export function createAuthFlow(overrides: Partial<AuthFlowDependencies> = {}) {
         opaqueFinish.exportKey,
         envelope,
       );
+      // The private profile envelope is optional only for backwards
+      // compatibility with API servers that have not deployed the matching
+      // response field yet. When present it is decrypted locally; phone data
+      // is never returned by a public profile endpoint or stored in plaintext.
+      const privateProfile = serverFinish.privateProfileEnvelope
+        ? await dependencies.envelopes.decryptPrivateProfile(
+            masterKey,
+            parseStoredEnvelope(serverFinish.privateProfileEnvelope),
+          )
+        : {};
 
       return {
         account: serverFinish.account,
         masterKey,
         recoveryKeyEnvelope: serverFinish.recoveryKeyEnvelope,
         recoveryConfigured: serverFinish.recoveryConfigured,
+        privateProfile,
       };
     },
 

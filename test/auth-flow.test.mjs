@@ -222,6 +222,7 @@ test("login is gated by server feature status and unwraps the password envelope 
           account,
           passwordKeyEnvelope: serializedEnvelope,
           recoveryKeyEnvelope: serializedEnvelope,
+          privateProfileEnvelope: serializedEnvelope,
           recoveryConfigured: false,
         };
       },
@@ -248,6 +249,12 @@ test("login is gated by server feature status and unwraps the password envelope 
         assert.deepEqual(parsedEnvelope, envelope);
         return accountKeyMaterial.masterKey;
       },
+      decryptPrivateProfile: async (key, parsedEnvelope) => {
+        order.push("decrypt-private-profile");
+        assert.equal(key, accountKeyMaterial.masterKey);
+        assert.deepEqual(parsedEnvelope, envelope);
+        return { phoneNumber: "+10000000000" };
+      },
     },
   });
 
@@ -256,7 +263,8 @@ test("login is gated by server feature status and unwraps the password envelope 
   assert.equal(result.masterKey, accountKeyMaterial.masterKey);
   assert.equal(result.recoveryKeyEnvelope, serializedEnvelope);
   assert.equal(result.recoveryConfigured, false);
-  assert.deepEqual(order, ["client-start", "server-start", "client-finish", "server-finish", "unwrap"]);
+  assert.deepEqual(result.privateProfile, { phoneNumber: "+10000000000" });
+  assert.deepEqual(order, ["client-start", "server-start", "client-finish", "server-finish", "unwrap", "decrypt-private-profile"]);
 });
 
 test("login cannot contact the server while authentication is disabled", async () => {
