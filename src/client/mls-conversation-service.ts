@@ -658,6 +658,21 @@ export async function syncMlsConversation(
   }
 
   try {
+    if (options.requireFreshWelcome === true && acceptedWelcomes.length === 0) {
+      // The previous local epoch remains useful for rendering its encrypted
+      // history, but the server has revoked this device's membership. Do not
+      // poll or acknowledge application deliveries with that stale epoch.
+      const messages = await group.listStoredMessages(conversationId, messageLimit);
+      return {
+        joined: false,
+        acceptedWelcomes,
+        skippedWelcomes,
+        processed: 0,
+        acknowledged: 0,
+        nextCursor: null,
+        messages,
+      };
+    }
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
     const messages = await group.listStoredMessages(conversationId, messageLimit);
     // A skipped Welcome may belong to a sibling device of an account that is
