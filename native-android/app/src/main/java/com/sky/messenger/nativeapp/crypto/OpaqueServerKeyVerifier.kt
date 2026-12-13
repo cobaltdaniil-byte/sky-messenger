@@ -13,6 +13,12 @@ class OpaqueServerIdentityException(val code: String) : Exception(code)
 object OpaqueServerKeyVerifier {
     private val keyPattern = Regex("^[A-Za-z0-9_-]{43}$")
 
+    fun requireBuildPinnedKey(receivedKey: String) {
+        requirePinnedKey(receivedKey, BuildConfig.SKY_OPAQUE_SERVER_PUBLIC_KEY)
+    }
+
+    fun isConfigured(): Boolean = keyPattern.matches(BuildConfig.SKY_OPAQUE_SERVER_PUBLIC_KEY)
+
     fun requirePinnedKey(receivedKey: String, pinnedKey: String) {
         if (pinnedKey.isBlank()) {
             throw OpaqueServerIdentityException("opaque_server_key_not_pinned")

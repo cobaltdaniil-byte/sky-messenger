@@ -110,6 +110,8 @@ jobs:
       - name: Compile native Android sources and unit tests
         env:
           SKY_NATIVE_VERSION_CODE: "1000"
+          SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
+          SKY_OPAQUE_SERVER_PUBLIC_KEY: ${{ vars.SKY_OPAQUE_SERVER_PUBLIC_KEY }}
         run: gradle --no-daemon --stacktrace --console=plain --info --max-workers=2 -p native-android :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify native package identity, signature and native crypto library

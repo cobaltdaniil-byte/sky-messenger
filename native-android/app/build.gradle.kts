@@ -5,7 +5,11 @@ plugins {
 
 val nativeVersionCode = (System.getenv("SKY_NATIVE_VERSION_CODE")?.toIntOrNull() ?: 1000)
     .coerceAtLeast(1000)
-val skyApiBaseUrl = (System.getenv("SKY_API_BASE_URL") ?: "")
+val skyApiBaseUrl = (System.getenv("SKY_API_BASE_URL") ?: "https://msg.cobaltinc.ru")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val opaqueServerPublicKey = (System.getenv("SKY_OPAQUE_SERVER_PUBLIC_KEY") ?: "")
+    .trim()
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
@@ -26,6 +30,7 @@ android {
         versionCode = nativeVersionCode
         versionName = "2.0.0-native-alpha"
         buildConfigField("String", "SKY_API_BASE_URL", "\"$skyApiBaseUrl\"")
+        buildConfigField("String", "SKY_OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

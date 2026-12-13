@@ -44,6 +44,7 @@ data class SkyAuthStatus(
     val contactsEnabled: Boolean,
     val callsEnabled: Boolean,
     val botsEnabled: Boolean,
+    val storiesEnabled: Boolean,
 )
 
 class SkyAuthApi(
@@ -65,6 +66,7 @@ class SkyAuthApi(
             contactsEnabled = features.requiredBoolean("contacts"),
             callsEnabled = features.requiredBoolean("calls"),
             botsEnabled = features.requiredBoolean("bots"),
+            storiesEnabled = features.requiredBoolean("stories"),
         )
     }
 
