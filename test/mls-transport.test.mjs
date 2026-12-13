@@ -1253,6 +1253,144 @@ class MemoryTransportDb {
           item.claimedAt = claimedAt;
           return { success: true, meta: { changes: 1 } };
         }
+        if (sql.startsWith("INSERT INTO mls_direct_device_pending_invites")) {
+          const [conversation, accountUuid, deviceUuid, createdAt, sourceConversation, sourceAccountUuid, sourceDeviceId] = values;
+          if (!db.directDeviceMemberships.has(
+            sourceConversation + ":" + sourceAccountUuid + ":" + sourceDeviceId,
+          )) return { success: true, meta: { changes: 0 } };
+          const existing = db.directDevicePendingInvites.get(conversation);
+          if (existing) return { success: true, meta: { changes: 0 } };
+          db.directDevicePendingInvites.set(conversation, {
+            conversationId: conversation,
+            accountUuid,
+            deviceId: deviceUuid,
+            createdAt,
+            sourceDeviceId: null,
+            keyPackageId: null,
+            commitDeliveryId: null,
+            welcomeDeliveryId: null,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_direct_device_pending_invites") &&
+            sql.includes("SET source_device_uuid = ?")) {
+          const [sourceDeviceId, keyPackageId, commitDeliveryId, conversation,
+            accountUuid, deviceUuid] = values;
+          const pending = db.directDevicePendingInvites.get(conversation);
+          const pkg = db.packages.get(keyPackageId);
+          const delivery = db.deliveries.get(commitDeliveryId);
+          const exclusion = db.exclusions.get(commitDeliveryId);
+          if (!pending || pending.accountUuid !== accountUuid || pending.deviceId !== deviceUuid ||
+              pending.sourceDeviceId !== null || pending.keyPackageId !== null ||
+              pending.commitDeliveryId !== null || !pkg || pkg.accountUuid !== accountUuid ||
+              pkg.deviceId !== deviceUuid || pkg.claimedBy !== db.currentAccount.accountUuid &&
+                pkg.claimedBy !== delivery?.senderUuid ||
+              pkg.claimedByDeviceId !== sourceDeviceId || pkg.claimedAt === null ||
+              !delivery || delivery.packetType !== "commit" ||
+              delivery.senderDeviceId !== sourceDeviceId ||
+              !exclusion || exclusion.excludedAccountUuid !== accountUuid ||
+              exclusion.excludedDeviceUuid !== deviceUuid || exclusion.keyPackageUuid !== keyPackageId) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          pending.sourceDeviceId = sourceDeviceId;
+          pending.keyPackageId = keyPackageId;
+          pending.commitDeliveryId = commitDeliveryId;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT INTO mls_device_welcome_deliveries")) {
+          const [deliveryId, conversation, senderUuid, senderDeviceId,
+            recipientUuid, recipientDeviceId, keyPackageUuid, clientMessageId,
+            payload, digest, createdAt, expiresAt] = values;
+          const pending = db.directDevicePendingInvites.get(conversation);
+          const commit = pending ? db.deliveries.get(pending.commitDeliveryId) : null;
+          if (!pending || pending.accountUuid !== recipientUuid ||
+              pending.deviceId !== recipientDeviceId || pending.sourceDeviceId !== senderDeviceId ||
+              pending.keyPackageId !== keyPackageUuid || pending.commitDeliveryId === null ||
+              !commit || commit.senderUuid !== senderUuid || commit.senderDeviceId !== senderDeviceId ||
+              commit.packetType !== "commit" || commit.conversationId !== conversation) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          db.deviceWelcomeDeliveries.set(deliveryId, {
+            deliveryId,
+            conversationId: conversation,
+            senderUuid,
+            senderDeviceId,
+            recipientUuid,
+            recipientDeviceId,
+            keyPackageUuid,
+            clientMessageId,
+            payload: new Uint8Array(payload),
+            digest,
+            createdAt,
+            expiresAt,
+            deliveredAt: null,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_direct_device_pending_invites") &&
+            sql.includes("SET device_welcome_delivery_uuid = ?")) {
+          const [deliveryId, conversation, accountUuid, deviceUuid, sourceDeviceId,
+            keyPackageId] = values;
+          const pending = db.directDevicePendingInvites.get(conversation);
+          const welcome = db.deviceWelcomeDeliveries.get(deliveryId);
+          if (!pending || !welcome || pending.accountUuid !== accountUuid ||
+              pending.deviceId !== deviceUuid || pending.sourceDeviceId !== sourceDeviceId ||
+              pending.keyPackageId !== keyPackageId || pending.commitDeliveryId === null ||
+              pending.welcomeDeliveryId !== null || welcome.recipientUuid !== accountUuid ||
+              welcome.recipientDeviceId !== deviceUuid || welcome.senderDeviceId !== sourceDeviceId ||
+              welcome.keyPackageUuid !== keyPackageId) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          pending.welcomeDeliveryId = deliveryId;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE mls_device_welcome_deliveries SET delivered_at")) {
+          const [now, deliveryId, conversation, accountUuid, deviceUuid,
+            pendingConversation, pendingAccountUuid, pendingDeviceUuid] = values;
+          const item = db.deviceWelcomeDeliveries.get(deliveryId);
+          const pending = db.directDevicePendingInvites.get(conversation);
+          if (!item || item.conversationId !== conversation ||
+              item.recipientUuid !== accountUuid || item.recipientDeviceId !== deviceUuid ||
+              !pending || pending.conversationId !== pendingConversation ||
+              pending.accountUuid !== pendingAccountUuid || pending.deviceId !== pendingDeviceUuid ||
+              pending.keyPackageId !== item.keyPackageUuid ||
+              pending.sourceDeviceId !== item.senderDeviceId ||
+              pending.commitDeliveryId === null || pending.welcomeDeliveryId !== deliveryId) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          item.deliveredAt ??= now;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_direct_device_memberships")) {
+          const [joinedAt, conversation, accountUuid, deviceUuid, deliveryId] = values;
+          const item = db.deviceWelcomeDeliveries.get(deliveryId);
+          const pending = db.directDevicePendingInvites.get(conversation);
+          if (!item || item.deliveredAt === null || !pending ||
+              pending.accountUuid !== accountUuid || pending.deviceId !== deviceUuid ||
+              pending.welcomeDeliveryId !== deliveryId) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          const key = conversation + ":" + accountUuid + ":" + deviceUuid;
+          const added = !db.directDeviceMemberships.has(key);
+          db.directDeviceMemberships.add(key);
+          return { success: true, meta: { changes: added ? 1 : 0 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO mls_device_delivery_receipts") &&
+            sql.includes("INNER JOIN mls_device_welcome_deliveries welcome")) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_direct_device_pending_invites") &&
+            !sql.includes("mls_device_revocation_coordinators")) {
+          const [conversation, accountUuid, deviceUuid, deliveryId] = values;
+          const pending = db.directDevicePendingInvites.get(conversation);
+          if (pending && pending.accountUuid === accountUuid && pending.deviceId === deviceUuid &&
+              pending.welcomeDeliveryId === deliveryId &&
+              db.directDeviceMemberships.has(conversation + ":" + accountUuid + ":" + deviceUuid)) {
+            db.directDevicePendingInvites.delete(conversation);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
         if (sql.startsWith("INSERT INTO mls_deliveries")) {
           const [deliveryId, conversation, sender, senderDeviceId, recipientUuid, keyPackageUuid,
             clientMessageId, packetType, payload, digest, createdAt, expiresAt] = values;
