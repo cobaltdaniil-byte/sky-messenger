@@ -76,3 +76,17 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The Android repair branch still carries the earlier group-create test that waits for the UI's persisted retry status; PR #20 replaced it with a browser response wait and that newer matcher times out under the intentionally simulated response-loss path.
 - The VDS Welcome PR's product changes are in a small set of client/transport files, including MLS group locking, device Welcome recovery, and `src/mls/transport.ts`. They are not yet integrated into this Android repair branch.
 - Local network access from the build sandbox is unavailable, so integration and test execution are being done through the GitHub repository APIs and Actions rather than an external clone.
+
+
+## Checkpoint: VDS Welcome/transport files already match Android repair base
+- Compared exact Git blob/content for six core MLS files between `fix/android-chat-delivery-2026-12-13` and `fix/vds-mls-welcome-2026-12-13`.
+- The files are identical in both branches:
+  - `src/client/mls-group-lock.ts`
+  - `src/client/mls-group-manager.ts`
+  - `src/client/mls-transport-api.ts`
+  - `src/client/coalesced-async-runner.ts`
+  - `src/mls/transport.ts`
+  - `src/client/mls-conversation-service.ts`
+- The shared versions already contain the queued group lock, Welcome-only polling independent of ordinary delivery cursor, packet-type filtering, direct-device retarget/wakeup logic, KeyPackage join markers, and outbox retry gating.
+- Therefore do not blindly cherry-pick or overwrite these files from PR #20; they are already byte-for-byte identical in the Android repair branch.
+- Remaining focus is the Android app send/sync lifecycle and the E2E harness, not duplicating existing server protocol code.
