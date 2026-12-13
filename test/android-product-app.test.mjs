@@ -69,7 +69,15 @@ test("direct and group chat MLS failures are visible and pending drafts are encr
   assert.match(main, /savePendingMessageDraft/);
   assert.match(main, /loadPendingMessageDraft/);
   assert.match(main, /ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ/);
-  assert.match(main, /mlsMessageForm\.requestSubmit\(\)/);
+  assert.match(main, /mlsMessageSend\?\.addEventListener\("click", triggerMlsMessageSend\)/);
+  assert.match(main, /mlsMessageForm\?\.addEventListener\("submit", triggerMlsMessageSend\)/);
+  const invitationBusyStart = main.indexOf("if (isMlsInvitationBusy(conversationId) && activeMlsJoined) {");
+  const invitationBusyEnd = main.indexOf("if (pendingMlsDraftSendConversationId === conversationId)", invitationBusyStart);
+  assert.ok(invitationBusyStart >= 0 && invitationBusyEnd > invitationBusyStart);
+  const invitationBusySend = main.slice(invitationBusyStart, invitationBusyEnd);
+  assert.match(invitationBusySend, /persistPendingMlsDraft\(conversationId, text\)/);
+  assert.match(invitationBusySend, /pendingMlsDraftSendConversationId = conversationId/);
+  assert.match(main, /setMlsInvitationBusy\(conversationId, false\);[\\s\\S]*?schedulePendingMlsDraftAutoResume\(conversationId\)/);
 });
 
 
