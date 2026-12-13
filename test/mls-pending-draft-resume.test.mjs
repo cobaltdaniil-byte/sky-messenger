@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const main = readFileSync(new URL("../src/client/main.ts", import.meta.url), "utf8");
+
+test("a draft saved during Welcome acceptance is retried after the current send action unlocks", () => {
+  assert.match(main, /schedulePendingMlsDraftAutoResume\(conversationId\);[\s\S]{0,220}return;/);
+  assert.match(main, /\.finally\(\(\) => \{\s*mlsMessageActionInFlight = false;\s*const conversationId = activeConversationId;\s*if \(conversationId\) schedulePendingMlsDraftAutoResume/);
+});
+
+test("pending drafts auto-resume only after the same conversation is joined and no MLS work is active", () => {
+  const start = main.indexOf("function schedulePendingMlsDraftAutoResume(");
+  const end = main.indexOf("\nfunction triggerMlsMessageSend", start);
+  assert.ok(start >= 0 && end > start);
+  const resume = main.slice(start, end);
+  assert.match(resume, /activeConversationId !== conversationId/);
+  assert.match(resume, /!activeMlsJoined/);
+  assert.match(resume, /pendingMlsDraftSendConversationId !== conversationId/);
+  assert.match(resume, /isMlsSendBusy\(conversationId\)/);
+  assert.match(resume, /isMlsInvitationBusy\(conversationId\)/);
+  assert.match(resume, /mlsSyncInFlight\.has\(conversationId\)/);
+  assert.match(resume, /mlsMessageForm\.requestSubmit\(\)/);
+  assert.match(resume, /pendingMlsDraftSendConversationId = null/);
+});
