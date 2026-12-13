@@ -4087,7 +4087,9 @@ function messagingDiagnosticStageLabel(stage: string): string {
     "group_invitation.delivery_started": "Подключаем участника к группе",
     "group_invitation.delivery_completed": "Участник подключён к группе",
     "direct_device_invitation_recovered": "Восстановлено приглашение нового устройства",
-    "mls.device_key_package_published": "Ключ устройства опубликован",
+    "mls.device_key_package_pool_ready": "Есть свободный ключевой пакет для подключения устройства",
+    "mls.device_key_package_pool_empty": "Нет свободных ключевых пакетов устройства",
+    "mls.device_key_package_pool_check_failed": "Не удалось проверить пул ключей устройства",
     "mls.device_key_package_publish_failed": "Не удалось опубликовать ключ устройства",
     "mls.direct_device_join_pending": "Приглашение устройства ожидает обработки другим устройством аккаунта",
     "send.outbox_retry_skipped_no_local_state": "Очередь ожидает Welcome: на устройстве ещё нет ключа этой переписки",
@@ -5400,7 +5402,7 @@ const mlsInvitationInFlight = new Set<string>();
 let pendingActiveMlsSyncConversationId: string | null = null;
 const mlsKeyPackagePublishInFlight = new Set<string>();
 const mlsKeyPackagePublishTasks = new Map<string, Promise<boolean>>();
-const pendingMlsKeyPackagePublishIds = new Map<string, string>();
+
 let activeMlsJoined = false;
 // Run the first render only after activeConversation and MLS state have left
 // their temporal dead zones during module initialization.
@@ -6878,82 +6880,98 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 
 async function publishActiveMlsKeyPackage(): Promise<boolean> {
   const manager = mlsGroupManager;
+  const session = activeDeviceSession;
+  const transport = activeMlsReceiptTransport;
   const conversation = activeConversation;
   const conversationId = conversation?.conversation_uuid;
-  if (!manager || !conversation || !conversationId) return false;
+  if (!manager || !session || !transport || !conversation || !conversationId) return false;
 
-  // Several Android lifecycle/live-event callbacks can discover the same
-  // pending invite at once. They must wait for one publication, not race the
-  // direct-device join request against a KeyPackage that is still uploading.
+  // Direct/group re-joins share the device-wide published KeyPackage pool.
+  // Do not mint one extra KeyPackage per conversation: the server caps each
+  // device at 20 active unclaimed packages, while the pool replenisher keeps
+  // a small stock ready for all pending conversations.
   const existingTask = mlsKeyPackagePublishTasks.get(conversationId);
   if (existingTask) return existingTask;
 
-  // Direct-chat invitation role belongs to the account that created the chat,
-  // not to each device. A fresh device on that same account can therefore be
-  // labelled "initiator" even though it has no local epoch and needs a
-  // device-addressed Welcome from its already-joined sibling.
   const canPublishDirectDeviceJoin = conversation.kind === "direct" && !activeMlsJoined;
   if ((activeInvitationRole !== "recipient" && !canPublishDirectDeviceJoin) ||
       !mlsSetupStatus || activeMlsJoined) return false;
 
   const isPendingRejoin = activeGroupPendingRejoin || canPublishDirectDeviceJoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
-  // A re-invited device's previous KeyPackage was consumed by its first
-  // Welcome. Ignore that old cache once, but remember the fresh package so
-  // repeated live events cannot publish duplicate packages.
-  const rejoinPackageAlreadyPublished = pendingRejoinKeyPackagesPublished.has(conversationId);
+  const poolReadyForRejoin = pendingRejoinKeyPackagesPublished.has(conversationId);
   if (publishedUntil > Date.now() &&
-      (!isPendingRejoin || rejoinPackageAlreadyPublished)) return true;
+      (!isPendingRejoin || poolReadyForRejoin)) return true;
 
   mlsKeyPackagePublishInFlight.add(conversationId);
   if (mlsPublishButton) mlsPublishButton.disabled = true;
-  mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
+  mlsSetupStatus.textContent = "Проверяем свободные ключи устройства для защищённого подключения…";
 
   const publicationTask = (async (): Promise<boolean> => {
     try {
-      // Keep the same package ID after a retryable/lost response. The
-      // manager stores the private pair locally, and the server treats an
-      // identical re-publication as an idempotent duplicate.
-      const packageId = pendingMlsKeyPackagePublishIds.get(conversationId) ?? crypto.randomUUID();
-      pendingMlsKeyPackagePublishIds.set(conversationId, packageId);
-      const published = await manager.publishKeyPackage(packageId);
-      pendingMlsKeyPackagePublishIds.delete(conversationId);
-      publishedMlsKeyPackages.set(conversationId, published.expiresAt);
+      // The pool replenisher reads the server's device-scoped count first and
+      // only publishes up to its target. When another refresh is already
+      // running, it schedules a follow-up pass instead of creating duplicates.
+      await replenishMlsKeyPackagePool();
+      if (session !== activeDeviceSession || manager !== mlsGroupManager ||
+          transport !== activeMlsReceiptTransport) return false;
+
+      const availableCount = await transport.getAvailableKeyPackageCount(session);
+      if (availableCount < 1) {
+        recordMessagingDiagnostic("warning", "mls.device_key_package_pool_empty",
+          "Для этого устройства пока нет свободных опубликованных KeyPackage. Новое приглашение не отправлено; пул будет повторно подготовлен автоматически.", {
+            conversationKind: conversation.kind,
+            online: navigator.onLine,
+            mlsJoined: activeMlsJoined,
+            availableKeyPackages: availableCount,
+          });
+        if (activeConversationId === conversationId) {
+          setMlsMessageStatus(
+            "ОЖИДАНИЕ MLS_KEY_PACKAGE_POOL: подготавливаем свободный ключ устройства. Защищённое приглашение будет отправлено автоматически.",
+          );
+          if (mlsSetupStatus) {
+            mlsSetupStatus.textContent = "Ожидаем свободный ключевой пакет устройства…";
+          }
+        }
+        scheduleMlsConversationSyncRetry(conversationId);
+        return false;
+      }
+
+      // A package already in the shared pool is enough. Never publish another
+      // one merely because this conversation was reopened or re-joined.
+      publishedMlsKeyPackages.set(conversationId, Date.now() + 30_000);
       if (isPendingRejoin) pendingRejoinKeyPackagesPublished.add(conversationId);
-      recordMessagingDiagnostic("info", "mls.device_key_package_published",
-        "Опубликован свежий пакет ключей этого устройства для адресованного защищённого подключения.", {
+      recordMessagingDiagnostic("info", "mls.device_key_package_pool_ready",
+        "Для защищённого подключения используется уже опубликованный KeyPackage из общего пула устройства.", {
           conversationKind: conversation.kind,
           online: navigator.onLine,
           mlsJoined: activeMlsJoined,
-          groupRejoinPending: activeGroupPendingRejoin,
-          rosterVerified: activeGroupRosterVerified,
+          availableKeyPackages: availableCount,
         });
       if (activeConversationId === conversationId) {
-        mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
+        mlsSetupStatus.textContent = "Ключ устройства уже подготовлен. Запрашиваем защищённое подключение…";
       }
       return true;
     } catch (error) {
       const detail = formatMlsDiagnosticError(error);
-      const retryable = isRetryableMlsOutboxError(error);
-      if (!retryable) pendingMlsKeyPackagePublishIds.delete(conversationId);
-      console.warn("[SKY] Background MLS KeyPackage publication failed:", detail);
-      recordMessagingDiagnostic("warning", "mls.device_key_package_publish_failed",
-        "Публикация KeyPackage не подтверждена; запрос на вступление в MLS не отправляется. " + detail, {
+      console.warn("[SKY] MLS KeyPackage pool check failed:", detail);
+      recordMessagingDiagnostic("warning", "mls.device_key_package_pool_check_failed",
+        "Не удалось подтвердить наличие свободного KeyPackage; запрос на вступление в MLS не отправляется. " + detail, {
           conversationKind: conversation.kind,
           online: navigator.onLine,
           mlsJoined: activeMlsJoined,
         });
       if (activeConversationId === conversationId) {
         setMlsMessageStatus(
-          "ОШИБКА MLS_KEY_PACKAGE_PUBLISH: " + detail +
-          ". SKY не будет отправлять приглашение, пока публикация ключа не подтвердится.",
+          "ОШИБКА MLS_KEY_PACKAGE_POOL: " + detail +
+          ". SKY не отправит приглашение, пока наличие ключа устройства не подтвердится.",
           "error",
         );
         if (mlsSetupStatus) {
-          mlsSetupStatus.textContent = "Не удалось подготовить ключ устройства: " + detail;
+          mlsSetupStatus.textContent = "Не удалось проверить пул ключей устройства: " + detail;
         }
       }
-      if (retryable) scheduleMlsConversationSyncRetry(conversationId);
+      scheduleMlsConversationSyncRetry(conversationId);
       return false;
     } finally {
       mlsKeyPackagePublishInFlight.delete(conversationId);
