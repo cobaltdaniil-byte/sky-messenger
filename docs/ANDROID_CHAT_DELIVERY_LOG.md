@@ -238,3 +238,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - It runs on test-harness fix commit `97be020912a23f78fab5ee46dc7e4d97b67e0e28`.
 - PR #21 is still open and Draft; its head matches repair branch head `6a5cc2233cfe1d97bfde54849c18ea639ad63027`; base is the Android diagnostic branch `fix/android-message-diagnostics-2026-12-13`.
 - PR #21 is not merged. No main/VDS/production changes, deployment or APK build have been made.
+
+
+## Checkpoint: replacement full check reached the E2E stage
+- Replacement run `49107129026` successfully completed Node setup, dependency installation, Chromium installation and isolated local Worker/D1 preparation.
+- Its main `npm run check` step is active. No test failure has been reported at the latest status query.
+- Await its terminal result before changing application code or triggering APK packaging.
