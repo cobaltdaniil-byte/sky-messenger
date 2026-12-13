@@ -162,3 +162,15 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Code commit: `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; branch SHA verified.
 - New end-to-end validation run: `49106853856` on that commit. It has started and dependency installation is in progress.
 - Previous run `49106423720` confirms all earlier tests passed through local MLS E2E; it stopped only on the wrong selector above. The three-user PWA group-send scenario has not yet been reached.
+
+
+## Checkpoint: group acceptance scenario inspected
+- The repaired three-user PWA scenario will:
+  1. Create a real group through the authenticated UI.
+  2. Simulate losing the successful first group-create response and require an idempotent retry with the same conversation ID.
+  3. Deliver and accept the first invitee's device-targeted Welcome.
+  4. Verify roster membership and send/receive a real MLS-encrypted group message between the two participants.
+  5. Continue into the third-member flow and later group messaging assertions.
+- This is the required browser-level group send/receive validation; it is not the final physical Android APK test.
+- Current validation run `49106853856` is active. The first job checks (Node setup, dependency install) are proceeding; Chromium installation was active at the last status query.
+- Account reload test fix is committed as `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; this checkpoint is on top of it.
