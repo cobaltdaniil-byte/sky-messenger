@@ -328,6 +328,23 @@ class MemoryTransportDb {
           }
           return null;
         }
+        if (sql.includes("COALESCE(pending.device_uuid, '')") &&
+            sql.includes("FROM conversation_group_pending_invites pending")) {
+          const [conversation, accountUuid, targetDeviceId] = values;
+          const pendingInvitation = [...db.groupPendingInvites.values()].some((item) =>
+            item.conversationId === conversation &&
+            !(item.accountUuid === accountUuid && item.deviceId === targetDeviceId)
+          );
+          const pendingMemberRemoval = [...db.groupMemberRemovalCoordinators.values()].some((item) =>
+            item.conversationId === conversation && item.deliveryId === null
+          );
+          const pendingDeviceRemoval = [...db.coordinators.values()].some((item) =>
+            item.conversationId === conversation && item.targetDeviceId !== targetDeviceId &&
+            item.deliveryId === null
+          );
+          return pendingInvitation || pendingMemberRemoval || pendingDeviceRemoval
+            ? { pending: 1 } : null;
+        }
         if (sql.startsWith("SELECT 1 AS pending FROM conversation_group_pending_invites")) {
           return [...db.groupPendingInvites.values()].some((item) =>
             item.conversationId === values[0]
@@ -972,6 +989,58 @@ class MemoryTransportDb {
           }
           item.deliveryId = deliveryId;
           item.committedAt = committedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM conversation_group_pending_invites")) {
+          const [conversation, accountUuid, targetDeviceId,
+            coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const pending = db.groupPendingInvites.get(conversation);
+          if (item && item.accountUuid === coordinatorAccount &&
+              item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === null &&
+              conversation === coordinatorConversation && accountUuid === coordinatorAccount &&
+              coordinatorTarget === targetDeviceId && pending &&
+              pending.accountUuid === accountUuid && pending.deviceId === targetDeviceId) {
+            db.groupPendingInvites.delete(conversation);
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_direct_device_pending_invites")) {
+          const [conversation, accountUuid, targetDeviceId,
+            coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          const pending = db.directDevicePendingInvites.get(conversation);
+          if (item && item.accountUuid === coordinatorAccount &&
+              item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === null &&
+              conversation === coordinatorConversation && accountUuid === coordinatorAccount &&
+              coordinatorTarget === targetDeviceId && pending &&
+              pending.accountUuid === accountUuid && pending.deviceId === targetDeviceId) {
+            db.directDevicePendingInvites.delete(conversation);
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM conversation_group_devices")) {
+          const [conversation, accountUuid, targetDeviceId,
+            coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId, deliveryId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          if (item && item.accountUuid === coordinatorAccount &&
+              item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === deliveryId &&
+              conversation === coordinatorConversation && accountUuid === coordinatorAccount &&
+              coordinatorTarget === targetDeviceId) {
+            db.groupDevices.delete(conversation + ":" + accountUuid + ":" + targetDeviceId);
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("DELETE FROM mls_direct_device_memberships")) {
+          const [conversation, accountUuid, targetDeviceId,
+            coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId, deliveryId] = values;
+          const item = db.coordinators.get(conversation + ":" + targetDeviceId);
+          if (item && item.accountUuid === coordinatorAccount &&
+              item.coordinatorDeviceId === coordinatorDeviceId && item.deliveryId === deliveryId &&
+              conversation === coordinatorConversation && accountUuid === coordinatorAccount &&
+              coordinatorTarget === targetDeviceId) {
+            db.directDeviceMemberships.delete(conversation + ":" + accountUuid + ":" + targetDeviceId);
+          }
           return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith("DELETE FROM mls_device_rate_limits")) {
