@@ -193,3 +193,15 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - All three clients then check the roster and creator/owner role invariants. Non-creator invitees cannot add/remove members or rename the group.
 - The test also dispatches a foreground visibility reconciliation on the third client and waits for all three composers to become ready.
 - Current run `49106853856` has passed setup, dependency install, Chromium install and local D1 preparation; its full `npm run check` step is active with no failed step reported yet.
+
+
+## Checkpoint: three-party group and direct-chat isolation checks reviewed
+- After the third member accepts its targeted Welcome, the E2E sends:
+  - creator -> third member;
+  - third member -> first invitee.
+  Both peers must display the decrypted message.
+- It then removes the third member through the creator device, verifies the removed account gets HTTP 404 for the group, and verifies a message from that removed account is rejected/not visible to the remaining members.
+- The two remaining group members must still exchange new-epoch ciphertext after removal.
+- A separate direct conversation between the removed user and the creator must still send and receive; group removal must not break that private chat.
+- The same account is then re-invited to the same group; its old consumed KeyPackage is not reused, and a fresh device Welcome/rejoin is required.
+- These assertions are now part of the one full local Chromium + Worker + D1 validation scenario.
