@@ -24,12 +24,14 @@ The full product specification, mandatory encryption rules, first chat-and-audio
 - Native Jetpack Compose launcher/activity and app navigation shell.
 - AndroidKeyStore device-scoped Ed25519 signing implementation.
 - Native request-proof generator using the same signed-request payload as SKY's existing device API contract.
+- Native Rust/JNI OPAQUE client using the same Ristretto255 + TripleDH/Ristretto255/SHA-512 ciphersuite and memory-constrained Argon2id parameters as `@serenity-kit/opaque` 1.1.0.
+- Constant-time verifier for the independently pinned OPAQUE server static public key.
 - Unit tests for signed request proof compatibility and validation.
 
 The current screen is engineering scaffolding, not a feature-complete messenger. Authentication, API transport, persistence, MLS, conversations, calling, push notifications and QR web pairing are separate implementation gates.
 
 ## Build
 
-The dedicated workflow is [Build SKY native Android app](../.github/workflows/android-native-apk.yml). It compiles only `native-android/**`, runs Kotlin unit tests, checks the package ID and persistent signer, and verifies that the APK does not contain the legacy WebView bundle.
+The dedicated workflow is [Build SKY native Android app](../.github/workflows/android-native-apk.yml). It runs Rust OPAQUE smoke tests, cross-compiles the JNI library for Android arm64-v8a with the Android NDK, runs Kotlin unit tests, checks the package ID and persistent signer, and verifies that the APK contains the native OPAQUE library but not the legacy WebView bundle.
 
 The artifact is for engineering verification only. Do not distribute or install it as a user update until the migration gates are complete.

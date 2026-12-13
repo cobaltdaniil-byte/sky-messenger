@@ -34,9 +34,30 @@ jobs:
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-37.2 build-tools;37.0.0"
+          packages: "platforms;android-37.2 build-tools;37.0.0 ndk;29.0.14206865"
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
+
+      - name: Set up Rust for Android arm64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build native OPAQUE JNI library
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LINKER="$TOOLCHAIN/aarch64-linux-android33-clang"
+          test -x "$LINKER"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LINKER"
+          cargo test --manifest-path native-android/opaque-native/Cargo.toml
+          cargo build --manifest-path native-android/opaque-native/Cargo.toml --release --target aarch64-linux-android
+          LIB="native-android/opaque-native/target/aarch64-linux-android/release/libsky_opaque_native.so"
+          test -s "$LIB"
+          mkdir -p native-android/app/src/main/jniLibs/arm64-v8a
+          cp "$LIB" native-android/app/src/main/jniLibs/arm64-v8a/libsky_opaque_native.so
+          "$TOOLCHAIN/llvm-readelf" -h "$LIB" | grep -q "AArch64"
 
       - name: Set up Gradle 9.8.1
         uses: gradle/actions/setup-gradle@v6
@@ -87,8 +108,24 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$APK.signer.txt"
           "$APKSIGNER" verify --print-certs "$APK" | grep -q "093b6a738422411c69dd3c6d60f80afe96561cedebba531671e3eb0a4a3abb0c"
           "$APKANALYZER" manifest application-id "$APK" | grep -qx "com.sky.messenger.app.multi"
-          if unzip -Z1 "$APK" | grep -Eq '^assets/public/index\\.html$'; then
+          if unzip -Z1 "$APK" | grep -Eq '^assets/public/index\\.html          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: Upload native Android alpha for engineering verification only
+        uses: actions/upload-artifact@v7
+        with:
+          name: sky-native-android-alpha
+          path: |
+            native-android/app/build/outputs/apk/debug/app-debug.apk
+            native-android/app/build/outputs/apk/debug/app-debug.apk.sha256
+            native-android/app/build/outputs/apk/debug/app-debug.apk.signer.txt
+          if-no-files-found: error
+          retention-days: 7
+; then
             echo "::error::Native APK unexpectedly contains the legacy WebView frontend."
+            exit 1
+          fi
+          if ! unzip -Z1 "$APK" | grep -qx 'lib/arm64-v8a/libsky_opaque_native.so'; then
+            echo "::error::Native APK is missing the OPAQUE JNI library."
             exit 1
           fi
           sha256sum "$APK" | tee "$APK.sha256"
