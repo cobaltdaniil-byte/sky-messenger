@@ -13,7 +13,6 @@ on:
       - "src/client/calls.ts"
       - "src/client/android-native-runtime.ts"
       - "src/client/device-registration.ts"
-      - "src/client/android-native-runtime.ts"
       - "src/client/mls-*.ts"
       - "test/messenger-search-ui.test.mjs"
       - "test/android-product-app.test.mjs"
