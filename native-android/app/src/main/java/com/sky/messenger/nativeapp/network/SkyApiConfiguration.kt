@@ -24,7 +24,9 @@ data class SkyApiConfiguration private constructor(
 
         val resolved = baseUrl.resolve(path)
             ?: throw SkyNetworkException("api_path_invalid")
-        if (!resolved.isHttps || resolved.host != baseUrl.host || resolved.port != baseUrl.port) {
+        if (!resolved.encodedPath.startsWith("/api/v1/") ||
+            !resolved.isHttps || resolved.host != baseUrl.host || resolved.port != baseUrl.port
+        ) {
             throw SkyNetworkException("api_origin_mismatch")
         }
         return resolved

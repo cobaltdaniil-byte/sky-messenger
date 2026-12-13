@@ -1,12 +1,13 @@
 package com.sky.messenger.nativeapp.crypto
 
+import com.sky.messenger.nativeapp.BuildConfig
 import java.nio.charset.StandardCharsets
 
 class OpaqueServerIdentityException(val code: String) : Exception(code)
 
 /**
  * Verifies the OPAQUE server static public key against an independently pinned
- * 32-byte Ed25519-independent OPAQUE server key (base64url, no padding).
+ * 32-byte OPAQUE server public key (base64url, no padding).
  * The pin must be injected from trusted build configuration, never learned
  * from the same API response being verified.
  */
