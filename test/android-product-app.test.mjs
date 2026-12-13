@@ -18,7 +18,7 @@ const workflow = read("../.github/workflows/android-product-apk.yml");
 test("SKY Android is an installable launcher application with separate package identity", () => {
   assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
   assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest6update"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER TEST 6 UPDATE"/);
+  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER T6"/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
@@ -50,6 +50,11 @@ test("MLS outbox delivery is gated on local state and rejoins before resuming dr
 
 test("Android diagnostic journal records interface taps, form submits and message lifecycle", () => {
   assert.match(main, /from "\.\/messaging-diagnostics\.js"/);
+  assert.match(diagnostics, /export function listMessagingDiagnostics\(/);
+  assert.match(main, /class="mls-error-console" id="mls-error-console"/);
+  assert.match(main, /id="mls-error-console-events" role="log"/);
+  assert.match(main, /mlsErrorConsoleEvents\.replaceChildren\(fragment\)/);
+  assert.match(main, /entry\.level === "error" \|\| entry\.level === "warning"/);
   assert.match(diagnostics, /document\.addEventListener\("click"/);
   assert.match(diagnostics, /document\.addEventListener\("submit"/);
   assert.match(diagnostics, /ui\.tap\./);
