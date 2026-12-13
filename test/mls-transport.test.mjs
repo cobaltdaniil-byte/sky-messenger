@@ -3802,6 +3802,92 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
       message.authenticatedData.fill(0);
     }
 
+    // The old A device now signs out but remains a recorded MLS member.
+    // A brand-new A device must be welcomed by the already-joined peer B.
+    const sessionA2 = await makeSession(
+      ownerAccount.publicId, "823e4567-e89b-42d3-a456-426614174105",
+    );
+    const deviceA2 = deviceFor(sessionA2, ownerAccount);
+    const transportA2 = createMlsTransportApi(makeHttpFetch(ownerAccount, deviceA2), sessionA2);
+    const storeRecordsA2 = new Map();
+    const storeA2 = {
+      async get(accountId, recordId) {
+        const record = storeRecordsA2.get(accountId + ":" + recordId);
+        return record ? structuredClone(record) : null;
+      },
+      async listByAccount(accountId) {
+        return [...storeRecordsA2.values()]
+          .filter((record) => record.accountPublicId === accountId)
+          .map((record) => structuredClone(record));
+      },
+      async put(record) {
+        storeRecordsA2.set(record.accountPublicId + ":" + record.recordId, structuredClone(record));
+      },
+      async putBatch(records) {
+        for (const record of records) {
+          storeRecordsA2.set(record.accountPublicId + ":" + record.recordId, structuredClone(record));
+        }
+      },
+      async remove(accountId, recordId) {
+        storeRecordsA2.delete(accountId + ":" + recordId);
+      },
+    };
+    const managerA2 = createMlsGroupManager({
+      session: sessionA2,
+      masterKey: masterA.masterKey,
+      vault: createMlsStateVault(storeA2),
+      locks,
+      fetcher: authFetch,
+      transport: transportA2,
+    });
+    let deviceJoinMessage;
+    try {
+      const packageA2 = "823e4567-e89b-42d3-a456-426614174106";
+      const publishedA2 = await managerA2.publishKeyPackage(packageA2);
+      assert.equal(publishedA2.packageId, packageA2);
+      const joinA2 = await transportA2.requestDirectDeviceJoin(conversationId);
+      assert.equal(joinA2.status, "pending");
+
+      const peerPackages = await managerB.listKeyPackages(conversationId, 20);
+      const targetPackage = peerPackages.find((item) =>
+        item.packageId === packageA2 && item.deviceId === sessionA2.deviceId);
+      assert.ok(targetPackage, "the connected peer must discover the exact new-device KeyPackage");
+      assert.equal(targetPackage.directDeviceJoinRequested, true);
+
+      const peerInvitation = await prepareMlsConversationInvitation(
+        managerB, conversationId, ownerAccount.publicId, packageA2,
+      );
+      assert.equal(peerInvitation.keyPackageId, packageA2);
+      assert.equal(await flushMlsConversationOutbox(managerB, conversationId), 2);
+
+      const deviceJoinSync = await syncMlsConversation(managerA2, conversationId);
+      assert.equal(deviceJoinSync.joined, true);
+      assert.equal(deviceJoinSync.acceptedWelcomes.length, 1);
+      assert.equal(deviceJoinSync.acceptedWelcomes[0].keyPackageId, packageA2);
+      for (const message of deviceJoinSync.messages) {
+        message.message.fill(0);
+        message.authenticatedData.fill(0);
+      }
+
+      deviceJoinMessage = encoder.encode("Личное сообщение с нового устройства");
+      await sendMlsConversationMessage(managerA2, conversationId, deviceJoinMessage);
+      deviceJoinMessage.fill(0);
+      deviceJoinMessage = null;
+      const receivedAfterDeviceJoin = await syncMlsConversation(managerB, conversationId);
+      const deviceJoinInbound = receivedAfterDeviceJoin.messages.find((message) =>
+        message.direction === "inbound" &&
+        decoder.decode(message.message) === "Личное сообщение с нового устройства");
+      assert.ok(deviceJoinInbound,
+        "the new device must send an encrypted message after accepting the peer Welcome");
+      for (const message of receivedAfterDeviceJoin.messages) {
+        message.message.fill(0);
+        message.authenticatedData.fill(0);
+      }
+    } finally {
+      deviceJoinMessage?.fill(0);
+      sessionA2.dispose();
+    }
+
     // Recreate both group managers against the same encrypted local vault,
     // then verify history and continue messaging after the simulated restart.
     const restartedA = makeManager(sessionA, masterA.masterKey, transportA);
