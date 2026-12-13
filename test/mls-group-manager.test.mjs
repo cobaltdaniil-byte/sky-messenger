@@ -1504,8 +1504,8 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   const deliveryId = "323e4567-e89b-42d3-a456-426614174109";
   const keyPackageId = "823e4567-e89b-42d3-a456-426614174109";
   let acknowledgements = 0;
-  let requestedAfter: string | undefined;
-  let requestedPacketType: string | undefined;
+  let requestedAfter;
+  let requestedPacketType;
   const transport = {
     async pollDeliveries(_conversationId, after, _limit, packetType) {
       requestedAfter = after;
