@@ -2616,6 +2616,7 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     // Once the peer device has actually joined this direct MLS conversation,
     // a later KeyPackage signed by the same device must neither be listed nor
     // claimable. Re-adding that leaf would fail with "signature keys not unique".
+    db.groupSchemaAvailable = true;
     db.directDeviceMemberships.add(
       conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
     );
