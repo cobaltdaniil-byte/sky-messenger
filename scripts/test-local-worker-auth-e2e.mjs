@@ -3525,7 +3525,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageC.locator("#mls-message-send").click();
     await pageC.waitForFunction(
       () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("ОШИБКА MLS_DEVICE_REJOIN_PENDING") === true,
+        ?.includes("ОЖИДАНИЕ MLS_DEVICE_REJOIN_PENDING") === true,
       null,
       { timeout: 5000 },
     );
