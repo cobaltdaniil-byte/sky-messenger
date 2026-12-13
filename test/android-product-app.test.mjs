@@ -24,16 +24,17 @@ test("SKY Android is an installable launcher application with separate package i
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
 });
 
-test("Android settings present the owner profile and six separate Telegram-style sections", () => {
-  for (const section of ["account", "chats", "privacy", "notifications", "device", "language"]) {
+test("Android settings present the owner profile and seven separate premium sections", () => {
+  for (const section of ["account", "chats", "privacy", "notifications", "data", "device", "language"]) {
     assert.match(main, new RegExp('data-settings-tab="' + section + '"'));
     assert.match(main, new RegExp('data-settings-panel="' + section + '"'));
   }
   assert.match(main, /settings-profile-hero/);
   assert.match(main, /id="profile-avatar-preview"/);
   assert.match(main, /id="settings-profile-id"/);
-  assert.match(main, /id="settings-account-phone"/);
-  assert.match(main, /id="settings-account-phone-detail"/);
+  assert.match(main, /settings-avatar-camera/);
+  assert.doesNotMatch(main, /id="settings-account-phone"/);
+  assert.doesNotMatch(main, /id="settings-account-phone-detail"/);
   assert.match(main, /settings-more-menu/);
   assert.match(main, /id="logout-button"/);
   assert.match(main, /Notification\.requestPermission\(\)/);
