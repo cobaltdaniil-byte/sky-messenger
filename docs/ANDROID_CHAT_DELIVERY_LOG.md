@@ -115,3 +115,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Removed npm cache configuration in commit `f5c6c6b534a779c4101399a9899845fa4bd7d1e2` and verified branch head.
 - Corrected workflow rerun `49106423720` started on the updated repair commit. Waiting for the actual test output; no product validation is claimed yet.
 - This workflow does not use production secrets, does not deploy, and does not build/distribute an APK.
+
+
+## Checkpoint: validation retry advanced past workflow setup
+- Rerun #644 (`49106423720`) is using repaired workflow commit `f5c6c6b534a779c4101399a9899845fa4bd7d1e2`.
+- Node 22 setup and dependency installation completed; Chromium installation was in progress at the last status check.
+- The previous log-download request returned 404 because the job's live log artifact was not yet available; this is a tooling limitation, not a workflow/test result.
+- Await the final run conclusion and inspect exact failing step/log before modifying product code.
