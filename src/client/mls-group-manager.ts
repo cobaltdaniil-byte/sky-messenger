@@ -1839,7 +1839,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
         throw new Error("Invalid MLS Welcome page size");
       }
-      const batch = await transport.pollDeliveries(conversationId, after, limit);
+      const batch = await transport.pollDeliveries(conversationId, after, limit, "welcome");
       try {
         return batch.deliveries
           .filter((delivery) => delivery.type === "welcome" && delivery.keyPackageId !== null)
@@ -1994,9 +1994,9 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
           return acceptedGroupRecordId;
         }
 
-        // No local commit marker exists, so the exact targeted Welcome must still
-        // be available from the server and is required to perform the MLS join.
-        const batch = await transport.pollDeliveries(conversationId, after, 50);
+        // No local commit marker exists, so fetch from the Welcome-only inbox.
+        // Old application/Commit packets must not hide this targeted delivery.
+        const batch = await transport.pollDeliveries(conversationId, after, 50, "welcome");
         batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
         const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
         if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
