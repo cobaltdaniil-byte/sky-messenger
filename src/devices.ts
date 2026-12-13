@@ -92,7 +92,7 @@ export async function handleDeviceRequest(
         lastSeenAt: device.last_seen_at,
         revokedAt: device.revoked_at,
         isCurrentDevice: device.device_uuid === account.deviceId,
-        deviceType: device.device_type,
+        deviceType: DEVICE_TYPES.has(device.device_type) ? device.device_type : "unknown",
         platformName: device.platform_name,
         modelName: device.model_name,
         browserName: device.browser_name,
