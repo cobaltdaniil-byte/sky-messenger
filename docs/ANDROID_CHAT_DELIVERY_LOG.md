@@ -107,3 +107,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - After retargeting, PR #21 is scoped to exactly 3 changed files: `docs/ANDROID_CHAT_DELIVERY_LOG.md`, `src/client/main.ts`, and `test/android-mls-background-queue.test.mjs`, with 13 commits ahead and no unrelated VDS changes.
 - PR #21 remains Draft and unmerged. PR #19 remains separately Draft against VDS. No deployment or production operation was run.
 - Next: trigger validation from the Android branch path without changing or merging the VDS/production branch; the APK workflow must be checked separately before any distribution build.
+
+
+## Checkpoint: dedicated validation workflow started
+- Added `.github/workflows/android-chat-delivery-validation.yml`, a branch-specific, no-deploy workflow that runs typecheck, unit tests, migration checks, Worker dry-run and local Chromium/Worker messaging E2E.
+- First workflow attempt #643 (`49106384358`) stopped before install/tests because `actions/setup-node` npm caching expected a lockfile; this repository intentionally has no `package-lock.json`.
+- Removed npm cache configuration in commit `f5c6c6b534a779c4101399a9899845fa4bd7d1e2` and verified branch head.
+- Corrected workflow rerun `49106423720` started on the updated repair commit. Waiting for the actual test output; no product validation is claimed yet.
+- This workflow does not use production secrets, does not deploy, and does not build/distribute an APK.
