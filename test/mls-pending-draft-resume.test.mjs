@@ -43,3 +43,16 @@ test("finishing an old conversation send cannot clear the newly active composer"
   assert.match(send, /if \(activeConversationId === conversationId\) \{\s*if \(mlsMessageInput\.value === submissionText\) mlsMessageInput\.value = ""/);
   assert.match(send, /if \(activeConversationId === conversationId\) \{\s*if \(mlsMessageInput\.value === submissionText\) mlsMessageInput\.value = ""/);
 });
+
+
+test("old send completion reports errors only in its own still-open conversation", () => {
+  const triggerStart = main.indexOf("function triggerMlsMessageSend(event: Event): void {");
+  const triggerEnd = main.indexOf("\n// Handle pointer/touch clicks directly", triggerStart);
+  assert.ok(triggerStart >= 0 && triggerEnd > triggerStart);
+  const trigger = main.slice(triggerStart, triggerEnd);
+  assert.match(trigger, /\.catch\(\(error\) => \{\s*if \(activeConversationId === conversationId\)/);
+  const sendStart = main.indexOf("async function sendMlsMessageFromComposer(): Promise<void> {");
+  const sendEnd = main.indexOf("\nasync function openConversation", sendStart);
+  const send = main.slice(sendStart, sendEnd);
+  assert.match(send, /catch \(error\) \{\s*if \(activeConversationId === conversationId\)\s*\{\s*setMlsMessageStatus\(/);
+});
