@@ -13,6 +13,12 @@ The Android-only migration plan and release gates are maintained in [docs/ANDROI
 
 This runtime is retained temporarily so the current installed app is not replaced by an incomplete native client. It must not be described as a fully native implementation.
 
+## Product direction: native Android first, QR-paired web later
+
+Android is the primary application and is being rebuilt as a standalone Kotlin app. The later web client will be a separate browser application; a user will pair it by scanning a short-lived QR code with the Android app and explicitly approving a new web device session. The QR will not contain passwords, recovery phrases, session cookies or private keys.
+
+Do not build the Android UI inside a WebView. Do not change the existing web/PWA client as part of the Android migration. QR pairing is a later milestone after the native account, device identity, MLS and messaging flows are validated.
+
 ## Native migration requirements
 
 - Native Kotlin UI, navigation, lifecycle, local persistence and Android integrations.
