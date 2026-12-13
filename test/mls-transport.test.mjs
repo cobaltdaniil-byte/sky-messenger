@@ -770,7 +770,10 @@ class MemoryTransportDb {
           };
         }
         if (sql.includes("FROM mls_deliveries d") && sql.includes("receipt.device_uuid = ?")) {
-          const [conversation, accountUuid, deviceId, now, afterAt, sameAt, afterId, limit] = values;
+          const hasPacketTypeFilter = sql.includes("d.packet_type = ?");
+          const [conversation, accountUuid, deviceId, now] = values;
+          const packetType = hasPacketTypeFilter ? values[4] : null;
+          const [afterAt, sameAt, afterId, limit] = values.slice(hasPacketTypeFilter ? 5 : 4);
           return {
             results: [...db.deliveries.values()]
               .filter((item) => {
@@ -779,7 +782,8 @@ class MemoryTransportDb {
                   (item.createdAt === sameAt && item.deliveryId > afterId);
                 return item.conversationId === conversation &&
                   receipt && receipt.accountUuid === accountUuid && receipt.deliveredAt === null &&
-                  item.expiresAt > now && after;
+                  item.expiresAt > now && after &&
+                  (packetType === null || item.packetType === packetType);
               })
               .sort((a, b) => a.createdAt - b.createdAt || a.deliveryId.localeCompare(b.deliveryId))
               .slice(0, limit)
@@ -2617,6 +2621,87 @@ test("KeyPackage claim is one-time and a repeated claim is idempotent for the sa
   requester.session.dispose();
 });
 
+
+test("Welcome-only polling finds a targeted Welcome beyond a full page of old messages", async () => {
+  const db = new MemoryTransportDb();
+  const recipientAccount = {
+    accountUuid: "welcome-filter-recipient",
+    publicId: "987654321",
+    displayName: "Welcome recipient",
+  };
+  const sender = await makeRegisteredTestDevice(account, deviceId);
+  const recipient = await makeRegisteredTestDevice(
+    recipientAccount,
+    "123e4567-e89b-42d3-a456-426614174110",
+  );
+  activateTestDevice(db, account, sender);
+  activateTestDevice(db, recipientAccount, recipient);
+  db.members.add(conversationId + ":" + recipientAccount.accountUuid);
+  db.publicIds.set(recipientAccount.publicId, recipientAccount.accountUuid);
+
+  const now = Date.now();
+  for (let index = 0; index < 60; index += 1) {
+    const id = "223e4567-e89b-42d3-a456-" + String(426614174100 + index).padStart(12, "0");
+    const payload = Uint8Array.from([1, 2, index & 0xff]);
+    db.deliveries.set(id, {
+      deliveryId: id,
+      conversationId,
+      senderUuid: account.accountUuid,
+      clientMessageId: "old-application-message-" + String(index).padStart(4, "0"),
+      packetType: "application",
+      payload,
+      digest: Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("base64url"),
+      createdAt: now - 60_000 + index,
+      expiresAt: now + 60_000,
+    });
+    db.receipts.set(id + ":" + recipient.device.deviceId, {
+      deliveryId: id,
+      accountUuid: recipientAccount.accountUuid,
+      deviceId: recipient.device.deviceId,
+      deliveredAt: null,
+      readAt: null,
+    });
+  }
+
+  const welcomeId = "323e4567-e89b-42d3-a456-426614174199";
+  const welcomePayload = Uint8Array.from([9, 8, 7, 6]);
+  db.deliveries.set(welcomeId, {
+    deliveryId: welcomeId,
+    conversationId,
+    senderUuid: account.accountUuid,
+    recipientUuid: recipientAccount.accountUuid,
+    keyPackageUuid: packageId,
+    clientMessageId: "targeted-welcome-client-message-0001",
+    packetType: "welcome",
+    payload: welcomePayload,
+    digest: Buffer.from(await crypto.subtle.digest("SHA-256", welcomePayload)).toString("base64url"),
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+  db.receipts.set(welcomeId + ":" + recipient.device.deviceId, {
+    deliveryId: welcomeId,
+    accountUuid: recipientAccount.accountUuid,
+    deviceId: recipient.device.deviceId,
+    deliveredAt: null,
+    readAt: null,
+  });
+
+  try {
+    const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=welcome`;
+    const request = await makeSignedDeviceRequest(path, recipient.session);
+    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.deliveries.length, 1);
+    assert.equal(result.deliveries[0].deliveryId, welcomeId);
+    assert.equal(result.deliveries[0].type, "welcome");
+    assert.equal(result.deliveries[0].keyPackageId, packageId);
+    assert.equal(result.nextCursor, `${now}:${welcomeId}`);
+  } finally {
+    sender.session.dispose();
+    recipient.session.dispose();
+  }
+});
 
 test("MLS read receipts are per-device and sender aggregates count recipient accounts", async () => {
   const db = new MemoryTransportDb();
