@@ -23,10 +23,22 @@ const isAndroidNativeApp =
  * Browser/PWA stays on the software-key path. The installed Android package
  * alone opts into the account/device-scoped native AndroidKeyStore bridge.
  */
-export const androidNativeMlsKeyBridge: NativeMlsKeyBridge | null = isAndroidNativeApp
-  ? createCapacitorNativeMlsKeyBridge(
-      registerPlugin<CapacitorNativeMlsKeyPlugin>("SkyNativeMlsKey"),
-    )
+const nativeMlsKeyPlugin = isAndroidNativeApp
+  ? registerPlugin<CapacitorNativeMlsKeyPlugin>("SkyNativeMlsKey")
+  : null;
+
+export async function getNativeAndroidDeviceInfo() {
+  if (!nativeMlsKeyPlugin) return null;
+  try {
+    return await nativeMlsKeyPlugin.getDeviceInfo();
+  } catch {
+    // Device labels are informative only; failure must never block registration.
+    return null;
+  }
+}
+
+export const androidNativeMlsKeyBridge: NativeMlsKeyBridge | null = nativeMlsKeyPlugin
+  ? createCapacitorNativeMlsKeyBridge(nativeMlsKeyPlugin)
   : null;
 
 if (isAndroidNativeApp) {
