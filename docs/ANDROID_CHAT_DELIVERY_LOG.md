@@ -48,3 +48,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - It also verifies that background inbox sync defers while either invitation task owns that conversation.
 - Test file commit: `9d4c98d90965874ba90ca6f22a4867c8ec1775f7` (branch head verified).
 - PR #20 / VDS CI #642 was still in progress at the last status check. Do not copy its additional VDS transport changes until their current validation result is known.
+
+
+## Checkpoint: Draft validation PR opened
+- Opened Draft PR #21: https://github.com/cobaltdaniil-byte/sky-messenger/pull/21
+- Target is `feature/vds-node-migration`; no merge, deployment, or APK distribution performed.
+- Acceptance criteria explicitly cover direct send/receive, second-device Welcome + queued send, group send/receive, reconnect after app restart, and duplicate-safe delivery.
+- PR #21's initial Actions query returned no runs yet; validation is not claimed. Check PR-specific workflow runs next.
+- Current repair branch head before this log update: `626c8d44a0ad08d20c7d629b927190bb77e1af21`.
