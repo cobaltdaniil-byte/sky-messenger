@@ -838,6 +838,19 @@ async function requestDirectDeviceJoin(
   }>();
   if (existing) {
     if (existing.account_uuid === account.accountUuid && existing.device_uuid === requester.deviceId) {
+      // The first wake-up can be lost when the already-joined sibling device
+      // is backgrounded. The new device retries this durable pending request
+      // with bounded backoff, so replay the invalidation to wake the source
+      // again. No message or MLS key material is sent in this event.
+      try {
+        await publishLiveEvent(env, [account.accountUuid], {
+          type: "conversation.changed",
+          conversationId,
+          createdAt: Date.now(),
+        });
+      } catch {
+        // The pending invitation remains durable and will be retried.
+      }
       return json({ status: "pending", duplicate: true });
     }
 
