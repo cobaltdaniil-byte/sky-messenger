@@ -2947,6 +2947,15 @@ async function finalizeGroupInvitation(
             AND conversation.created_by = ?
             AND group_info.created_by_device_uuid = ?
           )
+          OR (
+            pending.account_uuid <> ?
+            AND EXISTS (
+              SELECT 1 FROM conversation_group_devices existing_member
+              WHERE existing_member.conversation_uuid = pending.conversation_uuid
+                AND existing_member.account_uuid = pending.account_uuid
+                AND existing_member.device_uuid <> package.device_uuid
+            )
+          )
         )
         AND (welcome_delivery.delivery_uuid IS NOT NULL OR device_welcome.delivery_uuid IS NOT NULL)
         AND (
@@ -2983,6 +2992,7 @@ async function finalizeGroupInvitation(
       account.accountUuid,
       account.accountUuid,
       senderDevice.deviceId,
+      account.accountUuid,
     ).first<InvitationMatch>();
 
     if (!match) {
