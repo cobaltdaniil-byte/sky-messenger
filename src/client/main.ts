@@ -6386,6 +6386,10 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
         item.ownerPublicId === conversation.other_public_id);
       if (!peerPackage) {
         mlsSetupStatus.textContent = "Ожидаем собеседника. Защищённое подключение завершится автоматически, когда он откроет чат.";
+        // Live invalidation events are best-effort. Keep rediscovering the
+        // recipient KeyPackage with bounded backoff if the one-time wake-up
+        // was missed while this device was suspended or offline.
+        scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
         return;
       }
       const invitationKey = conversation.conversation_uuid + ":peer:" + peerPackage.packageId;
