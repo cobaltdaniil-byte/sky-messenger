@@ -15,6 +15,10 @@ function device(overrides = {}) {
     lastSeenAt: 1_700_000_100_000,
     revokedAt: null,
     isCurrentDevice: true,
+    deviceType: "phone",
+    platformName: "Android 16",
+    modelName: "Samsung SM-S721B",
+    browserName: "Приложение SKY",
     ...overrides,
   };
 }
@@ -35,6 +39,21 @@ test("device management lists only validated public device metadata through same
   assert.equal(calls[0].init.method, "GET");
   assert.equal(calls[0].init.cache, "no-store");
   assert.equal(calls[0].init.credentials, "same-origin");
+});
+
+test("device management preserves human-readable platform, phone model and browser labels", async () => {
+  const api = createDeviceManagementApi(async () => new Response(JSON.stringify({
+    devices: [device({
+      deviceType: "computer",
+      platformName: "Windows",
+      modelName: "",
+      browserName: "Яндекс Браузер",
+    })],
+  }), { status: 200 }));
+  const [result] = await api.listDevices();
+  assert.equal(result.deviceType, "computer");
+  assert.equal(result.platformName, "Windows");
+  assert.equal(result.browserName, "Яндекс Браузер");
 });
 
 test("device management rejects malformed metadata instead of rendering untrusted values", async () => {
