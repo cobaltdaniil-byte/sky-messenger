@@ -393,6 +393,44 @@ class MemoryTransportDb {
             device_welcome_delivery_uuid: pending.welcomeDeliveryId,
           } : null;
         }
+        if (sql.startsWith("SELECT account_uuid, device_uuid FROM conversation_group_pending_invites")) {
+          const pending = db.groupPendingInvites.get(values[0]);
+          return pending ? {
+            account_uuid: pending.accountUuid,
+            device_uuid: pending.deviceId ?? null,
+          } : null;
+        }
+        if (sql.startsWith("SELECT 1 AS ok FROM mls_direct_device_memberships")) {
+          return db.directDeviceMemberships.has(values[0] + ":" + values[1] + ":" + values[2])
+            ? { ok: 1 } : null;
+        }
+        if (sql.includes("SELECT membership.device_uuid") &&
+            sql.includes("FROM mls_direct_device_memberships membership")) {
+          const [conversation, targetAccountUuid, requesterDeviceId] = values;
+          for (const targetDevice of db.devices.values()) {
+            if (targetDevice.active && targetDevice.accountUuid === targetAccountUuid &&
+                targetDevice.deviceId !== requesterDeviceId &&
+                db.directDeviceMemberships.has(
+                  conversation + ":" + targetAccountUuid + ":" + targetDevice.deviceId,
+                )) {
+              return { device_uuid: targetDevice.deviceId };
+            }
+          }
+          return null;
+        }
+        if (sql.includes("SELECT account_uuid, device_uuid, created_at, source_device_uuid") &&
+            sql.includes("FROM mls_direct_device_pending_invites")) {
+          const pending = db.directDevicePendingInvites.get(values[0]);
+          return pending ? {
+            account_uuid: pending.accountUuid,
+            device_uuid: pending.deviceId,
+            created_at: pending.createdAt,
+            source_device_uuid: pending.sourceDeviceId,
+            key_package_uuid: pending.keyPackageId,
+            commit_delivery_uuid: pending.commitDeliveryId,
+            device_welcome_delivery_uuid: pending.welcomeDeliveryId,
+          } : null;
+        }
         if (sql.includes("SELECT device_uuid FROM account_devices") &&
             sql.includes("revoked_at IS NULL") && sql.includes("account_uuid = ?")) {
           const device = db.devices.get(values[0]) ??
@@ -1867,6 +1905,64 @@ test("a retried pending direct-device join wakes the source sibling again", asyn
         item.event.conversationId === conversationId
       ),
       "a repeated pending request must wake the sibling that can issue the targeted Welcome",
+    );
+  } finally {
+    source.session.dispose();
+    requester.session.dispose();
+  }
+});
+
+test("a retried pending group-device join wakes the source sibling again", async () => {
+  const db = new MemoryTransportDb();
+  db.groupConversations.add(conversationId);
+  db.groupSchemaAvailable = true;
+  const source = await makeRegisteredTestDevice(
+    account,
+    "723e4567-e89b-42d3-a456-426614174221",
+  );
+  const requester = await makeRegisteredTestDevice(
+    account,
+    "723e4567-e89b-42d3-a456-426614174222",
+  );
+  const notifications = [];
+  activateTestDevice(db, account, requester);
+  db.devices.set(source.device.deviceId, source.device);
+  db.liveSessions.set(source.device.deviceId, Date.now() + 60_000);
+  db.groupDevices.add(
+    conversationId + ":" + account.accountUuid + ":" + source.device.deviceId,
+  );
+  db.groupPendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: account.accountUuid,
+    deviceId: null,
+  });
+
+  const env = {
+    DB: db,
+    LIVE_EVENTS: {
+      idFromName: (name) => name,
+      get: (name) => ({
+        async fetch(request) {
+          notifications.push({ room: name, event: await request.json() });
+          return Response.json({ ok: true, delivered: 1 });
+        },
+      }),
+    },
+  };
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/group-device-join`;
+
+  try {
+    const request = await makeSignedDeviceRequest(path, requester.session, { method: "POST" });
+    const response = await handleMlsTransportRequest(request, new URL(request.url), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, status: "pending", duplicate: true });
+    assert.ok(
+      notifications.some((item) =>
+        item.room === account.accountUuid + ":" + source.device.deviceId &&
+        item.event.type === "conversation.changed" &&
+        item.event.conversationId === conversationId
+      ),
+      "a repeated pending request must wake the sibling that can issue the group Welcome",
     );
   } finally {
     source.session.dispose();
