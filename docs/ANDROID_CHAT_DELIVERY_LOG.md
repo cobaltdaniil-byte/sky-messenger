@@ -222,3 +222,12 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Code commit: `97be020912a23f78fab5ee46dc7e4d97b67e0e28`; only `scripts/test-local-worker-auth-e2e.mjs` changed. The resulting blob SHA was re-read from GitHub.
 - Dedicated no-deploy validation workflow run #4 (`49107129026`) checked out that exact commit. Node setup and dependency installation passed; Chromium installation was active at the latest status query. The full `npm run check` and three-user group messaging assertions have not yet produced a result.
 - This is a test-harness correction, not proof of working group or Android delivery. PR #21 remains Draft and unmerged; no VDS/production deployment or APK distribution was performed.
+
+
+## Checkpoint: lost-response group-create test hardened; replacement run active
+- Commit `97be020912a23f78fab5ee46dc7e4d97b67e0e28` changes the group-create E2E to await a promise resolved by the Playwright route after it fulfills the deliberately lost response with synthetic HTTP 503.
+- It explicitly verifies that the server-created group response was intercepted, that the first response was 503, and that exactly one create request occurred before the UI retry path.
+- Previous run `49106853856` was cancelled when this newer code commit was pushed; it is not a product test failure.
+- Replacement run `49107129026` is active on commit `97be020912a23f78fab5ee46dc7e4d97b67e0e28`.
+- Replacement run has completed Node setup, dependency installation and Chromium installation; isolated local Worker/D1 preparation was active at the latest status check.
+- No three-user send/receive result is available yet.
