@@ -320,3 +320,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Traced the client path: authFlow.login returns the account object from the OPAQUE login-finish response; the login handler passes its ID to showAccount; the legacy recovery phrase handler reuses that captured name/ID when returning to the account screen. Both should render the same nine-digit ID.
 - Do not weaken the assertion or modify cryptographic authentication blindly. Next inspect auth-api account parsing and add diagnostics showing the actual server-returned ID, profile ID, account ID field and server status at the failing point.
 - The PWA test stops before the three-user group messaging scenario, so group browser send/receive remains unverified. No APK has been packaged.
+
+## Checkpoint: server login challenge identity mapping reviewed
+- In src/auth/handlers.ts startLogin, the normalized login digest selects one account row and stores that row's account_uuid in login_challenges; OPAQUE userIdentifier is set to the same account UUID.
+- finishLogin verifies the stored OPAQUE server state, creates the session for challenge.account_uuid, then selects the account row by that same UUID and returns publicAccount(account), where publicAccount maps id from accounts.public_id.
+- No obvious account-UUID/public-ID mix-up is present in these SQL paths. The mismatch is not yet explained.
+- Next inspect the PWA E2E's login variable and test sequencing for duplicate test accounts or a stale expected accountId; add safe diagnostic output for the actual login response account ID and rendered profile ID before any source changes.
