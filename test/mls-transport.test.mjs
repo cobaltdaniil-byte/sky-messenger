@@ -4115,8 +4115,10 @@ test("two MLS group managers complete encrypted send/receive through the real Wo
     const restartedB = makeManager(sessionB, masterB.masterKey, transportB);
     const historyA = await syncMlsConversation(restartedA, conversationId);
     const historyB = await syncMlsConversation(restartedB, conversationId);
-    assert.equal(historyA.messages.length, 2);
-    assert.equal(historyB.messages.length, 2);
+    assert.equal(historyA.messages.length, 3,
+      "the history must include both original messages and the new device's encrypted message");
+    assert.equal(historyB.messages.length, 3,
+      "the peer's history must include the message sent by the rejoined device");
     for (const message of [...historyA.messages, ...historyB.messages]) {
       message.message.fill(0);
       message.authenticatedData.fill(0);
