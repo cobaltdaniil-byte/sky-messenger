@@ -908,6 +908,34 @@ test("background direct-device rejoin selects only another device package after 
   assert.deepEqual(calls, ["loadGroup", "close", "listKeyPackages"]);
 });
 
+test("background direct-device rejoin can use a joined peer device when no sibling device is available", async () => {
+  const peerPackage = {
+    packageId: "a23e4567-e89b-42d3-a456-426614174109",
+    ownerPublicId: "123456789",
+    deviceId: "b23e4567-e89b-42d3-a456-426614174110",
+  };
+  const manager = {
+    async loadGroup(recordId) {
+      assert.equal(recordId, mlsConversationGroupRecordId(conversationId));
+      return { async close() {} };
+    },
+    async listKeyPackages(id, limit) {
+      assert.equal(id, conversationId);
+      assert.equal(limit, 20);
+      return [peerPackage];
+    },
+  };
+
+  const result = await findPendingDirectDeviceKeyPackage(
+    manager,
+    conversationId,
+    recipientPublicId,
+    deviceId,
+    "123456789",
+  );
+  assert.equal(result, peerPackage);
+});
+
 test("background direct-device rejoin fails closed when this device has no local MLS state", async () => {
   let listCalled = false;
   const manager = {
