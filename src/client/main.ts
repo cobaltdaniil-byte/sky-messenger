@@ -6534,11 +6534,13 @@ function queueBackgroundGroupInvitation(
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -6615,11 +6617,13 @@ function queueBackgroundDirectDeviceInvitation(
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -7226,7 +7230,9 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     return;
   }
   if (mlsSyncInFlight.has(conversationId) ||
-      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
+      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId) ||
+      backgroundGroupInvitationTasks.has(conversationId) ||
+      backgroundDirectDeviceInvitationTasks.has(conversationId)) {
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
@@ -7238,6 +7244,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
+  let shouldReconcileInvitation = false;
   let acceptedWelcomeAny = false;
   try {
     await retryMlsConversationOutboxAutomatically(manager, conversationId);
@@ -7264,18 +7271,28 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     }
     const backgroundConversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId);
-    if (backgroundConversation?.kind === "group") {
-      await queueBackgroundGroupInvitation(conversationId, true);
-    } else if (backgroundConversation?.kind === "direct") {
-      await queueBackgroundDirectDeviceInvitation(conversationId, true);
-    }
+    shouldReconcileInvitation = backgroundConversation?.kind === "group" ||
+      backgroundConversation?.kind === "direct";
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
   } finally {
+    // Release the inbox-sync reservation before starting an invitation. A queued
+    // invitation may already be waiting for this flag to clear; awaiting that
+    // invitation from inside this block would deadlock both operations.
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
     resumePendingBackgroundMlsSync(conversationId);
     flushPendingActiveMlsSync();
+  }
+
+  if (shouldReconcileInvitation) {
+    const backgroundConversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId);
+    if (backgroundConversation?.kind === "group") {
+      await queueBackgroundGroupInvitation(conversationId);
+    } else if (backgroundConversation?.kind === "direct") {
+      await queueBackgroundDirectDeviceInvitation(conversationId);
+    }
   }
 }
 

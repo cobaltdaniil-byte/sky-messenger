@@ -487,15 +487,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       refreshedSessionCookie.expires - Date.now() / 1000 > 360 * 24 * 60 * 60,
       "Opening SKY again must renew the long-lived session cookie",
     );
-    assert.ok(
-      (await page.locator("#account-copy").textContent())?.includes(accountId),
-      "A trusted browser reload must restore the same account",
-    );
     await page.waitForFunction(
-      () => document.querySelector("#server-status")?.textContent
-        ?.includes("Сессия восстановлена автоматически") === true,
-      null,
+      (expectedAccountId) =>
+        document.querySelector("#settings-account-id")?.textContent?.trim() === expectedAccountId &&
+        document.querySelector("#server-status")?.textContent
+          ?.includes("Сессия восстановлена автоматически") === true,
+      accountId,
       { timeout: 30000 },
+    );
+    assert.equal(
+      (await page.locator("#settings-account-id").textContent())?.trim(),
+      accountId,
+      "A trusted browser reload must restore the same account",
     );
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/auth/me" && response.status === 200
@@ -503,8 +506,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal((await inspectRememberedAccountKeyRecords(page)).length, 1,
       "Reload must preserve exactly one remembered account key");
 
-    // Logout lives in Profile, so open that view before using the control.
+    // Logout lives in the three-dot menu on the Settings home screen.
+    // Keep the home screen open and expand its native details menu first.
     await page.locator('[data-main-nav="profile"]').click();
+    const settingsMoreMenu = page.locator(".settings-more-menu");
+    const settingsMoreSummary = settingsMoreMenu.locator("summary");
+    await settingsMoreSummary.waitFor({ state: "visible", timeout: 10000 });
+    await settingsMoreSummary.click();
+    assert.equal(
+      await settingsMoreMenu.evaluate((element) => element instanceof HTMLDetailsElement && element.open),
+      true,
+      "The Settings more-actions menu must open before logout",
+    );
     await page.locator("#logout-button").waitFor({ state: "visible", timeout: 10000 });
 
     // Explicit logout must revoke the cookie and delete the remembered local key.
@@ -563,8 +576,11 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').fill(recoveryPhrase);
     await page.getByRole("button", { name: "Подтвердить прежнюю фразу" }).click();
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
-    const loggedInText = await page.locator("#account-copy").textContent();
-    assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
+    const loggedInSkyId = await page.locator("#settings-profile-id").textContent();
+    assert.ok(
+      loggedInSkyId?.includes(accountId),
+      "Password login must restore the same SKY account ID in the Settings profile header",
+    );
     const passwordLoginRecords = await inspectRememberedAccountKeyRecords(page);
     assert.equal(passwordLoginRecords.length, 1,
       "A successful password login must automatically persist exactly one account key");
@@ -575,9 +591,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       null,
       { timeout: 30000 },
     );
-    // The backup controls live in Profile, while showAccount() deliberately
-    // returns to Chats after password/recovery authentication.
+    // Backup controls are in Settings -> Data and memory. Authentication
+    // returns to Chats, so open that exact settings section before asserting.
     await page.locator('[data-main-nav="profile"]').click();
+    await page.locator("#settings-tab-data").click();
     await page.locator("#history-backup-save").waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await page.locator("#history-backup-save").isVisible(), true,
       "Authenticated account must show the manual backup action");
@@ -604,6 +621,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Legacy recovery enrollment must complete through the authenticated challenge endpoint",
     );
 
+    // The backup panel is a Settings sub-section. Return to the Settings
+    // home before opening its three-dot logout menu.
+    await page.locator("#settings-back-button").click();
+    const settingsMoreMenuAfterBackup = page.locator(".settings-more-menu");
+    const settingsMoreSummaryAfterBackup = settingsMoreMenuAfterBackup.locator("summary");
+    await settingsMoreSummaryAfterBackup.waitFor({ state: "visible", timeout: 10000 });
+    await settingsMoreSummaryAfterBackup.click();
+    assert.equal(
+      await settingsMoreMenuAfterBackup.evaluate((element) => element instanceof HTMLDetailsElement && element.open),
+      true,
+      "The Settings more-actions menu must open after leaving the data panel",
+    );
     await page.locator("#logout-button").click();
     await page.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
     const cookiesAfterLogout = await context.cookies(baseUrl);
@@ -2716,6 +2745,10 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-create-member").selectOption(accountAId);
     let droppedGroupCreationResponse = false;
     let groupCreationRequestCount = 0;
+    let resolveDroppedGroupCreationResponse = (_result) => {};
+    const droppedGroupCreationResponsePromise = new Promise((resolve) => {
+      resolveDroppedGroupCreationResponse = resolve;
+    });
     const groupCreationRoute = "**/api/v1/conversations/groups";
     await pageB.route(groupCreationRoute, async (route) => {
       const payload = route.request().postDataJSON();
@@ -2738,6 +2771,10 @@ async function runThreeUserPwaMessagingE2E(
             message: "Simulated loss of the successful group creation response",
           }),
         });
+        resolveDroppedGroupCreationResponse({
+          status: 503,
+          url: route.request().url(),
+        });
         return;
       }
       await route.fulfill({ response });
@@ -2746,6 +2783,11 @@ async function runThreeUserPwaMessagingE2E(
       "The group create button must be enabled after choosing an accepted contact");
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
+    const firstGroupCreateResponse = await droppedGroupCreationResponsePromise;
+    assert.equal(firstGroupCreateResponse.status, 503,
+      "The first group response must be deliberately lost after the server creates the group");
+    assert.equal(droppedGroupCreationResponse, true);
+    assert.equal(groupCreationRequestCount, 1);
     await pageB.waitForFunction(
       () => {
         const status = document.querySelector("#group-create-status")?.textContent ?? "";
