@@ -32,3 +32,14 @@ test("send-action in-flight state is isolated per conversation", () => {
   assert.match(main, /mlsMessageActionInFlight\.delete\(conversationId\)/);
   assert.doesNotMatch(main, /(?:let|var) mlsMessageActionInFlight = (?:true|false)/);
 });
+
+
+test("finishing an old conversation send cannot clear the newly active composer", () => {
+  const start = main.indexOf("async function sendMlsMessageFromComposer(): Promise<void> {");
+  const end = main.indexOf("\nasync function openConversation", start);
+  assert.ok(start >= 0 && end > start);
+  const send = main.slice(start, end);
+  assert.match(send, /if \(pendingMlsDraftSendConversationId === conversationId\)\s*\{\s*pendingMlsDraftSendConversationId = null/);
+  assert.match(send, /if \(activeConversationId === conversationId\) \{\s*if \(mlsMessageInput\.value === submissionText\) mlsMessageInput\.value = ""/);
+  assert.match(send, /if \(activeConversationId === conversationId\) \{\s*setMlsMessageStatus\(directConversation/);
+});
