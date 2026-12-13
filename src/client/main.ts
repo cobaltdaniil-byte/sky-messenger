@@ -505,32 +505,32 @@ app.innerHTML = `
                 <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
                   <button type="button" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" data-settings-tab="account" data-settings-title="Аккаунт">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M5.5 20c.5-3.5 2.7-5.3 6.5-5.3s6 1.8 6.5 5.3"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Аккаунт</strong><small>Имя, номер телефона и SKY ID</small></span>
+                    <span class="settings-tab-copy"><strong>Аккаунт</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-chats" aria-controls="settings-panel-chats" aria-selected="false" data-settings-tab="chats" data-settings-title="Настройки чатов">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5.5 4v-4.4A2.5 2.5 0 0 1 4 13.5z"/><path d="M8 8h8M8 11.5h5"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Настройки чатов</strong><small>Сообщения, оформление и история</small></span>
+                    <span class="settings-tab-copy"><strong>Настройки чатов</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" data-settings-tab="privacy" data-settings-title="Конфиденциальность">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5.5c0 4.5-2.6 7.7-7 9.5-4.4-1.8-7-5-7-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Конфиденциальность</strong><small>Кто видит данные и как защищён аккаунт</small></span>
+                    <span class="settings-tab-copy"><strong>Конфиденциальность</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-notifications" aria-controls="settings-panel-notifications" aria-selected="false" data-settings-tab="notifications" data-settings-title="Уведомления">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-2.5 7-2.5 8.5h17C20.5 16 18 16 18 9ZM10 21h4"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Уведомления</strong><small>Звуки и системные оповещения</small></span>
+                    <span class="settings-tab-copy"><strong>Уведомления</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device" data-settings-title="Устройства">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Устройства</strong><small>Активные сеансы и защита устройств</small></span>
+                    <span class="settings-tab-copy"><strong>Устройства</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language" data-settings-title="Язык">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h10M9 3v2c0 5-2.3 8-6 10M5 9c1 2.2 3 4 5.5 5M13 20l4-10 4 10M14.5 17h5"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Язык</strong><small>Язык интерфейса SKY</small></span>
+                    <span class="settings-tab-copy"><strong>Язык</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                 </nav>
