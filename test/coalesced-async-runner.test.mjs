@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCoalescedAsyncRunner } from "../.test-build/src/client/coalesced-async-runner.js";
+import {
+  createCoalescedAsyncRunner,
+  createKeyedCoalescedAsyncRunner,
+} from "../.test-build/src/client/coalesced-async-runner.js";
 
 function deferred() {
   let resolve;
