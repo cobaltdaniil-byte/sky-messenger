@@ -312,3 +312,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - `showAccount(name, id, ...)` sets `#settings-account-id` to `id` and `#settings-profile-id` to `SKY ID · ${id}` synchronously. The observed assertion may be premature if a different UI transition exposed `#account-panel` before the correct account was installed, or it may reveal a genuine wrong-account/profile restore bug.
 - Do not weaken the assertion. Inspect the password-login + legacy recovery enrollment path and capture the actual displayed ID/status before deciding whether the product code or test wait is wrong.
 - The run stopped before the three-user group messaging scenario; group PWA send/receive remains unverified by CI.
+
+## Checkpoint: password-login account ID mismatch still unresolved
+- Validation run 49107927791 passed all 413 unit tests, migration checks, Wrangler Worker dry-run and local Worker/D1 MLS E2E, including two-way encrypted message exchange and post-restart delivery.
+- The Settings three-dot logout menu now opens correctly and the logout step passed.
+- PWA auth E2E then failed at scripts/test-local-worker-auth-e2e.mjs line 580: after password login and confirmation of the original recovery phrase, the displayed settings profile ID did not match the originally registered account ID.
+- Traced the client path: authFlow.login returns the account object from the OPAQUE login-finish response; the login handler passes its ID to showAccount; the legacy recovery phrase handler reuses that captured name/ID when returning to the account screen. Both should render the same nine-digit ID.
+- Do not weaken the assertion or modify cryptographic authentication blindly. Next inspect auth-api account parsing and add diagnostics showing the actual server-returned ID, profile ID, account ID field and server status at the failing point.
+- The PWA test stops before the three-user group messaging scenario, so group browser send/receive remains unverified. No APK has been packaged.
