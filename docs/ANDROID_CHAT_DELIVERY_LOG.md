@@ -283,3 +283,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Corrected the test: open Profile, wait for `.settings-more-menu > summary`, click it, assert the parent `HTMLDetailsElement.open === true`, then wait for `#logout-button`.
 - Test-only commit: `3d991edee88c92e05a3514ced3db00ddc191fcae`; branch SHA verified.
 - New full validation run `49107927791` started on that test fix commit. No product UI or messaging source changed in this commit.
+
+
+## Checkpoint: full validation restarted after native details-menu test fix
+- New validation run `49107927791` uses test fix commit `3d991edee88c92e05a3514ced3db00ddc191fcae`.
+- Node 22, dependency installation, Chromium installation and isolated local Worker/D1 preparation completed successfully.
+- The combined `npm run check` step is now active; no failed step has been reported at this checkpoint.
+- Wait for terminal result. The test should now pass the Settings logout-menu interaction and proceed to the group/direct PWA messaging E2E.
