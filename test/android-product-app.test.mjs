@@ -21,15 +21,16 @@ test("SKY Android is an installable launcher application with separate package i
   assert.match(androidBuild, /applicationId = "com\.sky\.messenger\.app"/);
   assert.match(androidBuild, /applicationIdSuffix = "\.multi"/);
   assert.match(androidBuild, /versionCode = skyBuildNumber/);
-  assert.match(androidBuild, /release \\{[\\s\\S]*signingConfig = signingConfigs\\.getByName\\("release"\\)/);
+  assert.match(androidBuild, /release \{[\s\S]*signingConfig = signingConfigs\.getByName\("release"\)/);
   assert.match(androidBuild, /appLabel"] = "SKY MESSENGER"/);
+  assert.match(workflow, /Provision or retrieve the persistent Android release signing key/);
   assert.match(workflow, /SKY_RELEASE_STORE_FILE/);
   assert.match(workflow, /SKY_RELEASE_STORE_PASSWORD/);
   assert.match(workflow, /EXPECTED_CERT_SHA256/);
   assert.match(workflow, /APKSIGNER=.*apksigner/);
   assert.match(workflow, /verify --verbose --print-certs/);
   assert.match(workflow, /assembleRelease/);
-  assert.match(workflow, /app-release\\.apk/);
+  assert.match(workflow, /app-release\.apk/);
   assert.doesNotMatch(workflow, /SKY_ANDROID_KEYSTORE_B64/);
   assert.doesNotMatch(workflow, /assembleDebug/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
