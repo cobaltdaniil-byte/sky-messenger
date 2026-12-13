@@ -40,3 +40,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - PR #20 changes the VDS MLS transport/handler behavior for device-targeted Welcome recovery and also changes client MLS locking/transport coordination. These changes are potentially required for reliable multi-device direct and group conversations; they must not be silently omitted from the Android release path.
 - PR #20 CI run #642 was still running when checked. Earlier run #641 failed at a broken Playwright response matcher (`$ is not defined`), not at encryption or transport assertions.
 - Next: wait for #642's concrete result; if its source changes are green, integrate the VDS Welcome/transport fix into this Android repair branch and rerun Android/client checks. Do not merge either PR to the shared base or deploy production as part of this step.
+
+
+## Checkpoint: background queue regression test added
+- Added `test/android-mls-background-queue.test.mjs`.
+- It verifies that both group-invitation and direct-device-invitation task success/failure finalizers release their task marker and replay a pending background sync.
+- It also verifies that background inbox sync defers while either invitation task owns that conversation.
+- Test file commit: `9d4c98d90965874ba90ca6f22a4867c8ec1775f7` (branch head verified).
+- PR #20 / VDS CI #642 was still in progress at the last status check. Do not copy its additional VDS transport changes until their current validation result is known.
