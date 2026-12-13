@@ -1,5 +1,6 @@
 package com.sky.messenger.nativeapp.crypto
 
+import com.sky.messenger.nativeapp.recovery.SkyRecoveryPhrase
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.text.Normalizer
