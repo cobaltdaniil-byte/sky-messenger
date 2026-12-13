@@ -2513,3 +2513,12 @@
 - Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
 - Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
 - The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
+
+
+## 13 декабря 2026 — ремонт личной и групповой MLS-доставки (PR #22)
+
+- Создана отдельная ветка `fix/vds-chat-delivery-2026-12-13` от актуального VDS HEAD `b023ff8530ad2364d5551afa5c996b585dee0f37`; открыт Draft PR #22 в `feature/vds-node-migration`. Не использовать для слияния в `main`.
+- Исправлена координация фонового MLS inbox sync и Commit/Welcome: синхронизация откладывается при активном приглашении/отправке, а после завершения direct-device или group invitation отложенная синхронизация возобновляется. Commit: `31d38205c8de087109fa698e43f842118d96594d`; регрессионные проверки: `b90a357cffd582f1ef609a0c48065a31fb875390`.
+- Дополнительно перенесён подтверждённый порядок подключения новых устройств: прямое устройство сначала публикует свежий KeyPackage, затем запрашивает direct Welcome; устройство группового rejoin публикует KeyPackage до пробуждения уже подключённого участника. Новый прямой девайс аккаунта-создателя тоже может опубликовать собственный пакет, не создавая новую MLS-группу. Commit: `e03e65d4daf7f1eaf57d89622bca46133549d751`; тесты порядка: `fa1eb8cbee597720e22ce65f1ee6a257cc4fc581`.
+- Текущий scope PR: только `src/client/main.ts` и два регрессионных тест-файла плюс этот журнал. Live VDS, PostgreSQL production, Cloudflare production и APK не изменялись.
+- Ограничение приёмки: unit/typecheck и миграционный набор ранее проходили в VDS run #644 на более раннем SHA, но 3-user Chromium E2E ещё выполнялся; изменения после этого прогона добавлены отдельно. Новый результат не объявлять успешным до CI на текущем HEAD и фактического Android handshake. APK не собирать и не выдавать как готовый до подтверждения доставки на двух устройствах.
