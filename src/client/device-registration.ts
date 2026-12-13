@@ -16,7 +16,8 @@ import {
   type NativeMlsKeyScope,
 } from "./mls-native-key-handles.js";
 import { createNativeEd25519SignatureProvider } from "./mls-native-signature-provider.js";
-import { androidNativeMlsKeyBridge } from "./android-native-runtime.js";
+import { androidNativeMlsKeyBridge, getNativeAndroidDeviceInfo } from "./android-native-runtime.js";
+import { createDeviceDisplayMetadata } from "./device-metadata.js";
 import {
   createIndexedDbDeviceKeyStore,
   type DeviceKeyStore,
@@ -263,11 +264,15 @@ export function createDeviceRegistrationManager(
         const publicKey = toBase64Url(activeSignatureKeyPair.publicKey);
         const payload = deviceRegistrationPayload(accountPublicId, deviceId, publicKey, challenge);
         const signature = toBase64Url(await cipherSuite.signature.sign(activeSignatureKeyPair.signKey, payload));
+        const deviceInfo = createDeviceDisplayMetadata(
+          typeof navigator === "undefined" ? "" : navigator.userAgent,
+          await getNativeAndroidDeviceInfo(),
+        );
 
         const registration = await postJson(
           dependencies.fetcher,
           "/api/v1/devices/register",
-          { deviceId, publicKey, challenge, signature },
+          { deviceId, publicKey, challenge, signature, deviceInfo },
         );
 
         if (!registration.response.ok) {
