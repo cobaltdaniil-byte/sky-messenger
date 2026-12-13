@@ -1,6 +1,8 @@
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use generic_array::{ArrayLength, GenericArray};
+use ed25519_dalek::{Signer, SigningKey};
+use hkdf::Hkdf;
 use jni::objects::{JByteArray, JObject};
 use jni::sys::jbyteArray;
 use jni::JNIEnv;
@@ -61,6 +63,61 @@ fn memory_constrained_ksf() -> Result<SkyArgon2Ksf, &'static str> {
     Ok(SkyArgon2Ksf {
         argon: Argon2::new(Algorithm::Argon2id, Version::V0x13, params),
     })
+}
+
+const RECOVERY_AUTH_SALT: &[u8] = b"SKY-MESSENGER|RECOVERY-AUTH|HKDF-SALT|v1";
+const RECOVERY_AUTH_INFO: &[u8] = b"SKY-MESSENGER|RECOVERY-AUTH|ED25519-SEED|v1";
+
+fn derive_recovery_signing_seed(bip39_seed: &[u8]) -> Result<Zeroizing<[u8; 32]>, &'static str> {
+    if bip39_seed.len() != 64 {
+        return Err("recovery_bip39_seed_length_invalid");
+    }
+    let hkdf = Hkdf::<sha2::Sha256>::new(Some(RECOVERY_AUTH_SALT), bip39_seed);
+    let mut signing_seed = Zeroizing::new([0u8; 32]);
+    hkdf.expand(RECOVERY_AUTH_INFO, signing_seed.as_mut())
+        .map_err(|_| "recovery_auth_hkdf_failed")?;
+    Ok(signing_seed)
+}
+
+fn recovery_public_key(bip39_seed: &[u8]) -> Result<Value, &'static str> {
+    let signing_seed = derive_recovery_signing_seed(bip39_seed)?;
+    let signing_key = SigningKey::from_bytes(signing_seed.as_ref());
+    Ok(json!({
+        "success": true,
+        "publicKey": URL_SAFE_NO_PAD.encode(signing_key.verifying_key().to_bytes())
+    }))
+}
+
+fn decode_recovery_token(value: &[u8]) -> Result<String, &'static str> {
+    let text = std::str::from_utf8(value).map_err(|_| "recovery_challenge_not_utf8")?;
+    if text.len() != 43 || !text.bytes().all(|byte|
+        byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+    ) {
+        return Err("recovery_challenge_format_invalid");
+    }
+    let decoded = URL_SAFE_NO_PAD.decode(text)
+        .map_err(|_| "recovery_challenge_format_invalid")?;
+    if decoded.len() != 32 || URL_SAFE_NO_PAD.encode(&decoded) != text {
+        return Err("recovery_challenge_format_invalid");
+    }
+    Ok(text.to_owned())
+}
+
+fn sign_recovery_challenge(
+    bip39_seed: &[u8],
+    challenge_id: &[u8],
+    challenge_nonce: &[u8],
+) -> Result<Value, &'static str> {
+    let id = decode_recovery_token(challenge_id)?;
+    let nonce = decode_recovery_token(challenge_nonce)?;
+    let signing_seed = derive_recovery_signing_seed(bip39_seed)?;
+    let signing_key = SigningKey::from_bytes(signing_seed.as_ref());
+    let message = format!("SKY-MESSENGER|RECOVERY-AUTH|v1|{}|{}", id, nonce);
+    let signature = signing_key.sign(message.as_bytes());
+    Ok(json!({
+        "success": true,
+        "signature": URL_SAFE_NO_PAD.encode(signature.to_bytes())
+    }))
 }
 
 fn decode_protocol_value(value: &[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str> {
@@ -250,9 +307,78 @@ pub extern "system" fn Java_com_sky_messenger_nativeapp_crypto_OpaqueNative_nati
     })
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_nativeapp_recovery_SkyRecoveryAuthNative_nativeRecoveryPublicKey(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    seed: JByteArray<'_>,
+) -> jbyteArray {
+    return_json(env, |env| {
+        let seed = read_jbyte_array(env, seed)?;
+        recovery_public_key(&seed)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_nativeapp_recovery_SkyRecoveryAuthNative_nativeSignRecoveryChallenge(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    seed: JByteArray<'_>,
+    challenge_id: JByteArray<'_>,
+    challenge_nonce: JByteArray<'_>,
+) -> jbyteArray {
+    return_json(env, |env| {
+        let seed = read_jbyte_array(env, seed)?;
+        let challenge_id = read_jbyte_array(env, challenge_id)?;
+        let challenge_nonce = read_jbyte_array(env, challenge_nonce)?;
+        sign_recovery_challenge(&seed, &challenge_id, &challenge_nonce)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_auth_hkdf_matches_the_sky_v1_vector() {
+        let seed: Vec<u8> = (0u8..64u8).collect();
+        let derived = derive_recovery_signing_seed(&seed).expect("derive recovery signing seed");
+        assert_eq!(
+            derived.iter().map(|byte| format!("{:02x}", byte)).collect::<String>(),
+            "38604024594fbb7c4e13baf4a35b6ef6524e4f862688d43608afc6afe52ecdba"
+        );
+    }
+
+    #[test]
+    fn recovery_challenge_signature_is_deterministic_and_verifiable() {
+        let seed: Vec<u8> = (0u8..64u8).collect();
+        let id = URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let nonce = URL_SAFE_NO_PAD.encode([9u8; 32]);
+        let first = sign_recovery_challenge(&seed, id.as_bytes(), nonce.as_bytes())
+            .expect("sign challenge");
+        let second = sign_recovery_challenge(&seed, id.as_bytes(), nonce.as_bytes())
+            .expect("sign challenge again");
+        assert_eq!(first["signature"], second["signature"]);
+        let signing_seed = derive_recovery_signing_seed(&seed).expect("derive seed");
+        let key = SigningKey::from_bytes(signing_seed.as_ref());
+        let signature_bytes = URL_SAFE_NO_PAD.decode(first["signature"].as_str().unwrap()).unwrap();
+        let signature = ed25519_dalek::Signature::from_slice(&signature_bytes).unwrap();
+        let message = format!(
+            "SKY-MESSENGER|RECOVERY-AUTH|v1|{}|{}",
+            id, nonce
+        );
+        key.verifying_key().verify_strict(message.as_bytes(), &signature)
+            .expect("strict Ed25519 verification");
+    }
+
+    #[test]
+    fn recovery_challenge_rejects_noncanonical_tokens() {
+        let seed: Vec<u8> = (0u8..64u8).collect();
+        assert_eq!(
+            sign_recovery_challenge(&seed, b"not-a-token", b"also-not-a-token").unwrap_err(),
+            "recovery_challenge_format_invalid"
+        );
+    }
 
     #[test]
     fn native_registration_start_returns_protocol_state_and_request() {
