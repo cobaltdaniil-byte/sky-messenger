@@ -24,7 +24,8 @@ test("SKY Android is an installable launcher application with separate package i
   assert.match(androidBuild, /appLabel"] = "SKY MESSENGER"/);
   assert.match(workflow, /SKY_ANDROID_KEYSTORE_B64/);
   assert.match(workflow, /SKY_ANDROID_KEYSTORE_PASSWORD/);
-  assert.match(workflow, /apksigner verify --verbose --print-certs/);
+  assert.match(workflow, /APKSIGNER=.*apksigner/);
+  assert.match(workflow, /"\\$APKSIGNER" verify --verbose --print-certs/);
   assert.match(workflow, /app-debug\.apk\.signer\.txt/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
