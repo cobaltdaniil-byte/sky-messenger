@@ -7901,7 +7901,9 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       online: navigator.onLine,
       mlsJoined: activeMlsJoined,
     });
-    pendingMlsDraftSendConversationId = null;
+    if (pendingMlsDraftSendConversationId === conversationId) {
+      pendingMlsDraftSendConversationId = null;
+    }
     try {
       await removePendingMlsDraft(conversationId);
     } catch (cleanupError) {
@@ -7909,10 +7911,14 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // separately rather than presenting a successful local queue as a send failure.
       console.warn("[SKY] Could not remove the consumed pending message draft:", publicError(cleanupError));
     }
-    mlsMessageInput.value = "";
-    setMlsMessageStatus(directConversation
-      ? "Сообщение отправляется…"
-      : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
+    // The composer is shared by the visible chat. Do not clear another
+    // conversation's text, or text typed after this submission was captured.
+    if (activeConversationId === conversationId) {
+      if (mlsMessageInput.value === submissionText) mlsMessageInput.value = "";
+      setMlsMessageStatus(directConversation
+        ? "Сообщение отправляется…"
+        : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
+    }
     recordMessagingDiagnostic("info", "send.server_delivery_started", "Началась передача уже зашифрованного пакета серверу.", {
       conversationKind: activeConversation?.kind,
       online: navigator.onLine,
