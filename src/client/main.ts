@@ -2883,13 +2883,31 @@ function formatDeviceTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
+function managedDeviceTitle(device: ManagedDevice): string {
+  if (device.deviceType === "phone") return device.modelName || "Телефон";
+  if (device.deviceType === "tablet") return device.modelName || "Планшет";
+  if (device.deviceType === "computer") return device.platformName || "Компьютер";
+  if (device.deviceType === "browser") return device.browserName || "Браузер";
+  return device.platformName || "Устройство";
+}
+
+function managedDeviceDetails(device: ManagedDevice): string {
+  if (device.deviceType === "phone" || device.deviceType === "tablet") {
+    return device.platformName || "Мобильное устройство";
+  }
+  if (device.deviceType === "computer") {
+    return [device.platformName, device.browserName].filter(Boolean).join(" · ") || "Компьютер";
+  }
+  return [device.platformName, device.browserName].filter(Boolean).join(" · ") || "Браузер";
+}
+
 function renderManagedDevices(devices: ManagedDevice[]): void {
   if (!deviceManagementList) return;
   deviceManagementList.replaceChildren();
   if (devices.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = "Для аккаунта ещё не зарегистрировано ни одного устройства.";
+    empty.textContent = "Пока нет подключённых устройств.";
     deviceManagementList.append(empty);
     return;
   }
@@ -2903,37 +2921,32 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
     const heading = document.createElement("div");
     heading.className = "device-item-heading";
     const title = document.createElement("strong");
-    title.textContent = device.isCurrentDevice ? "Это текущее устройство" : "Устройство аккаунта";
+    title.textContent = managedDeviceTitle(device);
     heading.append(title);
 
     const state = document.createElement("span");
     state.className = "device-state";
     if (device.revokedAt !== null) {
       state.dataset.state = "revoked";
-      state.textContent = `Отозвано ${formatDeviceTimestamp(device.revokedAt)}`;
+      state.textContent = "Отключено";
     } else if (device.isCurrentDevice) {
       state.dataset.state = "current";
-      state.textContent = "Текущая сессия";
+      state.textContent = "Это устройство";
     } else {
       state.dataset.state = "active";
-      state.textContent = "Активно";
+      state.textContent = "Подключено";
     }
     heading.append(state);
     item.append(heading);
 
-    const fingerprint = document.createElement("span");
-    fingerprint.className = "item-meta";
-    fingerprint.textContent = `Отпечаток ключа: ${device.fingerprint.slice(0, 12)}…`;
-    item.append(fingerprint);
-
-    const created = document.createElement("span");
-    created.className = "item-meta";
-    created.textContent = `Добавлено: ${formatDeviceTimestamp(device.createdAt)}`;
-    item.append(created);
+    const details = document.createElement("span");
+    details.className = "item-meta";
+    details.textContent = managedDeviceDetails(device);
+    item.append(details);
 
     const lastSeen = document.createElement("span");
     lastSeen.className = "item-meta";
-    lastSeen.textContent = `Последнее подтверждение: ${formatDeviceTimestamp(device.lastSeenAt)}`;
+    lastSeen.textContent = "Последняя активность: " + formatDeviceTimestamp(device.lastSeenAt);
     item.append(lastSeen);
 
     if (device.revokedAt === null && !device.isCurrentDevice) {
@@ -2941,11 +2954,11 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
       revokeButton.type = "button";
       revokeButton.className = "small-action device-revoke-button";
       revokeButton.dataset.deviceId = device.id;
-      revokeButton.textContent = "Отозвать устройство";
+      revokeButton.textContent = "Завершить сеанс";
       revokeButton.disabled = deviceManagementBusy;
       revokeButton.addEventListener("click", async () => {
         if (deviceManagementBusy || !window.confirm(
-          "Отозвать это устройство? Его сессия завершится, а доступ к новым MLS-доставкам будет закрыт.",
+          "Отключить это устройство от аккаунта SKY? Доступ к новым сообщениям на нём будет закрыт.",
         )) return;
         await revokeManagedDevice(device.id);
       });
@@ -2955,7 +2968,7 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
       retryButton.type = "button";
       retryButton.className = "small-action device-mls-retry-button";
       retryButton.dataset.deviceId = device.id;
-      retryButton.textContent = "Повторить MLS-проверку";
+      retryButton.textContent = "Повторить очистку защищённых групп";
       retryButton.disabled = deviceManagementBusy;
       retryButton.addEventListener("click", () => void retryManagedDeviceMlsCleanup(device.id));
       item.append(retryButton);
