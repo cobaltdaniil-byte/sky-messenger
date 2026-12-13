@@ -184,3 +184,12 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - It verifies a second creator-account device cannot read group deliveries before receiving its own Welcome and cannot inherit the original device's invite/rename authority.
 - It continues through serialized third-member invitation handling; the invitee is intentionally taken offline to test pending-slot cancellation/retry behavior.
 - Validation run `49106853856` remains the active full-suite run; no final result yet.
+
+
+## Checkpoint: third participant Welcome/rejoin path inspected
+- The third member is deliberately offline while the creator reserves the pending invite slot.
+- The server must return HTTP 201 for the first invite, HTTP 200 + `duplicate: true` for the same pending target, and HTTP 409 for a concurrent second target.
+- After the invitee reconnects, its own device must receive and accept its targeted Welcome; the test waits for roster `joined` and composer availability on creator + both invitees.
+- All three clients then check the roster and creator/owner role invariants. Non-creator invitees cannot add/remove members or rename the group.
+- The test also dispatches a foreground visibility reconciliation on the third client and waits for all three composers to become ready.
+- Current run `49106853856` has passed setup, dependency install, Chromium install and local D1 preparation; its full `npm run check` step is active with no failed step reported yet.
