@@ -932,6 +932,15 @@ async function listKeyPackages(
             )
           )
           AND (
+            kp.account_uuid = ?
+            OR NOT EXISTS (
+              SELECT 1 FROM mls_direct_device_memberships already_joined
+              WHERE already_joined.conversation_uuid = ?
+                AND already_joined.account_uuid = kp.account_uuid
+                AND already_joined.device_uuid = kp.device_uuid
+            )
+          )
+          AND (
             NOT EXISTS (
               SELECT 1 FROM conversations group_conversation
               WHERE group_conversation.conversation_uuid = ?
@@ -966,6 +975,7 @@ async function listKeyPackages(
       `).bind(
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.deviceId, account.accountUuid,
+        conversationId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.accountUuid,
         account.deviceId, conversationId, conversationId, limit,
       ).all<OpaqueRow>()
@@ -1062,6 +1072,15 @@ async function claimKeyPackage(
             )
         )
       )
+      AND (
+        mls_key_packages.account_uuid = ?
+        OR NOT EXISTS (
+          SELECT 1 FROM mls_direct_device_memberships already_joined
+          WHERE already_joined.conversation_uuid = ?
+            AND already_joined.account_uuid = mls_key_packages.account_uuid
+            AND already_joined.device_uuid = mls_key_packages.device_uuid
+        )
+      )
       AND EXISTS (
         SELECT 1 FROM conversation_members requester
         WHERE requester.conversation_uuid = ?
@@ -1108,6 +1127,8 @@ async function claimKeyPackage(
     conversationId,
     requester.deviceId,
     account.accountUuid,
+    account.accountUuid,
+    conversationId,
     conversationId,
     account.accountUuid,
     conversationId,
