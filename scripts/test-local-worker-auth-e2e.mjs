@@ -621,6 +621,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Legacy recovery enrollment must complete through the authenticated challenge endpoint",
     );
 
+    // The backup panel is a Settings sub-section. Return to the Settings
+    // home before opening its three-dot logout menu.
+    await page.locator("#settings-back-button").click();
+    const settingsMoreMenuAfterBackup = page.locator(".settings-more-menu");
+    const settingsMoreSummaryAfterBackup = settingsMoreMenuAfterBackup.locator("summary");
+    await settingsMoreSummaryAfterBackup.waitFor({ state: "visible", timeout: 10000 });
+    await settingsMoreSummaryAfterBackup.click();
+    assert.equal(
+      await settingsMoreMenuAfterBackup.evaluate((element) => element instanceof HTMLDetailsElement && element.open),
+      true,
+      "The Settings more-actions menu must open after leaving the data panel",
+    );
     await page.locator("#logout-button").click();
     await page.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
     const cookiesAfterLogout = await context.cookies(baseUrl);
