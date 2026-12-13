@@ -398,23 +398,39 @@ test("browser MLS transport targets Welcome delivery to one public account ID", 
       /supported only for Welcome or Commit/u,
     );
 
-    const welcomePollApi = createMlsTransportApi(async () => new Response(JSON.stringify({
-      deliveries: [{
-        deliveryId,
-        clientMessageId: "welcome-client-message-0003",
-        type: "welcome",
-        senderPublicId: "123456789",
-        keyPackageId: packageId,
-        digest: await digest(welcomeBytes),
-        payload: Buffer.from(welcomeBytes).toString("base64url"),
-        createdAt: 100,
-        expiresAt: 200,
-      }],
-      nextCursor: null,
-    }), { status: 200, headers: { "Content-Type": "application/json" } }), session);
-    const welcomePoll = await welcomePollApi.pollDeliveries(conversationId);
+    let welcomePollUrl = "";
+    const welcomePollApi = createMlsTransportApi(async (url, init) => {
+      welcomePollUrl = url;
+      assert.equal(init.method, "GET");
+      assert.equal(init.credentials, "same-origin");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("Accept"), "application/json");
+      assert.equal(headers.get("X-SKY-Device-ID"), deviceId);
+      assert.ok(headers.get("X-SKY-Device-Signature"));
+      return new Response(JSON.stringify({
+        deliveries: [{
+          deliveryId,
+          clientMessageId: "welcome-client-message-0003",
+          type: "welcome",
+          senderPublicId: "123456789",
+          keyPackageId: packageId,
+          digest: await digest(welcomeBytes),
+          payload: Buffer.from(welcomeBytes).toString("base64url"),
+          createdAt: 100,
+          expiresAt: 200,
+        }],
+        nextCursor: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }, session);
+    const welcomePoll = await welcomePollApi.pollDeliveries(conversationId, undefined, 25, "welcome");
+    assert.equal(welcomePollUrl,
+      `/api/v1/conversations/${conversationId}/mls/deliveries?limit=25&type=welcome`);
     assert.equal(welcomePoll.deliveries[0].keyPackageId, packageId);
     assert.equal(welcomePoll.deliveries[0].type, "welcome");
+    await assert.rejects(
+      () => welcomePollApi.pollDeliveries(conversationId, undefined, 25, "not-a-packet-type"),
+      /Invalid MLS delivery packet type filter/u,
+    );
 
     const missingKeyPackageApi = createMlsTransportApi(async () => new Response(JSON.stringify({
       deliveries: [{
