@@ -221,7 +221,7 @@ class MemoryTransportDb {
           const [
             conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId,
             now, senderDeviceForExclusion, requesterAccountUuid, pendingConversation,
-            directPendingConversation, directSourceDeviceId,
+            directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
             groupConversation, pendingGroupConversation,
           ] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
@@ -231,7 +231,7 @@ class MemoryTransportDb {
           const pendingGroupInvite = db.groupPendingInvites.get(pendingGroupConversation);
           const pendingDirectInvite = db.directDevicePendingInvites.get(directPendingConversation);
           const directSourceJoined = db.directDeviceMemberships.has(
-            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+            directPendingConversation + ":" + directSourceAccountUuid + ":" + directSourceDeviceId,
           );
           const queryConditions = {
             packageFound: Boolean(pkg),
@@ -896,7 +896,7 @@ class MemoryTransportDb {
           const [
             claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
             requesterAccountUuid, pendingConversation, pendingAccountUuid,
-            directPendingConversation, directSourceDeviceId,
+            directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
             requesterConversation, requesterAccountForMembership,
             groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
             ownerConversation,
@@ -910,7 +910,7 @@ class MemoryTransportDb {
             requesterJoinedConversation + ":" + requesterJoinedAccount + ":" + requesterJoinedDevice,
           );
           const directSourceJoined = db.directDeviceMemberships.has(
-            directPendingConversation + ":" + requesterAccountUuid + ":" + directSourceDeviceId,
+            directPendingConversation + ":" + directSourceAccountUuid + ":" + directSourceDeviceId,
           );
           const groupSameAccountJoinAllowed =
             pending?.accountUuid === pendingAccountUuid && pending.deviceId === null &&
