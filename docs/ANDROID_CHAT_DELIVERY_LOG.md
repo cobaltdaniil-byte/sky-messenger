@@ -255,3 +255,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Test correction commit: `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`; resulting file blob SHA `eac34ef2a8d4ff8bd3455b77a40bac1d4fa59fb8`, verified by fetching it again.
 - Dedicated no-deploy workflow run #5 (`49107492470`) started for this exact commit. No result is claimed yet. The three-user browser group send/receive scenario remains unverified until the auth E2E advances to it.
 - PR #21 remains Draft and unmerged. No VDS/production deployment, production database mutation, or APK packaging/distribution was performed.
+
+
+## Checkpoint: auth reload assertion passed; logout test selector repaired
+- Replacement run `49107129026` passed the 413 unit tests, migration checks, Worker dry-run and local Worker/D1 MLS E2E (including bidirectional two-device MLS messaging and post-restart delivery).
+- It then stopped in the PWA auth test because `#logout-button` remained hidden in the Settings home view; the test attempted to wait for it without opening its Account section.
+- Commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90` fixes the test path by opening the Settings Account tab before waiting for the logout control. This is a test-selector correction, not an application UI change.
+- Documentation checkpoint `8958d182450543e270101e224abb468d8fee3877` records that test fix.
+- New validation run `49107492470` started on the corrected test commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`. It must reach and pass the three-user group E2E before APK packaging.
