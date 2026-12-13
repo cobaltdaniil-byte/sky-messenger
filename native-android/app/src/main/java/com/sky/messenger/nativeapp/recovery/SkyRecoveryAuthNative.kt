@@ -10,8 +10,13 @@ class SkyRecoveryAuthException(val code: String) : Exception(code)
  * The BIP-39 phrase/seed never leaves this process; JNI clears its input copies.
  */
 object SkyRecoveryAuthNative {
-    init {
+    private val nativeLibraryLoaded by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         System.loadLibrary("sky_opaque_native")
+        true
+    }
+
+    private fun ensureNativeLibraryLoaded() {
+        nativeLibraryLoaded
     }
 
     private external fun nativeRecoveryPublicKey(seed: ByteArray): ByteArray
@@ -68,6 +73,7 @@ object SkyRecoveryAuthNative {
             throw SkyRecoveryAuthException("recovery_phrase_invalid")
         }
         return try {
+            ensureNativeLibraryLoaded()
             operation(seed)
         } finally {
             seed.fill(0)
