@@ -7361,12 +7361,17 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     let existingDeviceStateMissing = false;
     let joinCheckFailed = false;
     try {
+      // Publish this device's fresh KeyPackage before requesting the sibling
+      // Welcome. The server may need it to safely retarget an old, unadvanced
+      // pending invite after an earlier app install; requesting first produces
+      // a 409 before the package exists and can leave this device waiting.
+      await publishActiveMlsKeyPackage();
+      if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
       const join = await manager.requestDirectDeviceJoin(conversationId);
       if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
       if (join.status === "pending") {
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else if (join.status === "joined") {
         // Server membership without a local ClientState means this device lost
@@ -7395,7 +7400,6 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
           "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это приложение ожидает персональное приглашение от уже подключённого устройства этого аккаунта. Открой прежнее приложение SKY и эту переписку, чтобы оно завершило подключение; черновик отправится автоматически после Welcome. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;
