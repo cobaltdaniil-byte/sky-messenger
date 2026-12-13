@@ -787,6 +787,28 @@ async function requestGroupDeviceJoin(
   return json({ ok: true, status: "pending", duplicate: false }, 201);
 }
 
+async function publishDirectDeviceJoinWakeup(
+  env: Env,
+  db: D1Database,
+  conversationId: string,
+  ownerAccountUuid: string,
+  createdAt: number,
+): Promise<void> {
+  const members = await db.prepare(`
+    SELECT DISTINCT account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).all<{ account_uuid: string }>();
+  const recipients = new Set([ownerAccountUuid, ...members.results.map((row) => row.account_uuid)]);
+  await Promise.all([...recipients].map((accountUuid) =>
+    publishLiveEvent(env, [accountUuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt,
+    }),
+  ));
+}
+
 async function requestDirectDeviceJoin(
   request: Request,
   url: URL,
@@ -849,11 +871,9 @@ async function requestDirectDeviceJoin(
       // with bounded backoff, so replay the invalidation to wake the source
       // again. No message or MLS key material is sent in this event.
       try {
-        await publishLiveEvent(env, [account.accountUuid], {
-          type: "conversation.changed",
-          conversationId,
-          createdAt: Date.now(),
-        });
+        await publishDirectDeviceJoinWakeup(
+          env, db, conversationId, account.accountUuid, Date.now(),
+        );
       } catch {
         // The pending invitation remains durable and will be retried.
       }
@@ -907,11 +927,9 @@ async function requestDirectDeviceJoin(
           account.accountUuid, requester.deviceId, now,
         ).run();
         if (retargeted.meta.changes === 1) {
-          await publishLiveEvent(env, [account.accountUuid], {
-            type: "conversation.changed",
-            conversationId,
-            createdAt: now,
-          });
+          await publishDirectDeviceJoinWakeup(
+            env, db, conversationId, account.accountUuid, now,
+          );
           return json({ status: "pending", duplicate: true, retargeted: true });
         }
       }
@@ -970,11 +988,9 @@ async function requestDirectDeviceJoin(
     return json({ error: "direct_device_join_unavailable" }, 503);
   }
 
-  await publishLiveEvent(env, [account.accountUuid], {
-    type: "conversation.changed",
-    conversationId,
-    createdAt: Date.now(),
-  });
+  await publishDirectDeviceJoinWakeup(
+    env, db, conversationId, account.accountUuid, Date.now(),
+  );
   return json({ status: "pending", duplicate: false }, 201);
 }
 
