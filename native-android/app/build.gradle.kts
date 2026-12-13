@@ -1,0 +1,78 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val nativeVersionCode = (System.getenv("SKY_NATIVE_VERSION_CODE")?.toIntOrNull() ?: 1000)
+    .coerceAtLeast(1000)
+
+android {
+    namespace = "com.sky.messenger.nativeapp"
+    compileSdk = 37
+
+    defaultConfig {
+        // Reserved to replace the frozen 1.4.4 app as an in-place update only
+        // after migration and end-to-end gates pass.
+        applicationId = "com.sky.messenger.app.multi"
+        minSdk = 33
+        targetSdk = 37
+        versionCode = nativeVersionCode
+        versionName = "2.0.0-native-alpha"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("skyPersistent") {
+            val keystorePath = System.getenv("SKY_ANDROID_KEYSTORE_PATH")
+            storeFile = if (keystorePath.isNullOrBlank()) {
+                file("missing-sky-signing-key.p12")
+            } else {
+                file(keystorePath)
+            }
+            storeType = "PKCS12"
+            storePassword = System.getenv("SKY_ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("SKY_ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("SKY_ANDROID_KEY_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("skyPersistent")
+        }
+        release {
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.getByName("skyPersistent")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}
