@@ -81,7 +81,7 @@ fn derive_recovery_signing_seed(bip39_seed: &[u8]) -> Result<Zeroizing<[u8; 32]>
 
 fn recovery_public_key(bip39_seed: &[u8]) -> Result<Value, &'static str> {
     let signing_seed = derive_recovery_signing_seed(bip39_seed)?;
-    let signing_key = SigningKey::from_bytes(signing_seed.as_ref());
+    let signing_key = SigningKey::from_bytes(&*signing_seed);
     Ok(json!({
         "success": true,
         "publicKey": URL_SAFE_NO_PAD.encode(signing_key.verifying_key().to_bytes())
@@ -111,7 +111,7 @@ fn sign_recovery_challenge(
     let id = decode_recovery_token(challenge_id)?;
     let nonce = decode_recovery_token(challenge_nonce)?;
     let signing_seed = derive_recovery_signing_seed(bip39_seed)?;
-    let signing_key = SigningKey::from_bytes(signing_seed.as_ref());
+    let signing_key = SigningKey::from_bytes(&*signing_seed);
     let message = format!("SKY-MESSENGER|RECOVERY-AUTH|v1|{}|{}", id, nonce);
     let signature = signing_key.sign(message.as_bytes());
     Ok(json!({
@@ -360,7 +360,7 @@ mod tests {
             .expect("sign challenge again");
         assert_eq!(first["signature"], second["signature"]);
         let signing_seed = derive_recovery_signing_seed(&seed).expect("derive seed");
-        let key = SigningKey::from_bytes(signing_seed.as_ref());
+        let key = SigningKey::from_bytes(&*signing_seed);
         let signature_bytes = URL_SAFE_NO_PAD.decode(first["signature"].as_str().unwrap()).unwrap();
         let signature = ed25519_dalek::Signature::from_slice(&signature_bytes).unwrap();
         let message = format!(
