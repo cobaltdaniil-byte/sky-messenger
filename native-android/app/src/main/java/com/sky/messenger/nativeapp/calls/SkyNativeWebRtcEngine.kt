@@ -30,6 +30,7 @@ class SkyNativeWebRtcEngine(
 ) : AutoCloseable {
     interface Callbacks {
         fun onLocalIceCandidate(candidate: IceCandidate)
+        fun onLocalDescription(description: SessionDescription)
         fun onConnectionState(state: PeerConnection.PeerConnectionState)
         fun onIceState(state: PeerConnection.IceConnectionState)
         fun onError(code: String)
