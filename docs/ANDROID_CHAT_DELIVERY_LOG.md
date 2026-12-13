@@ -128,3 +128,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The repaired workflow rerun `49106423720` successfully completed Node setup, dependency installation, Chromium installation, and isolated local Worker/D1 preparation.
 - The workflow is now executing `npm run check`: typecheck, unit tests, migration checks, Worker dry-run, local MLS E2E and local three-user PWA messaging E2E.
 - No conclusion is available yet. Do not treat the currently running job as a pass; inspect its final step and log before any further product changes.
+
+
+## Checkpoint: installable Android package identity verified
+- Inspected `android-app/app/build.gradle.kts` on the repair branch.
+- The application ID is the normal `com.sky.messenger.app`; version name is generated as `0.2.<build number>`. It is not the diagnostic POC package ID `com.sky.messenger.app.icetest5`.
+- Once the complete messaging validation workflow passes, the Android APK workflow can be enabled for this repair branch and run as the final packaging step. Do not package before the messaging tests finish.
