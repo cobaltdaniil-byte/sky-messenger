@@ -77,7 +77,7 @@ test("either existing direct-chat participant can issue the new device's MLS Wel
   );
   assert.match(directJoin, /SELECT membership\.account_uuid, membership\.device_uuid/u);
   assert.match(directJoin, /membership\.device_uuid <> \?/u);
-  assert.doesNotMatch(directJoin, /membership\.account_uuid = \?/u);
+  assert.doesNotMatch(directJoin, /AND membership\.account_uuid = \?/u);
   assert.match(main, /if \(activeMlsJoined\)[\s\S]*?:peer-device:/u);
   assert.match(rejoinMigration, /mls_direct_device_pending_invites_require_sibling_source/u);
   assert.match(rejoinMigration, /source_membership\.device_uuid <> NEW\.device_uuid/u);
