@@ -6105,6 +6105,9 @@ async function inviteMlsKeyPackage(
     }
   } finally {
     setMlsInvitationBusy(conversationId, false);
+    // A joined member may have queued an encrypted draft while this invitation
+    // owned the MLS lock. Resume it only after the lock has been released.
+    schedulePendingMlsDraftAutoResume(conversationId);
     // Reconcile all pending groups; each conversation now owns an independent
     // invitation task and MLS state lock.
     queueAllBackgroundGroupInvitations();
@@ -7771,11 +7774,42 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     return;
   }
   if (isMlsInvitationBusy(conversationId) && activeMlsJoined) {
-    setMlsMessageStatus(
-      "ОШИБКА MLS_INVITATION_BUSY: эта группа сейчас подключает участника. Сообщение пока не отправлено.",
-      "error",
-    );
-    return;
+    // A joined member may write while another member is being added, but its
+    // application packet must wait until the invitation Commit/Welcome work
+    // releases this conversation's MLS lock. Keep the intent encrypted locally.
+    try {
+      await persistPendingMlsDraft(conversationId, text);
+      pendingMlsDraftSendConversationId = conversationId;
+      recordMessagingDiagnostic(
+        "info",
+        "send.draft_queued_during_group_invitation",
+        "Черновик зашифрованно сохранён на устройстве; отправка продолжится после завершения приглашения участника.",
+        {
+          conversationKind: activeConversation?.kind,
+          online: navigator.onLine,
+          mlsJoined: activeMlsJoined,
+          groupRejoinPending: activeGroupPendingRejoin,
+          rosterVerified: activeGroupRosterVerified,
+        },
+      );
+      if (activeConversationId === conversationId && activeConversation) {
+        setMlsMessageStatus(
+          "ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ. " +
+          "Сейчас в группе завершается подключение участника. " +
+          "SKY автоматически отправит сообщение после завершения защищённой операции.",
+        );
+      }
+      return;
+    } catch (error) {
+      if (activeConversationId === conversationId) {
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
+          formatMlsDiagnosticError(error),
+          "error",
+        );
+      }
+      return;
+    }
   }
   if (pendingMlsDraftSendConversationId === conversationId) {
     try {
