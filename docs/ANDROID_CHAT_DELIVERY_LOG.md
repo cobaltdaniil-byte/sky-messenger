@@ -33,3 +33,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The latest recorded VDS validation run (#641) still failed in the three-user browser E2E around the first group-create response; the preceding log showed a server-created group with both initial members joined but a Playwright response wait timed out. This is not a successful user-visible group message test.
 - The isolated background-queue fix has now been ported into the Android repair branch. Existing tests do not yet explicitly assert that both group and direct invitation task finalizers replay a pending background sync; add a targeted regression assertion and rerun the exact relevant suites.
 - Run #642 on the VDS Welcome PR was still in progress at the time of this checkpoint. It is not the Android repair branch and is not evidence that the Android APK works.
+
+
+## Checkpoint: backend integration dependency identified
+- The Android repair branch is based on the Android diagnostic work, but the latest VDS Welcome repair PR (#20) has diverged from that branch and adds 10 commits over `feature/vds-node-migration`.
+- PR #20 changes the VDS MLS transport/handler behavior for device-targeted Welcome recovery and also changes client MLS locking/transport coordination. These changes are potentially required for reliable multi-device direct and group conversations; they must not be silently omitted from the Android release path.
+- PR #20 CI run #642 was still running when checked. Earlier run #641 failed at a broken Playwright response matcher (`$ is not defined`), not at encryption or transport assertions.
+- Next: wait for #642's concrete result; if its source changes are green, integrate the VDS Welcome/transport fix into this Android repair branch and rerun Android/client checks. Do not merge either PR to the shared base or deploy production as part of this step.
