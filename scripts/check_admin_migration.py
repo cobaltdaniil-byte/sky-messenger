@@ -221,9 +221,9 @@ assert connection.execute(
 # A future role change on a user row cannot silently promote it into the admin plane.
 connection.execute(
     """
-    INSERT INTO account_admin_roles (
-      account_uuid, role, granted_by_account_uuid, created_at, updated_at
-    ) VALUES ('target-account', 'support', 'owner-account', 11, 11)
+    UPDATE account_admin_roles
+    SET role = 'support', updated_at = 12
+    WHERE account_uuid = 'target-account'
     """
 )
 assert connection.execute(
