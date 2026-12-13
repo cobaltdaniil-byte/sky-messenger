@@ -155,3 +155,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Local Worker + persistent D1 MLS E2E explicitly passed publish/claim, Commit/Welcome, two-way encrypted message exchange, history restore and post-restart send. Cross-device MLS revocation and fresh-device rejoin E2Es also passed.
 - The auth E2E checks for `#account-copy` immediately after `#account-panel` becomes visible, before waiting for `#server-status` to confirm automatic session restoration. In `restoreRememberedSession`, account identity is set as part of successful restoration; adjust the test to wait for the identity/status condition rather than reading it immediately.
 - The failing run stopped before the three-user group messaging scenario, so group browser send/receive remains unverified by this full suite. Do not mark the APK ready yet.
+
+
+## Checkpoint: incorrect browser assertion corrected; full suite rerun
+- Fixed `scripts/test-local-worker-auth-e2e.mjs`: after a trusted reload the test was incorrectly looking for the SKY ID in `#account-copy`, which is only descriptive copy. It now waits for `#settings-account-id` to equal the original account ID and for automatic session restoration to complete, then asserts the actual identity field.
+- Code commit: `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; branch SHA verified.
+- New end-to-end validation run: `49106853856` on that commit. It has started and dependency installation is in progress.
+- Previous run `49106423720` confirms all earlier tests passed through local MLS E2E; it stopped only on the wrong selector above. The three-user PWA group-send scenario has not yet been reached.
