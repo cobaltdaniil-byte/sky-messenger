@@ -6923,7 +6923,6 @@ async function publishActiveMlsKeyPackage(): Promise<boolean> {
             conversationKind: conversation.kind,
             online: navigator.onLine,
             mlsJoined: activeMlsJoined,
-            availableKeyPackages: availableCount,
           });
         if (activeConversationId === conversationId) {
           setMlsMessageStatus(
@@ -6946,7 +6945,6 @@ async function publishActiveMlsKeyPackage(): Promise<boolean> {
           conversationKind: conversation.kind,
           online: navigator.onLine,
           mlsJoined: activeMlsJoined,
-          availableKeyPackages: availableCount,
         });
       if (activeConversationId === conversationId) {
         mlsSetupStatus.textContent = "Ключ устройства уже подготовлен. Запрашиваем защищённое подключение…";
