@@ -3007,9 +3007,16 @@ async function pollDeliveries(
   const cursor = parseCursor(url.searchParams.get("after"));
   const rawLimit = url.searchParams.get("limit");
   const limit = rawLimit === null ? 25 : Number(rawLimit);
-  if (!cursor || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
-    return json({ error: "invalid_cursor_or_limit" }, 400);
+  const rawPacketType = url.searchParams.get("type");
+  const allowedPacketTypes = new Set(["proposal", "commit", "welcome", "application"]);
+  const packetType = rawPacketType === null ? null : rawPacketType;
+  if (!cursor || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE ||
+      (packetType !== null && !allowedPacketTypes.has(packetType))) {
+    return json({ error: "invalid_cursor_limit_or_type" }, 400);
   }
+  // A device waiting for a targeted Welcome must find it even when its inbox
+  // has more than one page of old application/Commit packets.
+  const packetTypeFilterSql = packetType === null ? "" : "AND d.packet_type = ?";
 
   const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
@@ -3035,6 +3042,7 @@ async function pollDeliveries(
       AND receipt.device_uuid = ?
       AND receipt.delivered_at IS NULL
       AND d.expires_at > ?
+      ${packetTypeFilterSql}
       AND (
         d.created_at > ?
         OR (d.created_at = ? AND d.delivery_uuid > ?)
@@ -3046,13 +3054,16 @@ async function pollDeliveries(
     account.accountUuid,
     requestingDevice.deviceId,
     now,
+    ...(packetType === null ? [] : [packetType]),
     cursor.createdAt,
     cursor.createdAt,
     cursor.deliveryId,
     limit,
   ).all<OpaqueRow>();
 
-  const deviceWelcomeRows = await db.prepare(`
+  let deviceWelcomeRows: { results: OpaqueRow[] } = { results: [] };
+  if (packetType === null || packetType === "welcome") {
+    deviceWelcomeRows = await db.prepare(`
     SELECT welcome.delivery_uuid, welcome.client_message_id,
       'welcome' AS packet_type, welcome.payload, welcome.payload_sha256,
       welcome.created_at, welcome.expires_at, welcome.key_package_uuid,
@@ -3093,6 +3104,7 @@ async function pollDeliveries(
     cursor.deliveryId,
     limit,
   ).all<OpaqueRow>();
+  }
 
   const mergedRows = [...rows.results, ...deviceWelcomeRows.results]
     .sort((left, right) =>
