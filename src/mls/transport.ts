@@ -1012,7 +1012,33 @@ async function listKeyPackages(
   const rows = hasGroupInvitationSchema
     ? await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
-          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN conversations direct_conversation
+              ON direct_conversation.conversation_uuid = pending.conversation_uuid
+             AND direct_conversation.kind = 'direct'
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid = kp.device_uuid
+              AND pending.source_device_uuid IS NULL
+              AND pending.key_package_uuid IS NULL
+              AND pending.commit_delivery_uuid IS NULL
+              AND pending.device_welcome_delivery_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1
+                FROM mls_direct_device_memberships source
+                INNER JOIN account_devices source_device
+                  ON source_device.device_uuid = source.device_uuid
+                 AND source_device.account_uuid = source.account_uuid
+                 AND source_device.revoked_at IS NULL
+                WHERE source.conversation_uuid = pending.conversation_uuid
+                  AND source.account_uuid = ?
+                  AND source.device_uuid = ?
+              )
+          ) THEN 1 ELSE 0 END AS direct_device_join_requested
         FROM mls_key_packages kp
         INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
@@ -1093,14 +1119,41 @@ async function listKeyPackages(
         ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
+        conversationId, account.accountUuid, account.accountUuid, account.deviceId,
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.deviceId,
         conversationId, conversationId, conversationId, account.accountUuid,
         account.deviceId, conversationId, conversationId, limit,
-      ).all<OpaqueRow>()
+      .all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
-          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN conversations direct_conversation
+              ON direct_conversation.conversation_uuid = pending.conversation_uuid
+             AND direct_conversation.kind = 'direct'
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid = kp.device_uuid
+              AND pending.source_device_uuid IS NULL
+              AND pending.key_package_uuid IS NULL
+              AND pending.commit_delivery_uuid IS NULL
+              AND pending.device_welcome_delivery_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1
+                FROM mls_direct_device_memberships source
+                INNER JOIN account_devices source_device
+                  ON source_device.device_uuid = source.device_uuid
+                 AND source_device.account_uuid = source.account_uuid
+                 AND source_device.revoked_at IS NULL
+                WHERE source.conversation_uuid = pending.conversation_uuid
+                  AND source.account_uuid = ?
+                  AND source.device_uuid = ?
+              )
+          ) THEN 1 ELSE 0 END AS direct_device_join_requested
         FROM mls_key_packages kp
         INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
@@ -1112,7 +1165,10 @@ async function listKeyPackages(
           AND d.revoked_at IS NULL
         ORDER BY kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
-      `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
+      `).bind(
+        conversationId, account.accountUuid, account.accountUuid, account.deviceId,
+        conversationId, account.accountUuid, now, limit,
+      ).all<OpaqueRow>();
 
   return json({
     keyPackages: rows.results.map((row) => ({
@@ -1124,6 +1180,7 @@ async function listKeyPackages(
       digest: row.payload_sha256,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
+      directDeviceJoinRequested: row.direct_device_join_requested === 1,
     })),
   });
 }
