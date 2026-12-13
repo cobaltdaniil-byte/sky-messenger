@@ -6218,10 +6218,15 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || activeInvitationRole !== "recipient" ||
+  // A direct-chat invitation role belongs to the account that created the
+  // conversation, not to each device. A fresh sibling device can therefore
+  // be labelled "initiator" while still needing a targeted Welcome.
+  const canPublishDirectDeviceJoin = conversation?.kind === "direct" && !activeMlsJoined;
+  if (!manager || !conversation ||
+      (activeInvitationRole !== "recipient" && !canPublishDirectDeviceJoin) ||
       !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
   const conversationId = conversation.conversation_uuid;
-  const isPendingRejoin = activeGroupPendingRejoin;
+  const isPendingRejoin = activeGroupPendingRejoin || canPublishDirectDeviceJoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
   // Welcome. Ignore that old cache once, but remember the fresh package so
@@ -6849,12 +6854,16 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     let existingDeviceStateMissing = false;
     let joinCheckFailed = false;
     try {
+      // The server can retarget an old, unadvanced invitation only when this
+      // device's fresh KeyPackage already exists. Publish before requesting
+      // the sibling Welcome; a 409 before publication can strand the join.
+      await publishActiveMlsKeyPackage();
+      if (activeConversationId !== conversationId || activeConversation !== conversation) return;
       const join = await manager.requestDirectDeviceJoin(conversationId);
       if (activeConversationId !== conversationId || activeConversation !== conversation) return;
       if (join.status === "pending") {
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else if (join.status === "joined") {
         // Server membership without a local ClientState means this device lost
@@ -6883,7 +6892,6 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
           "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это устройство ждёт Welcome от другого устройства аккаунта. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;
@@ -6918,6 +6926,11 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
           groupDeviceJoinInFlight.add(conversationId);
           try {
+            // Publish before waking the already-joined sibling. It may inspect
+            // KeyPackages immediately after the conversation.changed event.
+            await publishActiveMlsKeyPackage();
+            if (activeConversationId !== conversationId ||
+                activeConversation?.conversation_uuid !== conversationId) return;
             await manager.requestGroupDeviceJoin(conversationId);
             if (activeConversationId === conversationId) {
               await refreshGroupMembers(conversationId);
