@@ -16,9 +16,16 @@ const prepare = read("../android-app/scripts/prepare-web-assets.mjs");
 const workflow = read("../.github/workflows/android-product-apk.yml");
 
 test("SKY Android is an installable launcher application with separate package identity", () => {
-  assert.match(read("../android-app/app/build.gradle.kts"), /applicationId = "com\.sky\.messenger\.app"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /applicationIdSuffix = "\.icetest6update"/);
-  assert.match(read("../android-app/app/build.gradle.kts"), /appLabel"] = "SKY MESSENGER T6"/);
+  const androidBuild = read("../android-app/app/build.gradle.kts");
+  assert.match(androidBuild, /applicationId = "com\.sky\.messenger\.app"/);
+  assert.match(androidBuild, /applicationIdSuffix = "\.multi"/);
+  assert.match(androidBuild, /versionCode = skyBuildNumber/);
+  assert.match(androidBuild, /signingConfig = signingConfigs\.getByName\("skyPersistent"\)/);
+  assert.match(androidBuild, /appLabel"] = "SKY MESSENGER"/);
+  assert.match(workflow, /SKY_ANDROID_KEYSTORE_B64/);
+  assert.match(workflow, /SKY_ANDROID_KEYSTORE_PASSWORD/);
+  assert.match(workflow, /apksigner verify --verbose --print-certs/);
+  assert.match(workflow, /app-debug\.apk\.signer\.txt/);
   assert.match(manifest, /android:name="android\.intent\.action\.MAIN"/);
   assert.match(manifest, /android:name="android\.intent\.category\.LAUNCHER"/);
   assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
