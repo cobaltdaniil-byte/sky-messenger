@@ -3255,6 +3255,95 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
 
 
  
+test("an online peer discovers the exact KeyPackage of a new direct-chat device when its sibling is offline", async () => {
+  const db = new MemoryTransportDb();
+  const ownerAccount = {
+    accountUuid: account.accountUuid,
+    publicId: account.publicId,
+    displayName: "Owner",
+  };
+  const peerAccount = {
+    accountUuid: "recipient-uuid",
+    publicId: "987654321",
+    displayName: "Peer",
+  };
+  const oldOwnerDevice = await makeRegisteredTestDevice(
+    ownerAccount, "723e4567-e89b-42d3-a456-426614174301",
+  );
+  const peerDevice = await makeRegisteredTestDevice(
+    peerAccount, "723e4567-e89b-42d3-a456-426614174302",
+  );
+  const newOwnerDevice = await makeRegisteredTestDevice(
+    ownerAccount, "723e4567-e89b-42d3-a456-426614174303",
+  );
+  db.devices.set(oldOwnerDevice.device.deviceId, oldOwnerDevice.device);
+  db.devices.set(peerDevice.device.deviceId, peerDevice.device);
+  db.devices.set(newOwnerDevice.device.deviceId, newOwnerDevice.device);
+  db.directDeviceMemberships.add(
+    conversationId + ":" + ownerAccount.accountUuid + ":" + oldOwnerDevice.device.deviceId,
+  );
+  db.directDeviceMemberships.add(
+    conversationId + ":" + peerAccount.accountUuid + ":" + peerDevice.device.deviceId,
+  );
+  // The pending request was created by the new device; no sender device or
+  // Commit has claimed it yet. The owner's old device is intentionally offline.
+  db.directDevicePendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: ownerAccount.accountUuid,
+    deviceId: newOwnerDevice.device.deviceId,
+    sourceDeviceId: null,
+    keyPackageId: null,
+    commitDeliveryId: null,
+    welcomeDeliveryId: null,
+    createdAt: Date.now() - 5_000,
+  });
+
+  const http = (accountData, device) => async (input, init = {}) => {
+    db.currentAccount = { ...accountData, deviceId: device.deviceId };
+    db.device = device;
+    db.devices.set(device.deviceId, device);
+    const url = new URL(String(input), "https://sky.test");
+    const headers = new Headers(init.headers);
+    headers.set("Origin", "https://sky.test");
+    headers.set("Cookie", `__Host-sky_session=${"s".repeat(43)}`);
+    const request = new Request(url, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    const response = await handleMlsTransportRequest(request, url, { DB: db });
+    assert.ok(response, "the Worker must route the peer device discovery request");
+    return response;
+  };
+  const ownerApi = createMlsTransportApi(http(ownerAccount, newOwnerDevice.device), newOwnerDevice.session);
+  const peerApi = createMlsTransportApi(http(peerAccount, peerDevice.device), peerDevice.session);
+  let privatePackage;
+  try {
+    const generated = await createDeviceKeyPackage(newOwnerDevice.session);
+    privatePackage = generated.privatePackage;
+    const published = await ownerApi.publishKeyPackage(
+      "823e4567-e89b-42d3-a456-426614174304",
+      newOwnerDevice.session,
+      generated.publicPackage,
+    );
+    assert.equal(published.digest.length, 43);
+
+    const discovered = await peerApi.listKeyPackages(conversationId, 20);
+    const exactTarget = discovered.find((item) =>
+      item.deviceId === newOwnerDevice.device.deviceId);
+    assert.ok(exactTarget, "the peer must see the pending new-device KeyPackage");
+    assert.equal(exactTarget.ownerPublicId, ownerAccount.publicId);
+    assert.equal(exactTarget.directDeviceJoinRequested, true,
+      "the server must mark only the KeyPackage bound to this pending direct-device request");
+  } finally {
+    privatePackage?.initPrivateKey.fill(0);
+    privatePackage?.hpkePrivateKey.fill(0);
+    oldOwnerDevice.session.dispose();
+    peerDevice.session.dispose();
+    newOwnerDevice.session.dispose();
+  }
+});
+
 test("group creator sends an encrypted message before an invitee publishes a KeyPackage", async () => {
   const db = new MemoryTransportDb();
   db.groupSchemaAvailable = true;
