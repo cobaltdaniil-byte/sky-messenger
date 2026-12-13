@@ -64,6 +64,18 @@ test("device management rejects malformed metadata instead of rendering untruste
     error instanceof DeviceManagementApiError && error.code === "invalid_response");
 });
 
+test("device management keeps legacy devices visible when type metadata is missing or platform-shaped", async () => {
+  const api = createDeviceManagementApi(async () => new Response(JSON.stringify({
+    devices: [
+      device({ deviceType: null }),
+      device({ deviceType: "android" }),
+      device({ deviceType: "Windows" }),
+    ],
+  }), { status: 200 }));
+  const result = await api.listDevices();
+  assert.deepEqual(result.map((item) => item.deviceType), ["unknown", "phone", "computer"]);
+});
+
 test("device management revokes a validated UUID using a same-origin POST and checks the result", async () => {
   const calls = [];
   const api = createDeviceManagementApi(async (input, init) => {
