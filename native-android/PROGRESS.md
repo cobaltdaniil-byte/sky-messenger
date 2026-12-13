@@ -1,11 +1,11 @@
 # Native Android implementation progress
 
 **Canonical branch:** `fix/android-chat-delivery-apk-2026-12-13`  
-**Scope:** standalone Kotlin Android only. The frozen 1.4.4 app and all browser/server/production components remain untouched.
+**Scope:** standalone Kotlin Android only. The legacy installed package and all browser/server/production components remain untouched.
 
 ## Current truth
 
-The native shell builds and signs with the reserved application ID and existing signer. Native OPAQUE JNI compiles for Android arm64. The app has an AndroidKeyStore-backed encrypted local vault, strict HTTPS/session-cookie transport, OPAQUE pin verifier, and BIP-39 recovery phrase support with official vectors.
+The native shell builds and signs with the reserved application ID and existing signer. Native OPAQUE JNI compiles for Android arm64. The app has an AndroidKeyStore-backed encrypted local vault, strict HTTPS/session-cookie transport, OPAQUE pin verifier, and BIP-39 recovery phrase support with official vectors. A maintained Maven Central WebRTC Android AAR (150.7871.10) is now included, with a native audio PeerConnection engine, SDP/ICE callbacks, microphone control and DTLS-SRTP media transport. This is a media-engine integration milestone, not a completed authenticated call flow.
 
 No end-to-end live registration/login, MLS session, real chat delivery, or audio call is complete yet. The app must not be installed over 1.4.4 or distributed.
 
@@ -41,5 +41,5 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 
 - `SKY_OPAQUE_SERVER_PUBLIC_KEY` is a public pin injected from a trusted GitHub Actions repository variable. It is currently unset in source; never trust the key returned by the same API response and never use TOFU.
 - The deployed VDS auth configuration is outside this phase. Do not retrieve it, rotate it, or change it.
-- WebRTC DTLS-SRTP encrypts transport, but the currently inspected call-signalling service forwards SDP/ICE without a verified binding of peer media fingerprints to stable device identity. Do not claim server-resistant call E2EE until that gap is separately resolved.
+- The maintained WebRTC Android SDK is available from Maven Central and has been added to the native project. DTLS-SRTP protects media transport. The server forwards SDP/ICE, but peer media fingerprints are not yet bound to stable device identities; do not claim server-resistant call E2EE. Native signalling must also satisfy the server's authenticated session + registered-device requirement before a call can start.
 - Native MLS must interoperate with the deployed RFC 9420 `ts-mls` suite and its device-bound Basic Credential, KeyPackage attestation, Welcome/Commit and encrypted persistent state. Never simulate a joined group or clear live server package state.
