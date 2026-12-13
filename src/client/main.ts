@@ -5140,6 +5140,7 @@ const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
 let pendingMlsDraftSendConversationId: string | null = null;
+const pendingMlsDraftAutoResumeScheduled = new Set<string>();
 let pendingMlsDraftWrite: Promise<void> = Promise.resolve();
 
 function isActiveConversationViewVisible(): boolean {
@@ -7095,23 +7096,8 @@ async function syncActiveMlsConversation(): Promise<void> {
         mlsOutboxRetryNoLocalStateReported.delete(conversation.conversation_uuid);
         void retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       }
-      if (conversationIsStillActive && activeMlsJoined &&
-          pendingMlsDraftSendConversationId === conversation.conversation_uuid &&
-          mlsMessageInput?.value.trim()) {
-        recordMessagingDiagnostic("info", "send.pending_draft_auto_resume", "MLS-синхронизация подтвердила членство устройства; запускаем автоматическую отправку ранее сохранённого черновика.", {
-          conversationKind: activeConversation?.kind,
-          online: navigator.onLine,
-          mlsJoined: true,
-          groupRejoinPending: activeGroupPendingRejoin,
-          rosterVerified: activeGroupRosterVerified,
-        });
-        pendingMlsDraftSendConversationId = null;
-        const resumedConversationId = conversation.conversation_uuid;
-        queueMicrotask(() => {
-          if (activeConversationId !== resumedConversationId ||
-              !activeMlsJoined || !mlsMessageInput?.value.trim()) return;
-          mlsMessageForm?.requestSubmit();
-        });
+      if (conversationIsStillActive && activeMlsJoined) {
+        schedulePendingMlsDraftAutoResume(conversation.conversation_uuid);
       }
     }
   
@@ -7635,6 +7621,47 @@ mlsMessageInput?.addEventListener("input", () => {
 
 let mlsMessageActionInFlight = false;
 
+function schedulePendingMlsDraftAutoResume(conversationId: string): void {
+  if (
+    mlsMessageActionInFlight ||
+    activeConversationId !== conversationId ||
+    !activeMlsJoined ||
+    pendingMlsDraftSendConversationId !== conversationId ||
+    !mlsMessageInput?.value.trim() ||
+    !mlsMessageForm ||
+    isMlsSendBusy(conversationId) ||
+    isMlsInvitationBusy(conversationId) ||
+    mlsSyncInFlight.has(conversationId) ||
+    pendingMlsDraftAutoResumeScheduled.has(conversationId)
+  ) return;
+
+  pendingMlsDraftAutoResumeScheduled.add(conversationId);
+  queueMicrotask(() => {
+    pendingMlsDraftAutoResumeScheduled.delete(conversationId);
+    if (
+      mlsMessageActionInFlight ||
+      activeConversationId !== conversationId ||
+      !activeMlsJoined ||
+      pendingMlsDraftSendConversationId !== conversationId ||
+      !mlsMessageInput?.value.trim() ||
+      isMlsSendBusy(conversationId) ||
+      isMlsInvitationBusy(conversationId) ||
+      mlsSyncInFlight.has(conversationId)
+    ) return;
+
+    recordMessagingDiagnostic("info", "send.pending_draft_auto_resume",
+      "Защищённое подключение готово; запускаем отправку ранее сохранённого черновика.", {
+        conversationKind: activeConversation?.kind,
+        online: navigator.onLine,
+        mlsJoined: true,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
+    pendingMlsDraftSendConversationId = null;
+    mlsMessageForm.requestSubmit();
+  });
+}
+
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
   if (mlsMessageActionInFlight) {
@@ -7663,6 +7690,8 @@ function triggerMlsMessageSend(event: Event): void {
     })
     .finally(() => {
       mlsMessageActionInFlight = false;
+      const conversationId = activeConversationId;
+      if (conversationId) schedulePendingMlsDraftAutoResume(conversationId);
     });
 }
 
@@ -7724,6 +7753,9 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       if (activeConversationId === conversationId && activeConversation) {
         setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
       }
+      // Welcome may have completed while the draft write was awaiting IndexedDB.
+      // The form's finally handler retries this check after the click lock clears.
+      schedulePendingMlsDraftAutoResume(conversationId);
     } catch (error) {
       setMlsMessageStatus(
         "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
@@ -7762,6 +7794,9 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       pendingMlsDraftSendConversationId = conversationId;
       updateMlsComposerAvailability(false);
       setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
+      // If the Welcome ACK raced with the encrypted draft save, the click
+      // finally handler will resume it as soon as the current action unlocks.
+      schedulePendingMlsDraftAutoResume(conversationId);
       return;
     }
 
