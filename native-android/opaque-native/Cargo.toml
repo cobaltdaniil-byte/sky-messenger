@@ -1,0 +1,19 @@
+[package]
+name = "sky-opaque-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "sky_opaque_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+argon2 = "0.5.3"
+base64 = "0.22.1"
+generic-array = "=0.14.7"
+jni = "0.21.1"
+opaque-ke = { version = "=4.0.0", features = ["argon2"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+zeroize = { version = "1.8.1", features = ["alloc"] }
