@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sky-native-android-\${{ github.ref }}
+  group: sky-native-android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -71,10 +71,10 @@ jobs:
 
       - name: Load the persistent SKY Android signing key
         env:
-          SKY_ANDROID_KEYSTORE_B64: \${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
-          SKY_ANDROID_KEYSTORE_PASSWORD: \${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
-          SKY_ANDROID_KEY_ALIAS: \${{ secrets.SKY_ANDROID_KEY_ALIAS }}
-          SKY_ANDROID_KEY_PASSWORD: \${{ secrets.SKY_ANDROID_KEY_PASSWORD }}
+          SKY_ANDROID_KEYSTORE_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          SKY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          SKY_ANDROID_KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
+          SKY_ANDROID_KEY_PASSWORD: ${{ secrets.SKY_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           for name in SKY_ANDROID_KEYSTORE_B64 SKY_ANDROID_KEYSTORE_PASSWORD SKY_ANDROID_KEY_ALIAS SKY_ANDROID_KEY_PASSWORD; do
