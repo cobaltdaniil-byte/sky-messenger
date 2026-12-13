@@ -21,3 +21,12 @@ test("group-device rejoin retries the existing invite to wake its source device"
   assert.match(retryBranch, /manager\.requestGroupDeviceJoin\(conversationId\)/);
   assert.match(retryBranch, /scheduleMlsConversationSyncRetry\(conversationId\)/);
 });
+
+
+test("KeyPackage lookup and publication busy state is scoped to the conversation", () => {
+  assert.match(main, /const mlsPackageListInFlight = new Set<string>\(\)/);
+  assert.match(main, /const mlsKeyPackagePublishInFlight = new Set<string>\(\)/);
+  assert.match(main, /mlsPackageListInFlight\.has\(conversationId\)/);
+  assert.match(main, /mlsKeyPackagePublishInFlight\.has\(conversationId\)/);
+  assert.doesNotMatch(main, /mlsPackageListBusy|mlsKeyPackagePublishBusy/);
+});
