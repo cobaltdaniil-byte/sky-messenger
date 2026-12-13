@@ -24,9 +24,18 @@ test("contact row opens its profile without a separate open-profile action", () 
   assert.match(render, /"Контакт"/);
 });
 
-test("settings tabs stay in one horizontal strip with an active underline", () => {
-  assert.match(styles, /\.settings-tabs\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;/s);
-  assert.match(styles, /\.settings-tabs \[role="tab"\]\[aria-selected="true"\]::after\s*\{[^}]*background:\s*#168fd4;/s);
+test("settings open as a profile home with separate Telegram-style section buttons", () => {
+  assert.match(main, /class="settings-home" id="settings-home"/);
+  assert.match(main, /id="settings-section-header" hidden/);
+  assert.match(main, /id="settings-back-button"/);
+  assert.match(main, /settingsBackButton\?\.addEventListener\("click", \(\) => showSettingsTab\("home"\)\)/);
+  assert.match(main, /showSettingsTab\("home"\)/);
+  for (const section of ["account", "chats", "privacy", "notifications", "device", "language"]) {
+    assert.match(main, new RegExp('data-settings-tab="' + section + '"'));
+    assert.match(main, new RegExp('data-settings-panel="' + section + '"'));
+  }
+  assert.match(styles, /\.settings-tabs\s*\{[^}]*flex-direction:\s*column;/s);
+  assert.match(styles, /\.settings-tabs \[role="tab"\]\s*\{[^}]*grid-template-columns:/s);
 });
 
 test("new chat plus has no button frame or fill", () => {
