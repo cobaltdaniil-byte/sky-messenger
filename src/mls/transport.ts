@@ -1031,6 +1031,20 @@ async function listKeyPackages(
           d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
           CASE WHEN EXISTS (
             SELECT 1
+            FROM conversation_group_pending_invites pending
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1 FROM conversation_group_devices existing_target
+                WHERE existing_target.conversation_uuid = pending.conversation_uuid
+                  AND existing_target.account_uuid = pending.account_uuid
+                  AND existing_target.device_uuid <> kp.device_uuid
+              )
+          ) THEN 1 ELSE 0 END AS group_device_join_requested,
+          CASE WHEN EXISTS (
+            SELECT 1
             FROM mls_direct_device_pending_invites pending
             INNER JOIN conversations direct_conversation
               ON direct_conversation.conversation_uuid = pending.conversation_uuid
@@ -1132,9 +1146,10 @@ async function listKeyPackages(
                 AND pending.device_uuid IS NULL
             )
           )
-        ORDER BY direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY group_device_join_requested DESC, direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
+        conversationId, account.accountUuid,
         conversationId, account.accountUuid, account.accountUuid, account.deviceId,
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.deviceId,
@@ -1144,6 +1159,7 @@ async function listKeyPackages(
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
           d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
+          0 AS group_device_join_requested,
           CASE WHEN EXISTS (
             SELECT 1
             FROM mls_direct_device_pending_invites pending
@@ -1179,7 +1195,7 @@ async function listKeyPackages(
           AND kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
-        ORDER BY direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY group_device_join_requested DESC, direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
         conversationId, account.accountUuid, account.accountUuid, account.deviceId,
@@ -1197,6 +1213,7 @@ async function listKeyPackages(
       createdAt: row.created_at,
       expiresAt: row.expires_at,
       directDeviceJoinRequested: row.direct_device_join_requested === 1,
+      groupDeviceJoinRequested: row.group_device_join_requested === 1,
     })),
   });
 }
