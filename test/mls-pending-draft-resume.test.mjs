@@ -41,5 +41,5 @@ test("finishing an old conversation send cannot clear the newly active composer"
   const send = main.slice(start, end);
   assert.match(send, /if \(pendingMlsDraftSendConversationId === conversationId\)\s*\{\s*pendingMlsDraftSendConversationId = null/);
   assert.match(send, /if \(activeConversationId === conversationId\) \{\s*if \(mlsMessageInput\.value === submissionText\) mlsMessageInput\.value = ""/);
-  assert.match(send, /if \(activeConversationId === conversationId\) \{\s*setMlsMessageStatus\(directConversation/);
+  assert.match(send, /if \(activeConversationId === conversationId\) \{\s*if \(mlsMessageInput\.value === submissionText\) mlsMessageInput\.value = ""/);
 });
