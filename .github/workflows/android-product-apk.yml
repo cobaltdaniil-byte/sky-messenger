@@ -154,14 +154,43 @@ jobs:
           gradle-version: "9.8.2"
           cache-provider: basic
 
+      - name: Load the persistent SKY Android signing key
+        env:
+          SKY_ANDROID_KEYSTORE_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          SKY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          SKY_ANDROID_KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
+          SKY_ANDROID_KEY_PASSWORD: ${{ secrets.SKY_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in SKY_ANDROID_KEYSTORE_B64 SKY_ANDROID_KEYSTORE_PASSWORD SKY_ANDROID_KEY_ALIAS SKY_ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing GitHub Actions secret $name. Configure the persistent SKY APK signing key before building an installable APK."
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/sky-android-signing.p12"
+          printf '%s' "$SKY_ANDROID_KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "::add-mask::$SKY_ANDROID_KEYSTORE_PASSWORD"
+          echo "::add-mask::$SKY_ANDROID_KEY_PASSWORD"
+          echo "SKY_ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "SKY_ANDROID_KEYSTORE_PASSWORD=$SKY_ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "SKY_ANDROID_KEY_ALIAS=$SKY_ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "SKY_ANDROID_KEY_PASSWORD=$SKY_ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          unset SKY_ANDROID_KEYSTORE_B64
+
       - name: Compile and package SKY Android
         run: gradle --no-daemon -p android-app :app:assembleDebug
 
-      - name: Record APK checksum
+      - name: Record APK checksum and verify persistent signer
         run: |
           APK="android-app/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           sha256sum "$APK" | tee "$APK.sha256"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$APK.signer.txt"
 
       - name: Upload installable Android APK
         uses: actions/upload-artifact@v7
@@ -170,6 +199,7 @@ jobs:
           path: |
             android-app/app/build/outputs/apk/debug/app-debug.apk
             android-app/app/build/outputs/apk/debug/app-debug.apk.sha256
+            android-app/app/build/outputs/apk/debug/app-debug.apk.signer.txt
           if-no-files-found: error
           retention-days: 14
 
