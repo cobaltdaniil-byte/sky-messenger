@@ -3,6 +3,7 @@ import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 import {
   copyMessagingDiagnosticReport,
   hasMessagingDiagnostics,
+  listMessagingDiagnostics,
   recordMessagingDiagnostic,
   saveMessagingDiagnosticReport,
 } from "./messaging-diagnostics.js";
@@ -401,12 +402,19 @@ app.innerHTML = `
                   </div>
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
-                <p class="form-message" id="mls-message-status" role="alert" aria-live="assertive"></p>
-                <div class="mls-diagnostics-actions" id="mls-diagnostics-actions" hidden>
-                  <button class="small-action" id="mls-diagnostics-save" type="button">Сохранить отчёт</button>
-                  <button class="small-action" id="mls-diagnostics-copy" type="button">Скопировать отчёт</button>
-                  <span id="mls-diagnostics-feedback" role="status" aria-live="polite"></span>
-                </div>
+                <details class="mls-error-console" id="mls-error-console" hidden open>
+                  <summary class="mls-error-console-heading">
+                    <span class="mls-error-console-heading-title">Ошибки и защищённое подключение</span>
+                    <strong class="mls-error-console-state" id="mls-error-console-state">Проверяем состояние…</strong>
+                  </summary>
+                  <p class="form-message mls-error-summary" id="mls-message-status" role="alert" aria-live="assertive"></p>
+                  <div class="mls-error-console-events" id="mls-error-console-events" role="log" aria-live="polite"></div>
+                  <div class="mls-diagnostics-actions" id="mls-diagnostics-actions" hidden>
+                    <button class="small-action" id="mls-diagnostics-save" type="button">Сохранить отчёт</button>
+                    <button class="small-action" id="mls-diagnostics-copy" type="button">Скопировать отчёт</button>
+                    <span id="mls-diagnostics-feedback" role="status" aria-live="polite"></span>
+                  </div>
+                </details>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
@@ -3976,13 +3984,87 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+const mlsErrorConsole = document.querySelector<HTMLDetailsElement>("#mls-error-console");
+const mlsErrorConsoleState = document.querySelector<HTMLElement>("#mls-error-console-state");
+const mlsErrorConsoleEvents = document.querySelector<HTMLElement>("#mls-error-console-events");
 const mlsDiagnosticsActions = document.querySelector<HTMLElement>("#mls-diagnostics-actions");
 const mlsDiagnosticsSaveButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-save");
 const mlsDiagnosticsCopyButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-copy");
 const mlsDiagnosticsFeedback = document.querySelector<HTMLElement>("#mls-diagnostics-feedback");
 
 function refreshMlsDiagnosticsControls(): void {
-  if (mlsDiagnosticsActions) mlsDiagnosticsActions.hidden = !hasMessagingDiagnostics();
+  if (!mlsErrorConsole || !mlsErrorConsoleEvents) return;
+  const conversationKind = activeConversation?.kind;
+  const entries = listMessagingDiagnostics(80)
+    .filter((entry) => !entry.context.conversationKind ||
+      entry.context.conversationKind === conversationKind)
+    .filter((entry) => entry.level !== "info" ||
+      /^(?:send\\.|sync\\.|direct_device_|group_invitation\\.)/u.test(entry.stage))
+    .slice(-12);
+  const hasVisibleFailure = entries.some((entry) =>
+    entry.level === "error" || entry.level === "warning");
+  const currentStatus = mlsMessageStatus?.textContent?.trim() ?? "";
+  const shouldShow = Boolean(activeConversation && (
+    hasVisibleFailure ||
+    /ОШИБКА|ОЖИДАНИЕ|ЧЕРНОВИК/u.test(currentStatus)
+  ));
+  mlsErrorConsole.hidden = !shouldShow;
+  if (mlsErrorConsoleState) {
+    mlsErrorConsoleState.textContent = activeMlsJoined
+      ? "Устройство подключено"
+      : "Ожидается защищённое подключение";
+  }
+  if (mlsDiagnosticsActions) mlsDiagnosticsActions.hidden = entries.length === 0;
+  if (!shouldShow) {
+    mlsErrorConsoleEvents.replaceChildren();
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const entry of entries) {
+    const item = document.createElement("article");
+    item.className = "mls-error-event mls-error-event--" + entry.level;
+    const time = document.createElement("time");
+    const timestamp = new Date(entry.at);
+    time.dateTime = entry.at;
+    time.textContent = Number.isNaN(timestamp.getTime())
+      ? "—"
+      : timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const heading = document.createElement("strong");
+    heading.textContent = entry.stage;
+    const message = document.createElement("p");
+    message.textContent = entry.message;
+    item.append(time, heading, message);
+
+    const contextParts: string[] = [];
+    const context = entry.context;
+    if (typeof context.online === "boolean") {
+      contextParts.push(context.online ? "Сеть доступна" : "Нет сети");
+    }
+    if (typeof context.mlsJoined === "boolean") {
+      contextParts.push(context.mlsJoined ? "MLS подключён" : "MLS не подключён");
+    }
+    if (typeof context.groupRejoinPending === "boolean" && context.groupRejoinPending) {
+      contextParts.push("ожидается повторное вступление");
+    }
+    if (typeof context.rosterVerified === "boolean") {
+      contextParts.push(context.rosterVerified ? "состав подтверждён" : "состав не подтверждён");
+    }
+    if (typeof context.httpStatus === "number") contextParts.push("HTTP " + context.httpStatus);
+    if (typeof context.processed === "number") contextParts.push("обработано: " + context.processed);
+    if (typeof context.acknowledged === "number") contextParts.push("подтверждено: " + context.acknowledged);
+    if (typeof context.acceptedWelcomes === "number") contextParts.push("Welcome принято: " + context.acceptedWelcomes);
+    if (typeof context.skippedWelcomes === "number" && context.skippedWelcomes > 0) {
+      contextParts.push("чужих Welcome пропущено: " + context.skippedWelcomes);
+    }
+    if (contextParts.length > 0) {
+      const metadata = document.createElement("span");
+      metadata.textContent = contextParts.join(" · ");
+      item.append(metadata);
+    }
+    fragment.append(item);
+  }
+  mlsErrorConsoleEvents.replaceChildren(fragment);
 }
 
 window.addEventListener("sky:messaging-diagnostics-updated", refreshMlsDiagnosticsControls);
@@ -8306,6 +8388,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   messageHistory.replaceChildren();
   updateMlsComposerAvailability(false);
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
+  refreshMlsDiagnosticsControls();
   if (!mlsGroupManager) {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
       "Подтверди криптографическое устройство повторным входом, чтобы включить MLS.";
