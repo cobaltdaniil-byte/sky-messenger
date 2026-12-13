@@ -175,7 +175,7 @@ private fun SkyNativeRoot() {
                                 }
                             }
                         } finally {
-                            secret.fill('\\u0000')
+                            secret.fill('\u0000')
                         }
                     } catch (error: Exception) {
                         message = "Не удалось выполнить действие: ${errorCode(error)}"
