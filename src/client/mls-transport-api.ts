@@ -121,6 +121,7 @@ export interface MlsTransportApi {
     conversationId: string,
     after?: string,
     limit?: number,
+    packetType?: MlsPacketType,
   ): Promise<{ deliveries: PolledMlsDelivery[]; nextCursor: string | null }>;
   acknowledgeDelivery(conversationId: string, deliveryId: string): Promise<void>;
   markConversationRead(conversationId: string): Promise<{ readAt: number; marked: number }>;
@@ -720,10 +721,14 @@ export function createMlsTransportApi(
       }
     },
 
-    async pollDeliveries(conversationId, after, limit = 25) {
+    async pollDeliveries(conversationId, after, limit = 25, packetType) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("Invalid MLS delivery page size");
+      if (packetType !== undefined && !PACKET_TYPES.has(packetType)) {
+        throw new Error("Invalid MLS delivery packet type filter");
+      }
       const query = new URLSearchParams({ limit: String(limit) });
       if (after !== undefined) query.set("after", after);
+      if (packetType !== undefined) query.set("type", packetType);
       const deliveryPath = conversationPath(conversationId, `deliveries?${query.toString()}`);
       const emptyBodyDigest = await digestBytes(new Uint8Array(0));
       const deviceHeaders = await signedDeviceHeaders("GET", deliveryPath, emptyBodyDigest);
