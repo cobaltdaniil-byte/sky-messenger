@@ -477,38 +477,72 @@ app.innerHTML = `
             </section>
 
             <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
-              <header class="settings-profile-hero">
-                <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview"
-                  role="button" tabindex="0" aria-label="Изменить фотографию профиля"
-                  title="Нажми, чтобы изменить фотографию">SK</div>
-                <div class="settings-profile-copy">
-                  <p class="eyebrow">МОЙ АККАУНТ</p>
-                  <h2 id="account-heading">Настройки</h2>
-                  <p class="settings-profile-id" id="settings-profile-id">SKY ID · —</p>
-                  <p class="settings-profile-phone" id="settings-account-phone">Номер телефона загружается…</p>
-                  <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
-                </div>
-                <details class="settings-more-menu">
-                  <summary aria-label="Дополнительные действия" title="Дополнительные действия">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
-                  </summary>
-                  <div class="settings-more-popover">
-                    <button class="settings-logout-button" id="logout-button" type="button">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
-                      Выйти из аккаунта
-                    </button>
+              <div class="settings-home" id="settings-home">
+                <header class="settings-profile-hero">
+                  <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview"
+                    role="button" tabindex="0" aria-label="Изменить фотографию профиля"
+                    title="Нажми, чтобы изменить фотографию">SK</div>
+                  <div class="settings-profile-copy">
+                    <p class="eyebrow">МОЙ АККАУНТ</p>
+                    <h2 id="account-heading">Настройки</h2>
+                    <p class="settings-profile-id" id="settings-profile-id">SKY ID · —</p>
+                    <p class="settings-profile-phone" id="settings-account-phone">Номер телефона загружается…</p>
+                    <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
                   </div>
-                </details>
-              </header>
+                  <details class="settings-more-menu">
+                    <summary aria-label="Дополнительные действия" title="Дополнительные действия">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+                    </summary>
+                    <div class="settings-more-popover">
+                      <button class="settings-logout-button" id="logout-button" type="button">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9"/></svg>
+                        Выйти из аккаунта
+                      </button>
+                    </div>
+                  </details>
+                </header>
 
-              <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
-                <button type="button" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="true" data-settings-tab="account">Аккаунт</button>
-                <button type="button" role="tab" id="settings-tab-chats" aria-controls="settings-panel-chats" aria-selected="false" data-settings-tab="chats">Настройки чатов</button>
-                <button type="button" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" data-settings-tab="privacy">Конфиденциальность</button>
-                <button type="button" role="tab" id="settings-tab-notifications" aria-controls="settings-panel-notifications" aria-selected="false" data-settings-tab="notifications">Уведомления</button>
-                <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device">Устройство</button>
-                <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language">Язык</button>
-              </nav>
+                <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
+                  <button type="button" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" data-settings-tab="account" data-settings-title="Аккаунт">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M5.5 20c.5-3.5 2.7-5.3 6.5-5.3s6 1.8 6.5 5.3"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Аккаунт</strong><small>Имя, номер телефона и SKY ID</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-chats" aria-controls="settings-panel-chats" aria-selected="false" data-settings-tab="chats" data-settings-title="Настройки чатов">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5.5 4v-4.4A2.5 2.5 0 0 1 4 13.5z"/><path d="M8 8h8M8 11.5h5"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Настройки чатов</strong><small>Сообщения, оформление и история</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" data-settings-tab="privacy" data-settings-title="Конфиденциальность">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5.5c0 4.5-2.6 7.7-7 9.5-4.4-1.8-7-5-7-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Конфиденциальность</strong><small>Кто видит данные и как защищён аккаунт</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-notifications" aria-controls="settings-panel-notifications" aria-selected="false" data-settings-tab="notifications" data-settings-title="Уведомления">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-2.5 7-2.5 8.5h17C20.5 16 18 16 18 9ZM10 21h4"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Уведомления</strong><small>Звуки и системные оповещения</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device" data-settings-title="Устройства">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Устройства</strong><small>Активные сеансы и защита устройств</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language" data-settings-title="Язык">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h10M9 3v2c0 5-2.3 8-6 10M5 9c1 2.2 3 4 5.5 5M13 20l4-10 4 10M14.5 17h5"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Язык</strong><small>Язык интерфейса SKY</small></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                </nav>
+              </div>
+
+              <header class="settings-section-header" id="settings-section-header" hidden>
+                <button class="settings-back-button" id="settings-back-button" type="button" aria-label="Вернуться к настройкам">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7M8 12h12"/></svg>
+                  <span>Настройки</span>
+                </button>
+                <h2 id="settings-section-title">Аккаунт</h2>
+              </header>
 
               <section class="settings-tab-panel" id="settings-panel-account" data-settings-panel="account" role="tabpanel" aria-labelledby="settings-tab-account">
                 <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
@@ -1091,6 +1125,10 @@ app.append(contactSearchDialog, contactProfileDialog);
 const themeChoiceButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")];
 const settingsTabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]")];
 const settingsTabPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-panel]")];
+const settingsHome = document.querySelector<HTMLElement>("#settings-home");
+const settingsSectionHeader = document.querySelector<HTMLElement>("#settings-section-header");
+const settingsSectionTitle = document.querySelector<HTMLElement>("#settings-section-title");
+const settingsBackButton = document.querySelector<HTMLButtonElement>("#settings-back-button");
 const settingsNotificationButton = document.querySelector<HTMLButtonElement>("#settings-notification-enable");
 const settingsNotificationPermission = document.querySelector<HTMLElement>("#settings-notification-permission");
 const settingsNotificationStatus = document.querySelector<HTMLElement>("#settings-notification-status");
@@ -1144,8 +1182,25 @@ settingsNotificationButton?.addEventListener("click", async () => {
 });
 
 function showSettingsTab(name: string): void {
-  const selected = settingsTabPanels.some((panel) => panel.dataset.settingsPanel === name)
-    ? name : "account";
+  const hasPanel = settingsTabPanels.some((panel) => panel.dataset.settingsPanel === name);
+  if (!hasPanel) {
+    if (settingsHome) settingsHome.hidden = false;
+    if (settingsSectionHeader) settingsSectionHeader.hidden = true;
+    for (const button of settingsTabButtons) {
+      button.setAttribute("aria-selected", "false");
+      button.tabIndex = 0;
+    }
+    for (const panel of settingsTabPanels) panel.hidden = true;
+    return;
+  }
+
+  const selected = name;
+  const selectedButton = settingsTabButtons.find((button) => button.dataset.settingsTab === selected);
+  if (settingsHome) settingsHome.hidden = true;
+  if (settingsSectionHeader) settingsSectionHeader.hidden = false;
+  if (settingsSectionTitle) {
+    settingsSectionTitle.textContent = selectedButton?.dataset.settingsTitle ?? "Настройки";
+  }
   for (const button of settingsTabButtons) {
     const active = button.dataset.settingsTab === selected;
     button.setAttribute("aria-selected", String(active));
@@ -1162,7 +1217,8 @@ settingsTabButtons.forEach((button) => {
     showSettingsTab(button.dataset.settingsTab ?? "account");
   });
 });
-showSettingsTab("account");
+settingsBackButton?.addEventListener("click", () => showSettingsTab("home"));
+showSettingsTab("home");
 const themeStatus = document.querySelector<HTMLElement>("#settings-theme-status");
 function applySkyTheme(theme: SkyTheme, persist = true): void {
   document.documentElement.dataset.theme = theme;
