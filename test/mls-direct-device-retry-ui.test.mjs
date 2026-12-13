@@ -83,6 +83,7 @@ test("automatic setup exits after a foreground sync is deferred behind backgroun
 });
 
 
+
 test("a fresh device uses the shared published KeyPackage pool for a same-account direct-chat Welcome", () => {
   const start = main.indexOf("async function publishActiveMlsKeyPackage(): Promise<boolean> {");
   const end = main.indexOf("\n\n\nfunction updateMlsComposerAvailability", start);
@@ -98,24 +99,23 @@ test("a fresh device uses the shared published KeyPackage pool for a same-accoun
 });
 
 test("the KeyPackage pool target stays below the server's 20-package device limit", () => {
-  const target = main.match(/const MLS_KEY_PACKAGE_POOL_TARGET = (\\d+);/);
+  const target = main.match(/const MLS_KEY_PACKAGE_POOL_TARGET = (\d+);/);
   assert.ok(target, "the shared KeyPackage pool target must be defined");
   assert.ok(Number(target[1]) > 0 && Number(target[1]) < 20,
     "the pool must leave headroom below the server limit of 20 active packages");
 });
-
 
 test("direct-device join checks the shared KeyPackage pool before requesting Welcome", () => {
   const publishStart = main.indexOf("async function publishActiveMlsKeyPackage(): Promise<boolean> {");
   const publishEnd = main.indexOf("\n\n\nfunction updateMlsComposerAvailability", publishStart);
   assert.ok(publishStart >= 0 && publishEnd > publishStart);
   const publish = main.slice(publishStart, publishEnd);
-  assert.match(publish, /const existingTask = mlsKeyPackagePublishTasks\\.get\\(conversationId\\)/);
-  assert.match(publish, /if \\(existingTask\\) return existingTask/);
-  assert.match(publish, /await replenishMlsKeyPackagePool\\(\\)/);
-  assert.match(publish, /transport\\.getAvailableKeyPackageCount\\(session\\)/);
+  assert.match(publish, /const existingTask = mlsKeyPackagePublishTasks\.get\(conversationId\)/);
+  assert.match(publish, /if \(existingTask\) return existingTask/);
+  assert.match(publish, /await replenishMlsKeyPackagePool\(\)/);
+  assert.match(publish, /transport\.getAvailableKeyPackageCount\(session\)/);
   assert.match(publish, /availableCount < 1/);
-  assert.doesNotMatch(publish, /manager\\.publishKeyPackage\\(/);
+  assert.doesNotMatch(publish, /manager\.publishKeyPackage\(/);
 
   const setupStart = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
   const setupEnd = main.indexOf("\nfunction conversationInitials", setupStart);
@@ -124,7 +124,9 @@ test("direct-device join checks the shared KeyPackage pool before requesting Wel
   const joinRequest = setup.indexOf("manager.requestDirectDeviceJoin(conversationId)");
   assert.ok(publishGate >= 0 && joinRequest > publishGate,
     "the direct-device join request must wait until the shared pool has a package");
-});test("group-device rejoin also stops when KeyPackage publication fails", () => {
+});
+
+test("group-device rejoin checks the shared KeyPackage pool before requesting Welcome", () => {
   const setupStart = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
   const setupEnd = main.indexOf("\nfunction conversationInitials", setupStart);
   const setup = main.slice(setupStart, setupEnd);
