@@ -478,7 +478,9 @@ app.innerHTML = `
 
             <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
               <header class="settings-profile-hero">
-                <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview" aria-hidden="true">SK</div>
+                <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview"
+                  role="button" tabindex="0" aria-label="Изменить фотографию профиля"
+                  title="Нажми, чтобы изменить фотографию">SK</div>
                 <div class="settings-profile-copy">
                   <p class="eyebrow">МОЙ АККАУНТ</p>
                   <h2 id="account-heading">Настройки</h2>
@@ -4587,11 +4589,31 @@ function renderContacts(contacts: ContactEntry[]): void {
   if (!contacts.length) appendText(contactList, "p", "Пока нет контактов.", "empty-state");
   for (const contact of contacts) {
     const item = document.createElement("div");
-    item.className = "messenger-item";
+    item.className = "messenger-item contact-list-item";
     const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
-    const nameElement = appendText(item, "strong", name);
+    const profileButton = document.createElement("button");
+    profileButton.type = "button";
+    profileButton.className = "contact-profile-open";
+    profileButton.setAttribute(
+      "aria-label",
+      "Открыть профиль " + name + ", SKY ID " + contact.other_public_id,
+    );
+    const nameElement = appendText(profileButton, "strong", name);
     if (Number(contact.other_verified) === 1) nameElement.append(createVerifiedBadge());
-    appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
+    appendText(profileButton, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
+    const relationshipLabel = contact.status === "accepted"
+      ? "Контакт"
+      : contact.status === "pending" && contact.direction === "incoming"
+        ? "Входящий запрос"
+        : contact.status === "pending" && contact.direction === "outgoing"
+          ? "Запрос отправлен"
+          : "Недоступен";
+    appendText(profileButton, "span", relationshipLabel, "item-meta");
+    profileButton.addEventListener("click", () => {
+      void showContactProfile(contact.other_public_id);
+    });
+    item.append(profileButton);
+
     const addAction = (
       label: string,
       action: () => Promise<unknown>,
@@ -4612,22 +4634,15 @@ function renderContacts(contacts: ContactEntry[]): void {
       });
     };
 
-    addAction("Открыть профиль", () => showContactProfile(contact.other_public_id), "Профиль открыт.");
-
     if (contact.status === "pending" && contact.direction === "incoming") {
-      appendText(item, "span", "Входящий запрос", "item-meta");
       addAction("Принять", () => messagingApi.acceptContact(contact.other_public_id), "Контакт добавлен.");
       addAction("Отклонить", () => messagingApi.declineContactRequest(contact.other_public_id), "Запрос отклонён.");
     } else if (contact.status === "pending" && contact.direction === "outgoing") {
-      appendText(item, "span", "Запрос отправлен", "item-meta");
       addAction("Отменить запрос", () => messagingApi.cancelContactRequest(contact.other_public_id), "Запрос отменён.");
-    } else {
-      appendText(item, "span", contact.status === "accepted" ? "В контактах" : "Недоступен", "item-meta");
     }
     contactList.append(item);
   }
 }
-
 function setActiveChatCategory(category: "all" | "groups"): void {
   if (category === "groups" && !groupConversationsAvailable) return;
   activeChatCategory = category;
@@ -7511,6 +7526,12 @@ groupInfoTrigger?.addEventListener("keydown", (event) => {
 conversationAvatar?.addEventListener("click", openActiveConversationProfile);
 
 profileAvatarChoose?.addEventListener("click", () => profileAvatarFile?.click());
+profileAvatarPreview?.addEventListener("click", () => profileAvatarFile?.click());
+profileAvatarPreview?.addEventListener("keydown", (event: KeyboardEvent) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  profileAvatarFile?.click();
+});
 profileAvatarFile?.addEventListener("change", async () => {
   const file = profileAvatarFile.files?.[0];
   const publicId = activeAccountPublicId;
