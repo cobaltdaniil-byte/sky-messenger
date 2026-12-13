@@ -11,6 +11,7 @@ const keyPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/and
 const runtime = read("../src/client/android-native-runtime.ts");
 const registration = read("../src/client/device-registration.ts");
 const main = read("../src/client/main.ts");
+const styles = read("../src/client/styles.css");
 const diagnostics = read("../src/client/messaging-diagnostics.ts");
 const prepare = read("../android-app/scripts/prepare-web-assets.mjs");
 const workflow = read("../.github/workflows/android-product-apk.yml");
@@ -46,6 +47,29 @@ test("Android settings present the owner profile and seven separate premium sect
   assert.match(main, /settings-more-menu/);
   assert.match(main, /id="logout-button"/);
   assert.match(main, /Notification\.requestPermission\(\)/);
+});
+
+test("settings opens on the settings home and avatar rendering preserves the camera affordance", () => {
+  const accountStart = main.indexOf("function showAccount(");
+  const accountEnd = main.indexOf("\n\n\nfunction formatRuntimeBytes", accountStart);
+  assert.ok(accountStart >= 0 && accountEnd > accountStart);
+  const showAccount = main.slice(accountStart, accountEnd);
+  assert.match(showAccount, /showSettingsTab\\("home"\\)/);
+  assert.doesNotMatch(showAccount, /showSettingsTab\\("account"\\)/);
+
+  const avatarStart = main.indexOf("function renderAvatarImage(");
+  const avatarEnd = main.indexOf("\nasync function refreshOwnAvatarDisplay", avatarStart);
+  assert.ok(avatarStart >= 0 && avatarEnd > avatarStart);
+  const renderer = main.slice(avatarStart, avatarEnd);
+  assert.match(renderer, /settings-avatar-camera/);
+  assert.match(renderer, /insertBefore/);
+});
+
+test("chat list and message history have dedicated touch scrolling in Android WebView", () => {
+  assert.match(styles, /#conversation-list\\s*\\{[^}]*overflow-y:\\s*auto/s);
+  assert.match(styles, /#conversation-list\\s*\\{[^}]*touch-action:\\s*pan-y/s);
+  assert.match(styles, /#message-history\\s*\\{[^}]*overflow-y:\\s*auto/s);
+  assert.match(styles, /#message-history\\s*\\{[^}]*-webkit-overflow-scrolling:\\s*touch/s);
 });
 
 test("MLS outbox delivery is gated on local state and rejoins before resuming drafts", () => {

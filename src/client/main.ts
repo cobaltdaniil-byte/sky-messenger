@@ -2035,7 +2035,7 @@ function showAccount(
   if (profileAvatarPanel) profileAvatarPanel.hidden = role !== "user";
   if (adminNavButton) adminNavButton.hidden = role === "user";
   if (role === "user") void refreshOwnAvatarDisplay();
-  showSettingsTab("account");
+  showSettingsTab("home");
 
   if (adminPortalMode === "login") {
     showMainView("admin");
@@ -4082,6 +4082,35 @@ const mlsDiagnosticsSaveButton = document.querySelector<HTMLButtonElement>("#mls
 const mlsDiagnosticsCopyButton = document.querySelector<HTMLButtonElement>("#mls-diagnostics-copy");
 const mlsDiagnosticsFeedback = document.querySelector<HTMLElement>("#mls-diagnostics-feedback");
 
+function messagingDiagnosticStageLabel(stage: string): string {
+  const labels: Record<string, string> = {
+    "group_invitation.delivery_started": "Подключаем участника к группе",
+    "group_invitation.delivery_completed": "Участник подключён к группе",
+    "direct_device_invitation_recovered": "Восстановлено приглашение нового устройства",
+    "mls.device_key_package_published": "Ключ устройства опубликован",
+    "send.outbox_retry_skipped_no_local_state": "Очередь ожидает Welcome: на устройстве ещё нет ключа этой переписки",
+    "send.outbox_retry_started": "Повторная отправка зашифрованного сообщения",
+    "send.outbox_retry_completed": "Зашифрованное сообщение доставлено из очереди",
+    "sync.started": "Начата синхронизация защищённой переписки",
+    "sync.completed": "Синхронизация защищённой переписки завершена",
+    "sync.failed": "Ошибка синхронизации защищённой переписки",
+    "send.pending_draft_auto_resume": "Подключение готово: возобновляем отправку черновика",
+    "send.duplicate_tap": "Повторное нажатие отправки пропущено",
+    "send.button_pressed": "Нажата кнопка отправки",
+    "send.attempt_started": "Начата подготовка сообщения",
+    "send.draft_queued_during_group_invitation": "Черновик ждёт завершения подключения участника",
+    "send.draft_saved_waiting_for_welcome": "Черновик сохранён: ожидается Welcome",
+    "send.draft_queued_before_membership": "Черновик сохранён до подключения устройства",
+    "send.wait_for_conversation_sync": "Ожидается синхронизация защищённой переписки",
+    "send.conversation_sync_idle": "Синхронизация защищённой переписки завершена",
+    "send.mls_encrypt_start": "Шифруем сообщение",
+    "send.mls_packet_persisted": "Зашифрованное сообщение сохранено в очереди",
+    "send.server_delivery_started": "Отправляем зашифрованное сообщение на сервер",
+    "send.server_delivery_completed": "Сервер подтвердил доставку зашифрованного сообщения",
+  };
+  return labels[stage] ?? "Событие защищённого подключения";
+}
+
 function refreshMlsDiagnosticsControls(): void {
   if (!mlsErrorConsole || !mlsErrorConsoleEvents) return;
   const conversationKind = activeConversation?.kind;
@@ -4121,7 +4150,7 @@ function refreshMlsDiagnosticsControls(): void {
       ? "—"
       : timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const heading = document.createElement("strong");
-    heading.textContent = entry.stage;
+    heading.textContent = messagingDiagnosticStageLabel(entry.stage);
     const message = document.createElement("p");
     message.textContent = entry.message;
     item.append(time, heading, message);
@@ -7809,8 +7838,13 @@ function renderAvatarImage(
   initials: string,
 ): void {
   if (!element) return;
+  const cameraIndicator = element.querySelector<HTMLElement>(".settings-avatar-camera");
   element.querySelector(".sky-avatar-image")?.remove();
-  element.textContent = initials;
+  // Updating an avatar must not erase the camera affordance in the settings hero.
+  for (const child of Array.from(element.childNodes)) {
+    if (child !== cameraIndicator) child.remove();
+  }
+  element.insertBefore(document.createTextNode(initials), cameraIndicator);
   const version = Number(updatedAt);
   if (!publicId || !Number.isSafeInteger(version) || version <= 0) return;
   const image = document.createElement("img");
@@ -7822,7 +7856,8 @@ function renderAvatarImage(
   image.addEventListener("error", () => image.remove(), { once: true });
   image.src = "/api/v1/contacts/avatar?publicId=" +
     encodeURIComponent(publicId) + "&v=" + String(version);
-  element.append(image);
+  if (cameraIndicator) element.insertBefore(image, cameraIndicator);
+  else element.append(image);
 }
 
 async function refreshOwnAvatarDisplay(): Promise<void> {

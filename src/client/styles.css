@@ -7851,3 +7851,25 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .mls-error-event { grid-template-columns: 46px minmax(0, 1fr); gap: 2px 6px; padding: 6px; }
   .mls-error-event p { font-size: .67rem; }
 }
+
+
+/* Android WebView: give the chat list and message history their own reliable touch scrollers. */
+#conversation-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+#message-history {
+  min-height: 0;
+  align-content: safe end;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}

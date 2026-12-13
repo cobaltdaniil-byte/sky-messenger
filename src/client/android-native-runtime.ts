@@ -14,9 +14,11 @@ interface NativeSkyAudioRoutePlugin {
   clearRoute(): Promise<{ success?: boolean; cleared?: boolean }>;
 }
 
+// Capacitor can report the Android platform before isNativePlatform() has
+// settled inside the WebView. Platform identity is the reliable APK signal;
+ // browser/PWA runtimes report "web".
 export const isSkyAndroidNativeApp =
   typeof window !== "undefined" &&
-  Capacitor.isNativePlatform() &&
   Capacitor.getPlatform() === "android";
 
 /**
