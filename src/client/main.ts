@@ -6870,16 +6870,16 @@ function syncBackgroundMlsConversations(): void {
 
 async function syncActiveMlsConversation(): Promise<void> {
   const requestedConversationId = activeConversationId;
-  const requestedConversation = activeConversation;
-  if (!requestedConversationId || !requestedConversation) return;
+  if (!requestedConversationId) return;
 
   // Serialize only this conversation. A stalled poll in one group must not
   // block another group's inbox, Welcome or composer reconciliation.
   await mlsSyncRunners.run(requestedConversationId, async () => {
     const manager = mlsGroupManager;
-    const conversation = requestedConversation;
+    const conversation = activeConversation;
     if (activeConversationId !== requestedConversationId ||
-        activeConversation !== requestedConversation ||
+        !conversation ||
+        conversation.conversation_uuid !== requestedConversationId ||
         !isActiveConversationViewVisible()) return;
     if (!manager || !mlsSetupStatus) return;
     // The global cursor belongs to whichever chat is currently visible.
@@ -6899,7 +6899,7 @@ async function syncActiveMlsConversation(): Promise<void> {
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
       if (activeConversationId !== conversation.conversation_uuid ||
-          activeConversation !== conversation) return;
+          activeConversation?.conversation_uuid !== conversation.conversation_uuid) return;
       recordMessagingDiagnostic("info", "sync.started", "Начата синхронизация MLS входящих пакетов и ожидающих Welcome.", {
         conversationKind: conversation.kind,
         online: navigator.onLine,
