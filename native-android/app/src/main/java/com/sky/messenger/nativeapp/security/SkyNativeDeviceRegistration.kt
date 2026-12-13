@@ -22,13 +22,13 @@ class SkyNativeDeviceRegistration(
     private val vault: EncryptedLocalValueStore,
     private val keyStore: SkyDeviceSigningKeyStore = SkyDeviceSigningKeyStore(),
 ) {
-    fun ensureRegistered(accountPublicId: String, masterKey: ByteArray): SkyRegisteredNativeDevice {
+    suspend fun ensureRegistered(accountPublicId: String): SkyRegisteredNativeDevice {
         require(ACCOUNT_PATTERN.matches(accountPublicId)) { "native_device_account_id_invalid" }
         require(masterKey.size == 32) { "native_device_master_key_invalid" }
 
         val stored = vault.read(accountPublicId, DEVICE_RECORD)
         val record = if (stored == null) {
-            createAndPersist(accountPublicId, masterKey)
+            createAndPersist(accountPublicId)
         } else {
             try {
                 parseRecord(stored)
@@ -103,10 +103,7 @@ class SkyNativeDeviceRegistration(
         }
     }
 
-    private fun createAndPersist(
-        accountPublicId: String,
-        masterKey: ByteArray,
-    ): DeviceRecord {
+    private fun createAndPersist(accountPublicId: String): DeviceRecord {
         val deviceId = UUID.randomUUID().toString().lowercase()
         val scope = NativeDeviceKeyScope(accountPublicId, deviceId)
         val generated = keyStore.generate(scope)
@@ -133,9 +130,6 @@ class SkyNativeDeviceRegistration(
             bytes.fill(0)
             generated.publicKey.fill(0)
         }
-        // Keep the master-key argument in this API to make the ownership boundary explicit.
-        // The vault itself is protected by the AndroidKeyStore account-scoped key.
-        masterKey.size
         return record
     }
 
