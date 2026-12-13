@@ -15,7 +15,7 @@ test("Android native metadata displays the actual phone manufacturer and model",
   assert.deepEqual(result, {
     deviceType: "phone",
     platformName: "Android 16",
-    modelName: "samsung SM-S721B",
+    modelName: "Samsung SM-S721B",
     browserName: "Приложение SKY",
   });
 });
