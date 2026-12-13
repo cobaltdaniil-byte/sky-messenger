@@ -19,6 +19,7 @@ on:
       - "test/mls-conversation-service.test.mjs"
       - "test/mls-group-manager.test.mjs"
       - "test/mls-pending-draft-resume.test.mjs"
+      - "test/mls-direct-device-retry-ui.test.mjs"
       - "test/conversation-history-loading-ui.test.mjs"
       - "test/conversation-list-postgres.test.mjs"
       - "test/auth-flow.test.mjs"
