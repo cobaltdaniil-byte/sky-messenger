@@ -7702,10 +7702,12 @@ function triggerMlsMessageSend(event: Event): void {
   setMlsMessageStatus("Нажатие принято. Проверяем защищённое подключение…");
   void sendMlsMessageFromComposer()
     .catch((error) => {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_SEND_HANDLER: " + publicError(error),
-        "error",
-      );
+      if (activeConversationId === conversationId) {
+        setMlsMessageStatus(
+          "ОШИБКА MLS_SEND_HANDLER: " + publicError(error),
+          "error",
+        );
+      }
     })
     .finally(() => {
       mlsMessageActionInFlight.delete(conversationId);
@@ -7775,11 +7777,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // The form's finally handler retries this check after the click lock clears.
       schedulePendingMlsDraftAutoResume(conversationId);
     } catch (error) {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
-        formatMlsDiagnosticError(error),
-        "error",
-      );
+      if (activeConversationId === conversationId) {
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
+          formatMlsDiagnosticError(error),
+          "error",
+        );
+      }
     }
     return;
   }
@@ -7801,11 +7805,13 @@ async function sendMlsMessageFromComposer(): Promise<void> {
           rosterVerified: activeGroupRosterVerified,
         });
       } catch (error) {
-        setMlsMessageStatus(
-          "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
-          formatMlsDiagnosticError(error),
-          "error",
-        );
+        if (activeConversationId === conversationId) {
+          setMlsMessageStatus(
+            "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
+            formatMlsDiagnosticError(error),
+            "error",
+          );
+        }
         return;
       }
       if (activeConversationId !== conversationId || !activeConversation) return;
