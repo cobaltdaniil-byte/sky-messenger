@@ -147,3 +147,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Follow-up checks on run `49106423720` continue to show the same `npm run check` step in progress and no reported failed steps.
 - The run's `updated_at` field has not advanced while the shell step runs; the job endpoint still reports it as active.
 - Continue following this exact run. Do not start another run or alter the application while the browser E2E is in progress.
+
+
+## Checkpoint: first full suite result and exact failure
+- Validation run `49106423720` completed failure in `check:local-auth-e2e`, inside `runPwaBrowserE2E`, at `scripts/test-local-worker-auth-e2e.mjs:490`: assertion `A trusted browser reload must restore the same account`.
+- All preceding checks in `npm run check` passed: TypeScript, unit suite (including the new queue regression tests and 2-device MLS interoperability), migration checks, Wrangler Worker dry-run and `check:local-e2e`.
+- Local Worker + persistent D1 MLS E2E explicitly passed publish/claim, Commit/Welcome, two-way encrypted message exchange, history restore and post-restart send. Cross-device MLS revocation and fresh-device rejoin E2Es also passed.
+- The auth E2E checks for `#account-copy` immediately after `#account-panel` becomes visible, before waiting for `#server-status` to confirm automatic session restoration. In `restoreRememberedSession`, account identity is set as part of successful restoration; adjust the test to wait for the identity/status condition rather than reading it immediately.
+- The failing run stopped before the three-user group messaging scenario, so group browser send/receive remains unverified by this full suite. Do not mark the APK ready yet.
