@@ -70,3 +70,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The script deliberately fetches the group-creation request on the server and then fulfills the browser request with synthetic HTTP 503. It subsequently waits for a browser response event, which is exactly the event the scenario simulates losing; that wait times out.
 - The server-side test snapshot shows the group was created with the first two members joined. The same run records a successful MLS group-invitation finalize (HTTP 201), application delivery posts (HTTP 201), and delivery acknowledgements (HTTP 200). The test aborts before third-member addition and full three-user group-send assertions.
 - Therefore #642 does not establish a product failure at that step, but it also does not validate three-user group messaging. Fix the test to await completion of the route interception rather than the deliberately lost response, then rerun.
+
+
+## Checkpoint: test harness divergence reviewed
+- The Android repair branch still carries the earlier group-create test that waits for the UI's persisted retry status; PR #20 replaced it with a browser response wait and that newer matcher times out under the intentionally simulated response-loss path.
+- The VDS Welcome PR's product changes are in a small set of client/transport files, including MLS group locking, device Welcome recovery, and `src/mls/transport.ts`. They are not yet integrated into this Android repair branch.
+- Local network access from the build sandbox is unavailable, so integration and test execution are being done through the GitHub repository APIs and Actions rather than an external clone.
