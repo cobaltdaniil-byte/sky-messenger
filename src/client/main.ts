@@ -7194,7 +7194,10 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     // alone does not mean local MLS state was lost.
     await syncActiveMlsConversation();
     directConversationSynced = true;
-    if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
+    if (activeConversationId !== conversationId ||
+        activeConversation?.conversation_uuid !== conversationId) return;
+    if (mlsSyncInFlight.has(conversationId) ||
+        backgroundMlsSyncInFlight.has(conversationId)) return;
   }
 
   if (conversation.kind === "direct" && !activeMlsJoined &&
@@ -7318,8 +7321,8 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
 
   if (!directConversationSynced) await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId ||
-      mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
-      isMlsInvitationBusy(conversationId) ||
+      mlsSyncInFlight.has(conversationId) || backgroundMlsSyncInFlight.has(conversationId) ||
+      isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId) ||
       mlsPackageListInFlight.has(conversationId) ||
       mlsKeyPackagePublishInFlight.has(conversationId)) return;
 
