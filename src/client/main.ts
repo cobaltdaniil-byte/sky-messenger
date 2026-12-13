@@ -7190,7 +7190,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     // alone does not mean local MLS state was lost.
     await syncActiveMlsConversation();
     directConversationSynced = true;
-    if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+    if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
   }
 
   if (conversation.kind === "direct" && !activeMlsJoined &&
@@ -7201,7 +7201,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     let joinCheckFailed = false;
     try {
       const join = await manager.requestDirectDeviceJoin(conversationId);
-      if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+      if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
       if (join.status === "pending") {
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
@@ -7313,7 +7313,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   }
 
   if (!directConversationSynced) await syncActiveMlsConversation();
-  if (activeConversationId !== conversationId || activeConversation !== conversation ||
+  if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId ||
       mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
       isMlsInvitationBusy(conversationId) ||
       mlsPackageListInFlight.has(conversationId) ||
@@ -7367,9 +7367,9 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     } finally {
       automaticMlsGroupInitializationInFlight.delete(conversationId);
     }
-    if (activeConversationId !== conversationId || activeConversation !== conversation) return;
+    if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId) return;
     await syncActiveMlsConversation();
-    if (activeConversationId !== conversationId || activeConversation !== conversation ||
+    if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId ||
         !activeMlsJoined || mlsSyncInFlight.has(conversationId) ||
         isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) return;
   }
