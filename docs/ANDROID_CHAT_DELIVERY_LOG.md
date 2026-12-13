@@ -63,3 +63,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - At the latest check, PR #21 had zero check runs and no commit statuses. No validation result is claimed.
 - The CI workflow listens for PR opened/reopened/ready/synchronize events on `main` and `feature/vds-node-migration`. Its verify job runs the test/check suite; other jobs can deploy an isolated Preview Worker, so do not trigger `workflow_dispatch` blindly because that path also enables Preview migration/deployment work.
 - Next: inspect the completed PR #20 run #642 and run PR #21 CI using a safe PR event once the VDS dependency is understood.
+
+
+## Checkpoint: latest three-user E2E failure isolated
+- VDS validation run #642 is red at `first group create submission / simulated lost response`.
+- The script deliberately fetches the group-creation request on the server and then fulfills the browser request with synthetic HTTP 503. It subsequently waits for a browser response event, which is exactly the event the scenario simulates losing; that wait times out.
+- The server-side test snapshot shows the group was created with the first two members joined. The same run records a successful MLS group-invitation finalize (HTTP 201), application delivery posts (HTTP 201), and delivery acknowledgements (HTTP 200). The test aborts before third-member addition and full three-user group-send assertions.
+- Therefore #642 does not establish a product failure at that step, but it also does not validate three-user group messaging. Fix the test to await completion of the route interception rather than the deliberately lost response, then rerun.
