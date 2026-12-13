@@ -26,6 +26,31 @@ const validDeviceId = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+const DEVICE_TYPES = new Set(["unknown", "phone", "tablet", "computer", "browser"]);
+
+function safeDeviceLabel(value: unknown, maximum: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, maximum);
+}
+
+function parseDeviceDisplayInfo(value: unknown): {
+  deviceType: string;
+  platformName: string;
+  modelName: string;
+  browserName: string;
+} {
+  const info = value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  const proposedType = typeof info.deviceType === "string" ? info.deviceType : "unknown";
+  return {
+    deviceType: DEVICE_TYPES.has(proposedType) ? proposedType : "unknown",
+    platformName: safeDeviceLabel(info.platformName, 80),
+    modelName: safeDeviceLabel(info.modelName, 100),
+    browserName: safeDeviceLabel(info.browserName, 80),
+  };
+}
+
 export async function handleDeviceRequest(
   request: Request,
   url: URL,
@@ -43,7 +68,8 @@ export async function handleDeviceRequest(
   if (endpoint === "") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const listed = await env.DB.prepare(`
-      SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at
+      SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at,
+        device_type, platform_name, model_name, browser_name
       FROM account_devices
       WHERE account_uuid = ?
       ORDER BY created_at DESC, device_uuid ASC
@@ -53,6 +79,10 @@ export async function handleDeviceRequest(
       created_at: number;
       last_seen_at: number;
       revoked_at: number | null;
+      device_type: string;
+      platform_name: string;
+      model_name: string;
+      browser_name: string;
     }>();
     return json({
       devices: (listed.results ?? []).map((device) => ({
@@ -62,6 +92,10 @@ export async function handleDeviceRequest(
         lastSeenAt: device.last_seen_at,
         revokedAt: device.revoked_at,
         isCurrentDevice: device.device_uuid === account.deviceId,
+        deviceType: device.device_type,
+        platformName: device.platform_name,
+        modelName: device.model_name,
+        browserName: device.browser_name,
       })),
     });
   }
@@ -128,10 +162,11 @@ export async function handleDeviceRequest(
     const challenge = randomToken(32);
     const challengeHash = await sha256Base64Url(challenge);
 
-    // Keep only one outstanding registration challenge per account.
+    // Each device session gets its own outstanding challenge. Do not invalidate
+    // a parallel registration from another phone or browser.
     await env.DB.prepare(
-      "DELETE FROM device_registration_challenges WHERE account_uuid = ? OR expires_at <= ?",
-    ).bind(account.accountUuid, now).run();
+      "DELETE FROM device_registration_challenges WHERE expires_at <= ?",
+    ).bind(now).run();
 
     await env.DB.prepare(`
       INSERT INTO device_registration_challenges (
@@ -152,6 +187,7 @@ export async function handleDeviceRequest(
       return json({ error: "invalid_device_registration" }, 400);
     }
 
+    const deviceInfo = parseDeviceDisplayInfo(body.deviceInfo);
     const challengeHash = await sha256Base64Url(body.challenge);
     const challenge = await env.DB.prepare(`
       SELECT challenge_hash, challenge, expires_at
@@ -212,12 +248,16 @@ export async function handleDeviceRequest(
       const refreshed = await env.DB.batch([
         env.DB.prepare(`
           UPDATE account_devices
-          SET last_seen_at = ?
+          SET last_seen_at = ?, device_type = ?, platform_name = ?,
+              model_name = ?, browser_name = ?
           WHERE device_uuid = ?
             AND account_uuid = ?
             AND signing_key_fingerprint = ?
             AND revoked_at IS NULL
-        `).bind(now, body.deviceId, account.accountUuid, verified.fingerprint),
+        `).bind(
+          now, deviceInfo.deviceType, deviceInfo.platformName, deviceInfo.modelName, deviceInfo.browserName,
+          body.deviceId, account.accountUuid, verified.fingerprint,
+        ),
         env.DB.prepare(`
           DELETE FROM device_registration_challenges
           WHERE challenge_hash = ? AND account_uuid = ? AND expires_at > ?
@@ -247,9 +287,10 @@ export async function handleDeviceRequest(
         env.DB.prepare(`
           INSERT INTO account_devices (
             device_uuid, account_uuid, signing_public_key,
-            signing_key_fingerprint, created_at, last_seen_at
+            signing_key_fingerprint, created_at, last_seen_at,
+            device_type, platform_name, model_name, browser_name
           )
-          SELECT ?, ?, ?, ?, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE EXISTS (
             SELECT 1 FROM device_registration_challenges
             WHERE challenge_hash = ? AND account_uuid = ? AND expires_at > ?
@@ -261,6 +302,10 @@ export async function handleDeviceRequest(
           verified.fingerprint,
           now,
           now,
+          deviceInfo.deviceType,
+          deviceInfo.platformName,
+          deviceInfo.modelName,
+          deviceInfo.browserName,
           challengeHash,
           account.accountUuid,
           now,
