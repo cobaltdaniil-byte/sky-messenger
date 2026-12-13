@@ -77,7 +77,7 @@ test("direct and group chat MLS failures are visible and pending drafts are encr
   const invitationBusySend = main.slice(invitationBusyStart, invitationBusyEnd);
   assert.match(invitationBusySend, /persistPendingMlsDraft\(conversationId, text\)/);
   assert.match(invitationBusySend, /pendingMlsDraftSendConversationId = conversationId/);
-  assert.match(main, /setMlsInvitationBusy\(conversationId, false\);[\\s\\S]*?schedulePendingMlsDraftAutoResume\(conversationId\)/);
+  assert.match(main, /setMlsInvitationBusy\(conversationId, false\);[\s\S]*?schedulePendingMlsDraftAutoResume\(conversationId\)/);
 });
 
 
