@@ -110,7 +110,10 @@ object SkyRecoveryPhrase {
     /** Returns the standard 64-byte BIP-39 seed. Caller must clear the returned bytes. */
     fun toSeed(phrase: String, wordlist: List<String>, passphrase: String = ""): ByteArray {
         require(isValid(phrase, wordlist)) { "Recovery phrase is invalid" }
-        val mnemonic = normalizePhrase(phrase)
+        val mnemonic = Normalizer.normalize(phrase, Normalizer.Form.NFKD)
+            .trim()
+            .split(Regex("\\s+"))
+            .joinToString(" ")
         val normalizedPassphrase = Normalizer.normalize(passphrase, Normalizer.Form.NFKD)
         val passwordChars = mnemonic.toCharArray()
         val salt = ("mnemonic" + normalizedPassphrase).toByteArray(StandardCharsets.UTF_8)
