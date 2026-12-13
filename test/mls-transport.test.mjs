@@ -203,6 +203,71 @@ class MemoryTransportDb {
             device_uuid: db.currentAccount.deviceId ?? null,
           } : null;
         }
+        if (sql.includes("FROM mls_device_welcome_deliveries") &&
+            sql.includes("WHERE sender_uuid = ? AND client_message_id = ?")) {
+          const [senderUuid, clientMessageId] = values;
+          const item = [...db.deviceWelcomeDeliveries.values()].find((row) =>
+            row.senderUuid === senderUuid && row.clientMessageId === clientMessageId);
+          return item ? {
+            delivery_uuid: item.deliveryId,
+            conversation_uuid: item.conversationId,
+            sender_device_uuid: item.senderDeviceId,
+            recipient_device_uuid: item.recipientDeviceId,
+            key_package_uuid: item.keyPackageUuid,
+            payload_sha256: item.digest,
+            created_at: item.createdAt,
+          } : null;
+        }
+        if (sql.includes("FROM mls_device_welcome_deliveries welcome") &&
+            sql.includes("WHERE delivery_uuid = ?") &&
+            sql.includes("recipient_device_uuid = ?")) {
+          const [deliveryId, conversation, recipientUuid, recipientDeviceId, now] = values;
+          const item = db.deviceWelcomeDeliveries.get(deliveryId);
+          return item && item.conversationId === conversation &&
+            item.recipientUuid === recipientUuid && item.recipientDeviceId === recipientDeviceId &&
+            item.expiresAt > now ? {
+              sender_uuid: item.senderUuid,
+              sender_device_uuid: item.senderDeviceId,
+              recipient_uuid: item.recipientUuid,
+              recipient_device_uuid: item.recipientDeviceId,
+              key_package_uuid: item.keyPackageUuid,
+              delivered_at: item.deliveredAt,
+            } : null;
+        }
+        if (sql.includes("SELECT welcome.delivered_at") &&
+            sql.includes("FROM mls_device_welcome_deliveries welcome")) {
+          const [deliveryId, conversation, recipientUuid, recipientDeviceId] = values;
+          const item = db.deviceWelcomeDeliveries.get(deliveryId);
+          const joined = db.directDeviceMemberships.has(
+            conversation + ":" + recipientUuid + ":" + recipientDeviceId,
+          );
+          return item && item.conversationId === conversation &&
+            item.recipientUuid === recipientUuid && item.recipientDeviceId === recipientDeviceId
+            ? { delivered_at: item.deliveredAt, joined: joined ? 1 : 0 }
+            : null;
+        }
+        if (sql.startsWith("SELECT 1 AS pending FROM mls_direct_device_pending_invites")) {
+          if (sql.includes("FROM mls_key_packages package")) {
+            const [conversation, recipientUuid, recipientDeviceId, packageId, senderUuid, senderDeviceId] = values;
+            const pending = db.directDevicePendingInvites.get(conversation);
+            const pkg = db.packages.get(packageId);
+            return pending && pkg && pending.accountUuid === recipientUuid &&
+              pending.deviceId === recipientDeviceId && pending.sourceDeviceId === null &&
+              pending.keyPackageId === null && pending.commitDeliveryId === null &&
+              pending.welcomeDeliveryId === null && pkg.accountUuid === recipientUuid &&
+              pkg.deviceId === recipientDeviceId && pkg.claimedBy === senderUuid &&
+              pkg.claimedByDeviceId === senderDeviceId && pkg.claimedAt !== null
+              ? { pending: 1 } : null;
+          }
+          if (sql.includes("AND commit_delivery_uuid IS NOT NULL")) {
+            const [conversation, recipientUuid, recipientDeviceId, sourceDeviceId, packageId] = values;
+            const pending = db.directDevicePendingInvites.get(conversation);
+            return pending && pending.accountUuid === recipientUuid &&
+              pending.deviceId === recipientDeviceId && pending.sourceDeviceId === sourceDeviceId &&
+              pending.keyPackageId === packageId && pending.commitDeliveryId !== null
+              ? { pending: 1 } : null;
+          }
+        }
         if (sql.includes("SELECT kp.account_uuid, kp.device_uuid, kp.claimed_by_device_uuid FROM mls_key_packages kp")) {
           const [conversation, recipientPublicId, wantedPackageId, sender, senderDeviceId] = values;
           const recipientUuid = db.publicIds.get(recipientPublicId);
