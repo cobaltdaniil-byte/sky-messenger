@@ -481,12 +481,15 @@ app.innerHTML = `
                 <header class="settings-profile-hero">
                   <div class="profile-avatar-preview settings-profile-avatar" id="profile-avatar-preview"
                     role="button" tabindex="0" aria-label="Изменить фотографию профиля"
-                    title="Нажми, чтобы изменить фотографию">SK</div>
+                    title="Нажми, чтобы изменить фотографию">SK
+                    <span class="settings-avatar-camera" aria-hidden="true">
+                      <svg viewBox="0 0 24 24"><path d="M4 8.5h3l1.5-2h7L17 8.5h3v10H4z"/><circle cx="12" cy="13.5" r="3.2"/></svg>
+                    </span>
+                  </div>
                   <div class="settings-profile-copy">
                     <p class="eyebrow">МОЙ АККАУНТ</p>
                     <h2 id="account-heading">Настройки</h2>
                     <p class="settings-profile-id" id="settings-profile-id">SKY ID · —</p>
-                    <p class="settings-profile-phone" id="settings-account-phone">Номер телефона загружается…</p>
                     <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
                   </div>
                   <details class="settings-more-menu">
@@ -523,9 +526,14 @@ app.innerHTML = `
                     <span class="settings-tab-copy"><strong>Уведомления</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
-                  <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device" data-settings-title="Устройства">
+                  <button type="button" role="tab" id="settings-tab-data" aria-controls="settings-panel-data" aria-selected="false" data-settings-tab="data" data-settings-title="Данные и память">
+                    <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7.5" ry="2.8"/><path d="M4.5 5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V5M4.5 11v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"/></svg></span>
+                    <span class="settings-tab-copy"><strong>Данные и память</strong></span>
+                    <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" role="tab" id="settings-tab-device" aria-controls="settings-panel-device" aria-selected="false" data-settings-tab="device" data-settings-title="Устройство">
                     <span class="settings-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4"/></svg></span>
-                    <span class="settings-tab-copy"><strong>Устройства</strong></span>
+                    <span class="settings-tab-copy"><strong>Устройство</strong></span>
                     <svg class="settings-tab-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                   </button>
                   <button type="button" role="tab" id="settings-tab-language" aria-controls="settings-panel-language" aria-selected="false" data-settings-tab="language" data-settings-title="Язык">
@@ -560,10 +568,6 @@ app.innerHTML = `
                     <div class="settings-identity-field">
                       <span>SKY ID</span>
                       <strong id="settings-account-id">—</strong>
-                    </div>
-                    <div class="settings-identity-field">
-                      <span>Номер телефона</span>
-                      <strong id="settings-account-phone-detail">—</strong>
                     </div>
                   </div>
                   <div class="settings-identity-actions">
@@ -653,18 +657,7 @@ app.innerHTML = `
                 </section>
               </section>
 
-              <section class="settings-tab-panel" id="settings-panel-device" data-settings-panel="device" role="tabpanel" aria-labelledby="settings-tab-device" hidden>
-                <section class="device-management-panel" aria-labelledby="device-management-title">
-                  <div class="device-management-heading">
-                    <div>
-                      <h3 id="device-management-title">Устройства аккаунта</h3>
-                      <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
-                    </div>
-                    <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
-                  </div>
-                  <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
-                  <div class="device-management-list" id="device-management-list"><p class="empty-state">Список появится после подтверждения устройства.</p></div>
-                </section>
+              <section class="settings-tab-panel" id="settings-panel-data" data-settings-panel="data" role="tabpanel" aria-labelledby="settings-tab-data" hidden>
                 <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
                   <div class="history-backup-heading">
                     <h3 id="history-backup-title">Резервная копия истории</h3>
@@ -676,6 +669,20 @@ app.innerHTML = `
                   </div>
                   <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
                   <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+                </section>
+              </section>
+
+              <section class="settings-tab-panel" id="settings-panel-device" data-settings-panel="device" role="tabpanel" aria-labelledby="settings-tab-device" hidden>
+                <section class="device-management-panel" aria-labelledby="device-management-title">
+                  <div class="device-management-heading">
+                    <div>
+                      <h3 id="device-management-title">Устройства аккаунта</h3>
+                      <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                    </div>
+                    <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                  </div>
+                  <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                  <div class="device-management-list" id="device-management-list"><p class="empty-state">Список появится после подтверждения устройства.</p></div>
                 </section>
                 <section class="settings-session-panel">
                   <h3>Защита сеанса</h3>
