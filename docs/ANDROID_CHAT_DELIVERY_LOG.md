@@ -122,3 +122,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Node 22 setup and dependency installation completed; Chromium installation was in progress at the last status check.
 - The previous log-download request returned 404 because the job's live log artifact was not yet available; this is a tooling limitation, not a workflow/test result.
 - Await the final run conclusion and inspect exact failing step/log before modifying product code.
+
+
+## Checkpoint: full validation suite is running
+- The repaired workflow rerun `49106423720` successfully completed Node setup, dependency installation, Chromium installation, and isolated local Worker/D1 preparation.
+- The workflow is now executing `npm run check`: typecheck, unit tests, migration checks, Worker dry-run, local MLS E2E and local three-user PWA messaging E2E.
+- No conclusion is available yet. Do not treat the currently running job as a pass; inspect its final step and log before any further product changes.
