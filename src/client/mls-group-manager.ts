@@ -1999,7 +1999,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
         const batch = await transport.pollDeliveries(conversationId, after, 50, "welcome");
         batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
         const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
-        if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
+        if (!delivery) throw new Error("MLS Welcome delivery was not found in the pending Welcome inbox");
         if (delivery.type !== "welcome" ||
             delivery.keyPackageId === null ||
             delivery.message.wireformat !== wireformats.mls_welcome ||
