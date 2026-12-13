@@ -19,7 +19,8 @@ test("contact row opens its profile without a separate open-profile action", () 
   const render = main.slice(start, end);
   assert.match(render, /className = "contact-profile-open"/);
   assert.match(render, /showContactProfile\(contact\.other_public_id\)/);
-  assert.doesNotMatch(render, /Открыть профиль/);
+  assert.doesNotMatch(render, /appendText\(item,\s*"button",\s*"Открыть профиль"/);
+  assert.match(render, /aria-label"[\s\S]{0,80}"Открыть профиль "/);
   assert.match(render, /"Контакт"/);
 });
 
