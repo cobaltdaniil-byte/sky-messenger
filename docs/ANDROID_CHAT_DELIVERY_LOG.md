@@ -212,3 +212,13 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The GitHub Actions job-log endpoint still returns 404 while the step is running; logs will be inspected after completion.
 - The run was started against code commit `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; later documentation-only commits do not change the checked-out code for this run.
 - Do not launch an overlapping run. Once it completes, inspect whether the three-user group send/receive, group removal/rejoin, and direct chat after group removal all passed.
+
+
+
+## Checkpoint: group-create lost-response E2E now waits on the server interception
+
+- Corrected the three-user browser test so it no longer depends on the browser receiving a response that the test intentionally simulates losing.
+- The route handler now resolves an explicit promise only after the server has returned HTTP 201 and the browser-side response has been replaced with the synthetic HTTP 503. The test asserts that exactly one creation request occurred, then separately waits for the UI's retry state.
+- Code commit: `97be020912a23f78fab5ee46dc7e4d97b67e0e28`; only `scripts/test-local-worker-auth-e2e.mjs` changed. The resulting blob SHA was re-read from GitHub.
+- Dedicated no-deploy validation workflow run #4 (`49107129026`) checked out that exact commit. Node setup and dependency installation passed; Chromium installation was active at the latest status query. The full `npm run check` and three-user group messaging assertions have not yet produced a result.
+- This is a test-harness correction, not proof of working group or Android delivery. PR #21 remains Draft and unmerged; no VDS/production deployment or APK distribution was performed.
