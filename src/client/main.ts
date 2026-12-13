@@ -3999,7 +3999,7 @@ function refreshMlsDiagnosticsControls(): void {
     .filter((entry) => !entry.context.conversationKind ||
       entry.context.conversationKind === conversationKind)
     .filter((entry) => entry.level !== "info" ||
-      /^(?:send\\.|sync\\.|direct_device_|group_invitation\\.)/u.test(entry.stage))
+      /^(?:send\.|sync\.|direct_device_|group_invitation\.)/u.test(entry.stage))
     .slice(-12);
   const hasVisibleFailure = entries.some((entry) =>
     entry.level === "error" || entry.level === "warning");
