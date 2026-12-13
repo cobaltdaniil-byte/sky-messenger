@@ -14,6 +14,13 @@ import {
  * injected so the browser/PWA runtime does not import or require Capacitor.
  */
 export interface CapacitorNativeMlsKeyPlugin {
+  getDeviceInfo(): Promise<{
+    manufacturer?: string;
+    model?: string;
+    androidRelease?: string;
+    isTablet?: boolean;
+  }>;
+
   generateKeyPair(input: {
     scope: NativeMlsKeyScope;
     purpose: "device-signing";
