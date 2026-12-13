@@ -651,6 +651,10 @@ class MemoryTransportDb {
                 item.deviceId !== currentDeviceId &&
                 db.members.has(conversation + ":" + item.accountUuid) &&
                 (!isGroupConversation || sourceDeviceJoined) &&
+                (item.accountUuid === requester ||
+                  !db.directDeviceMemberships.has(
+                    conversation + ":" + item.accountUuid + ":" + item.deviceId,
+                  )) &&
                 (item.accountUuid !== requester ||
                   (pending?.accountUuid === requester && pending.deviceId === null &&
                     !db.groupDevices.has(conversation + ":" + requester + ":" + item.deviceId))) &&
@@ -895,7 +899,8 @@ class MemoryTransportDb {
         if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
           const [
             claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
-            requesterAccountUuid, pendingConversation, pendingAccountUuid,
+            requesterAccountUuid, peerJoinedAccountUuid, peerJoinedConversation,
+            pendingConversation, pendingAccountUuid,
             directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
             requesterConversation, requesterAccountForMembership,
             groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
@@ -920,6 +925,12 @@ class MemoryTransportDb {
             directPending.deviceId === item?.deviceId &&
             directPending.sourceDeviceId === directSourceDeviceId &&
             directSourceJoined;
+          const peerDeviceAlreadyJoined = Boolean(
+            item && item.accountUuid !== requesterAccountUuid &&
+            db.directDeviceMemberships.has(
+              peerJoinedConversation + ":" + item.accountUuid + ":" + item.deviceId,
+            ),
+          );
           const canClaim = item &&
             item.claimedAt === null &&
             item.expiresAt > now &&
@@ -928,6 +939,7 @@ class MemoryTransportDb {
             (item.accountUuid !== requesterAccountUuid ||
               groupSameAccountJoinAllowed ||
               directSameAccountJoinAllowed) &&
+            !peerDeviceAlreadyJoined &&
             requesterAccountForMembership === claimer &&
             ownerConversation === requesterConversation &&
             db.members.has(requesterConversation + ":" + requesterAccountForMembership) &&
@@ -2600,6 +2612,31 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.equal(repeatedClaim.packageId, claimed.packageId);
     assert.deepEqual(repeatedClaim.publicPackage, claimed.publicPackage);
     assert.equal(db.packages.size, 21);
+
+    // Once the peer device has actually joined this direct MLS conversation,
+    // a later KeyPackage signed by the same device must neither be listed nor
+    // claimable. Re-adding that leaf would fail with "signature keys not unique".
+    db.directDeviceMemberships.add(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
+    );
+    let secondPrivatePackageB;
+    try {
+      const secondGenerated = await createDeviceKeyPackage(sessionB);
+      secondPrivatePackageB = secondGenerated.privatePackage;
+      const secondPackageId = "423e4567-e89b-42d3-a456-426614174104";
+      await apiB.publishKeyPackage(secondPackageId, sessionB, secondGenerated.publicPackage);
+      const afterJoin = await apiA.listKeyPackages(conversationId, 20);
+      assert.equal(afterJoin.length, 0,
+        "an already-joined peer device must not be offered again as an MLS invitee");
+      await assert.rejects(
+        () => apiA.claimKeyPackage(conversationId, secondPackageId),
+        /key_package_not_available/u,
+        "the claim endpoint must reject a stale package for an already-joined peer device",
+      );
+    } finally {
+      secondPrivatePackageB?.initPrivateKey.fill(0);
+      secondPrivatePackageB?.hpkePrivateKey.fill(0);
+    }
 
     const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
     await assert.rejects(
