@@ -5865,6 +5865,12 @@ function scheduleBackgroundGroupInvitationRetry(conversationId: string, delayMs 
   backgroundGroupInvitationRetryTimers.set(conversationId, timer);
 }
 
+function resumePendingBackgroundMlsSync(conversationId: string): void {
+  if (pendingBackgroundMlsSync.delete(conversationId)) {
+    queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
+  }
+}
+
 function queueBackgroundGroupInvitation(
   conversationId: string,
   backgroundSyncOwnsIdleSlot = false,
@@ -5935,11 +5941,13 @@ function queueBackgroundGroupInvitation(
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundGroupInvitationTasks.get(conversationId) === operation) {
         backgroundGroupInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -6004,11 +6012,13 @@ function queueBackgroundDirectDeviceInvitation(
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
     () => {
       if (backgroundDirectDeviceInvitationTasks.get(conversationId) === operation) {
         backgroundDirectDeviceInvitationTasks.delete(conversationId);
+        resumePendingBackgroundMlsSync(conversationId);
       }
     },
   );
@@ -6498,7 +6508,9 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
-  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) {
+  if (isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId) ||
+      backgroundGroupInvitationTasks.has(conversationId) ||
+      backgroundDirectDeviceInvitationTasks.has(conversationId)) {
     pendingBackgroundMlsSync.add(conversationId);
     return;
   }
