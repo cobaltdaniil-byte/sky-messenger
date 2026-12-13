@@ -5236,7 +5236,7 @@ function pendingMlsDraftStatus(conversation: ConversationEntry): string {
     });
     const reasonByCode: Record<typeof code, string> = {
       GROUP_ROSTER_NOT_VERIFIED: "сервер ещё не подтвердил состав участников группы",
-      GROUP_INVITATION_IN_PROGRESS: "сейчас в группе завершается подключение другого участника",
+      GROUP_INVITATION_IN_PROGRESS: "в группе завершается защищённое подключение другого участника; текст останется в зашифрованном черновике и отправится автоматически после обновления состава",
       MLS_DEVICE_REJOIN_PENDING: "это устройство ждёт нового персонального Welcome от уже подключённого устройства аккаунта",
       MLS_WELCOME_PENDING: "персональное приглашение Welcome ещё не принято этим устройством",
       MLS_DEVICE_NOT_JOINED: "это устройство ещё не вступило в защищённую MLS-группу",
@@ -7247,7 +7247,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
         setMlsMessageStatus(
-          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это устройство ждёт Welcome от другого устройства аккаунта. Подробность сервера: " +
+          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это приложение ожидает персональное приглашение от уже подключённого устройства этого аккаунта. Открой прежнее приложение SKY и эту переписку, чтобы оно завершило подключение; черновик отправится автоматически после Welcome. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
         await publishActiveMlsKeyPackage();
@@ -7851,7 +7851,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       });
       const reasonByCode: Record<typeof code, string> = {
         GROUP_ROSTER_NOT_VERIFIED: "сервер ещё не подтвердил состав участников этой группы",
-        GROUP_INVITATION_IN_PROGRESS: "сейчас в группе подключается другой участник; после его защищённого подключения этот запрос на Welcome будет повторён автоматически",
+        GROUP_INVITATION_IN_PROGRESS: "в группе завершается защищённое подключение другого участника; сообщение будет отправлено после обновления состава и подключения этого устройства",
         MLS_DEVICE_REJOIN_PENDING: "это устройство ожидает нового персонального приглашения Welcome от другого устройства этого аккаунта",
         MLS_WELCOME_PENDING: "защищённое приглашение ещё не принято этим устройством",
         MLS_DEVICE_NOT_JOINED: "это устройство ещё не вступило в защищённую MLS-группу",

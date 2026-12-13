@@ -571,8 +571,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     };
     const welcomeCursor = `${String(welcomeCreatedAt - 1)}:323e4567-e89b-42d3-a456-426614174007`;
     const pendingWelcomes = await managerB.listPendingWelcomes(conversationId, 50, welcomeCursor);
-    assert.equal(deliveryPollCursors.at(-1), undefined,
-      "targeted Welcome metadata must use its own cursor, independent of ordinary inbox history");
+    assert.equal(deliveryPollCursors.at(-1), null,
+      "targeted Welcome metadata must start without the ordinary inbox cursor");
     assert.deepEqual(pendingWelcomes, [{
       deliveryId: welcomeDeliveryId,
       senderPublicId: accountA,
