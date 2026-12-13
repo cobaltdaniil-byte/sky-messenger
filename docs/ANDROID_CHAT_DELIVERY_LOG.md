@@ -304,3 +304,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The next assertion failed at `scripts/test-local-worker-auth-e2e.mjs:580`: `Password login must restore the same SKY account`.
 - Group three-user E2E still did not run because `runPwaBrowserE2E` stopped at this account-ID assertion.
 - Investigate the exact login response/selector used by this assertion before changing product auth code; this may still be a stale DOM assertion rather than a password authentication failure.
+
+
+## Checkpoint: password-login profile identity mismatch requires diagnosis
+- Latest run `49107927791` passed the 413 unit tests, migration checks, Worker dry-run and local Worker/D1 MLS E2E; it also passed the Settings three-dot logout menu interaction.
+- It failed at `scripts/test-local-worker-auth-e2e.mjs:580`: after correct password login and confirmation of the original recovery phrase, the test expects `#settings-profile-id` to contain the same nine-digit ID originally read from `#settings-account-id`.
+- `showAccount(name, id, ...)` sets `#settings-account-id` to `id` and `#settings-profile-id` to `SKY ID · ${id}` synchronously. The observed assertion may be premature if a different UI transition exposed `#account-panel` before the correct account was installed, or it may reveal a genuine wrong-account/profile restore bug.
+- Do not weaken the assertion. Inspect the password-login + legacy recovery enrollment path and capture the actual displayed ID/status before deciding whether the product code or test wait is wrong.
+- The run stopped before the three-user group messaging scenario; group PWA send/receive remains unverified by CI.
