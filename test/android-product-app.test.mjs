@@ -27,7 +27,7 @@ test("SKY Android is an installable launcher application with separate package i
   assert.match(workflow, /SKY_RELEASE_STORE_FILE/);
   assert.match(workflow, /SKY_RELEASE_STORE_PASSWORD/);
   assert.match(workflow, /EXPECTED_CERT_SHA256/);
-  assert.match(workflow, /APKSIGNER=.*apksigner/);
+  assert.match(workflow, /APK_SIGNER=.*apksigner/);
   assert.match(workflow, /verify --verbose --print-certs/);
   assert.match(workflow, /assembleRelease/);
   assert.match(workflow, /app-release\.apk/);
