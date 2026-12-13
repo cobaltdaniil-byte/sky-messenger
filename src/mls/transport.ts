@@ -750,6 +750,14 @@ async function requestGroupDeviceJoin(
   if (existing) {
     if (existing.account_uuid === account.accountUuid &&
         (existing.device_uuid === null || existing.device_uuid === requester.deviceId)) {
+      // A repeated pending request is safe: it does not reserve a second
+      // invitation or advance the MLS epoch. It only replays the wake-up for
+      // the already-joined sibling if the original event was missed.
+      await publishLiveEvent(env, [account.accountUuid], {
+        type: "conversation.changed",
+        conversationId,
+        createdAt: Date.now(),
+      });
       return json({ ok: true, status: "pending", duplicate: true });
     }
     return json({ error: "group_invitation_pending" }, 409);
