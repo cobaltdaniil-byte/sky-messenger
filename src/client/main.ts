@@ -6510,6 +6510,7 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
 
   backgroundMlsSyncInFlight.add(conversationId);
   let acknowledgedAny = false;
+  let shouldReconcileInvitation = false;
   try {
     await retryMlsConversationOutboxAutomatically(manager, conversationId);
     let cursor = backgroundMlsInboxCursors.get(conversationId);
@@ -6528,18 +6529,28 @@ async function syncBackgroundMlsConversation(conversationId: string): Promise<vo
     }
     const backgroundConversation = loadedConversations.find((item) =>
       item.conversation_uuid === conversationId);
-    if (backgroundConversation?.kind === "group") {
-      await queueBackgroundGroupInvitation(conversationId, true);
-    } else if (backgroundConversation?.kind === "direct") {
-      await queueBackgroundDirectDeviceInvitation(conversationId, true);
-    }
+    shouldReconcileInvitation = backgroundConversation?.kind === "group" ||
+      backgroundConversation?.kind === "direct";
   } catch {
     // Background delivery is best-effort; retain the cursor and retry on the next pass.
   } finally {
+    // Release the inbox-sync reservation before starting an invitation. A queued
+    // invitation may already be waiting for this flag to clear; awaiting that
+    // invitation from inside this block would deadlock both operations.
     backgroundMlsSyncInFlight.delete(conversationId);
     if (acknowledgedAny) void refreshUnreadConversationBadges();
     if (pendingBackgroundMlsSync.delete(conversationId)) {
       queueMicrotask(() => void syncBackgroundMlsConversation(conversationId));
+    }
+  }
+
+  if (shouldReconcileInvitation) {
+    const backgroundConversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId);
+    if (backgroundConversation?.kind === "group") {
+      await queueBackgroundGroupInvitation(conversationId);
+    } else if (backgroundConversation?.kind === "direct") {
+      await queueBackgroundDirectDeviceInvitation(conversationId);
     }
   }
 }
