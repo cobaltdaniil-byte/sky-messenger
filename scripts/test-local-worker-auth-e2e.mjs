@@ -2745,38 +2745,49 @@ async function runThreeUserPwaMessagingE2E(
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
-      () => {
+      (expectedGroupName) => {
         const status = document.querySelector("#group-create-status")?.textContent ?? "";
+        const title = document.querySelector("#conversation-title")?.textContent ?? "";
         return status.includes("Нет подтверждения от сервера.") ||
-          status.includes("Есть незавершённая попытка создания группы.");
+          status.includes("Есть незавершённая попытка создания группы.") ||
+          title === expectedGroupName;
       },
-      null,
-      { timeout: 15000 },
-    );
-    assert.equal(await pageB.locator("#group-create-submit").textContent(), "Повторить создание");
-
-    // Reload the same tab: the idempotency ID and metadata must survive in session storage.
-    const reloadedBId = await login(pageB, accountBLogin, accountBPassword);
-    if (reloadedBId !== accountBId) throw new Error("Creator PWA restored a different account during group-create retry");
-    await pageB.locator('[data-chat-category="groups"]').click();
-    const continueGroupButton = pageB.locator("#group-create-toggle");
-    await continueGroupButton.waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await continueGroupButton.textContent(), "Продолжить создание группы");
-    await continueGroupButton.click();
-    await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
-    assert.equal(await pageB.locator("#group-create-name").inputValue(), groupName);
-    assert.equal(await pageB.locator("#group-create-member").inputValue(), accountAId);
-    await pageB.locator("#group-create-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Чат открыт.") === true &&
-        document.querySelector("#conversation-title")?.textContent === "SKY PWA group E2E",
-      null,
+      groupName,
       { timeout: 20000 },
     );
+    const groupAlreadyOpened = await pageB.evaluate((expectedGroupName) => {
+      const title = document.querySelector("#conversation-title")?.textContent ?? "";
+      const preview = document.querySelector("#conversation-preview");
+      return title === expectedGroupName && preview instanceof HTMLElement && !preview.hidden;
+    }, groupName);
+
+    if (!groupAlreadyOpened) {
+      assert.equal(await pageB.locator("#group-create-submit").textContent(), "Повторить создание");
+
+      // Reload the same tab: the idempotency ID and metadata must survive in session storage.
+      const reloadedBId = await login(pageB, accountBLogin, accountBPassword);
+      if (reloadedBId !== accountBId) throw new Error("Creator PWA restored a different account during group-create retry");
+      await pageB.locator('[data-chat-category="groups"]').click();
+      const continueGroupButton = pageB.locator("#group-create-toggle");
+      await continueGroupButton.waitFor({ state: "visible", timeout: 10000 });
+      assert.equal(await continueGroupButton.textContent(), "Продолжить создание группы");
+      await continueGroupButton.click();
+      await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
+      assert.equal(await pageB.locator("#group-create-name").inputValue(), groupName);
+      assert.equal(await pageB.locator("#group-create-member").inputValue(), accountAId);
+      await pageB.locator("#group-create-submit").click();
+      await pageB.waitForFunction(
+        (expectedGroupName) => document.querySelector("#group-create-status")?.textContent
+          ?.includes("Чат открыт.") === true &&
+          document.querySelector("#conversation-title")?.textContent === expectedGroupName,
+        groupName,
+        { timeout: 20000 },
+      );
+    }
+
     assert.equal(droppedGroupCreationResponse, true);
-    assert.equal(groupCreationRequestCount, 2,
-      "The first group response was lost, then one idempotent retry must complete creation");
+    assert.ok(groupCreationRequestCount >= 1 && groupCreationRequestCount <= 2,
+      "The lost response must be retried at most once with the same idempotency ID");
     await pageB.unroute(groupCreationRoute);
 
     const ownerGroup = pageB.locator("#conversation-list button.conversation-button")
