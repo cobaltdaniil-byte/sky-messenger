@@ -57,7 +57,11 @@ jobs:
           test -s "$LIB"
           mkdir -p native-android/app/src/main/jniLibs/arm64-v8a
           cp "$LIB" native-android/app/src/main/jniLibs/arm64-v8a/libsky_opaque_native.so
-          "$TOOLCHAIN/llvm-readelf" -h "$LIB" | grep -q "AArch64"
+          ELF_HEADER="$("$TOOLCHAIN/llvm-readelf" -h "$LIB")"
+          case "$ELF_HEADER" in
+            *AArch64*) ;;
+            *) echo "::error::Native OPAQUE library is not an AArch64 ELF."; exit 1 ;;
+          esac
 
       - name: Set up Gradle 9.8.1
         uses: gradle/actions/setup-gradle@v6
