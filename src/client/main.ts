@@ -6882,6 +6882,9 @@ async function syncActiveMlsConversation(): Promise<void> {
         activeConversation !== requestedConversation ||
         !isActiveConversationViewVisible()) return;
     if (!manager || !mlsSetupStatus) return;
+    // The global cursor belongs to whichever chat is currently visible.
+    // Capture this chat's cursor before awaiting any outbox/network work.
+    const conversationInboxCursor = activeMlsInboxCursor;
     if (mlsSyncInFlight.has(requestedConversationId) ||
         isMlsSendBusy(requestedConversationId) ||
         isMlsInvitationBusy(requestedConversationId)) {
@@ -6895,6 +6898,8 @@ async function syncActiveMlsConversation(): Promise<void> {
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     try {
       await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      if (activeConversationId !== conversation.conversation_uuid ||
+          activeConversation !== conversation) return;
       recordMessagingDiagnostic("info", "sync.started", "Начата синхронизация MLS входящих пакетов и ожидающих Welcome.", {
         conversationKind: conversation.kind,
         online: navigator.onLine,
@@ -6903,7 +6908,7 @@ async function syncActiveMlsConversation(): Promise<void> {
         rosterVerified: activeGroupRosterVerified,
       });
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
-        ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
+        ...(conversationInboxCursor === undefined ? {} : { after: conversationInboxCursor }),
         // A pending Welcome for a sibling device must not interrupt this
         // device's composer. Require a fresh Welcome only for a server-confirmed
         // rejoin of the current account after group removal.
