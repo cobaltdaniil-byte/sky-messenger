@@ -2896,7 +2896,7 @@ function managedDeviceDetails(device: ManagedDevice): string {
     return device.platformName || "Мобильное устройство";
   }
   if (device.deviceType === "computer") {
-    return [device.platformName, device.browserName].filter(Boolean).join(" · ") || "Компьютер";
+    return device.browserName || "Браузер";
   }
   return [device.platformName, device.browserName].filter(Boolean).join(" · ") || "Браузер";
 }
