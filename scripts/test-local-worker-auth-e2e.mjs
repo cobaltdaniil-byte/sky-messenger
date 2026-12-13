@@ -2719,6 +2719,10 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-create-member").selectOption(accountAId);
     let droppedGroupCreationResponse = false;
     let groupCreationRequestCount = 0;
+    let resolveDroppedGroupCreationResponse = (_result) => {};
+    const droppedGroupCreationResponsePromise = new Promise((resolve) => {
+      resolveDroppedGroupCreationResponse = resolve;
+    });
     const groupCreationRoute = "**/api/v1/conversations/groups";
     await pageB.route(groupCreationRoute, async (route) => {
       const payload = route.request().postDataJSON();
@@ -2741,6 +2745,10 @@ async function runThreeUserPwaMessagingE2E(
             message: "Simulated loss of the successful group creation response",
           }),
         });
+        resolveDroppedGroupCreationResponse({
+          status: 503,
+          url: route.request().url(),
+        });
         return;
       }
       await route.fulfill({ response });
@@ -2749,6 +2757,11 @@ async function runThreeUserPwaMessagingE2E(
       "The group create button must be enabled after choosing an accepted contact");
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
+    const firstGroupCreateResponse = await droppedGroupCreationResponsePromise;
+    assert.equal(firstGroupCreateResponse.status, 503,
+      "The first group response must be deliberately lost after the server creates the group");
+    assert.equal(droppedGroupCreationResponse, true);
+    assert.equal(groupCreationRequestCount, 1);
     await pageB.waitForFunction(
       () => {
         const status = document.querySelector("#group-create-status")?.textContent ?? "";
