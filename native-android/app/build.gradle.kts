@@ -5,6 +5,9 @@ plugins {
 
 val nativeVersionCode = (System.getenv("SKY_NATIVE_VERSION_CODE")?.toIntOrNull() ?: 1000)
     .coerceAtLeast(1000)
+val skyApiBaseUrl = (System.getenv("SKY_API_BASE_URL") ?: "")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.sky.messenger.nativeapp"
@@ -22,6 +25,7 @@ android {
         targetSdk = 37
         versionCode = nativeVersionCode
         versionName = "2.0.0-native-alpha"
+        buildConfigField("String", "SKY_API_BASE_URL", "\"$skyApiBaseUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -74,6 +78,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

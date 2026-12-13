@@ -84,8 +84,20 @@ jobs:
             fi
           done
           KEYSTORE_PATH="$RUNNER_TEMP/sky-android-signing.p12"
-          printf '%s' "$SKY_ANDROID_KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          KEYSTORE_B64_CLEAN="$(printf '%s' "$SKY_ANDROID_KEYSTORE_B64" | tr -d '[:space:]' | tr '_-' '/+')"
+          case "$KEYSTORE_B64_CLEAN" in
+            *[!A-Za-z0-9+/=]*) echo "::error::Signing keystore secret is not valid base64."; exit 1 ;;
+          esac
+          case "$(( ${#KEYSTORE_B64_CLEAN} % 4 ))" in
+            0) ;;
+            2) KEYSTORE_B64_CLEAN="${KEYSTORE_B64_CLEAN}==" ;;
+            3) KEYSTORE_B64_CLEAN="${KEYSTORE_B64_CLEAN}=" ;;
+            *) echo "::error::Signing keystore secret has an invalid base64 length."; exit 1 ;;
+          esac
+          printf '%s' "$KEYSTORE_B64_CLEAN" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_B64_CLEAN
           test -s "$KEYSTORE_PATH"
+          openssl pkcs12 -in "$KEYSTORE_PATH" -noout -passin env:SKY_ANDROID_KEYSTORE_PASSWORD
           chmod 600 "$KEYSTORE_PATH"
           echo "::add-mask::$SKY_ANDROID_KEYSTORE_PASSWORD"
           echo "::add-mask::$SKY_ANDROID_KEY_PASSWORD"

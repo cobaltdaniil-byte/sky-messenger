@@ -25,6 +25,8 @@ The full product specification, mandatory encryption rules, first chat-and-audio
 - AndroidKeyStore device-scoped Ed25519 signing implementation.
 - Native request-proof generator using the same signed-request payload as SKY's existing device API contract.
 - Native Rust/JNI OPAQUE client using the same Ristretto255 + TripleDH/Ristretto255/SHA-512 ciphersuite and memory-constrained Argon2id parameters as `@serenity-kit/opaque` 1.1.0.
+- Native OkHttp HTTPS transport with redirects disabled, strict `__Host-sky_session` cookie policy and AndroidKeyStore-encrypted session persistence.
+- Native adapter for the deployed status, registration, login, current-account and logout API contracts.
 - Constant-time verifier for the independently pinned OPAQUE server static public key.
 - Unit tests for signed request proof compatibility and validation.
 
