@@ -48,7 +48,10 @@ export function createDeviceDisplayMetadata(
 ): DeviceDisplayMetadata {
   const ua = cleanLabel(userAgent, 1024);
   if (nativeAndroid) {
-    const manufacturer = cleanLabel(nativeAndroid.manufacturer, 32);
+    const rawManufacturer = cleanLabel(nativeAndroid.manufacturer, 32);
+    const manufacturer = rawManufacturer
+      ? rawManufacturer.charAt(0).toUpperCase() + rawManufacturer.slice(1).toLowerCase()
+      : "";
     const model = cleanLabel(nativeAndroid.model, 64);
     const combinedModel = [manufacturer, model]
       .filter(Boolean)
