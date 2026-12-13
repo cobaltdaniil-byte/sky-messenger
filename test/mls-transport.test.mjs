@@ -234,6 +234,22 @@ class MemoryTransportDb {
               delivered_at: item.deliveredAt,
             } : null;
         }
+        if (sql.includes("FROM mls_device_welcome_deliveries") &&
+            sql.includes("WHERE delivery_uuid = ?") &&
+            sql.includes("recipient_device_uuid = ?")) {
+          const [deliveryId, conversation, recipientUuid, recipientDeviceId, now] = values;
+          const item = db.deviceWelcomeDeliveries.get(deliveryId);
+          return item && item.conversationId === conversation &&
+            item.recipientUuid === recipientUuid && item.recipientDeviceId === recipientDeviceId &&
+            item.expiresAt > now ? {
+              sender_uuid: item.senderUuid,
+              sender_device_uuid: item.senderDeviceId,
+              recipient_uuid: item.recipientUuid,
+              recipient_device_uuid: item.recipientDeviceId,
+              key_package_uuid: item.keyPackageUuid,
+              delivered_at: item.deliveredAt,
+            } : null;
+        }
         if (sql.includes("SELECT welcome.delivered_at") &&
             sql.includes("FROM mls_device_welcome_deliveries welcome")) {
           const [deliveryId, conversation, recipientUuid, recipientDeviceId] = values;
