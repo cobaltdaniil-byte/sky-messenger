@@ -1,0 +1,18 @@
+# Android chat delivery repair log
+
+Date: 2026-12-13
+
+## User requirement
+The installable Android APK must reliably send and receive both direct (one-to-one) and group messages. Do not treat a diagnostic APK or a successful package build as proof that messaging works. Do not change main/production or merge PRs without explicit approval.
+
+## Checkpoint after three investigation checks
+- Current Android diagnostic PR: #19, branch `fix/android-message-diagnostics-2026-12-13`, source HEAD `dc7080dc747cb0e02e2b2ad6f58562cf2e117cfb`.
+- Existing APK workflow run #142 succeeded, but PR #19 describes the artifact as a diagnostic APK; group-message delivery was not declared fixed.
+- The latest group/MLS validation run #641 failed at the three-user browser E2E stage. An earlier failing log showed that server-side group creation returned HTTP 200 and created a group with both initial members joined, while the test timed out waiting for the browser response. This is a test/harness failure symptom, not proof that Android group messaging works.
+- A separate Android MLS background-queue branch contains a 29-line change in `src/client/main.ts` (commit `7ce94a058c02f2fecfa15a55946bc9f9b2bff0b4`) intended to prevent an invitation/background-sync deadlock. It is not yet incorporated into the Android APK branch.
+- The Android APK's diagnostic logging records send stages and persists across WebView restarts. The next step is to integrate the queue fix into the Android work branch, then separately verify direct send, group send, and Welcome-driven queued-send recovery.
+
+## Work rules
+- Count checks explicitly; after every third check, write a real GitHub checkpoint commit on this repair branch and verify its resulting SHA.
+- Keep Android APK packaging as a validation/distribution step only after both direct and group messaging pass.
+- Do not merge to `main`, deploy production, or claim success without evidence.
