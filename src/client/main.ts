@@ -6715,9 +6715,15 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   const conversationId = conversation?.conversation_uuid;
-  if (!manager || !conversation || !conversationId || activeInvitationRole !== "recipient" ||
+  // Direct-chat invitation role belongs to the account that created the chat,
+  // not to each device. A fresh device on that same account can therefore be
+  // labelled "initiator" even though it has no local epoch and needs a
+  // device-addressed Welcome from its already-joined sibling.
+  const canPublishDirectDeviceJoin = conversation?.kind === "direct" && !activeMlsJoined;
+  if (!manager || !conversation || !conversationId ||
+      (activeInvitationRole !== "recipient" && !canPublishDirectDeviceJoin) ||
       !mlsSetupStatus || mlsKeyPackagePublishInFlight.has(conversationId) || activeMlsJoined) return;
-  const isPendingRejoin = activeGroupPendingRejoin;
+  const isPendingRejoin = activeGroupPendingRejoin || canPublishDirectDeviceJoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
   // Welcome. Ignore that old cache once, but remember the fresh package so
@@ -6734,6 +6740,14 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
     const published = await manager.publishKeyPackage(packageId);
     publishedMlsKeyPackages.set(conversationId, published.expiresAt);
     if (isPendingRejoin) pendingRejoinKeyPackagesPublished.add(conversationId);
+    recordMessagingDiagnostic("info", "mls.device_key_package_published",
+      "Опубликован свежий пакет ключей этого устройства для адресованного защищённого подключения.", {
+        conversationKind: conversation.kind,
+        online: navigator.onLine,
+        mlsJoined: activeMlsJoined,
+        groupRejoinPending: activeGroupPendingRejoin,
+        rosterVerified: activeGroupRosterVerified,
+      });
     if (activeConversationId === conversationId) {
       mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
     }
