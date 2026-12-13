@@ -5282,13 +5282,16 @@ function flushPendingActiveMlsSync(): void {
   if (!pendingConversationId ||
       isMlsSendBusy(pendingConversationId) ||
       isMlsInvitationBusy(pendingConversationId) ||
-      mlsSyncInFlight.has(pendingConversationId)) return;
+      mlsSyncInFlight.has(pendingConversationId) ||
+      backgroundMlsSyncInFlight.has(pendingConversationId)) return;
   pendingActiveMlsSyncConversationId = null;
   if (activeConversationId !== pendingConversationId || !activeConversation) return;
   queueMicrotask(() => {
     if (activeConversationId === pendingConversationId &&
         !isMlsSendBusy(pendingConversationId) &&
-        !isMlsInvitationBusy(pendingConversationId)) {
+        !isMlsInvitationBusy(pendingConversationId) &&
+        !backgroundMlsSyncInFlight.has(pendingConversationId) &&
+        !mlsSyncInFlight.has(pendingConversationId)) {
       void runAutomaticMlsConversationSetup(pendingConversationId);
     }
   });
@@ -6897,6 +6900,7 @@ async function syncActiveMlsConversation(): Promise<void> {
     // Capture this chat's cursor before awaiting any outbox/network work.
     const conversationInboxCursor = activeMlsInboxCursor;
     if (mlsSyncInFlight.has(requestedConversationId) ||
+        backgroundMlsSyncInFlight.has(requestedConversationId) ||
         isMlsSendBusy(requestedConversationId) ||
         isMlsInvitationBusy(requestedConversationId)) {
       // The event has been received; retry once this conversation's own
@@ -7371,6 +7375,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     await syncActiveMlsConversation();
     if (activeConversationId !== conversationId || activeConversation?.conversation_uuid !== conversationId ||
         !activeMlsJoined || mlsSyncInFlight.has(conversationId) ||
+        backgroundMlsSyncInFlight.has(conversationId) ||
         isMlsSendBusy(conversationId) || isMlsInvitationBusy(conversationId)) return;
   }
 
