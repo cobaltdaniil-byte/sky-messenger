@@ -34,3 +34,15 @@ test("PostgreSQL boolean EXISTS values preserve group creator-device authorizati
   assert.match(route, /Boolean\(group\.creator_device_joined\)/);
   assert.doesNotMatch(route, /creator_device_(?:active|joined)\s*===\s*1/);
 });
+
+test("group roster returns verified status for members in both schema variants", async () => {
+  const source = await readFile(new URL("../src/messaging.ts", import.meta.url), "utf8");
+  const start = source.indexOf("const groupMembersMatch = path.match");
+  const end = source.indexOf('if (request.method === "DELETE")', start);
+  assert.notEqual(start, -1, "group member route should exist");
+  assert.notEqual(end, -1, "group member GET route should have a following DELETE route");
+  const route = source.slice(start, end);
+
+  assert.equal((route.match(/account\\.is_verified AS is_verified/gu) ?? []).length, 2);
+  assert.equal((route.match(/is_verified:\\s*number\\s*\\|\\s*string\\s*\\|\\s*boolean/gu) ?? []).length, 2);
+});
