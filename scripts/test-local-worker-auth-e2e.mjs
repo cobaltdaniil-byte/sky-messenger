@@ -3475,6 +3475,18 @@ async function runThreeUserPwaMessagingE2E(
     await creatorGroupForRejoin.click();
     await pageB.locator("#group-member-add-form").waitFor({ state: "visible", timeout: 15000 });
     await pageB.locator("#group-member-add-select").selectOption(accountCId);
+    await pageB.waitForFunction(
+      (expected) => {
+        const select = document.querySelector("#group-member-add-select");
+        const submit = document.querySelector("#group-member-add-submit");
+        return select instanceof HTMLSelectElement &&
+          select.value === expected &&
+          submit instanceof HTMLButtonElement &&
+          submit.disabled === false;
+      },
+      accountCId,
+      { timeout: 10000 },
+    );
     await pageB.locator("#group-member-add-submit").click();
     await pageB.waitForFunction(
       () => document.querySelector("#group-members-status")?.textContent
