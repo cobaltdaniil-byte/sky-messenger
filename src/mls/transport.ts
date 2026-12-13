@@ -751,11 +751,7 @@ async function requestGroupDeviceJoin(
       // A repeated pending request is safe: it does not reserve a second
       // invitation or advance the MLS epoch. It only replays the wake-up for
       // the already-joined sibling if the original event was missed.
-      await publishLiveEvent(env, [account.accountUuid], {
-        type: "conversation.changed",
-        conversationId,
-        createdAt: Date.now(),
-      });
+      await publishGroupDeviceJoinWakeup(env, db, conversationId, account.accountUuid, Date.now());
       return json({ ok: true, status: "pending", duplicate: true });
     }
     return json({ error: "group_invitation_pending" }, 409);
@@ -779,12 +775,30 @@ async function requestGroupDeviceJoin(
     return json({ error: "group_device_join_unavailable" }, 503);
   }
 
-  await publishLiveEvent(env, [account.accountUuid], {
-    type: "conversation.changed",
-    conversationId,
-    createdAt: Date.now(),
-  });
+  await publishGroupDeviceJoinWakeup(env, db, conversationId, account.accountUuid, Date.now());
   return json({ ok: true, status: "pending", duplicate: false }, 201);
+}
+
+async function publishGroupDeviceJoinWakeup(
+  env: Env,
+  db: D1Database,
+  conversationId: string,
+  ownerAccountUuid: string,
+  createdAt: number,
+): Promise<void> {
+  const members = await db.prepare(`
+    SELECT DISTINCT account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).all<{ account_uuid: string }>();
+  const recipients = new Set([ownerAccountUuid, ...members.results.map((row) => row.account_uuid)]);
+  await Promise.all([...recipients].map((accountUuid) =>
+    publishLiveEvent(env, [accountUuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt,
+    }),
+  ));
 }
 
 async function publishDirectDeviceJoinWakeup(
