@@ -12,6 +12,7 @@ export interface MlsMessageAuthor {
   displayName: string;
   publicId?: string;
   avatarUpdatedAt?: number | null;
+  verified?: boolean;
   isSelf?: boolean;
 }
 
@@ -270,7 +271,19 @@ export function renderMlsConversationMessages(
       }
       const author = document.createElement("strong");
       author.className = "message-author";
-      author.textContent = authorName;
+      const authorNameLabel = document.createElement("span");
+      authorNameLabel.className = "message-author-name";
+      authorNameLabel.textContent = authorName;
+      author.append(authorNameLabel);
+      if (authorInfo?.verified) {
+        const verifiedBadge = document.createElement("span");
+        verifiedBadge.className = "verified-badge";
+        verifiedBadge.textContent = "✓";
+        verifiedBadge.title = "Подтверждённый аккаунт";
+        verifiedBadge.setAttribute("role", "img");
+        verifiedBadge.setAttribute("aria-label", "Подтверждённый аккаунт");
+        author.append(verifiedBadge);
+      }
       profileControl.append(avatar, author);
       authorRow.append(profileControl);
       item.append(authorRow);
