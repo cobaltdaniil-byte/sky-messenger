@@ -21,7 +21,7 @@ android {
             // this APK install beside every previous test build without touching its data.
             applicationIdSuffix = ".icetest6update"
             versionNameSuffix = "-test-6-update"
-            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST 6 UPDATE"
+            manifestPlaceholders["appLabel"] = "SKY MESSENGER T6"
         }
     }
 
