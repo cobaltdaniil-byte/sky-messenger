@@ -263,3 +263,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90` fixes the test path by opening the Settings Account tab before waiting for the logout control. This is a test-selector correction, not an application UI change.
 - Documentation checkpoint `8958d182450543e270101e224abb468d8fee3877` records that test fix.
 - New validation run `49107492470` started on the corrected test commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`. It must reach and pass the three-user group E2E before APK packaging.
+
+
+## Checkpoint: corrected logout selector included in current run
+- Reviewed commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`: it adds a click on `#settings-tab-account` after opening Profile, before waiting for the logout control. Only the E2E test file changes; product source is untouched.
+- Current run `49107492470` checks out that exact commit and is executing the full `npm run check` step.
+- No failed steps have been reported so far. The group messaging phase remains pending until the PWA auth test completes.
