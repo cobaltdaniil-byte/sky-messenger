@@ -109,6 +109,123 @@ jobs:
           SELECT 'delivery_receipts_delivered_24h=' || count(*) FROM mls_device_delivery_receipts WHERE delivered_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
           SELECT 'group_device_memberships=' || count(*) FROM conversation_group_devices;
           SELECT 'group_pending_invites=' || count(*) FROM conversation_group_pending_invites;
+          SELECT 'group_pending_over_5m=' || count(*)
+            FROM conversation_group_pending_invites
+            WHERE created_at < (extract(epoch from now()) * 1000)::bigint - 300000;
+          SELECT 'direct_device_memberships=' || count(*) FROM mls_direct_device_memberships;
+          SELECT 'direct_device_pending_invites=' || count(*) FROM mls_direct_device_pending_invites;
+          SELECT 'direct_pending_over_5m=' || count(*)
+            FROM mls_direct_device_pending_invites
+            WHERE created_at < (extract(epoch from now()) * 1000)::bigint - 300000;
+          WITH pending AS (
+            SELECT p.*,
+              row_number() OVER (ORDER BY p.created_at, p.conversation_uuid) AS diagnostic_slot
+            FROM conversation_group_pending_invites p
+          )
+          SELECT 'GROUP_PENDING_STATE=' || pending.diagnostic_slot ||
+            ':age_seconds=' || greatest(0, ((extract(epoch from now()) * 1000)::bigint - pending.created_at) / 1000) ||
+            ':stage=' || CASE WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package' ELSE 'waiting_for_welcome_ack' END ||
+            ':target_active=' || CASE WHEN target.device_uuid IS NULL THEN 'no' ELSE 'yes' END ||
+            ':active_group_sources=' || (
+              SELECT count(*)
+              FROM conversation_group_devices source
+              INNER JOIN account_devices active_source
+                ON active_source.device_uuid = source.device_uuid
+               AND active_source.account_uuid = source.account_uuid
+               AND active_source.revoked_at IS NULL
+              WHERE source.conversation_uuid = pending.conversation_uuid
+                AND source.device_uuid <> coalesce(pending.device_uuid, '')
+            ) ||
+            ':key_package=' || CASE
+              WHEN pending.key_package_uuid IS NULL THEN 'none'
+              WHEN package.package_uuid IS NULL THEN 'missing'
+              WHEN package.claimed_at IS NULL THEN 'unclaimed'
+              ELSE 'claimed'
+            END ||
+            ':commit=' || CASE WHEN commit_delivery.delivery_uuid IS NULL THEN 'missing' ELSE 'present' END ||
+            ':ordinary_welcome=' || CASE WHEN welcome_delivery.delivery_uuid IS NULL THEN 'missing' ELSE 'present' END ||
+            ':ordinary_welcome_ack=' || CASE
+              WHEN pending.welcome_delivery_uuid IS NULL THEN 'n/a'
+              WHEN receipt.delivered_at IS NULL THEN 'no'
+              ELSE 'yes'
+            END ||
+            ':device_welcome=' || CASE WHEN device_welcome.delivery_uuid IS NULL THEN 'missing' ELSE 'present' END ||
+            ':device_welcome_ack=' || CASE
+              WHEN pending.device_welcome_delivery_uuid IS NULL THEN 'n/a'
+              WHEN device_welcome.delivered_at IS NULL THEN 'no'
+              ELSE 'yes'
+            END
+          FROM pending
+          LEFT JOIN account_devices target
+            ON target.device_uuid = pending.device_uuid
+           AND target.account_uuid = pending.account_uuid
+           AND target.revoked_at IS NULL
+          LEFT JOIN mls_key_packages package
+            ON package.package_uuid = pending.key_package_uuid
+           AND package.account_uuid = pending.account_uuid
+           AND package.device_uuid = pending.device_uuid
+          LEFT JOIN mls_deliveries commit_delivery
+            ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid
+          LEFT JOIN mls_deliveries welcome_delivery
+            ON welcome_delivery.delivery_uuid = pending.welcome_delivery_uuid
+          LEFT JOIN mls_device_delivery_receipts receipt
+            ON receipt.delivery_uuid = pending.welcome_delivery_uuid
+           AND receipt.account_uuid = pending.account_uuid
+           AND receipt.device_uuid = pending.device_uuid
+          LEFT JOIN mls_device_welcome_deliveries device_welcome
+            ON device_welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+          ORDER BY pending.created_at, pending.conversation_uuid;
+          WITH pending AS (
+            SELECT p.*,
+              row_number() OVER (ORDER BY p.created_at, p.conversation_uuid) AS diagnostic_slot
+            FROM mls_direct_device_pending_invites p
+          )
+          SELECT 'DIRECT_PENDING_STATE=' || pending.diagnostic_slot ||
+            ':age_seconds=' || greatest(0, ((extract(epoch from now()) * 1000)::bigint - pending.created_at) / 1000) ||
+            ':target_active=' || CASE WHEN target.device_uuid IS NULL THEN 'no' ELSE 'yes' END ||
+            ':source_active=' || CASE WHEN source.device_uuid IS NULL THEN 'no' ELSE 'yes' END ||
+            ':key_package=' || CASE
+              WHEN pending.key_package_uuid IS NULL THEN 'none'
+              WHEN package.package_uuid IS NULL THEN 'missing'
+              WHEN package.claimed_at IS NULL THEN 'unclaimed'
+              ELSE 'claimed'
+            END ||
+            ':commit=' || CASE WHEN commit_delivery.delivery_uuid IS NULL THEN 'missing' ELSE 'present' END ||
+            ':device_welcome=' || CASE WHEN device_welcome.delivery_uuid IS NULL THEN 'missing' ELSE 'present' END ||
+            ':device_welcome_ack=' || CASE
+              WHEN pending.device_welcome_delivery_uuid IS NULL THEN 'n/a'
+              WHEN device_welcome.delivered_at IS NULL THEN 'no'
+              ELSE 'yes'
+            END
+          FROM pending
+          LEFT JOIN account_devices target
+            ON target.device_uuid = pending.device_uuid
+           AND target.account_uuid = pending.account_uuid
+           AND target.revoked_at IS NULL
+          LEFT JOIN account_devices source
+            ON source.device_uuid = pending.source_device_uuid
+           AND source.revoked_at IS NULL
+          LEFT JOIN mls_key_packages package
+            ON package.package_uuid = pending.key_package_uuid
+           AND package.account_uuid = pending.account_uuid
+           AND package.device_uuid = pending.device_uuid
+          LEFT JOIN mls_deliveries commit_delivery
+            ON commit_delivery.delivery_uuid = pending.commit_delivery_uuid
+          LEFT JOIN mls_device_welcome_deliveries device_welcome
+            ON device_welcome.delivery_uuid = pending.device_welcome_delivery_uuid
+          ORDER BY pending.created_at, pending.conversation_uuid;
+          SELECT 'GROUP_ACTIVE_SOURCE_DEVICE_ROWS=' || count(*)
+            FROM conversation_group_devices joined
+            INNER JOIN account_devices device
+              ON device.device_uuid = joined.device_uuid
+             AND device.account_uuid = joined.account_uuid
+             AND device.revoked_at IS NULL;
+          SELECT 'DIRECT_ACTIVE_SOURCE_DEVICE_ROWS=' || count(*)
+            FROM mls_direct_device_memberships joined
+            INNER JOIN account_devices device
+              ON device.device_uuid = joined.device_uuid
+             AND device.account_uuid = joined.account_uuid
+             AND device.revoked_at IS NULL;
           SELECT 'mls_delivery_rate_limits_24h=' || count(*) FROM mls_rate_limits WHERE action IN ('delivery-send','delivery-poll','key-package-claim','key-package-publish') AND window_start > (extract(epoch from now()) * 1000)::bigint - 86400000;
           SQL
           echo "=== exact authenticated messaging SQL probes (synthetic account UUID only) ==="
