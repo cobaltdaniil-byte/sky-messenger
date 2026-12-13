@@ -2100,6 +2100,31 @@ async function sendDelivery(
           WHERE pending.conversation_uuid = ? AND pending.account_uuid = kp.account_uuid
             AND pending.device_uuid IS NULL
         ))
+        ${isNamedGroup ? `
+        AND EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = kp.account_uuid
+            AND pending.device_uuid IS NULL
+            AND (
+              pending.account_uuid = ?
+              OR EXISTS (
+                SELECT 1 FROM conversation_group_devices existing_member
+                WHERE existing_member.conversation_uuid = pending.conversation_uuid
+                  AND existing_member.account_uuid = pending.account_uuid
+                  AND existing_member.device_uuid <> kp.device_uuid
+              )
+              OR EXISTS (
+                SELECT 1 FROM conversations group_conversation
+                INNER JOIN conversation_groups group_info
+                  ON group_info.conversation_uuid = group_conversation.conversation_uuid
+                WHERE group_conversation.conversation_uuid = pending.conversation_uuid
+                  AND group_conversation.created_by = ?
+                  AND group_info.created_by_device_uuid = ?
+              )
+            )
+        )
+        ` : ""}
     `).bind(
       conversationId,
       excludeRecipientPublicId,
@@ -2114,6 +2139,7 @@ async function sendDelivery(
       senderDeviceUuid,
       conversationId,
       conversationId,
+      ...(isNamedGroup ? [conversationId, account.accountUuid, account.accountUuid, senderDeviceUuid] : []),
     ).first<{ account_uuid: string; device_uuid: string }>();
     if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
     excludedRecipientUuid = excluded.account_uuid;
