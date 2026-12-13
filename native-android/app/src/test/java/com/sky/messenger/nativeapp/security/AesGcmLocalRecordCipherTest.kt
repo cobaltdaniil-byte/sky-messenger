@@ -1,6 +1,6 @@
 package com.sky.messenger.nativeapp.security
 
-import java.security.KeyGenerator
+import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertThrows
