@@ -685,6 +685,7 @@ export async function findPendingDirectDeviceKeyPackage(
   conversationId: string,
   activeAccountPublicId: string,
   activeDeviceId: string,
+  peerAccountPublicId?: string,
 ): Promise<AvailableMlsKeyPackage | null> {
   const localGroup = await loadMlsConversationGroup(manager, conversationId);
   if (!localGroup) return null;
@@ -692,9 +693,17 @@ export async function findPendingDirectDeviceKeyPackage(
   // Release the state lock before the authenticated server KeyPackage query.
   await localGroup.close();
   const packages = await manager.listKeyPackages(conversationId, 20);
-  return packages.find((item) =>
+  const siblingPackage = packages.find((item) =>
     item.ownerPublicId === activeAccountPublicId &&
-    item.deviceId !== activeDeviceId) ?? null;
+    item.deviceId !== activeDeviceId);
+  if (siblingPackage) return siblingPackage;
+
+  // A direct-chat peer can add a newly registered device to the existing MLS
+  // epoch too. The server exposes only active, unclaimed packages belonging
+  // to a conversation member.
+  if (!peerAccountPublicId) return null;
+  return packages.find((item) =>
+    item.ownerPublicId === peerAccountPublicId) ?? null;
 }
 
 
