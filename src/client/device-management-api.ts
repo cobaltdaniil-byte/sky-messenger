@@ -66,6 +66,21 @@ function expectDisplayLabel(record: ApiRecord, key: string, maximum: number): st
   return value;
 }
 
+function normalizeDeviceType(value: unknown): ManagedDevice["deviceType"] {
+  if (value === "unknown" || value === "phone" || value === "tablet" ||
+      value === "computer" || value === "browser") return value;
+
+  // Older Workers may omit this display-only field or return a platform label.
+  // Keep the device visible instead of failing the entire inventory response.
+  if (typeof value !== "string") return "unknown";
+  const normalized = value.trim().toLowerCase();
+  if (/^(android|ios|iphone|mobile|smartphone|native)$/u.test(normalized)) return "phone";
+  if (/^(ipad|ipados|tablet)$/u.test(normalized)) return "tablet";
+  if (/^(windows|macos|linux|desktop|computer)$/u.test(normalized)) return "computer";
+  if (/^(web|pwa|browser|capacitor)$/u.test(normalized)) return "browser";
+  return "unknown";
+}
+
 function parseDevice(value: unknown): ManagedDevice {
   const device = asRecord(value);
   const revokedAt = device.revokedAt;
@@ -83,14 +98,7 @@ function parseDevice(value: unknown): ManagedDevice {
     lastSeenAt: expectTimestamp(device, "lastSeenAt"),
     revokedAt,
     isCurrentDevice: device.isCurrentDevice,
-    deviceType: (() => {
-      const type = device.deviceType;
-      if (type !== "unknown" && type !== "phone" && type !== "tablet" &&
-          type !== "computer" && type !== "browser") {
-        throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректный тип устройства.");
-      }
-      return type;
-    })(),
+    deviceType: normalizeDeviceType(device.deviceType),
     platformName: expectDisplayLabel(device, "platformName", 80),
     modelName: expectDisplayLabel(device, "modelName", 100),
     browserName: expectDisplayLabel(device, "browserName", 80),
