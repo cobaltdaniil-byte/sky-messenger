@@ -269,3 +269,9 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Reviewed commit `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`: it adds a click on `#settings-tab-account` after opening Profile, before waiting for the logout control. Only the E2E test file changes; product source is untouched.
 - Current run `49107492470` checks out that exact commit and is executing the full `npm run check` step.
 - No failed steps have been reported so far. The group messaging phase remains pending until the PWA auth test completes.
+
+
+## Checkpoint: latest full validation job still active
+- Run `49107492470` has completed all setup steps: checkout, Node 22, dependency install, Chromium install and isolated local Worker/D1 preparation.
+- Its single `npm run check` step is still active; no failed step has been reported at the latest status query.
+- Do not infer success from the long-running step; inspect the terminal outcome and logs once available.
