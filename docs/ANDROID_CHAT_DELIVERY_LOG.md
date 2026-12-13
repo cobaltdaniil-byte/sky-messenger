@@ -275,3 +275,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Run `49107492470` has completed all setup steps: checkout, Node 22, dependency install, Chromium install and isolated local Worker/D1 preparation.
 - Its single `npm run check` step is still active; no failed step has been reported at the latest status query.
 - Do not infer success from the long-running step; inspect the terminal outcome and logs once available.
+
+
+## Checkpoint: Settings logout selector fixed at the actual DOM location
+- Validation run `49107492470` passed all 413 unit tests, migrations, Worker dry-run and local Worker/D1 MLS E2E, then stopped at the PWA logout test.
+- The previous attempted fix clicked the Settings Account tab, but the logout button is not in that panel. It is in `.settings-more-menu` inside the Settings home hero, nested in a closed native `<details>`.
+- Corrected the test: open Profile, wait for `.settings-more-menu > summary`, click it, assert the parent `HTMLDetailsElement.open === true`, then wait for `#logout-button`.
+- Test-only commit: `3d991edee88c92e05a3514ced3db00ddc191fcae`; branch SHA verified.
+- New full validation run `49107927791` started on that test fix commit. No product UI or messaging source changed in this commit.
