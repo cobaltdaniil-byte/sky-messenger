@@ -244,3 +244,14 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Replacement run `49107129026` successfully completed Node setup, dependency installation, Chromium installation and isolated local Worker/D1 preparation.
 - Its main `npm run check` step is active. No test failure has been reported at the latest status query.
 - Await its terminal result before changing application code or triggering APK packaging.
+
+
+
+## Checkpoint: auth E2E now follows the implemented Settings navigation
+
+- Validation run #4 (`49107129026`) completed after all 413/413 unit tests, migration checks, Wrangler Worker dry-run and local Worker + persistent D1 MLS E2E passed. The local MLS E2E confirmed Publish/Claim, Commit/Welcome, two-way ciphertext exchange, history restore and post-restart send.
+- The browser auth E2E then failed only because it opened the Settings home and immediately waited for `#logout-button`. In the current UI that button is inside the Settings section header, which intentionally stays hidden on the home screen.
+- Corrected only `scripts/test-local-worker-auth-e2e.mjs`: after opening Settings, the test now opens the Account tab before waiting for the header logout action. No application/UI source or settings behavior changed.
+- Test correction commit: `5ff69690b4c1c5b39a6d0bfae811e47425dd2a90`; resulting file blob SHA `eac34ef2a8d4ff8bd3455b77a40bac1d4fa59fb8`, verified by fetching it again.
+- Dedicated no-deploy workflow run #5 (`49107492470`) started for this exact commit. No result is claimed yet. The three-user browser group send/receive scenario remains unverified until the auth E2E advances to it.
+- PR #21 remains Draft and unmerged. No VDS/production deployment, production database mutation, or APK packaging/distribution was performed.
