@@ -7,7 +7,7 @@ use jni::JNIEnv;
 use opaque_ke::ciphersuite::CipherSuite;
 use opaque_ke::errors::InternalError;
 use opaque_ke::ksf::Ksf;
-use opaque_ke::rand::rngs::OsRng;
+use rand::rngs::OsRng;
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
     ClientRegistrationFinishParameters, CredentialResponse, Identifiers,
