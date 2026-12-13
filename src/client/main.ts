@@ -7250,12 +7250,20 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         activeInvitationRole = "recipient";
-        if (!roster.pendingInvite && !groupDeviceJoinInFlight.has(conversationId)) {
+        if ((!roster.pendingInvite || roster.pendingInvite.publicId === activeAccountPublicId) &&
+            !groupDeviceJoinInFlight.has(conversationId)) {
           groupDeviceJoinInFlight.add(conversationId);
           try {
+            // Replaying the same-account pending request is idempotent. The
+            // server re-sends a small conversation.changed wake-up so a missed
+            // notification cannot strand the sibling that owns the group epoch.
             await manager.requestGroupDeviceJoin(conversationId);
             if (activeConversationId === conversationId) {
               await refreshGroupMembers(conversationId);
+              if (activeGroupMembersResult?.pendingInvite?.publicId === activeAccountPublicId &&
+                  !activeMlsJoined) {
+                scheduleMlsConversationSyncRetry(conversationId);
+              }
             }
           } catch (error) {
             const message = publicError(error);
