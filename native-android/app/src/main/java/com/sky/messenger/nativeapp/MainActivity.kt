@@ -81,7 +81,7 @@ private fun SkyNativeRoot() {
     var pending by remember { mutableStateOf<SkyPendingNativeRegistration?>(null) }
     var login by rememberSaveable { mutableStateOf("") }
     var displayName by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var answer3 by rememberSaveable { mutableStateOf("") }
     var answer5 by rememberSaveable { mutableStateOf("") }
     var answer11 by rememberSaveable { mutableStateOf("") }
@@ -149,30 +149,33 @@ private fun SkyNativeRoot() {
                     try {
                         val secret = password.toCharArray()
                         password = ""
-                        if (!registering) {
-                            session = repository.login(login.trim(), secret)
-                        } else {
-                            val currentPending = pending
-                            if (currentPending == null) {
-                                val created = repository.beginRegistration(
-                                    login.trim(),
-                                    displayName.trim(),
-                                    secret,
-                                )
-                                pending = created
-                                if (created.firstAccountSetup) {
-                                    message = "Первичная регистрация владельца требует отдельного безопасного bootstrap-процесса. Продолжение отключено; обходить эту проверку нельзя."
-                                } else {
-                                    message = "Фраза восстановления создана. Сохрани её и подтверди слова ниже."
-                                }
+                        try {
+                            if (!registering) {
+                                session = repository.login(login.trim(), secret)
                             } else {
-                                secret.fill('\\u0000')
-                                session = repository.completeRegistration(
-                                    currentPending,
-                                    mapOf(3 to answer3, 5 to answer5, 11 to answer11),
-                                )
-                                pending = null
+                                val currentPending = pending
+                                if (currentPending == null) {
+                                    val created = repository.beginRegistration(
+                                        login.trim(),
+                                        displayName.trim(),
+                                        secret,
+                                    )
+                                    pending = created
+                                    if (created.firstAccountSetup) {
+                                        message = "Первичная регистрация владельца требует отдельного безопасного bootstrap-процесса. Продолжение отключено; обходить эту проверку нельзя."
+                                    } else {
+                                        message = "Фраза восстановления создана. Сохрани её и подтверди слова ниже."
+                                    }
+                                } else {
+                                    session = repository.completeRegistration(
+                                        currentPending,
+                                        mapOf(3 to answer3, 5 to answer5, 11 to answer11),
+                                    )
+                                    pending = null
+                                }
                             }
+                        } finally {
+                            secret.fill('\\u0000')
                         }
                     } catch (error: Exception) {
                         message = "Не удалось выполнить действие: ${errorCode(error)}"
