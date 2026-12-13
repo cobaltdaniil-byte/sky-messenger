@@ -16,3 +16,12 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Count checks explicitly; after every third check, write a real GitHub checkpoint commit on this repair branch and verify its resulting SHA.
 - Keep Android APK packaging as a validation/distribution step only after both direct and group messaging pass.
 - Do not merge to `main`, deploy production, or claim success without evidence.
+
+
+## Checkpoint: Android background MLS queue fix ported
+- Applied the existing, narrowly scoped MLS queue change from commit `7ce94a058c02f2fecfa15a55946bc9f9b2bff0b4` to this Android repair branch.
+- New repair commit: `855929344beced02ba02005b67827ddafc42b1c0`.
+- Exact changed file: `src/client/main.ts` (23 additions, 6 deletions).
+- The change now resumes a pending background MLS sync after group/direct-device invitation tasks settle, and prevents a new background sync from racing those invitation tasks.
+- Commit SHA was verified against the branch head.
+- Not yet proven: end-to-end direct message send, group message send, and Android WebView delivery after Welcome. Continue with targeted tests; do not call this finished.
