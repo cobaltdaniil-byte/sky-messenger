@@ -99,3 +99,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - After an active MLS sync completes, it releases the sync lock, retries the encrypted outbox, and schedules pending-draft auto-resume when the active conversation is joined. The send action also rechecks resume after its own in-flight lock clears.
 - Existing test coverage asserts direct-device Welcome retries, draft restore/auto-resume conditions, per-conversation action locks, and protection against clearing a different conversation's composer.
 - These source-level checks are not yet a real Android send/receive test. Need run full test/CI and then add an Android-WebView integration case that opens direct and group chats, joins/accepts Welcome, sends, reconnects, and verifies peer decryption without a manual retry.
+
+
+## Checkpoint: Android repair PR scope corrected
+- PR #21 was initially aimed at `feature/vds-node-migration`, but the Android base branch and VDS branch have diverged (220+ unique commits and 8 commits behind). That would have made the PR include unrelated work and conflicts.
+- Retargeted PR #21 to its actual Android parent branch `fix/android-message-diagnostics-2026-12-13`.
+- After retargeting, PR #21 is scoped to exactly 3 changed files: `docs/ANDROID_CHAT_DELIVERY_LOG.md`, `src/client/main.ts`, and `test/android-mls-background-queue.test.mjs`, with 13 commits ahead and no unrelated VDS changes.
+- PR #21 remains Draft and unmerged. PR #19 remains separately Draft against VDS. No deployment or production operation was run.
+- Next: trigger validation from the Android branch path without changing or merging the VDS/production branch; the APK workflow must be checked separately before any distribution build.
