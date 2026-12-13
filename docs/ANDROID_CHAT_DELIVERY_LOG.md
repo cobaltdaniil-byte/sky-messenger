@@ -90,3 +90,12 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The shared versions already contain the queued group lock, Welcome-only polling independent of ordinary delivery cursor, packet-type filtering, direct-device retarget/wakeup logic, KeyPackage join markers, and outbox retry gating.
 - Therefore do not blindly cherry-pick or overwrite these files from PR #20; they are already byte-for-byte identical in the Android repair branch.
 - Remaining focus is the Android app send/sync lifecycle and the E2E harness, not duplicating existing server protocol code.
+
+
+## Checkpoint: Android send/resume path reviewed
+- Confirmed `updateMlsComposerAvailability(joined)` updates the active-device MLS membership flag used by the sender.
+- Direct chats can persist an encrypted local send intent while device membership is pending; groups permit the narrowly authorized draft cases. The sender does not create MLS ciphertext until the exact device is joined.
+- On opening a conversation, the client restores its encrypted pending draft from the local MLS vault and reattaches the pending-send marker.
+- After an active MLS sync completes, it releases the sync lock, retries the encrypted outbox, and schedules pending-draft auto-resume when the active conversation is joined. The send action also rechecks resume after its own in-flight lock clears.
+- Existing test coverage asserts direct-device Welcome retries, draft restore/auto-resume conditions, per-conversation action locks, and protection against clearing a different conversation's composer.
+- These source-level checks are not yet a real Android send/receive test. Need run full test/CI and then add an Android-WebView integration case that opens direct and group chats, joins/accepts Welcome, sends, reconnects, and verifies peer decryption without a manual retry.
