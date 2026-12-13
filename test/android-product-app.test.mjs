@@ -81,8 +81,11 @@ test("device inventory folds revoked history and does not rescan every revoked d
   const end = main.indexOf("async function revokeManagedDevice", start);
   assert.ok(start >= 0 && end > start);
   const refresh = main.slice(start, end);
-  assert.doesNotMatch(refresh, /attemptManagedDeviceMlsCleanup/);
+  assert.match(refresh, /await attemptManagedDeviceMlsCleanup\(device\.id\)/);
+  assert.match(refresh, /cleanupReports\.reduce/);
+  assert.doesNotMatch(refresh, /automaticChecks\.join/);
   assert.match(main, /На этом устройстве нет локальных копий MLS-групп/);
+  assert.match(main, /describeManagedDeviceMlsCleanup/);
 });
 
 test("message diagnostics use Russian labels rather than raw localization keys", () => {

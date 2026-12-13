@@ -3007,41 +3007,77 @@ function setDeviceManagementBusy(value: boolean): void {
 }
 
 
-async function attemptManagedDeviceMlsCleanup(deviceId: string): Promise<string> {
+interface ManagedDeviceMlsCleanupReport {
+  scannedConversationGroups: number;
+  removalGroups: number;
+  submitted: number;
+  queued: number;
+  awaitingCoordinator: number;
+  error?: string;
+}
+
+async function attemptManagedDeviceMlsCleanup(
+  deviceId: string,
+): Promise<ManagedDeviceMlsCleanupReport> {
   const manager = mlsGroupManager;
   if (!manager) {
-    return "Проверка MLS недоступна в этой сессии. Серверный отзыв устройства уже выполнен.";
+    return {
+      scannedConversationGroups: 0,
+      removalGroups: 0,
+      submitted: 0,
+      queued: 0,
+      awaitingCoordinator: 0,
+      error: "Проверка MLS недоступна в этой сессии.",
+    };
   }
   try {
     const result = await manager.removeDeviceFromConversations(deviceId);
-    const submitted = result.groups.filter((group) => group.deliveryStatus === "submitted").length;
-    const queued = result.groups.filter((group) => group.deliveryStatus === "queued").length;
-    const awaitingCoordinator = result.groups.filter((group) =>
-      group.deliveryStatus === "awaiting_coordinator"
-    ).length;
-    const removedLeaves = result.groups.reduce((total, group) => total + group.removedLeafIndices.length, 0);
-    if (result.groups.length === 0) {
-      return "На этом устройстве нет локальных копий MLS-групп, требующих обновления. Остальные устройства проверяют свои защищённые группы отдельно.";
-    }
-    return "Проверка MLS завершена: локальных групп с Remove Commit: " + result.groups.length +
-      "; исключено leaf: " + removedLeaves +
-      "; транспорт принял Commit: " + submitted +
-      "; осталось в зашифрованной очереди: " + queued +
-      "; ожидают Commit другого устройства: " + awaitingCoordinator +
-      ". Каждое активное устройство проверяет только собственное локальное хранилище; другие устройства выполнят проверку при следующем обновлении списка.";
+    return {
+      scannedConversationGroups: result.scannedConversationGroups,
+      removalGroups: result.groups.length,
+      submitted: result.groups.filter((group) => group.deliveryStatus === "submitted").length,
+      queued: result.groups.filter((group) => group.deliveryStatus === "queued").length,
+      awaitingCoordinator: result.groups.filter((group) =>
+        group.deliveryStatus === "awaiting_coordinator"
+      ).length,
+    };
   } catch (error) {
-    return "Проверка MLS не завершена: " + publicError(error) +
-      ". Серверный отзыв уже выполнен; повтори проверку кнопкой ниже.";
+    return {
+      scannedConversationGroups: 0,
+      removalGroups: 0,
+      submitted: 0,
+      queued: 0,
+      awaitingCoordinator: 0,
+      error: publicError(error),
+    };
   }
 }
 
+function describeManagedDeviceMlsCleanup(report: ManagedDeviceMlsCleanupReport): string {
+  if (report.error) {
+    return "Проверка защищённых групп не завершена: " + report.error +
+      ". Серверный отзыв устройства уже выполнен.";
+  }
+  if (report.scannedConversationGroups === 0) {
+    return "На этом устройстве нет локальных копий MLS-групп, требующих обновления.";
+  }
+  if (report.removalGroups === 0) {
+    return "Локальные защищённые группы проверены; дополнительных изменений не потребовалось.";
+  }
+  return "Групп для обновления: " + report.removalGroups +
+    "; Commit отправлено: " + report.submitted +
+    "; в очереди: " + report.queued +
+    "; ожидают другое устройство: " + report.awaitingCoordinator + ".";
+}
 async function retryManagedDeviceMlsCleanup(deviceId: string): Promise<void> {
   if (deviceManagementBusy || !mlsGroupManager) return;
   setDeviceManagementBusy(true);
   if (deviceManagementStatus) deviceManagementStatus.textContent = "Повторяем MLS-проверку локальных групп…";
   try {
     if (deviceManagementStatus) {
-      deviceManagementStatus.textContent = await attemptManagedDeviceMlsCleanup(deviceId);
+      deviceManagementStatus.textContent = describeManagedDeviceMlsCleanup(
+        await attemptManagedDeviceMlsCleanup(deviceId),
+      );
     }
   } finally {
     setDeviceManagementBusy(false);
@@ -3055,12 +3091,42 @@ async function refreshDeviceManagement(): Promise<void> {
     const devices = await deviceManagementApi.listDevices();
     renderManagedDevices(devices);
     const activeCount = devices.filter((device) => device.revokedAt === null).length;
-    const revokedCount = devices.length - activeCount;
+    const revokedDevices = devices.filter((device) =>
+      device.revokedAt !== null && !device.isCurrentDevice
+    );
+    const cleanupReports: ManagedDeviceMlsCleanupReport[] = [];
+    for (const device of revokedDevices) {
+      cleanupReports.push(await attemptManagedDeviceMlsCleanup(device.id));
+    }
+    const cleanupErrors = cleanupReports.filter((report) => report.error).length;
+    const removalGroups = cleanupReports.reduce((total, report) =>
+      total + report.removalGroups, 0,
+    );
+    const submitted = cleanupReports.reduce((total, report) => total + report.submitted, 0);
+    const queued = cleanupReports.reduce((total, report) => total + report.queued, 0);
+    const awaitingCoordinator = cleanupReports.reduce((total, report) =>
+      total + report.awaitingCoordinator, 0,
+    );
+    let cleanupSummary = "";
+    if (revokedDevices.length > 0) {
+      if (cleanupErrors > 0) {
+        cleanupSummary = " Проверка защищённых групп: ошибок " + cleanupErrors + ".";
+      } else if (removalGroups > 0) {
+        cleanupSummary = " Защищённые группы: обновлений " + removalGroups +
+          ", Commit отправлено " + submitted +
+          ", в очереди " + queued +
+          ", ожидают другое устройство " + awaitingCoordinator + ".";
+      } else if (cleanupReports.every((report) => report.scannedConversationGroups === 0)) {
+        cleanupSummary = " На этом устройстве нет локальных групп, требующих очистки.";
+      } else {
+        cleanupSummary = " Локальные защищённые группы проверены; дополнительных изменений не потребовалось.";
+      }
+    }
     if (deviceManagementStatus) {
       deviceManagementStatus.textContent =
         "Активных устройств: " + activeCount +
-        ". Отключённых: " + revokedCount +
-        ". Текущее устройство отмечено отдельно.";
+        ". Отключённых: " + revokedDevices.length +
+        ". Текущее устройство отмечено отдельно." + cleanupSummary;
     }
   } catch (error) {
     if (deviceManagementStatus) {
@@ -3098,7 +3164,9 @@ async function revokeManagedDevice(deviceId: string): Promise<void> {
       inventoryWarning = " Список устройств не удалось обновить: " + publicError(error) + ".";
     }
 
-    const cleanupSummary = await attemptManagedDeviceMlsCleanup(deviceId);
+    const cleanupSummary = describeManagedDeviceMlsCleanup(
+      await attemptManagedDeviceMlsCleanup(deviceId),
+    );
     if (deviceManagementStatus) {
       const revokedSummary = result.alreadyRevoked
         ? "Устройство уже отозвано на сервере; его авторизационная сессия завершена."
