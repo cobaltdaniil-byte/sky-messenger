@@ -14,6 +14,10 @@ This is the **new, separate native Android project**. It is the only place where
 
 The future native release reserves the same Android application ID and existing persistent signing certificate as the installed app so that a verified release can update it in place. The initial native alpha has versionCode 1000, but **must not be installed over 1.4.4** until authentication, MLS, chat E2E and lossless user-data migration gates pass.
 
+## Product plan
+
+The full product specification, mandatory encryption rules, first chat-and-audio-call milestone, and 23-step delivery roadmap are in [PRODUCT_PLAN.md](PRODUCT_PLAN.md). This plan is the source of truth for native Android scope and acceptance criteria.
+
 ## Current implementation
 
 - Standalone Kotlin Android Gradle project.
