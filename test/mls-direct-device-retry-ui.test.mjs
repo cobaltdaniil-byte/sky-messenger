@@ -97,17 +97,17 @@ test("a fresh device publishes a same-account direct-chat Welcome package even w
 
 test("direct-device join waits for the KeyPackage publication to finish successfully", () => {
   const publishStart = main.indexOf("async function publishActiveMlsKeyPackage(): Promise<boolean> {");
-  const publishEnd = main.indexOf("\\n\\n\\nfunction updateMlsComposerAvailability", publishStart);
+  const publishEnd = main.indexOf("\n\n\nfunction updateMlsComposerAvailability", publishStart);
   assert.ok(publishStart >= 0 && publishEnd > publishStart);
   const publish = main.slice(publishStart, publishEnd);
-  assert.match(publish, /const existingTask = mlsKeyPackagePublishTasks\\.get\\(conversationId\\)/);
-  assert.match(publish, /if \\(existingTask\\) return existingTask/);
+  assert.match(publish, /const existingTask = mlsKeyPackagePublishTasks\.get\(conversationId\)/);
+  assert.match(publish, /if \(existingTask\) return existingTask/);
   assert.match(publish, /return false;/);
   assert.match(publish, /return true;/);
-  assert.match(publish, /mls\\.device_key_package_publish_failed/);
+  assert.match(publish, /mls\.device_key_package_publish_failed/);
 
   const setupStart = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
-  const setupEnd = main.indexOf("\\nfunction conversationInitials", setupStart);
+  const setupEnd = main.indexOf("\nfunction conversationInitials", setupStart);
   const setup = main.slice(setupStart, setupEnd);
   const publishGate = setup.indexOf("if (!await publishActiveMlsKeyPackage()) return;");
   const joinRequest = setup.indexOf("manager.requestDirectDeviceJoin(conversationId)");
@@ -117,12 +117,12 @@ test("direct-device join waits for the KeyPackage publication to finish successf
 
 test("group-device rejoin also stops when KeyPackage publication fails", () => {
   const setupStart = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
-  const setupEnd = main.indexOf("\\nfunction conversationInitials", setupStart);
+  const setupEnd = main.indexOf("\nfunction conversationInitials", setupStart);
   const setup = main.slice(setupStart, setupEnd);
   const rejoinStart = setup.indexOf("if (roster.isJoinedAccount && !roster.isJoinedDevice)");
   const rejoinEnd = setup.indexOf("} else if (roster.pendingInvite?.publicId === activeAccountPublicId", rejoinStart);
   assert.ok(rejoinStart >= 0 && rejoinEnd > rejoinStart);
   const rejoin = setup.slice(rejoinStart, rejoinEnd);
-  assert.match(rejoin, /if \\(!await publishActiveMlsKeyPackage\\(\\)\\) return;/);
+  assert.match(rejoin, /if \(!await publishActiveMlsKeyPackage\(\)\) return;/);
   assert.ok(rejoin.indexOf("publishActiveMlsKeyPackage") < rejoin.indexOf("manager.requestGroupDeviceJoin"));
 });
