@@ -1484,6 +1484,17 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
   db.devices.set(target.device.deviceId, target.device);
   db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + coordinatorA.device.deviceId);
   db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + coordinatorB.device.deviceId);
+  db.directDeviceMemberships.add(conversationId + ":" + account.accountUuid + ":" + target.device.deviceId);
+  db.directDevicePendingInvites.set(conversationId, {
+    conversationId,
+    accountUuid: account.accountUuid,
+    deviceId: target.device.deviceId,
+    sourceDeviceId: coordinatorA.device.deviceId,
+    keyPackageId: packageId,
+    commitDeliveryId: "stale-remove-me",
+    welcomeDeliveryId: "stale-welcome",
+    createdAt: Date.now(),
+  });
 
   const claimPath = `${CONVERSATION_PREFIX}${conversationId}/mls/device-revocations/${target.device.deviceId}/claim`;
   const claim = async (record) => {
@@ -1496,6 +1507,8 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
     const firstClaim = await claim(coordinatorA);
     assert.equal(firstClaim.status, 200);
     assert.equal((await firstClaim.json()).status, "claimed");
+    assert.equal(db.directDevicePendingInvites.has(conversationId), false,
+      "Revoking a lost install must cancel its unaccepted direct Welcome so a replacement can request one.");
 
     const competingClaim = await claim(coordinatorB);
     assert.equal(competingClaim.status, 200);
@@ -1537,6 +1550,9 @@ test("revoked-device MLS coordinator elects one sender and accepts exactly one R
     assert.equal(db.coordinators.get(conversationId + ":" + target.device.deviceId).deliveryId, acceptedBody.deliveryId);
     assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + coordinatorB.device.deviceId), true);
     assert.equal(db.receipts.has(acceptedBody.deliveryId + ":" + target.device.deviceId), false);
+    assert.equal(db.directDeviceMemberships.has(
+      conversationId + ":" + account.accountUuid + ":" + target.device.deviceId,
+    ), false, "A committed Remove must remove the revoked device from direct MLS membership.");
 
     const repeatedRequest = await send(coordinatorA);
     const repeated = await handleMlsTransportRequest(
