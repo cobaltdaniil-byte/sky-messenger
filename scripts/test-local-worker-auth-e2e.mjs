@@ -439,10 +439,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(await page.locator("#main-view-profile").isVisible(), true,
       "The Profile navigation item must expose account and device controls");
     await page.locator('[data-main-nav="chats"]').click();
-    const createdAccountText = await page.locator("#account-copy").textContent();
-    assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
-    const accountId = createdAccountText?.match(/SKY ID ([0-9]{9})/u)?.[1];
-    assert.ok(accountId, "PWA registration must return a nine-digit SKY ID");
+    const createdAccountText = await page.locator("#settings-account-id").textContent();
+    const accountId = createdAccountText?.trim();
+    assert.match(accountId ?? "", /^[0-9]{9}$/u,
+      "PWA registration must return a nine-digit SKY ID in the account identity field");
     const rememberedRecords = await inspectRememberedAccountKeyRecords(page);
     assert.equal(rememberedRecords.length, 1,
       "Registration must automatically persist exactly one account key");
