@@ -205,3 +205,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - A separate direct conversation between the removed user and the creator must still send and receive; group removal must not break that private chat.
 - The same account is then re-invited to the same group; its old consumed KeyPackage is not reused, and a fresh device Welcome/rejoin is required.
 - These assertions are now part of the one full local Chromium + Worker + D1 validation scenario.
+
+
+## Checkpoint: final validation run still executing
+- Run `49106853856` is still on the combined `npm run check` step; the job reports no failed steps so far.
+- The GitHub Actions job-log endpoint still returns 404 while the step is running; logs will be inspected after completion.
+- The run was started against code commit `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; later documentation-only commits do not change the checked-out code for this run.
+- Do not launch an overlapping run. Once it completes, inspect whether the three-user group send/receive, group removal/rejoin, and direct chat after group removal all passed.
