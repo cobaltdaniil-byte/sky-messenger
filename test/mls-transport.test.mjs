@@ -3239,6 +3239,44 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
       db.members.delete(conversationId + ":" + joinedGroupMemberUuid);
     }
 
+    // A group member with an older joined device signs out. Another joined
+    // participant must still discover the exact new-device package and be able
+    // to coordinate its Welcome without requiring the group creator's device.
+    db.groupSchemaAvailable = true;
+    db.groupConversations.add(conversationId);
+    db.groupDevices.add(
+      conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
+    );
+    db.groupPendingInvites.set(conversationId, {
+      accountUuid: ownerAccount.accountUuid,
+      deviceId: null,
+    });
+    const sessionC = await createSession(ownerAccount.publicId, "923e4567-e89b-42d3-a456-426614174103");
+    const deviceC = deviceFor(sessionC, ownerAccount);
+    const apiC = createMlsTransportApi(createHttpFetch(ownerAccount, deviceC), sessionC);
+    const generatedC = await createDeviceKeyPackage(sessionC);
+    const groupRejoinPackageId = "923e4567-e89b-42d3-a456-426614174104";
+    try {
+      await apiC.publishKeyPackage(groupRejoinPackageId, sessionC, generatedC.publicPackage);
+      const peerGroupPackages = await apiB.listKeyPackages(conversationId, 20);
+      const markedGroupRejoin = peerGroupPackages.find((item) =>
+        item.packageId === groupRejoinPackageId);
+      assert.ok(markedGroupRejoin, "a joined group peer must discover the rejoining member's new device");
+      assert.equal(markedGroupRejoin.ownerPublicId, ownerAccount.publicId);
+      assert.equal(markedGroupRejoin.groupDeviceJoinRequested, true);
+    } finally {
+      generatedC.privatePackage.initPrivateKey.fill(0);
+      generatedC.privatePackage.hpkePrivateKey.fill(0);
+      sessionC.dispose();
+      db.packages.delete(groupRejoinPackageId);
+      db.groupPendingInvites.delete(conversationId);
+      db.groupConversations.delete(conversationId);
+      db.groupDevices.delete(
+        conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
+      );
+      db.groupSchemaAvailable = false;
+    }
+
     const claimed = await apiA.claimKeyPackage(conversationId, packageId);
     assert.equal(claimed.ownerPublicId, recipientAccount.publicId);
     assert.equal(claimed.deviceId, sessionB.deviceId);
