@@ -24,7 +24,6 @@ export function canRetargetUnadvancedDirectDeviceInvite(input: {
   requesterAccountUuid: string;
   requesterDeviceId: string;
   requesterHasFreshKeyPackage: boolean;
-  previousTargetPackageClaimedSincePending: boolean;
   now: number;
 }): boolean {
   return input.pendingAccountUuid === input.requesterAccountUuid &&
@@ -35,8 +34,7 @@ export function canRetargetUnadvancedDirectDeviceInvite(input: {
     input.pendingKeyPackageId === null &&
     input.pendingCommitDeliveryId === null &&
     input.pendingWelcomeDeliveryId === null &&
-    input.requesterHasFreshKeyPackage &&
-    !input.previousTargetPackageClaimedSincePending;
+    input.requesterHasFreshKeyPackage;
 }
 
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
@@ -870,25 +868,13 @@ async function requestDirectDeviceJoin(
     // that invitation.
     if (existing.account_uuid === account.accountUuid) {
       const now = Date.now();
-      const [newTargetPackage, previousClaim] = await Promise.all([
-        db.prepare(`
-          SELECT 1 AS ok
-          FROM mls_key_packages
-          WHERE account_uuid = ? AND device_uuid = ?
-            AND claimed_at IS NULL AND expires_at > ?
-          LIMIT 1
-        `).bind(account.accountUuid, requester.deviceId, now).first<{ ok: number }>(),
-        db.prepare(`
-          SELECT 1 AS claimed
-          FROM mls_key_packages
-          WHERE account_uuid = ? AND device_uuid = ?
-            AND claimed_by_account_uuid = ? AND claimed_at IS NOT NULL
-            AND claimed_at >= ?
-          LIMIT 1
-        `).bind(
-          account.accountUuid, existing.device_uuid, account.accountUuid, existing.created_at,
-        ).first<{ claimed: number }>(),
-      ]);
+      const newTargetPackage = await db.prepare(`
+        SELECT 1 AS ok
+        FROM mls_key_packages
+        WHERE account_uuid = ? AND device_uuid = ?
+          AND claimed_at IS NULL AND expires_at > ?
+        LIMIT 1
+      `).bind(account.accountUuid, requester.deviceId, now).first<{ ok: number }>();
       const canRetarget = canRetargetUnadvancedDirectDeviceInvite({
         pendingAccountUuid: existing.account_uuid,
         pendingDeviceId: existing.device_uuid,
@@ -900,7 +886,6 @@ async function requestDirectDeviceJoin(
         requesterAccountUuid: account.accountUuid,
         requesterDeviceId: requester.deviceId,
         requesterHasFreshKeyPackage: Boolean(newTargetPackage),
-        previousTargetPackageClaimedSincePending: Boolean(previousClaim),
         now,
       });
       if (canRetarget) {
@@ -916,17 +901,10 @@ async function requestDirectDeviceJoin(
               WHERE fresh.account_uuid = ? AND fresh.device_uuid = ?
                 AND fresh.claimed_at IS NULL AND fresh.expires_at > ?
             )
-            AND NOT EXISTS (
-              SELECT 1 FROM mls_key_packages claimed
-              WHERE claimed.account_uuid = ? AND claimed.device_uuid = ?
-                AND claimed.claimed_by_account_uuid = ? AND claimed.claimed_at IS NOT NULL
-                AND claimed.claimed_at >= mls_direct_device_pending_invites.created_at
-            )
         `).bind(
           requester.deviceId, now,
           conversationId, account.accountUuid, existing.device_uuid, existing.created_at,
           account.accountUuid, requester.deviceId, now,
-          account.accountUuid, existing.device_uuid, account.accountUuid,
         ).run();
         if (retargeted.meta.changes === 1) {
           await publishLiveEvent(env, [account.accountUuid], {
