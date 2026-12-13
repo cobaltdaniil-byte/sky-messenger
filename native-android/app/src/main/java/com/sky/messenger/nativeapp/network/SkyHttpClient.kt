@@ -6,6 +6,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -39,6 +41,25 @@ class SkyHttpClient(
 
     suspend fun postJson(path: String, payload: JSONObject): JSONObject =
         executeJson("POST", path, payload.toString())
+
+    /**
+     * Opens the authenticated native live-event socket. The Origin is the same
+     * HTTPS origin as the API; the encrypted session cookie is supplied by the
+     * shared CookieJar. The server additionally requires this session to be
+     * bound to a registered, non-revoked device before it accepts the socket.
+     */
+    fun openLiveSocket(listener: WebSocketListener): WebSocket {
+        val socketUrl = configuration.resolveApiPath("/api/v1/live")
+            .newBuilder()
+            .scheme("wss")
+            .build()
+        val request = Request.Builder()
+            .url(socketUrl)
+            .header("Origin", configuration.baseUrl.toString().removeSuffix("/"))
+            .header("Cache-Control", "no-store")
+            .build()
+        return client.newWebSocket(request, listener)
+    }
 
     private suspend fun executeJson(
         method: String,
