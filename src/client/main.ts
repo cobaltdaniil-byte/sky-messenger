@@ -6457,17 +6457,22 @@ function queueBackgroundDirectDeviceInvitation(
         manager, conversationId, accountPublicId, backgroundSyncOwnsIdleSlot,
       )) return;
 
-      const siblingPackage = await findPendingDirectDeviceKeyPackage(
-        manager,
-        conversationId,
-        accountPublicId,
-        session.deviceId,
-      );
+      const availablePackages = await manager.listKeyPackages(conversationId, 20);
+      const peerRequestedPackage = availablePackages.find((item) =>
+        item.directDeviceJoinRequested);
+      const siblingPackage = peerRequestedPackage ??
+        await findPendingDirectDeviceKeyPackage(
+          manager,
+          conversationId,
+          accountPublicId,
+          session.deviceId,
+        );
       if (!siblingPackage) return;
 
-      // A direct rejoin targets another device of this account only. The
-      // invitation ledger, MLS lock and durable outbox remain the same as the
-      // foreground path; no second epoch is created.
+      // A joined participant may coordinate a pending device join for the
+      // other account when its own older sibling is offline. The server marks
+      // only the exact pending device KeyPackage; ordinary peer packages are
+      // never auto-invited through this path.
       const invitationKey = conversationId + ":device:" + siblingPackage.packageId;
       if (directMlsInvitationsStarted.has(invitationKey)) return;
       directMlsInvitationsStarted.add(invitationKey);
@@ -6617,6 +6622,22 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     if (activeConversationId !== conversation.conversation_uuid) return;
 
     if (conversation.kind !== "group") {
+      // Any joined participant in this direct MLS epoch can safely add the
+      // exact peer device requested by the server. This lets a chat recover
+      // when the account's previous device is signed out or unavailable.
+      const peerRequestedPackage = activeMlsJoined
+        ? packages.find((item) => item.directDeviceJoinRequested)
+        : undefined;
+      if (peerRequestedPackage) {
+        const invitationKey = conversation.conversation_uuid + ":device:" +
+          peerRequestedPackage.packageId;
+        if (directMlsInvitationsStarted.has(invitationKey)) return;
+        directMlsInvitationsStarted.add(invitationKey);
+        const invited = await inviteMlsKeyPackage(peerRequestedPackage);
+        if (!invited) directMlsInvitationsStarted.delete(invitationKey);
+        return;
+      }
+
       // A pending KeyPackage owned by this same account belongs to a new
       // sibling device. The already-joined device adds it to the current epoch
       // and sends a device-addressed Welcome; it never creates a second group.
