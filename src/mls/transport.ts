@@ -1837,6 +1837,25 @@ async function sendDelivery(
   // conversation index row; only an explicit group kind enables device gating.
   const isNamedGroup = conversation?.kind === "group";
   const isNamedDirect = conversation?.kind === "direct";
+  let isPeerDeviceWelcome = false;
+  if (packetType === "welcome" && isNamedDirect && !isSelfDeviceWelcome &&
+      recipientUuid !== null && recipientDeviceUuid !== null && welcomeKeyPackageUuid !== null) {
+    const pending = await db.prepare(`
+      SELECT 1 AS pending
+      FROM mls_direct_device_pending_invites
+      WHERE conversation_uuid = ?
+        AND account_uuid = ?
+        AND device_uuid = ?
+        AND source_device_uuid = ?
+        AND key_package_uuid = ?
+        AND commit_delivery_uuid IS NOT NULL
+      LIMIT 1
+    `).bind(
+      conversationId, recipientUuid, recipientDeviceUuid, senderDeviceUuid, welcomeKeyPackageUuid,
+    ).first<{ pending: number }>();
+    isPeerDeviceWelcome = Boolean(pending);
+  }
+  const isTargetedDeviceWelcome = isSelfDeviceWelcome || isPeerDeviceWelcome;
   if (groupMemberRemovalTargetPublicId !== null && !isNamedGroup) {
     return json({ error: "group_member_removal_requires_named_group" }, 400);
   }
@@ -1893,12 +1912,12 @@ async function sendDelivery(
         LEFT JOIN accounts removed_group_member ON removed_group_member.account_uuid = group_removal.removed_account_uuid
         WHERE d.sender_uuid = ? AND d.client_message_id = ?
       `);
-  const existing = isSelfDeviceWelcome
+  const existing = isTargetedDeviceWelcome
     ? null
     : await existingDeliveryQuery
         .bind(account.accountUuid, clientMessageId)
         .first<OpaqueRow>();
-  if (isSelfDeviceWelcome) {
+  if (isTargetedDeviceWelcome) {
     const selfWelcome = await db.prepare(`
       SELECT delivery_uuid, conversation_uuid, sender_device_uuid, recipient_device_uuid,
         key_package_uuid, payload_sha256, created_at
@@ -1935,18 +1954,18 @@ async function sendDelivery(
                 AND welcome.key_package_uuid = ?
             )
         `).bind(
-          String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
+          String(selfWelcome.delivery_uuid), conversationId, recipientUuid,
           recipientDeviceUuid, senderDeviceUuid, welcomeKeyPackageUuid,
           String(selfWelcome.delivery_uuid),
           String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
-          senderDeviceUuid, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+          senderDeviceUuid, recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
         ).run();
         if (linked.meta.changes !== 1) {
           return json({ error: "direct_device_welcome_pending_mismatch" }, 409);
         }
       }
       await publishLiveEventToDevices(env, [{
-        accountUuid: account.accountUuid,
+        accountUuid: recipientUuid ?? account.accountUuid,
         deviceId: String(selfWelcome.recipient_device_uuid),
       }], {
         type: "conversation.changed",
@@ -2071,9 +2090,38 @@ async function sendDelivery(
     excludedKeyPackageUuid = keyPackageId;
   }
 
+  let directDeviceJoinPending = false;
+  if (packetType === "commit" && !isNamedGroup &&
+      excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
+    const pending = await db.prepare(`
+      SELECT 1 AS pending
+      FROM mls_direct_device_pending_invites pending
+      WHERE pending.conversation_uuid = ?
+        AND pending.account_uuid = ?
+        AND pending.device_uuid = ?
+        AND pending.source_device_uuid IS NULL
+        AND pending.key_package_uuid IS NULL
+        AND pending.commit_delivery_uuid IS NULL
+        AND pending.device_welcome_delivery_uuid IS NULL
+        AND EXISTS (
+          SELECT 1 FROM mls_key_packages package
+          WHERE package.package_uuid = ?
+            AND package.account_uuid = pending.account_uuid
+            AND package.device_uuid = pending.device_uuid
+            AND package.claimed_by_account_uuid = ?
+            AND package.claimed_by_device_uuid = ?
+            AND package.claimed_at IS NOT NULL
+        )
+    `).bind(
+      conversationId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid,
+      account.accountUuid, senderDeviceUuid,
+    ).first<{ pending: number }>();
+    directDeviceJoinPending = Boolean(pending);
+  }
+
   const deliveryId = crypto.randomUUID();
   const expiresAt = now + DELIVERY_TTL_MS;
-  if (isSelfDeviceWelcome) {
+  if (isTargetedDeviceWelcome) {
     try {
       const storeWelcome = db.prepare(`
         INSERT INTO mls_device_welcome_deliveries (
@@ -2099,10 +2147,10 @@ async function sendDelivery(
         )
       `).bind(
         deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
-        account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+        recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
         clientMessageId, body.bytes, digest, now, expiresAt,
-        conversationId, account.accountUuid,
-        conversationId, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
+        conversationId, recipientUuid,
+        conversationId, recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
       );
 
       if (isNamedDirect) {
@@ -2129,10 +2177,10 @@ async function sendDelivery(
                   AND welcome.key_package_uuid = ?
               )
           `).bind(
-            deliveryId, conversationId, account.accountUuid, recipientDeviceUuid,
+            deliveryId, conversationId, recipientUuid, recipientDeviceUuid,
             senderDeviceUuid, welcomeKeyPackageUuid,
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
-            account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+            recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
           ),
         ]);
         if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1) {
@@ -2145,7 +2193,7 @@ async function sendDelivery(
         }
       }
       await publishLiveEventToDevices(env, [{
-        accountUuid: account.accountUuid,
+        accountUuid: recipientUuid ?? account.accountUuid,
         deviceId: recipientDeviceUuid!,
       }], {
         type: "conversation.changed",
@@ -2207,8 +2255,8 @@ async function sendDelivery(
           senderDeviceUuid, senderDeviceUuid,
         )
       : packetType === "commit" && !isNamedGroup &&
-        excludedRecipientUuid === account.accountUuid &&
-        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null
+        directDeviceJoinPending &&
+        excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null
         ? db.prepare(`
             INSERT INTO mls_deliveries (
               delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
@@ -2235,7 +2283,7 @@ async function sendDelivery(
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
             clientMessageId, packetType, body.bytes, digest, now, expiresAt,
             excludedKeyPackageUuid, account.accountUuid, senderDeviceUuid,
-            conversationId, account.accountUuid, excludedDeviceUuid,
+            conversationId, excludedRecipientUuid, excludedDeviceUuid,
           )
         : revocationTargetDeviceId === null
           ? db.prepare(`
@@ -2390,9 +2438,8 @@ async function sendDelivery(
       ));
     }
     let directDeviceJoinUpdateIndex: number | null = null;
-    if (packetType === "commit" && !isNamedGroup &&
-        excludedRecipientUuid === account.accountUuid &&
-        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
+    if (packetType === "commit" && !isNamedGroup && directDeviceJoinPending &&
+        excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
       directDeviceJoinUpdateIndex = statements.length;
       statements.push(db.prepare(`
         UPDATE mls_direct_device_pending_invites
@@ -2429,8 +2476,8 @@ async function sendDelivery(
           )
       `).bind(
         senderDeviceUuid, excludedKeyPackageUuid, deliveryId,
-        conversationId, account.accountUuid, excludedDeviceUuid,
-        excludedKeyPackageUuid, account.accountUuid, excludedDeviceUuid,
+        conversationId, excludedRecipientUuid, excludedDeviceUuid,
+        excludedKeyPackageUuid, excludedRecipientUuid, excludedDeviceUuid,
         account.accountUuid, senderDeviceUuid,
         deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
         deliveryId, account.accountUuid, excludedDeviceUuid, excludedKeyPackageUuid,
