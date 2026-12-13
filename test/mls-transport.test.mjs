@@ -2687,16 +2687,37 @@ test("Welcome-only polling finds a targeted Welcome beyond a full page of old me
   });
 
   try {
-    const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=welcome`;
-    const request = await makeSignedDeviceRequest(path, recipient.session);
-    const response = await handleMlsTransportRequest(request, new URL(request.url), { DB: db });
-    assert.equal(response.status, 200);
-    const result = await response.json();
+    const ordinaryPath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50`;
+    const ordinaryRequest = await makeSignedDeviceRequest(ordinaryPath, recipient.session);
+    const ordinaryResponse = await handleMlsTransportRequest(
+      ordinaryRequest, new URL(ordinaryRequest.url), { DB: db },
+    );
+    assert.equal(ordinaryResponse.status, 200);
+    const ordinary = await ordinaryResponse.json();
+    assert.equal(ordinary.deliveries.length, 50);
+    assert.ok(ordinary.deliveries.every((item) => item.type === "application"));
+    assert.equal(ordinary.deliveries.some((item) => item.deliveryId === welcomeId), false,
+      "the ordinary first page intentionally does not contain the later Welcome");
+
+    const welcomePath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=welcome`;
+    const welcomeRequest = await makeSignedDeviceRequest(welcomePath, recipient.session);
+    const welcomeResponse = await handleMlsTransportRequest(
+      welcomeRequest, new URL(welcomeRequest.url), { DB: db },
+    );
+    assert.equal(welcomeResponse.status, 200);
+    const result = await welcomeResponse.json();
     assert.equal(result.deliveries.length, 1);
     assert.equal(result.deliveries[0].deliveryId, welcomeId);
     assert.equal(result.deliveries[0].type, "welcome");
     assert.equal(result.deliveries[0].keyPackageId, packageId);
     assert.equal(result.nextCursor, `${now}:${welcomeId}`);
+
+    const invalidTypePath = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries?limit=50&type=unknown`;
+    const invalidTypeRequest = await makeSignedDeviceRequest(invalidTypePath, recipient.session);
+    const invalidType = await handleMlsTransportRequest(
+      invalidTypeRequest, new URL(invalidTypeRequest.url), { DB: db },
+    );
+    assert.equal(invalidType.status, 400);
   } finally {
     sender.session.dispose();
     recipient.session.dispose();
