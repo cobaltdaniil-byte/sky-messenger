@@ -1993,15 +1993,14 @@ test("a stale unadvanced direct-device invite can be safely retargeted to a new 
     requesterAccountUuid: account.accountUuid,
     requesterDeviceId: "623e4567-e89b-42d3-a456-426614174104",
     requesterHasFreshKeyPackage: true,
-    previousTargetPackageClaimedSincePending: false,
     now: 62_000,
   };
   assert.equal(canRetargetUnadvancedDirectDeviceInvite(base), true);
   assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 61_000 }), true);
   assert.equal(canRetargetUnadvancedDirectDeviceInvite({ ...base, now: 60_999 }), false);
-  assert.equal(canRetargetUnadvancedDirectDeviceInvite({
-    ...base, previousTargetPackageClaimedSincePending: true,
-  }), false);
+  // A package claim alone does not advance the server MLS epoch. Until the
+  // source device submits its Commit, an abandoned claim may be retargeted.
+  assert.equal(canRetargetUnadvancedDirectDeviceInvite(base), true);
   assert.equal(canRetargetUnadvancedDirectDeviceInvite({
     ...base, pendingCommitDeliveryId: "123e4567-e89b-42d3-a456-426614174099",
   }), false);
