@@ -25,3 +25,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - The change now resumes a pending background MLS sync after group/direct-device invitation tasks settle, and prevents a new background sync from racing those invitation tasks.
 - Commit SHA was verified against the branch head.
 - Not yet proven: end-to-end direct message send, group message send, and Android WebView delivery after Welcome. Continue with targeted tests; do not call this finished.
+
+
+## Checkpoint: test coverage and delivery pipeline review
+- The Android message sender already has separate paths for device-not-joined draft queuing, MLS encryption/outbox, and server delivery; draft auto-resume is intended to run after Welcome.
+- Existing unit coverage includes native/browser MLS two-device bidirectional messaging, group-message crypto transport, encrypted local draft rules, and Android WebView send-handler wiring.
+- The latest recorded VDS validation run (#641) still failed in the three-user browser E2E around the first group-create response; the preceding log showed a server-created group with both initial members joined but a Playwright response wait timed out. This is not a successful user-visible group message test.
+- The isolated background-queue fix has now been ported into the Android repair branch. Existing tests do not yet explicitly assert that both group and direct invitation task finalizers replay a pending background sync; add a targeted regression assertion and rerun the exact relevant suites.
+- Run #642 on the VDS Welcome PR was still in progress at the time of this checkpoint. It is not the Android repair branch and is not evidence that the Android APK works.
