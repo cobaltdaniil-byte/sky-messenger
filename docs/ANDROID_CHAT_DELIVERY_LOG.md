@@ -174,3 +174,13 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - This is the required browser-level group send/receive validation; it is not the final physical Android APK test.
 - Current validation run `49106853856` is active. The first job checks (Node setup, dependency install) are proceeding; Chromium installation was active at the last status query.
 - Account reload test fix is committed as `fd9ed3c5fcee705c52cafeae1c5e9fa061f92b0b`; this checkpoint is on top of it.
+
+
+## Checkpoint: group bidirectional delivery and device isolation assertions reviewed
+- The browser group scenario sends in both directions after targeted Welcome:
+  - creator -> invitee: `PWA group message B to A after targeted Welcome`
+  - invitee -> creator: `PWA group reply A to B after targeted Welcome`
+- It verifies the authenticated MLS sender identity/name and group avatar in message history for both directions.
+- It verifies a second creator-account device cannot read group deliveries before receiving its own Welcome and cannot inherit the original device's invite/rename authority.
+- It continues through serialized third-member invitation handling; the invitee is intentionally taken offline to test pending-slot cancellation/retry behavior.
+- Validation run `49106853856` remains the active full-suite run; no final result yet.
