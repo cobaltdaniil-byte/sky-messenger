@@ -700,15 +700,28 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
   const sessionHash = await sha256Base64Url(sessionToken);
 
   try {
-    // Claim the one-time challenge and create the session in the same D1 batch.
-    // The temporary expires_at=0 marker is visible only inside this transaction.
-    // A concurrent/replayed request cannot claim the row after the first batch deletes it.
+    // Claim the one-time challenge and replace the old app session atomically.
+    // The no-op account update row-locks this account to serialize simultaneous logins.
     const results = await db.batch([
+      db.prepare(`
+        UPDATE accounts SET account_uuid = account_uuid
+        WHERE account_uuid = ?
+      `).bind(challenge.account_uuid),
       db.prepare(`
         UPDATE login_challenges
         SET expires_at = 0
         WHERE login_id_hash = ? AND expires_at > ?
       `).bind(loginIdHash, now),
+      // End older cookie sessions only after this one-time challenge was claimed.
+      // Keep account_devices, MLS group membership and encrypted local state intact.
+      db.prepare(`
+        DELETE FROM sessions
+        WHERE account_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM login_challenges
+            WHERE login_id_hash = ? AND account_uuid = ? AND expires_at = 0
+          )
+      `).bind(challenge.account_uuid, loginIdHash, challenge.account_uuid),
       db.prepare(`
         INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
         SELECT ?, ?, ?, ?
@@ -729,11 +742,11 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
       `).bind(loginIdHash),
     ]);
 
-    if (results[0]?.meta.changes !== 1) {
+    if (results[1]?.meta.changes !== 1) {
       return errorResponse(401, "invalid_credentials", "Неверный логин или пароль.");
     }
 
-    if (results[1]?.meta.changes !== 1) {
+    if (results[3]?.meta.changes !== 1) {
       return errorResponse(503, "session_unavailable", "Не удалось создать защищённую сессию.");
     }
 
@@ -965,10 +978,13 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
   const sessionHash = await sha256Base64Url(sessionToken);
 
   try {
-    // Atomically consume the challenge and create exactly one new session.
-    // The D1 batch is verified by reading this exact session row afterward;
-    // batch meta.changes is not reliable across local and deployed D1 runtimes.
+    // Consume the proof, end previous app sessions and create the new session atomically.
+    // The account row lock serializes recovery against concurrent logins and recoveries.
     await db.batch([
+      db.prepare(`
+        UPDATE accounts SET account_uuid = account_uuid
+        WHERE account_uuid = ? AND recovery_public_key = ?
+      `).bind(account.account_uuid, account.recovery_public_key),
       db.prepare(`
         UPDATE recovery_challenges
         SET consumed_at = ?
@@ -989,6 +1005,15 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
         now,
         account.recovery_public_key,
       ),
+      db.prepare(`
+        DELETE FROM sessions
+        WHERE account_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM recovery_challenges
+            WHERE challenge_id_hash = ? AND account_uuid = ?
+              AND is_dummy = 0 AND consumed_at = ?
+          )
+      `).bind(account.account_uuid, challengeIdHash, account.account_uuid, now),
       db.prepare(`
         INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
         SELECT ?, accounts.account_uuid, ?, ?

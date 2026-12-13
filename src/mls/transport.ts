@@ -612,6 +612,146 @@ async function publishKeyPackage(
 }
 
 
+async function clearSupersededGroupDeviceInvite(
+  db: D1Database, conversationId: string, accountUuid: string, currentDeviceId: string, now: number,
+): Promise<void> {
+  const pending = await db.prepare(`
+    SELECT device_uuid, welcome_delivery_uuid, device_welcome_delivery_uuid
+    FROM conversation_group_pending_invites pending
+    WHERE conversation_uuid = ? AND account_uuid = ?
+      AND device_uuid IS NOT NULL AND device_uuid <> ?
+      AND NOT EXISTS (
+        SELECT 1 FROM sessions active_session
+        WHERE active_session.account_uuid = pending.account_uuid
+          AND active_session.device_uuid = pending.device_uuid
+          AND active_session.expires_at > ?
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM conversation_group_devices joined
+        WHERE joined.conversation_uuid = pending.conversation_uuid
+          AND joined.account_uuid = pending.account_uuid
+          AND joined.device_uuid = pending.device_uuid
+      )
+    LIMIT 1
+  `).bind(conversationId, accountUuid, currentDeviceId, now).first<{
+    device_uuid: string; welcome_delivery_uuid: string | null; device_welcome_delivery_uuid: string | null;
+  }>();
+  if (!pending) return;
+
+  const statements = [
+    db.prepare(`
+      DELETE FROM conversation_group_pending_invites
+      WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM sessions active_session
+          WHERE active_session.account_uuid = conversation_group_pending_invites.account_uuid
+            AND active_session.device_uuid = conversation_group_pending_invites.device_uuid
+            AND active_session.expires_at > ?
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_group_devices joined
+          WHERE joined.conversation_uuid = conversation_group_pending_invites.conversation_uuid
+            AND joined.account_uuid = conversation_group_pending_invites.account_uuid
+            AND joined.device_uuid = conversation_group_pending_invites.device_uuid
+        )
+    `).bind(conversationId, accountUuid, pending.device_uuid, now),
+  ];
+
+  if (pending.welcome_delivery_uuid) {
+    // Remove only the abandoned target device's receipt; keep the Commit and
+    // the Welcome delivery/receipts for any other group members.
+    statements.push(db.prepare(`
+      DELETE FROM mls_device_delivery_receipts
+      WHERE delivery_uuid = ? AND account_uuid = ? AND device_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites current_pending
+          WHERE current_pending.conversation_uuid = ? AND current_pending.account_uuid = ?
+            AND current_pending.device_uuid = ? AND current_pending.welcome_delivery_uuid = ?
+        )
+    `).bind(
+      pending.welcome_delivery_uuid, accountUuid, pending.device_uuid,
+      conversationId, accountUuid, pending.device_uuid, pending.welcome_delivery_uuid,
+    ));
+  }
+  if (pending.device_welcome_delivery_uuid) {
+    statements.push(db.prepare(`
+      DELETE FROM mls_device_welcome_deliveries
+      WHERE delivery_uuid = ? AND conversation_uuid = ?
+        AND recipient_uuid = ? AND recipient_device_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites current_pending
+          WHERE current_pending.conversation_uuid = ? AND current_pending.account_uuid = ?
+            AND current_pending.device_uuid = ? AND current_pending.device_welcome_delivery_uuid = ?
+        )
+    `).bind(
+      pending.device_welcome_delivery_uuid, conversationId, accountUuid, pending.device_uuid,
+      conversationId, accountUuid, pending.device_uuid, pending.device_welcome_delivery_uuid,
+    ));
+  }
+  await db.batch(statements);
+}
+
+async function clearSupersededDirectDeviceInvite(
+  db: D1Database, conversationId: string, accountUuid: string, currentDeviceId: string, now: number,
+): Promise<void> {
+  const pending = await db.prepare(`
+    SELECT device_uuid, device_welcome_delivery_uuid
+    FROM mls_direct_device_pending_invites pending
+    WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid <> ?
+      AND NOT EXISTS (
+        SELECT 1 FROM sessions active_session
+        WHERE active_session.account_uuid = pending.account_uuid
+          AND active_session.device_uuid = pending.device_uuid
+          AND active_session.expires_at > ?
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM mls_direct_device_memberships joined
+        WHERE joined.conversation_uuid = pending.conversation_uuid
+          AND joined.account_uuid = pending.account_uuid
+          AND joined.device_uuid = pending.device_uuid
+      )
+    LIMIT 1
+  `).bind(conversationId, accountUuid, currentDeviceId, now).first<{
+    device_uuid: string; device_welcome_delivery_uuid: string | null;
+  }>();
+  if (!pending) return;
+
+  const statements = [
+    db.prepare(`
+      DELETE FROM mls_direct_device_pending_invites
+      WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM sessions active_session
+          WHERE active_session.account_uuid = mls_direct_device_pending_invites.account_uuid
+            AND active_session.device_uuid = mls_direct_device_pending_invites.device_uuid
+            AND active_session.expires_at > ?
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM mls_direct_device_memberships joined
+          WHERE joined.conversation_uuid = mls_direct_device_pending_invites.conversation_uuid
+            AND joined.account_uuid = mls_direct_device_pending_invites.account_uuid
+            AND joined.device_uuid = mls_direct_device_pending_invites.device_uuid
+        )
+    `).bind(conversationId, accountUuid, pending.device_uuid, now),
+  ];
+  if (pending.device_welcome_delivery_uuid) {
+    statements.push(db.prepare(`
+      DELETE FROM mls_device_welcome_deliveries
+      WHERE delivery_uuid = ? AND conversation_uuid = ?
+        AND recipient_uuid = ? AND recipient_device_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM mls_direct_device_pending_invites current_pending
+          WHERE current_pending.conversation_uuid = ? AND current_pending.account_uuid = ?
+            AND current_pending.device_uuid = ? AND current_pending.device_welcome_delivery_uuid = ?
+        )
+    `).bind(
+      pending.device_welcome_delivery_uuid, conversationId, accountUuid, pending.device_uuid,
+      conversationId, accountUuid, pending.device_uuid, pending.device_welcome_delivery_uuid,
+    ));
+  }
+  await db.batch(statements);
+}
+
 async function requestGroupDeviceJoin(
   request: Request,
   url: URL,
@@ -682,9 +822,16 @@ async function requestGroupDeviceJoin(
     return json({ error: "group_device_rejoin_not_allowed" }, 409);
   }
 
-  // Any active MLS member can issue the targeted Welcome for a device that
-  // already belongs to this account's group membership. Prefer a sibling device
-  // of the same account, then fall back to another existing group member.
+  try {
+    await clearSupersededGroupDeviceInvite(
+      db, conversationId, account.accountUuid, requester.deviceId, Date.now(),
+    );
+  } catch {
+    return json({ error: "group_invitation_recovery_unavailable" }, 503);
+  }
+
+  // Any authenticated MLS member can issue the targeted Welcome. A device
+  // whose cookie session was replaced cannot be selected as the source.
   const sourceDevice = await db.prepare(`
     SELECT joined.account_uuid, joined.device_uuid
     FROM conversation_group_devices joined
@@ -697,11 +844,17 @@ async function requestGroupDeviceJoin(
      AND source_member.account_uuid = joined.account_uuid
     WHERE joined.conversation_uuid = ?
       AND joined.device_uuid <> ?
+      AND EXISTS (
+        SELECT 1 FROM sessions active_session
+        WHERE active_session.account_uuid = joined.account_uuid
+          AND active_session.device_uuid = joined.device_uuid
+          AND active_session.expires_at > ?
+      )
     ORDER BY CASE WHEN joined.account_uuid = ? THEN 0 ELSE 1 END,
       joined.joined_at ASC, joined.device_uuid ASC
     LIMIT 1
   `).bind(
-    conversationId, requester.deviceId, account.accountUuid,
+    conversationId, requester.deviceId, Date.now(), account.accountUuid,
   ).first<{ account_uuid: string; device_uuid: string }>();
   if (!sourceDevice) {
     return json({ error: "group_device_join_source_required" }, 409);
@@ -731,10 +884,16 @@ async function requestGroupDeviceJoin(
         WHERE joined.conversation_uuid = ?
           AND joined.account_uuid = ?
           AND joined.device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM sessions active_session
+            WHERE active_session.account_uuid = joined.account_uuid
+              AND active_session.device_uuid = joined.device_uuid
+              AND active_session.expires_at > ?
+          )
       )
     `).bind(
       conversationId, account.accountUuid, Date.now(),
-      conversationId, sourceDevice.account_uuid, sourceDevice.device_uuid,
+      conversationId, sourceDevice.account_uuid, sourceDevice.device_uuid, Date.now(),
     ).run();
   } catch {
     return json({ error: "group_device_join_unavailable" }, 503);
@@ -786,6 +945,14 @@ async function requestDirectDeviceJoin(
   ).bind(conversationId, account.accountUuid, requester.deviceId).first<{ ok: number }>();
   if (alreadyJoined) return json({ status: "joined", duplicate: true });
 
+  try {
+    await clearSupersededDirectDeviceInvite(
+      db, conversationId, account.accountUuid, requester.deviceId, Date.now(),
+    );
+  } catch {
+    return json({ error: "direct_invitation_recovery_unavailable" }, 503);
+  }
+
   const sourceDevice = await db.prepare(`
     SELECT membership.account_uuid, membership.device_uuid
     FROM mls_direct_device_memberships membership
@@ -798,10 +965,16 @@ async function requestDirectDeviceJoin(
      AND source_member.account_uuid = membership.account_uuid
     WHERE membership.conversation_uuid = ?
       AND membership.device_uuid <> ?
+      AND EXISTS (
+        SELECT 1 FROM sessions active_session
+        WHERE active_session.account_uuid = membership.account_uuid
+          AND active_session.device_uuid = membership.device_uuid
+          AND active_session.expires_at > ?
+      )
     ORDER BY CASE WHEN membership.account_uuid = ? THEN 0 ELSE 1 END,
       membership.joined_at ASC, membership.device_uuid ASC
     LIMIT 1
-  `).bind(conversationId, requester.deviceId, account.accountUuid)
+  `).bind(conversationId, requester.deviceId, Date.now(), account.accountUuid)
     .first<{ account_uuid: string; device_uuid: string }>();
   if (!sourceDevice) return json({ status: "source_required", duplicate: false });
 
@@ -832,10 +1005,16 @@ async function requestDirectDeviceJoin(
         WHERE source.conversation_uuid = ?
           AND source.account_uuid = ?
           AND source.device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM sessions active_session
+            WHERE active_session.account_uuid = source.account_uuid
+              AND active_session.device_uuid = source.device_uuid
+              AND active_session.expires_at > ?
+          )
       )
     `).bind(
       conversationId, account.accountUuid, requester.deviceId, Date.now(),
-      conversationId, sourceDevice.account_uuid, sourceDevice.device_uuid,
+      conversationId, sourceDevice.account_uuid, sourceDevice.device_uuid, Date.now(),
     ).run();
   } catch {
     return json({ error: "direct_device_join_unavailable" }, 503);
