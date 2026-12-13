@@ -5252,6 +5252,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
   const requestId = ++groupMembersRequestSequence;
   groupMembersPanel.hidden = !groupDetailsExpanded;
   if (groupMembersRefresh) groupMembersRefresh.disabled = true;
+  // A refresh invalidates the previously rendered invite controls immediately.
+  // Otherwise an old roster can remain actionable while a newer refresh runs.
+  if (groupMemberAddForm) groupMemberAddForm.hidden = true;
+  if (groupMemberAddSelect) groupMemberAddSelect.disabled = true;
+  if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
   groupMembersStatus.textContent = "Обновляем список участников…";
   try {
     // A re-invited account may open its stale group-list entry a moment
@@ -5511,6 +5516,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
     await refreshGroupInviteLinkInfo(conversationId);
     await refreshGroupJoinRequests(conversationId);
+    // A newer roster refresh may have started while the auxiliary group
+    // requests were in flight. Never let this stale response rebuild the form
+    // or clear a contact selected against the newer roster.
+    if (requestId !== groupMembersRequestSequence ||
+        activeConversationId !== conversationId || activeConversation?.kind !== "group") return;
 
     const canInvite = result.canInvite && result.isCreatorDevice &&
       Boolean(mlsGroupManager && activeDeviceSession);
@@ -5564,6 +5574,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         activeConversationId === conversationId) {
       activeGroupMembersResult = null;
       activeGroupRosterVerified = false;
+      // A stale local ClientState cannot authorize traffic while the server
+      // roster is unavailable: fail closed until it is verified again.
+      activeMlsJoined = false;
+      updateMlsComposerAvailability(false);
       // Preserve a previously confirmed rejoin requirement across a transient
       // roster error. Do not clear the security gate until a fresh roster or a
       // targeted Welcome confirms that this device has rejoined.
@@ -6628,7 +6642,8 @@ async function syncActiveMlsConversation(): Promise<void> {
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
     const requireFreshGroupWelcome =
-      conversation.kind === "group" && activeGroupPendingRejoin;
+      conversation.kind === "group" &&
+      (activeGroupPendingRejoin || !activeGroupRosterVerified);
     if (requireFreshGroupWelcome) {
       // An old epoch is useful for displaying local history only. Its outbox
       // and inbox endpoints are no longer authorized after removal from MLS.
@@ -6664,7 +6679,7 @@ async function syncActiveMlsConversation(): Promise<void> {
       const joined = canUseLocalMlsGroupState({
         conversationKind: conversation.kind,
         localMlsJoined: synced.joined,
-        groupPendingRejoin: activeGroupPendingRejoin,
+        groupPendingRejoin: activeGroupPendingRejoin || !activeGroupRosterVerified,
       });
       updateMlsComposerAvailability(joined);
       if (!joined && pendingMlsDraftSendConversationId === conversation.conversation_uuid) {
