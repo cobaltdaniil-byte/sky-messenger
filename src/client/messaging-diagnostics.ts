@@ -18,7 +18,7 @@ export interface MessagingDiagnosticContext {
   skippedWelcomes?: number;
 }
 
-interface MessagingDiagnosticEntry {
+export interface MessagingDiagnosticEntry {
   at: string;
   level: MessagingDiagnosticLevel;
   stage: string;
@@ -105,6 +105,15 @@ function persistEntries(): void {
 
 export function hasMessagingDiagnostics(): boolean {
   return entries.length > 0;
+}
+
+/** Returns recent privacy-filtered events for the open conversation's inline diagnostic panel. */
+export function listMessagingDiagnostics(limit = 40): MessagingDiagnosticEntry[] {
+  if (!Number.isInteger(limit) || limit < 1) return [];
+  return entries.slice(-Math.min(limit, MAX_ENTRIES)).map((entry) => ({
+    ...entry,
+    context: { ...entry.context },
+  }));
 }
 
 /**
