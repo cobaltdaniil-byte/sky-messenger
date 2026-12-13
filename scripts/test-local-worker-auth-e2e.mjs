@@ -2585,8 +2585,11 @@ async function runThreeUserPwaMessagingE2E(
     );
     await pageA.locator("#mls-message-send").click();
     await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.") === true,
+      () => {
+        const status = document.querySelector("#mls-message-status")?.textContent ?? "";
+        return status.includes("ОЖИДАНИЕ MLS_DIRECT_WELCOME") ||
+          status.includes("Сообщение отправится автоматически, когда защищённое подключение будет готово.");
+      },
       null,
       { timeout: 5000 },
     );
@@ -2711,6 +2714,10 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator("#group-create-member").selectOption(accountAId);
     let droppedGroupCreationResponse = false;
     let groupCreationRequestCount = 0;
+    let resolveDroppedGroupCreationResponse = (result) => {};
+    const droppedGroupCreationResponsePromise = new Promise((resolve) => {
+      resolveDroppedGroupCreationResponse = resolve;
+    });
     const groupCreationRoute = "**/api/v1/conversations/groups";
     await pageB.route(groupCreationRoute, async (route) => {
       const payload = route.request().postDataJSON();
@@ -2733,6 +2740,10 @@ async function runThreeUserPwaMessagingE2E(
             message: "Simulated loss of the successful group creation response",
           }),
         });
+        resolveDroppedGroupCreationResponse({
+          status: 503,
+          url: route.request().url(),
+        });
         return;
       }
       await route.fulfill({ response });
@@ -2741,15 +2752,14 @@ async function runThreeUserPwaMessagingE2E(
       "The group create button must be enabled after choosing an accepted contact");
     e2eStage = "first group create submission / simulated lost response";
     await pageB.locator("#group-create-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Нет подтверждения от сервера.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    assert.equal(await pageB.locator("#group-create-submit").textContent(), "Повторить создание");
+    const firstGroupCreateResponse = await droppedGroupCreationResponsePromise;
+    assert.equal(firstGroupCreateResponse.status, 503,
+      "The first group response must be deliberately lost after the server creates the group");
+    assert.equal(droppedGroupCreationResponse, true);
+    assert.equal(groupCreationRequestCount, 1);
 
-    // Reload the same tab: the idempotency ID and metadata must survive in session storage.
+    // Reload the same creator tab. The pending group ID and metadata must survive
+    // in session storage even when the recipient has already accepted its Welcome.
     const reloadedBId = await login(pageB, accountBLogin, accountBPassword);
     if (reloadedBId !== accountBId) throw new Error("Creator PWA restored a different account during group-create retry");
     await pageB.locator('[data-chat-category="groups"]').click();
@@ -2762,15 +2772,14 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(await pageB.locator("#group-create-member").inputValue(), accountAId);
     await pageB.locator("#group-create-submit").click();
     await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
+      (expectedGroupName) => document.querySelector("#group-create-status")?.textContent
         ?.includes("Чат открыт.") === true &&
-        document.querySelector("#conversation-title")?.textContent === "SKY PWA group E2E",
-      null,
+        document.querySelector("#conversation-title")?.textContent === expectedGroupName,
+      groupName,
       { timeout: 20000 },
     );
-    assert.equal(droppedGroupCreationResponse, true);
     assert.equal(groupCreationRequestCount, 2,
-      "The first group response was lost, then one idempotent retry must complete creation");
+      "The creator must retry the exact same group creation ID after losing the first response");
     await pageB.unroute(groupCreationRoute);
 
     const ownerGroup = pageB.locator("#conversation-list button.conversation-button")

@@ -6,6 +6,37 @@ import { publishLiveEvent, publishLiveEventToDevices } from "../live-events.js";
 
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
+const DIRECT_DEVICE_INVITE_RETARGET_AFTER_MS = 60_000;
+
+/**
+ * A direct-device invite may be retargeted only before any MLS epoch change
+ * has started. The new device must already have a live, unclaimed KeyPackage;
+ * the old target must not have had a package claimed since this invite began.
+ */
+export function canRetargetUnadvancedDirectDeviceInvite(input: {
+  pendingAccountUuid: string;
+  pendingDeviceId: string;
+  pendingCreatedAt: number;
+  pendingSourceDeviceId: string | null;
+  pendingKeyPackageId: string | null;
+  pendingCommitDeliveryId: string | null;
+  pendingWelcomeDeliveryId: string | null;
+  requesterAccountUuid: string;
+  requesterDeviceId: string;
+  requesterHasFreshKeyPackage: boolean;
+  now: number;
+}): boolean {
+  return input.pendingAccountUuid === input.requesterAccountUuid &&
+    input.pendingDeviceId !== input.requesterDeviceId &&
+    Number.isSafeInteger(input.pendingCreatedAt) &&
+    input.now - input.pendingCreatedAt >= DIRECT_DEVICE_INVITE_RETARGET_AFTER_MS &&
+    input.pendingSourceDeviceId === null &&
+    input.pendingKeyPackageId === null &&
+    input.pendingCommitDeliveryId === null &&
+    input.pendingWelcomeDeliveryId === null &&
+    input.requesterHasFreshKeyPackage;
+}
+
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
 const KEY_PACKAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -577,6 +608,45 @@ async function publishKeyPackage(
     // remains available to the creator device on its next reconciliation.
   }
 
+  // A direct-device rejoin also needs to wake the already-joined sibling
+  // that owns this account's current MLS epoch. The ordinary direct-peer event
+  // below targets the other account and cannot wake our own source device.
+  try {
+    const pendingDirectRejoins = await db.prepare(`
+      SELECT DISTINCT pending.account_uuid, source_membership.device_uuid, pending.conversation_uuid
+      FROM mls_direct_device_pending_invites pending
+      INNER JOIN mls_direct_device_memberships source_membership
+        ON source_membership.conversation_uuid = pending.conversation_uuid
+       AND source_membership.account_uuid = pending.account_uuid
+       AND source_membership.device_uuid <> pending.device_uuid
+      INNER JOIN account_devices source_device
+        ON source_device.device_uuid = source_membership.device_uuid
+       AND source_device.account_uuid = source_membership.account_uuid
+       AND source_device.revoked_at IS NULL
+      WHERE pending.account_uuid = ?
+        AND pending.source_device_uuid IS NULL
+        AND pending.commit_delivery_uuid IS NULL
+        AND pending.device_welcome_delivery_uuid IS NULL
+    `).bind(account.accountUuid).all<{
+      account_uuid: string;
+      device_uuid: string;
+      conversation_uuid: string;
+    }>();
+    await Promise.all(pendingDirectRejoins.results.map((pending) =>
+      publishLiveEventToDevices(env, [{
+        accountUuid: pending.account_uuid,
+        deviceId: pending.device_uuid,
+      }], {
+        type: "conversation.changed",
+        conversationId: pending.conversation_uuid,
+        createdAt: now,
+      }),
+    ));
+  } catch {
+    // The pending invitation remains durable; the source device reconciles it
+    // on its next startup even if this best-effort wake-up is unavailable.
+  }
+
   // A direct-chat initiator waits for the recipient's first KeyPackage before
   // creating the MLS Commit + Welcome. Notify the other members when that
   // package is published so their active chat can discover it immediately.
@@ -678,6 +748,10 @@ async function requestGroupDeviceJoin(
   if (existing) {
     if (existing.account_uuid === account.accountUuid &&
         (existing.device_uuid === null || existing.device_uuid === requester.deviceId)) {
+      // A repeated pending request is safe: it does not reserve a second
+      // invitation or advance the MLS epoch. It only replays the wake-up for
+      // the already-joined sibling if the original event was missed.
+      await publishGroupDeviceJoinWakeup(env, db, conversationId, account.accountUuid, Date.now());
       return json({ ok: true, status: "pending", duplicate: true });
     }
     return json({ error: "group_invitation_pending" }, 409);
@@ -701,12 +775,52 @@ async function requestGroupDeviceJoin(
     return json({ error: "group_device_join_unavailable" }, 503);
   }
 
-  await publishLiveEvent(env, [account.accountUuid], {
-    type: "conversation.changed",
-    conversationId,
-    createdAt: Date.now(),
-  });
+  await publishGroupDeviceJoinWakeup(env, db, conversationId, account.accountUuid, Date.now());
   return json({ ok: true, status: "pending", duplicate: false }, 201);
+}
+
+async function publishGroupDeviceJoinWakeup(
+  env: Env,
+  db: D1Database,
+  conversationId: string,
+  ownerAccountUuid: string,
+  createdAt: number,
+): Promise<void> {
+  const members = await db.prepare(`
+    SELECT DISTINCT account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).all<{ account_uuid: string }>();
+  const recipients = new Set([ownerAccountUuid, ...members.results.map((row) => row.account_uuid)]);
+  await Promise.all([...recipients].map((accountUuid) =>
+    publishLiveEvent(env, [accountUuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt,
+    }),
+  ));
+}
+
+async function publishDirectDeviceJoinWakeup(
+  env: Env,
+  db: D1Database,
+  conversationId: string,
+  ownerAccountUuid: string,
+  createdAt: number,
+): Promise<void> {
+  const members = await db.prepare(`
+    SELECT DISTINCT account_uuid
+    FROM conversation_members
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).all<{ account_uuid: string }>();
+  const recipients = new Set([ownerAccountUuid, ...members.results.map((row) => row.account_uuid)]);
+  await Promise.all([...recipients].map((accountUuid) =>
+    publishLiveEvent(env, [accountUuid], {
+      type: "conversation.changed",
+      conversationId,
+      createdAt,
+    }),
+  ));
 }
 
 async function requestDirectDeviceJoin(
@@ -750,12 +864,117 @@ async function requestDirectDeviceJoin(
   `).bind(conversationId, account.accountUuid, requester.deviceId).first<{ device_uuid: string }>();
   if (!sourceDevice) return json({ status: "source_required", duplicate: false });
 
-  const existing = await db.prepare(
-    "SELECT account_uuid, device_uuid FROM mls_direct_device_pending_invites WHERE conversation_uuid = ?",
-  ).bind(conversationId).first<{ account_uuid: string; device_uuid: string }>();
+  const existing = await db.prepare(`
+    SELECT account_uuid, device_uuid, created_at, source_device_uuid,
+      key_package_uuid, commit_delivery_uuid, device_welcome_delivery_uuid
+    FROM mls_direct_device_pending_invites
+    WHERE conversation_uuid = ?
+  `).bind(conversationId).first<{
+    account_uuid: string;
+    device_uuid: string;
+    created_at: number;
+    source_device_uuid: string | null;
+    key_package_uuid: string | null;
+    commit_delivery_uuid: string | null;
+    device_welcome_delivery_uuid: string | null;
+  }>();
   if (existing) {
     if (existing.account_uuid === account.accountUuid && existing.device_uuid === requester.deviceId) {
+      // The first wake-up can be lost when the already-joined sibling device
+      // is backgrounded. The new device retries this durable pending request
+      // with bounded backoff, so replay the invalidation to wake the source
+      // again. No message or MLS key material is sent in this event.
+      try {
+        await publishDirectDeviceJoinWakeup(
+          env, db, conversationId, account.accountUuid, Date.now(),
+        );
+      } catch {
+        // The pending invitation remains durable and will be retried.
+      }
       return json({ status: "pending", duplicate: true });
+    }
+
+    // A previous app install may have left an unadvanced invitation aimed at
+    // another device. Re-target it only after it has been idle for a minute,
+    // the new device has published its own KeyPackage, and no sibling has
+    // claimed the previous target's package. Once a KeyPackage is claimed or a
+    // Commit is persisted, the MLS epoch may already have advanced: never steal
+    // that invitation.
+    if (existing.account_uuid === account.accountUuid) {
+      const now = Date.now();
+      const newTargetPackage = await db.prepare(`
+        SELECT 1 AS ok
+        FROM mls_key_packages
+        WHERE account_uuid = ? AND device_uuid = ?
+          AND claimed_at IS NULL AND expires_at > ?
+        LIMIT 1
+      `).bind(account.accountUuid, requester.deviceId, now).first<{ ok: number }>();
+      const canRetarget = canRetargetUnadvancedDirectDeviceInvite({
+        pendingAccountUuid: existing.account_uuid,
+        pendingDeviceId: existing.device_uuid,
+        pendingCreatedAt: existing.created_at,
+        pendingSourceDeviceId: existing.source_device_uuid,
+        pendingKeyPackageId: existing.key_package_uuid,
+        pendingCommitDeliveryId: existing.commit_delivery_uuid,
+        pendingWelcomeDeliveryId: existing.device_welcome_delivery_uuid,
+        requesterAccountUuid: account.accountUuid,
+        requesterDeviceId: requester.deviceId,
+        requesterHasFreshKeyPackage: Boolean(newTargetPackage),
+        now,
+      });
+      if (canRetarget) {
+        const retargeted = await db.prepare(`
+          UPDATE mls_direct_device_pending_invites
+          SET device_uuid = ?, created_at = ?
+          WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+            AND created_at = ?
+            AND source_device_uuid IS NULL AND key_package_uuid IS NULL
+            AND commit_delivery_uuid IS NULL AND device_welcome_delivery_uuid IS NULL
+            AND EXISTS (
+              SELECT 1 FROM mls_key_packages fresh
+              WHERE fresh.account_uuid = ? AND fresh.device_uuid = ?
+                AND fresh.claimed_at IS NULL AND fresh.expires_at > ?
+            )
+        `).bind(
+          requester.deviceId, now,
+          conversationId, account.accountUuid, existing.device_uuid, existing.created_at,
+          account.accountUuid, requester.deviceId, now,
+        ).run();
+        if (retargeted.meta.changes === 1) {
+          await publishDirectDeviceJoinWakeup(
+            env, db, conversationId, account.accountUuid, now,
+          );
+          return json({ status: "pending", duplicate: true, retargeted: true });
+        }
+      }
+
+      // Wake the already-joined source device even when this invite belongs to
+      // an older target. It can finish that exact Welcome; we never redirect a
+      // Commit that may already be in flight.
+      const sourceDevices = await db.prepare(`
+        SELECT membership.device_uuid
+        FROM mls_direct_device_memberships membership
+        INNER JOIN account_devices device
+          ON device.device_uuid = membership.device_uuid
+         AND device.account_uuid = membership.account_uuid
+         AND device.revoked_at IS NULL
+        WHERE membership.conversation_uuid = ?
+          AND membership.account_uuid = ?
+          AND membership.device_uuid <> ?
+        ORDER BY membership.joined_at ASC, membership.device_uuid ASC
+        LIMIT 1
+      `).bind(conversationId, account.accountUuid, existing.device_uuid)
+        .first<{ device_uuid: string }>();
+      if (sourceDevices) {
+        await publishLiveEventToDevices(env, [{
+          accountUuid: account.accountUuid,
+          deviceId: sourceDevices.device_uuid,
+        }], {
+          type: "conversation.changed",
+          conversationId,
+          createdAt: now,
+        });
+      }
     }
     return json({ error: "direct_device_invitation_pending" }, 409);
   }
@@ -783,11 +1002,9 @@ async function requestDirectDeviceJoin(
     return json({ error: "direct_device_join_unavailable" }, 503);
   }
 
-  await publishLiveEvent(env, [account.accountUuid], {
-    type: "conversation.changed",
-    conversationId,
-    createdAt: Date.now(),
-  });
+  await publishDirectDeviceJoinWakeup(
+    env, db, conversationId, account.accountUuid, Date.now(),
+  );
   return json({ status: "pending", duplicate: false }, 201);
 }
 
@@ -825,7 +1042,47 @@ async function listKeyPackages(
   const rows = hasGroupInvitationSchema
     ? await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
-          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM conversation_group_pending_invites pending
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1 FROM conversation_group_devices existing_target
+                WHERE existing_target.conversation_uuid = pending.conversation_uuid
+                  AND existing_target.account_uuid = pending.account_uuid
+                  AND existing_target.device_uuid <> kp.device_uuid
+              )
+          ) THEN 1 ELSE 0 END AS group_device_join_requested,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN conversations direct_conversation
+              ON direct_conversation.conversation_uuid = pending.conversation_uuid
+             AND direct_conversation.kind = 'direct'
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid = kp.device_uuid
+              AND pending.source_device_uuid IS NULL
+              AND pending.key_package_uuid IS NULL
+              AND pending.commit_delivery_uuid IS NULL
+              AND pending.device_welcome_delivery_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1
+                FROM mls_direct_device_memberships source
+                INNER JOIN account_devices source_device
+                  ON source_device.device_uuid = source.device_uuid
+                 AND source_device.account_uuid = source.account_uuid
+                 AND source_device.revoked_at IS NULL
+                WHERE source.conversation_uuid = pending.conversation_uuid
+                  AND source.account_uuid = ?
+                  AND source.device_uuid = ?
+              )
+          ) THEN 1 ELSE 0 END AS direct_device_join_requested
         FROM mls_key_packages kp
         INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
@@ -903,9 +1160,11 @@ async function listKeyPackages(
                 AND pending.device_uuid IS NULL
             )
           )
-        ORDER BY kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY group_device_join_requested DESC, direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
       `).bind(
+        conversationId, account.accountUuid,
+        conversationId, account.accountUuid, account.accountUuid, account.deviceId,
         conversationId, now, account.deviceId, account.accountUuid, conversationId,
         conversationId, conversationId, conversationId, account.deviceId,
         conversationId, conversationId, conversationId, account.accountUuid,
@@ -913,7 +1172,34 @@ async function listKeyPackages(
       ).all<OpaqueRow>()
     : await db.prepare(`
         SELECT kp.package_uuid, a.public_id, kp.device_uuid, d.signing_key_fingerprint,
-          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at
+          d.signing_public_key, kp.payload_sha256, kp.created_at, kp.expires_at,
+          0 AS group_device_join_requested,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM mls_direct_device_pending_invites pending
+            INNER JOIN conversations direct_conversation
+              ON direct_conversation.conversation_uuid = pending.conversation_uuid
+             AND direct_conversation.kind = 'direct'
+            WHERE pending.conversation_uuid = ?
+              AND pending.account_uuid = kp.account_uuid
+              AND pending.device_uuid = kp.device_uuid
+              AND pending.source_device_uuid IS NULL
+              AND pending.key_package_uuid IS NULL
+              AND pending.commit_delivery_uuid IS NULL
+              AND pending.device_welcome_delivery_uuid IS NULL
+              AND kp.account_uuid <> ?
+              AND EXISTS (
+                SELECT 1
+                FROM mls_direct_device_memberships source
+                INNER JOIN account_devices source_device
+                  ON source_device.device_uuid = source.device_uuid
+                 AND source_device.account_uuid = source.account_uuid
+                 AND source_device.revoked_at IS NULL
+                WHERE source.conversation_uuid = pending.conversation_uuid
+                  AND source.account_uuid = ?
+                  AND source.device_uuid = ?
+              )
+          ) THEN 1 ELSE 0 END AS direct_device_join_requested
         FROM mls_key_packages kp
         INNER JOIN accounts a ON a.account_uuid = kp.account_uuid
         INNER JOIN account_devices d ON d.device_uuid = kp.device_uuid
@@ -923,9 +1209,12 @@ async function listKeyPackages(
           AND kp.claimed_at IS NULL
           AND kp.expires_at > ?
           AND d.revoked_at IS NULL
-        ORDER BY kp.created_at DESC, kp.package_uuid DESC
+        ORDER BY group_device_join_requested DESC, direct_device_join_requested DESC, kp.created_at DESC, kp.package_uuid DESC
         LIMIT ?
-      `).bind(conversationId, account.accountUuid, now, limit).all<OpaqueRow>();
+      `).bind(
+        conversationId, account.accountUuid, account.accountUuid, account.deviceId,
+        conversationId, account.accountUuid, now, limit,
+      ).all<OpaqueRow>();
 
   return json({
     keyPackages: rows.results.map((row) => ({
@@ -937,6 +1226,8 @@ async function listKeyPackages(
       digest: row.payload_sha256,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
+      directDeviceJoinRequested: row.direct_device_join_requested === 1,
+      groupDeviceJoinRequested: row.group_device_join_requested === 1,
     })),
   });
 }
@@ -1137,8 +1428,12 @@ async function claimDeviceRevocation(
 
   const groupOperationPending = await db.prepare(`
     SELECT 1 AS pending
-    FROM conversation_group_pending_invites
-    WHERE conversation_uuid = ?
+    FROM conversation_group_pending_invites pending
+    WHERE pending.conversation_uuid = ?
+      AND NOT (
+        pending.account_uuid = ?
+        AND COALESCE(pending.device_uuid, '') = ?
+      )
     UNION ALL
     SELECT 1 AS pending
     FROM mls_group_member_removal_coordinators
@@ -1148,7 +1443,10 @@ async function claimDeviceRevocation(
     FROM mls_device_revocation_coordinators
     WHERE conversation_uuid = ? AND revoked_device_uuid <> ? AND delivery_uuid IS NULL
     LIMIT 1
-  `).bind(conversationId, conversationId, conversationId, targetDeviceId).first<{ pending: number }>();
+  `).bind(
+    conversationId, account.accountUuid, targetDeviceId,
+    conversationId, conversationId, targetDeviceId,
+  ).first<{ pending: number }>();
   if (groupOperationPending) {
     return json({
       error: "group_operation_pending",
@@ -1218,6 +1516,32 @@ async function claimDeviceRevocation(
         requester.deviceId, account.accountUuid,
         targetDeviceId, account.accountUuid,
         conversationId, account.accountUuid,
+      ),
+      db.prepare(`
+        DELETE FROM conversation_group_pending_invites
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid IS NULL
+          )
+      `).bind(
+        conversationId, account.accountUuid, targetDeviceId,
+        conversationId, account.accountUuid, targetDeviceId, requester.deviceId,
+      ),
+      db.prepare(`
+        DELETE FROM mls_direct_device_pending_invites
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid IS NULL
+          )
+      `).bind(
+        conversationId, account.accountUuid, targetDeviceId,
+        conversationId, account.accountUuid, targetDeviceId, requester.deviceId,
       ),
     ]);
   } catch {
@@ -1544,6 +1868,25 @@ async function sendDelivery(
   // conversation index row; only an explicit group kind enables device gating.
   const isNamedGroup = conversation?.kind === "group";
   const isNamedDirect = conversation?.kind === "direct";
+  let isPeerDeviceWelcome = false;
+  if (packetType === "welcome" && isNamedDirect && !isSelfDeviceWelcome &&
+      recipientUuid !== null && recipientDeviceUuid !== null && welcomeKeyPackageUuid !== null) {
+    const pending = await db.prepare(`
+      SELECT 1 AS pending
+      FROM mls_direct_device_pending_invites
+      WHERE conversation_uuid = ?
+        AND account_uuid = ?
+        AND device_uuid = ?
+        AND source_device_uuid = ?
+        AND key_package_uuid = ?
+        AND commit_delivery_uuid IS NOT NULL
+      LIMIT 1
+    `).bind(
+      conversationId, recipientUuid, recipientDeviceUuid, senderDeviceUuid, welcomeKeyPackageUuid,
+    ).first<{ pending: number }>();
+    isPeerDeviceWelcome = Boolean(pending);
+  }
+  const isTargetedDeviceWelcome = isSelfDeviceWelcome || isPeerDeviceWelcome;
   if (groupMemberRemovalTargetPublicId !== null && !isNamedGroup) {
     return json({ error: "group_member_removal_requires_named_group" }, 400);
   }
@@ -1600,12 +1943,12 @@ async function sendDelivery(
         LEFT JOIN accounts removed_group_member ON removed_group_member.account_uuid = group_removal.removed_account_uuid
         WHERE d.sender_uuid = ? AND d.client_message_id = ?
       `);
-  const existing = isSelfDeviceWelcome
+  const existing = isTargetedDeviceWelcome
     ? null
     : await existingDeliveryQuery
         .bind(account.accountUuid, clientMessageId)
         .first<OpaqueRow>();
-  if (isSelfDeviceWelcome) {
+  if (isTargetedDeviceWelcome) {
     const selfWelcome = await db.prepare(`
       SELECT delivery_uuid, conversation_uuid, sender_device_uuid, recipient_device_uuid,
         key_package_uuid, payload_sha256, created_at
@@ -1642,18 +1985,18 @@ async function sendDelivery(
                 AND welcome.key_package_uuid = ?
             )
         `).bind(
-          String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
+          String(selfWelcome.delivery_uuid), conversationId, recipientUuid,
           recipientDeviceUuid, senderDeviceUuid, welcomeKeyPackageUuid,
           String(selfWelcome.delivery_uuid),
           String(selfWelcome.delivery_uuid), conversationId, account.accountUuid,
-          senderDeviceUuid, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+          senderDeviceUuid, recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
         ).run();
         if (linked.meta.changes !== 1) {
           return json({ error: "direct_device_welcome_pending_mismatch" }, 409);
         }
       }
       await publishLiveEventToDevices(env, [{
-        accountUuid: account.accountUuid,
+        accountUuid: recipientUuid ?? account.accountUuid,
         deviceId: String(selfWelcome.recipient_device_uuid),
       }], {
         type: "conversation.changed",
@@ -1757,6 +2100,31 @@ async function sendDelivery(
           WHERE pending.conversation_uuid = ? AND pending.account_uuid = kp.account_uuid
             AND pending.device_uuid IS NULL
         ))
+        ${isNamedGroup ? `
+        AND EXISTS (
+          SELECT 1 FROM conversation_group_pending_invites pending
+          WHERE pending.conversation_uuid = ?
+            AND pending.account_uuid = kp.account_uuid
+            AND pending.device_uuid IS NULL
+            AND (
+              pending.account_uuid = ?
+              OR EXISTS (
+                SELECT 1 FROM conversation_group_devices existing_member
+                WHERE existing_member.conversation_uuid = pending.conversation_uuid
+                  AND existing_member.account_uuid = pending.account_uuid
+                  AND existing_member.device_uuid <> kp.device_uuid
+              )
+              OR EXISTS (
+                SELECT 1 FROM conversations group_conversation
+                INNER JOIN conversation_groups group_info
+                  ON group_info.conversation_uuid = group_conversation.conversation_uuid
+                WHERE group_conversation.conversation_uuid = pending.conversation_uuid
+                  AND group_conversation.created_by = ?
+                  AND group_info.created_by_device_uuid = ?
+              )
+            )
+        )
+        ` : ""}
     `).bind(
       conversationId,
       excludeRecipientPublicId,
@@ -1771,6 +2139,7 @@ async function sendDelivery(
       senderDeviceUuid,
       conversationId,
       conversationId,
+      ...(isNamedGroup ? [conversationId, account.accountUuid, account.accountUuid, senderDeviceUuid] : []),
     ).first<{ account_uuid: string; device_uuid: string }>();
     if (!excluded) return json({ error: "commit_exclusion_key_package_not_claimed" }, 404);
     excludedRecipientUuid = excluded.account_uuid;
@@ -1778,9 +2147,38 @@ async function sendDelivery(
     excludedKeyPackageUuid = keyPackageId;
   }
 
+  let directDeviceJoinPending = false;
+  if (packetType === "commit" && !isNamedGroup &&
+      excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
+    const pending = await db.prepare(`
+      SELECT 1 AS pending
+      FROM mls_direct_device_pending_invites pending
+      WHERE pending.conversation_uuid = ?
+        AND pending.account_uuid = ?
+        AND pending.device_uuid = ?
+        AND pending.source_device_uuid IS NULL
+        AND pending.key_package_uuid IS NULL
+        AND pending.commit_delivery_uuid IS NULL
+        AND pending.device_welcome_delivery_uuid IS NULL
+        AND EXISTS (
+          SELECT 1 FROM mls_key_packages package
+          WHERE package.package_uuid = ?
+            AND package.account_uuid = pending.account_uuid
+            AND package.device_uuid = pending.device_uuid
+            AND package.claimed_by_account_uuid = ?
+            AND package.claimed_by_device_uuid = ?
+            AND package.claimed_at IS NOT NULL
+        )
+    `).bind(
+      conversationId, excludedRecipientUuid, excludedDeviceUuid, excludedKeyPackageUuid,
+      account.accountUuid, senderDeviceUuid,
+    ).first<{ pending: number }>();
+    directDeviceJoinPending = Boolean(pending);
+  }
+
   const deliveryId = crypto.randomUUID();
   const expiresAt = now + DELIVERY_TTL_MS;
-  if (isSelfDeviceWelcome) {
+  if (isTargetedDeviceWelcome) {
     try {
       const storeWelcome = db.prepare(`
         INSERT INTO mls_device_welcome_deliveries (
@@ -1806,10 +2204,10 @@ async function sendDelivery(
         )
       `).bind(
         deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
-        account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+        recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
         clientMessageId, body.bytes, digest, now, expiresAt,
-        conversationId, account.accountUuid,
-        conversationId, account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
+        conversationId, recipientUuid,
+        conversationId, recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid, senderDeviceUuid,
       );
 
       if (isNamedDirect) {
@@ -1836,10 +2234,10 @@ async function sendDelivery(
                   AND welcome.key_package_uuid = ?
               )
           `).bind(
-            deliveryId, conversationId, account.accountUuid, recipientDeviceUuid,
+            deliveryId, conversationId, recipientUuid, recipientDeviceUuid,
             senderDeviceUuid, welcomeKeyPackageUuid,
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
-            account.accountUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
+            recipientUuid, recipientDeviceUuid, welcomeKeyPackageUuid,
           ),
         ]);
         if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1) {
@@ -1852,7 +2250,7 @@ async function sendDelivery(
         }
       }
       await publishLiveEventToDevices(env, [{
-        accountUuid: account.accountUuid,
+        accountUuid: recipientUuid ?? account.accountUuid,
         deviceId: recipientDeviceUuid!,
       }], {
         type: "conversation.changed",
@@ -1914,8 +2312,8 @@ async function sendDelivery(
           senderDeviceUuid, senderDeviceUuid,
         )
       : packetType === "commit" && !isNamedGroup &&
-        excludedRecipientUuid === account.accountUuid &&
-        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null
+        directDeviceJoinPending &&
+        excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null
         ? db.prepare(`
             INSERT INTO mls_deliveries (
               delivery_uuid, conversation_uuid, sender_uuid, sender_device_uuid, recipient_uuid, key_package_uuid, client_message_id,
@@ -1942,7 +2340,7 @@ async function sendDelivery(
             deliveryId, conversationId, account.accountUuid, senderDeviceUuid, recipientUuid, welcomeKeyPackageUuid,
             clientMessageId, packetType, body.bytes, digest, now, expiresAt,
             excludedKeyPackageUuid, account.accountUuid, senderDeviceUuid,
-            conversationId, account.accountUuid, excludedDeviceUuid,
+            conversationId, excludedRecipientUuid, excludedDeviceUuid,
           )
         : revocationTargetDeviceId === null
           ? db.prepare(`
@@ -2002,6 +2400,32 @@ async function sendDelivery(
       `).bind(
         deliveryId, now, conversationId, account.accountUuid,
         revocationTargetDeviceId, senderDeviceUuid, deliveryId, conversationId, account.accountUuid,
+      ));
+      statements.push(db.prepare(`
+        DELETE FROM conversation_group_devices
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid = ?
+          )
+      `).bind(
+        conversationId, account.accountUuid, revocationTargetDeviceId,
+        conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
+      ));
+      statements.push(db.prepare(`
+        DELETE FROM mls_direct_device_memberships
+        WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
+          AND EXISTS (
+            SELECT 1 FROM mls_device_revocation_coordinators
+            WHERE conversation_uuid = ? AND account_uuid = ?
+              AND revoked_device_uuid = ? AND coordinator_device_uuid = ?
+              AND delivery_uuid = ?
+          )
+      `).bind(
+        conversationId, account.accountUuid, revocationTargetDeviceId,
+        conversationId, account.accountUuid, revocationTargetDeviceId, senderDeviceUuid, deliveryId,
       ));
     }
     if (groupMemberRemovalTargetPublicId !== null) {
@@ -2071,9 +2495,8 @@ async function sendDelivery(
       ));
     }
     let directDeviceJoinUpdateIndex: number | null = null;
-    if (packetType === "commit" && !isNamedGroup &&
-        excludedRecipientUuid === account.accountUuid &&
-        excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
+    if (packetType === "commit" && !isNamedGroup && directDeviceJoinPending &&
+        excludedRecipientUuid !== null && excludedDeviceUuid !== null && excludedKeyPackageUuid !== null) {
       directDeviceJoinUpdateIndex = statements.length;
       statements.push(db.prepare(`
         UPDATE mls_direct_device_pending_invites
@@ -2110,8 +2533,8 @@ async function sendDelivery(
           )
       `).bind(
         senderDeviceUuid, excludedKeyPackageUuid, deliveryId,
-        conversationId, account.accountUuid, excludedDeviceUuid,
-        excludedKeyPackageUuid, account.accountUuid, excludedDeviceUuid,
+        conversationId, excludedRecipientUuid, excludedDeviceUuid,
+        excludedKeyPackageUuid, excludedRecipientUuid, excludedDeviceUuid,
         account.accountUuid, senderDeviceUuid,
         deliveryId, conversationId, account.accountUuid, senderDeviceUuid,
         deliveryId, account.accountUuid, excludedDeviceUuid, excludedKeyPackageUuid,
@@ -2550,6 +2973,15 @@ async function finalizeGroupInvitation(
             AND conversation.created_by = ?
             AND group_info.created_by_device_uuid = ?
           )
+          OR (
+            pending.account_uuid <> ?
+            AND EXISTS (
+              SELECT 1 FROM conversation_group_devices existing_member
+              WHERE existing_member.conversation_uuid = pending.conversation_uuid
+                AND existing_member.account_uuid = pending.account_uuid
+                AND existing_member.device_uuid <> package.device_uuid
+            )
+          )
         )
         AND (welcome_delivery.delivery_uuid IS NOT NULL OR device_welcome.delivery_uuid IS NOT NULL)
         AND (
@@ -2586,6 +3018,7 @@ async function finalizeGroupInvitation(
       account.accountUuid,
       account.accountUuid,
       senderDevice.deviceId,
+      account.accountUuid,
     ).first<InvitationMatch>();
 
     if (!match) {
@@ -2798,9 +3231,16 @@ async function pollDeliveries(
   const cursor = parseCursor(url.searchParams.get("after"));
   const rawLimit = url.searchParams.get("limit");
   const limit = rawLimit === null ? 25 : Number(rawLimit);
-  if (!cursor || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
-    return json({ error: "invalid_cursor_or_limit" }, 400);
+  const rawPacketType = url.searchParams.get("type");
+  const allowedPacketTypes = new Set(["proposal", "commit", "welcome", "application"]);
+  const packetType = rawPacketType === null ? null : rawPacketType;
+  if (!cursor || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE ||
+      (packetType !== null && !allowedPacketTypes.has(packetType))) {
+    return json({ error: "invalid_cursor_limit_or_type" }, 400);
   }
+  // A device waiting for a targeted Welcome must find it even when its inbox
+  // has more than one page of old application/Commit packets.
+  const packetTypeFilterSql = packetType === null ? "" : "AND d.packet_type = ?";
 
   const emptyBodyDigest = await digestMlsRequestBody(new Uint8Array(0));
   const requestingDevice = await verifyMlsDeviceRequest(request, url, account, db, emptyBodyDigest);
@@ -2826,6 +3266,7 @@ async function pollDeliveries(
       AND receipt.device_uuid = ?
       AND receipt.delivered_at IS NULL
       AND d.expires_at > ?
+      ${packetTypeFilterSql}
       AND (
         d.created_at > ?
         OR (d.created_at = ? AND d.delivery_uuid > ?)
@@ -2837,13 +3278,16 @@ async function pollDeliveries(
     account.accountUuid,
     requestingDevice.deviceId,
     now,
+    ...(packetType === null ? [] : [packetType]),
     cursor.createdAt,
     cursor.createdAt,
     cursor.deliveryId,
     limit,
   ).all<OpaqueRow>();
 
-  const deviceWelcomeRows = await db.prepare(`
+  let deviceWelcomeRows: { results: OpaqueRow[] } = { results: [] };
+  if (packetType === null || packetType === "welcome") {
+    deviceWelcomeRows = await db.prepare(`
     SELECT welcome.delivery_uuid, welcome.client_message_id,
       'welcome' AS packet_type, welcome.payload, welcome.payload_sha256,
       welcome.created_at, welcome.expires_at, welcome.key_package_uuid,
@@ -2884,6 +3328,7 @@ async function pollDeliveries(
     cursor.deliveryId,
     limit,
   ).all<OpaqueRow>();
+  }
 
   const mergedRows = [...rows.results, ...deviceWelcomeRows.results]
     .sort((left, right) =>
