@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sky-native-android-${{ github.ref }}
+  group: sky-native-android-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -67,14 +67,14 @@ jobs:
 
       - name: Load the persistent SKY Android signing key
         env:
-          SKY_ANDROID_KEYSTORE_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
-          SKY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
-          SKY_ANDROID_KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
-          SKY_ANDROID_KEY_PASSWORD: ${{ secrets.SKY_ANDROID_KEY_PASSWORD }}
+          SKY_ANDROID_KEYSTORE_B64: \${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          SKY_ANDROID_KEYSTORE_PASSWORD: \${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          SKY_ANDROID_KEY_ALIAS: \${{ secrets.SKY_ANDROID_KEY_ALIAS }}
+          SKY_ANDROID_KEY_PASSWORD: \${{ secrets.SKY_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           for name in SKY_ANDROID_KEYSTORE_B64 SKY_ANDROID_KEYSTORE_PASSWORD SKY_ANDROID_KEY_ALIAS SKY_ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
+            if [ -z "\${!name:-}" ]; then
               echo "::error::Missing GitHub Actions secret $name."
               exit 1
             fi
@@ -96,7 +96,7 @@ jobs:
           SKY_NATIVE_VERSION_CODE: "1000"
         run: gradle --no-daemon --stacktrace --console=plain --info --max-workers=2 -p native-android :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Verify native package identity, signature and absence of WebView bundle
+      - name: Verify native package identity, signature and native crypto library
         env:
           SKY_NATIVE_VERSION_CODE: "1000"
         run: |
@@ -108,19 +108,7 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$APK.signer.txt"
           "$APKSIGNER" verify --print-certs "$APK" | grep -q "093b6a738422411c69dd3c6d60f80afe96561cedebba531671e3eb0a4a3abb0c"
           "$APKANALYZER" manifest application-id "$APK" | grep -qx "com.sky.messenger.app.multi"
-          if unzip -Z1 "$APK" | grep -Eq '^assets/public/index\\.html          sha256sum "$APK" | tee "$APK.sha256"
-
-      - name: Upload native Android alpha for engineering verification only
-        uses: actions/upload-artifact@v7
-        with:
-          name: sky-native-android-alpha
-          path: |
-            native-android/app/build/outputs/apk/debug/app-debug.apk
-            native-android/app/build/outputs/apk/debug/app-debug.apk.sha256
-            native-android/app/build/outputs/apk/debug/app-debug.apk.signer.txt
-          if-no-files-found: error
-          retention-days: 7
-; then
+          if unzip -Z1 "$APK" | grep -Eq '^assets/public/index\.html$'; then
             echo "::error::Native APK unexpectedly contains the legacy WebView frontend."
             exit 1
           fi
