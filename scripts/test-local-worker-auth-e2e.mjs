@@ -576,8 +576,11 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator('#recovery-root textarea[name="existing-recovery-phrase"]').fill(recoveryPhrase);
     await page.getByRole("button", { name: "Подтвердить прежнюю фразу" }).click();
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
-    const loggedInText = await page.locator("#account-copy").textContent();
-    assert.ok(loggedInText?.includes(accountId), "Password login must restore the same SKY account");
+    const loggedInSkyId = await page.locator("#settings-profile-id").textContent();
+    assert.ok(
+      loggedInSkyId?.includes(accountId),
+      "Password login must restore the same SKY account ID in the Settings profile header",
+    );
     const passwordLoginRecords = await inspectRememberedAccountKeyRecords(page);
     assert.equal(passwordLoginRecords.length, 1,
       "A successful password login must automatically persist exactly one account key");
