@@ -40,3 +40,25 @@ test("automatic MLS setup survives reopening the same conversation object", () =
   assert.doesNotMatch(setup, /activeConversation !== conversation/);
   assert.match(setup, /activeConversation\?\.conversation_uuid !== conversationId/);
 });
+
+
+test("foreground sync waits for an already-running background sync of the same group", () => {
+  const syncStart = main.indexOf("async function syncActiveMlsConversation(): Promise<void> {");
+  const syncEnd = main.indexOf("\nasync function ", syncStart + 40);
+  assert.ok(syncStart >= 0 && syncEnd > syncStart);
+  const sync = main.slice(syncStart, syncEnd);
+  assert.match(sync, /mlsSyncInFlight\.has\(requestedConversationId\) \|\|\s*backgroundMlsSyncInFlight\.has\(requestedConversationId\)/);
+
+  const flushStart = main.indexOf("function flushPendingActiveMlsSync(): void {");
+  const flushEnd = main.indexOf("\nfunction resumePendingBackgroundMlsSync", flushStart);
+  assert.ok(flushStart >= 0 && flushEnd > flushStart);
+  const flush = main.slice(flushStart, flushEnd);
+  assert.match(flush, /backgroundMlsSyncInFlight\.has\(pendingConversationId\)/);
+  assert.match(flush, /!backgroundMlsSyncInFlight\.has\(pendingConversationId\)/);
+
+  const setupStart = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
+  const setupEnd = main.indexOf("\nfunction conversationInitials", setupStart);
+  assert.ok(setupStart >= 0 && setupEnd > setupStart);
+  const setup = main.slice(setupStart, setupEnd);
+  assert.match(setup, /backgroundMlsSyncInFlight\.has\(conversationId\)/);
+});
