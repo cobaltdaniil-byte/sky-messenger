@@ -7636,11 +7636,11 @@ mlsMessageInput?.addEventListener("input", () => {
   });
 });
 
-let mlsMessageActionInFlight = false;
+const mlsMessageActionInFlight = new Set<string>();
 
 function schedulePendingMlsDraftAutoResume(conversationId: string): void {
   if (
-    mlsMessageActionInFlight ||
+    mlsMessageActionInFlight.has(conversationId) ||
     activeConversationId !== conversationId ||
     !activeMlsJoined ||
     pendingMlsDraftSendConversationId !== conversationId ||
@@ -7656,7 +7656,7 @@ function schedulePendingMlsDraftAutoResume(conversationId: string): void {
   queueMicrotask(() => {
     pendingMlsDraftAutoResumeScheduled.delete(conversationId);
     if (
-      mlsMessageActionInFlight ||
+      mlsMessageActionInFlight.has(conversationId) ||
       activeConversationId !== conversationId ||
       !activeMlsJoined ||
       pendingMlsDraftSendConversationId !== conversationId ||
@@ -7681,7 +7681,9 @@ function schedulePendingMlsDraftAutoResume(conversationId: string): void {
 
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
-  if (mlsMessageActionInFlight) {
+  const conversationId = activeConversationId;
+  if (!conversationId) return;
+  if (mlsMessageActionInFlight.has(conversationId)) {
     recordMessagingDiagnostic("warning", "send.duplicate_tap", "Повторное нажатие проигнорировано: предыдущая отправка ещё выполняется.", {
       conversationKind: activeConversation?.kind,
       online: navigator.onLine,
@@ -7689,7 +7691,7 @@ function triggerMlsMessageSend(event: Event): void {
     });
     return;
   }
-  mlsMessageActionInFlight = true;
+  mlsMessageActionInFlight.add(conversationId);
   recordMessagingDiagnostic("info", "send.button_pressed", "Нажата кнопка отправки сообщения.", {
     conversationKind: activeConversation?.kind,
     online: navigator.onLine,
@@ -7706,9 +7708,8 @@ function triggerMlsMessageSend(event: Event): void {
       );
     })
     .finally(() => {
-      mlsMessageActionInFlight = false;
-      const conversationId = activeConversationId;
-      if (conversationId) schedulePendingMlsDraftAutoResume(conversationId);
+      mlsMessageActionInFlight.delete(conversationId);
+      schedulePendingMlsDraftAutoResume(conversationId);
     });
 }
 
