@@ -684,10 +684,9 @@ test("an old local group state does not grant membership while this device await
     "listPendingWelcomes",
     "acceptWelcomeDelivery",
     "loadGroup",
-    "syncInbox",
     "listStoredMessages",
     "close",
-  ]);
+  ], "a stale group epoch may display local history but must not poll server deliveries");
 });
 
 test("an existing member stays joined while a sibling device's Welcome remains pending", async () => {
@@ -712,17 +711,31 @@ test("an existing member stays joined while a sibling device's Welcome remains p
   assert.equal(result.messages.length, 1);
 });
 
-test("a confirmed rejoin stays locked until this device accepts its fresh Welcome", async () => {
+test("a confirmed rejoin stays locked and reads local history without polling the stale epoch", async () => {
   const calls = [];
   const group = makeGroup(calls);
   const result = await syncMlsConversation({
-    async listPendingWelcomes() { return []; },
+    async listPendingWelcomes() {
+      calls.push({ operation: "listPendingWelcomes" });
+      return [];
+    },
     async acceptWelcomeDelivery() { throw new Error("not used"); },
-    async loadGroup() { return group; },
+    async loadGroup(recordId) {
+      calls.push({ operation: "loadGroup", recordId });
+      return group;
+    },
   }, conversationId, { requireFreshWelcome: true });
 
   assert.equal(result.joined, false,
     "A stale local ClientState must not unlock sending before this device's fresh Welcome is accepted");
+  assert.equal(result.messages.length, 1,
+    "The old encrypted history remains readable during rejoin");
+  assert.deepEqual(calls.map((item) => item.operation), [
+    "listPendingWelcomes",
+    "loadGroup",
+    "listStoredMessages",
+    "close",
+  ], "the old epoch must not sync or acknowledge server deliveries before fresh Welcome");
 });
 
 test("conversation sync reports that this device has not joined when no local group exists", async () => {
