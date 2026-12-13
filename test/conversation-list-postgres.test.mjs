@@ -43,6 +43,6 @@ test("group roster returns verified status for members in both schema variants",
   assert.notEqual(end, -1, "group member GET route should have a following DELETE route");
   const route = source.slice(start, end);
 
-  assert.equal((route.match(/account\\.is_verified AS is_verified/gu) ?? []).length, 2);
-  assert.equal((route.match(/is_verified:\\s*number\\s*\\|\\s*string\\s*\\|\\s*boolean/gu) ?? []).length, 2);
+  assert.equal((route.match(/account[.]is_verified AS is_verified/gu) ?? []).length, 2);
+  assert.equal((route.match(/is_verified:[ ]*number[ ]*[|][ ]*string[ ]*[|][ ]*boolean/gu) ?? []).length, 2);
 });
