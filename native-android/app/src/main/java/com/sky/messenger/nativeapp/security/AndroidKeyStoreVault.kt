@@ -27,36 +27,34 @@ class VaultCryptoException(
  * permanently unreadable.
  */
 class AndroidKeyStoreVaultKeyProvider {
+    /** Returns an existing key only. A missing alias never causes a replacement key to be generated. */
+    @Synchronized
+    fun getExisting(accountPublicId: String): SecretKey? {
+        val keyStore = loadKeyStore()
+        val alias = aliasFor(accountPublicId)
+        if (!keyStore.containsAlias(alias)) return null
+        val existing = try {
+            keyStore.getKey(alias, null) as? SecretKey
+        } catch (error: Exception) {
+            throw VaultCryptoException("vault_key_restore_failed", error)
+        } ?: throw VaultCryptoException("vault_key_missing_or_invalid")
+        if (!existing.algorithm.equals("AES", ignoreCase = true)) {
+            throw VaultCryptoException("vault_key_algorithm_invalid")
+        }
+        return existing
+    }
+
+    /** Explicit first-provisioning operation. Existing aliases are always restored, never rotated. */
     @Synchronized
     fun getOrCreate(accountPublicId: String): SecretKey {
-        require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
-            "Invalid account public ID"
-        }
-
-        val alias = aliasFor(accountPublicId)
-        val keyStore = try {
-            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null, null) }
-        } catch (error: Exception) {
-            throw VaultCryptoException("vault_keystore_unavailable", error)
-        }
-
-        if (keyStore.containsAlias(alias)) {
-            val existing = try {
-                keyStore.getKey(alias, null) as? SecretKey
-            } catch (error: Exception) {
-                throw VaultCryptoException("vault_key_restore_failed", error)
-            } ?: throw VaultCryptoException("vault_key_missing_or_invalid")
-            if (!existing.algorithm.equals("AES", ignoreCase = true)) {
-                throw VaultCryptoException("vault_key_algorithm_invalid")
-            }
-            return existing
-        }
+        validateAccountId(accountPublicId)
+        getExisting(accountPublicId)?.let { return it }
 
         return try {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             generator.init(
                 KeyGenParameterSpec.Builder(
-                    alias,
+                    aliasFor(accountPublicId),
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                 )
                     .setKeySize(KEY_SIZE_BITS)
@@ -69,6 +67,18 @@ class AndroidKeyStoreVaultKeyProvider {
             generator.generateKey()
         } catch (error: Exception) {
             throw VaultCryptoException("vault_key_generation_failed", error)
+        }
+    }
+
+    private fun loadKeyStore(): KeyStore = try {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null, null) }
+    } catch (error: Exception) {
+        throw VaultCryptoException("vault_keystore_unavailable", error)
+    }
+
+    private fun validateAccountId(accountPublicId: String) {
+        require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
+            "Invalid account public ID"
         }
     }
 
