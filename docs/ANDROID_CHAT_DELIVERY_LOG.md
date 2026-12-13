@@ -296,3 +296,11 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Run `49107927791` remains in its combined `npm run check` step.
 - The GitHub Actions job currently reports no failed steps. Its live log endpoint still returns 404 while the step is running.
 - No application code changes have been made during this run. Inspect the terminal log when it becomes available, especially whether the PWA logout test passed and the three-user group messaging scenario started.
+
+
+## Checkpoint: logout flow passed; repeated password-login assertion failed
+- Validation run `49107927791` passed all 413 unit tests, migration checks, Worker dry-run and local Worker/D1 MLS E2E (including bidirectional two-device encrypted messaging and post-restart delivery).
+- The Settings logout menu interaction now passed; the PWA auth E2E progressed beyond the previous hidden-button timeout.
+- The next assertion failed at `scripts/test-local-worker-auth-e2e.mjs:580`: `Password login must restore the same SKY account`.
+- Group three-user E2E still did not run because `runPwaBrowserE2E` stopped at this account-ID assertion.
+- Investigate the exact login response/selector used by this assertion before changing product auth code; this may still be a stale DOM assertion rather than a password authentication failure.
