@@ -1403,10 +1403,14 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       transport: createMlsTransportApi(peerClient.network.fetcher, peerSession),
     });
 
+    const oldDevicePackageId = randomUUID();
+    await peerManager.publishKeyPackage(oldDevicePackageId);
+
+    let secondaryDeviceRecord = null;
     const secondaryDeviceStore = {
-      async get() { return null; },
-      async put() {},
-      async remove() {},
+      async get() { return secondaryDeviceRecord; },
+      async put(record) { secondaryDeviceRecord = record; },
+      async remove() { secondaryDeviceRecord = null; },
     };
     peerSecondaryClient = createAuthClient(input.baseUrl, input.serverPublicKey);
     const peerSecondaryLogin = await peerSecondaryClient.flow.login({
@@ -1417,6 +1421,18 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       throw new Error("The separate device session must authenticate the same peer account");
     }
     peerSecondaryMasterKey = peerSecondaryLogin.masterKey;
+
+    const supersededSessionResponse = await peerClient.network.fetcher("/api/v1/auth/me", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    assert.equal(supersededSessionResponse.status, 401,
+      "A later login must invalidate the previous app's cookie session");
+    await assert.rejects(
+      () => peerManager.publishKeyPackage(randomUUID()),
+      /not_authenticated/u,
+      "The old app must not make authenticated MLS requests after a newer login",
+    );
     const secondaryRegistration = createDeviceRegistrationManager({
       fetcher: peerSecondaryClient.network.fetcher,
       store: secondaryDeviceStore,
@@ -1435,9 +1451,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       transport: createMlsTransportApi(peerSecondaryClient.network.fetcher, peerSecondarySession),
     });
 
-    // Exercise the named-group invitation lifecycle against the real local Worker + D1.
-    // The invite targets peerSession's exact KeyPackage; the account's second active
-    // device must not inherit membership or receive group application deliveries.
+    // Exercise the named-group invitation lifecycle from the latest authenticated peer app.
+    // The previous app session is invalidated, while the registered device identity
+    // remains until the owner explicitly revokes that device.
     accountGroupStateStore = createMemoryMlsStateStore();
     const accountGroupVault = createMlsStateVault(accountGroupStateStore);
     let dropFinalizationResponse = true;
@@ -1464,17 +1480,23 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       transport: createMlsTransportApi(creatorFetcher, deviceSession),
     });
     const primaryGroupPackageId = randomUUID();
-    await peerManager.publishKeyPackage(primaryGroupPackageId);
+    await peerSecondaryManager.publishKeyPackage(primaryGroupPackageId);
     const availablePrimaryPackages = await accountGroupManager.listKeyPackages(
       groupCreationInput.conversationId, 20,
     );
     const primaryGroupPackage = availablePrimaryPackages.find((item) =>
       item.packageId === primaryGroupPackageId &&
       item.ownerPublicId === peerLogin.account.id &&
-      item.deviceId === peerSession.deviceId,
+      item.deviceId === peerSecondarySession.deviceId,
     );
     assert.ok(primaryGroupPackage,
       "The group creator must discover the exact registered invitee device KeyPackage");
+    assert.ok(
+      availablePrimaryPackages.some((item) =>
+        item.packageId === oldDevicePackageId && item.deviceId === peerSession.deviceId
+      ),
+      "Signing the old app out must not revoke its registered device or stored KeyPackages",
+    );
 
     const invitation = await prepareMlsConversationInvitation(
       accountGroupManager,
@@ -1482,7 +1504,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       peerLogin.account.id,
       primaryGroupPackage.packageId,
     );
-    assert.equal(invitation.deviceId, peerSession.deviceId);
+    assert.equal(invitation.deviceId, peerSecondarySession.deviceId);
     assert.equal(invitation.queuedPacketCount, 2);
 
     // Advance the new MLS epoch and queue an application packet before the
@@ -1514,14 +1536,14 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(finalizedPackets, 2,
       "A retry must idempotently reuse the exact Commit and targeted Welcome pair");
 
-    const secondaryGroupTransport = createMlsTransportApi(
-      peerSecondaryClient.network.fetcher, peerSecondarySession,
+    const oldDeviceTransport = createMlsTransportApi(
+      peerClient.network.fetcher, peerSession,
     );
-    const secondaryBeforeWelcomeAck = await secondaryGroupTransport.pollDeliveries(
-      groupCreationInput.conversationId,
+    await assert.rejects(
+      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
+      /not_authenticated/u,
+      "The previous app session must not receive MLS deliveries after a new login",
     );
-    assert.equal(secondaryBeforeWelcomeAck.deliveries.length, 0,
-      "The second active device must not receive the primary device's targeted Welcome");
 
     // Queue an application packet in the new MLS epoch before the invitee
     // ACKs Welcome. The server must retain one receipt for that exact pending device.
@@ -1545,7 +1567,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
 
     const acceptedGroupInvite = await syncMlsConversation(
-      peerManager, groupCreationInput.conversationId,
+      peerSecondaryManager, groupCreationInput.conversationId,
     );
     try {
       assert.equal(acceptedGroupInvite.joined, true,
@@ -1567,11 +1589,11 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
-    const secondaryBeforeGroupMessage = await secondaryGroupTransport.pollDeliveries(
-      groupCreationInput.conversationId,
+    await assert.rejects(
+      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
+      /not_authenticated/u,
+      "The superseded device remains signed out after the new device joins",
     );
-    assert.equal(secondaryBeforeGroupMessage.deliveries.length, 0,
-      "A second active account device that did not accept Welcome must not receive group history/handshake");
 
     const groupMessage = encoder.encode("Device-scoped SKY group delivery E2E");
     const groupAssociatedData = encoder.encode("SKY named MLS group E2E");
@@ -1611,14 +1633,14 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.ok(validGroupApplication, "A genuine encrypted MLS application packet must be queued");
     try {
       await assert.rejects(
-        () => secondaryGroupTransport.sendDelivery(
+        () => oldDeviceTransport.sendDelivery(
           groupCreationInput.conversationId,
           "application",
           validGroupApplication,
           randomUUID(),
         ),
-        /group_device_not_joined/u,
-        "An unjoined active device must be rejected by the Worker after packet validation",
+        /not_authenticated/u,
+        "A superseded app session must be rejected before attempting to send into the group",
       );
     } finally {
       validGroupApplication.fill(0);
@@ -1631,7 +1653,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     );
 
     const receivedGroupMessage = await syncMlsConversation(
-      peerManager, groupCreationInput.conversationId,
+      peerSecondaryManager, groupCreationInput.conversationId,
     );
     try {
       assert.ok(receivedGroupMessage.joined);
@@ -1646,11 +1668,11 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
-    const secondaryAfterGroupMessage = await secondaryGroupTransport.pollDeliveries(
-      groupCreationInput.conversationId,
+    await assert.rejects(
+      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
+      /not_authenticated/u,
+      "The previous app session remains logged out after the group messages are sent",
     );
-    assert.equal(secondaryAfterGroupMessage.deliveries.length, 0,
-      "Group application deliveries must not fan out to another unjoined device on the same account");
 
     accountGroupManager = null;
     accountGroupStateStore.clear();
@@ -1667,7 +1689,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       "A second registered device's KeyPackage must be visible before revoke",
     );
 
-    const deviceListResponse = await peerClient.network.fetcher("/api/v1/devices", {
+    const deviceListResponse = await peerSecondaryClient.network.fetcher("/api/v1/devices", {
       method: "GET",
       headers: { Accept: "application/json" },
     });
@@ -1681,30 +1703,30 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       !("signingPublicKey" in item) && !("privateKey" in item) && !("signatureKey" in item)
     ), "Device inventory must never expose key material");
 
-    const revokeResponse = await peerClient.network.fetcher(
-      "/api/v1/devices/" + encodeURIComponent(peerSecondarySession.deviceId) + "/revoke",
+    const revokeResponse = await peerSecondaryClient.network.fetcher(
+      "/api/v1/devices/" + encodeURIComponent(peerSession.deviceId) + "/revoke",
       { method: "POST" },
     );
     assert.equal(revokeResponse.status, 200);
     const revokeResult = await revokeResponse.json();
     assert.equal(revokeResult.ok, true);
     assert.equal(revokeResult.revoked, true);
-    assert.equal(revokeResult.deviceId, peerSecondarySession.deviceId);
+    assert.equal(revokeResult.deviceId, peerSession.deviceId);
 
-    const deviceListAfterResponse = await peerClient.network.fetcher("/api/v1/devices", {
+    const deviceListAfterResponse = await peerSecondaryClient.network.fetcher("/api/v1/devices", {
       method: "GET",
       headers: { Accept: "application/json" },
     });
     const deviceListAfter = await deviceListAfterResponse.json();
-    const revokedDevice = deviceListAfter.devices.find((item) => item.id === peerSecondarySession.deviceId);
+    const revokedDevice = deviceListAfter.devices.find((item) => item.id === peerSession.deviceId);
     assert.equal(typeof revokedDevice?.revokedAt, "number",
       "Revoked device state must be visible in the account's device inventory");
-    const revokedSessionResponse = await peerSecondaryClient.network.fetcher("/api/v1/auth/me", {
+    const revokedSessionResponse = await peerClient.network.fetcher("/api/v1/auth/me", {
       method: "GET",
       headers: { Accept: "application/json" },
     });
     assert.equal(revokedSessionResponse.status, 401,
-      "Revoking a device must invalidate its bound authentication cookie session");
+      "The old app's cookie must remain invalid after explicit device revocation");
     const packagesAfterRevoke = await accountObserverTransport.listKeyPackages(conversationId, 20);
     assert.equal(
       packagesAfterRevoke.some((item) => item.packageId === secondaryPackageId),
@@ -1712,20 +1734,16 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       "Revoking a device must delete its published KeyPackages",
     );
 
-    const revokedTransport = createMlsTransportApi(peerClient.network.fetcher, peerSecondarySession);
+    const revokedTransport = createMlsTransportApi(peerClient.network.fetcher, peerSession);
     await assert.rejects(
       () => revokedTransport.pollDeliveries(conversationId),
-      /device_not_active/u,
-      "A revoked device must not poll MLS deliveries",
-    );
-    await assert.rejects(
-      () => peerSecondaryManager.publishKeyPackage(randomUUID()),
       /not_authenticated/u,
-      "A revoked device's bound cookie session must not publish new MLS KeyPackages",
+      "The old device must not poll MLS deliveries with its superseded cookie",
     );
+    await peerSecondaryManager.publishKeyPackage(randomUUID());
 
-    const repeatedRevoke = await peerClient.network.fetcher(
-      "/api/v1/devices/" + encodeURIComponent(peerSecondarySession.deviceId) + "/revoke",
+    const repeatedRevoke = await peerSecondaryClient.network.fetcher(
+      "/api/v1/devices/" + encodeURIComponent(peerSession.deviceId) + "/revoke",
       { method: "POST" },
     );
     assert.equal(repeatedRevoke.status, 200);
@@ -1745,7 +1763,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     }
     peerLegacyMasterKey = peerLegacyLogin.masterKey;
     const lastDeviceRevoke = await peerLegacyClient.network.fetcher(
-      "/api/v1/devices/" + encodeURIComponent(peerSession.deviceId) + "/revoke",
+      "/api/v1/devices/" + encodeURIComponent(peerSecondarySession.deviceId) + "/revoke",
       { method: "POST" },
     );
     assert.equal(lastDeviceRevoke.status, 409);
@@ -1754,6 +1772,31 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     await peerLegacyClient.api.logout();
     peerLegacyMasterKey = null;
     peerLegacyClient = null;
+
+    // Restore the one active login on the exact same persisted device identity.
+    const restoredPeerLogin = await peerSecondaryClient.flow.login({
+      login: input.peerLogin,
+      password: input.peerPassword,
+    });
+    assert.equal(restoredPeerLogin.account.id, peerLogin.account.id);
+    peerSecondaryMasterKey = restoredPeerLogin.masterKey;
+    const previousPeerSession = peerSecondarySession;
+    const restoredPeerSession = await secondaryRegistration.ensureRegistered(
+      restoredPeerLogin.account.id,
+      peerSecondaryMasterKey,
+    );
+    assert.equal(restoredPeerSession.deviceId, previousPeerSession.deviceId,
+      "A later login must reuse the same registered device identity");
+    if (restoredPeerSession !== previousPeerSession) previousPeerSession.dispose();
+    peerSecondarySession = restoredPeerSession;
+    peerSecondaryManager = createMlsGroupManager({
+      session: peerSecondarySession,
+      masterKey: peerSecondaryMasterKey,
+      vault: createMlsStateVault(peerSecondaryStateStore),
+      locks: createTestLockManager(),
+      fetcher: peerSecondaryClient.network.fetcher,
+      transport: createMlsTransportApi(peerSecondaryClient.network.fetcher, peerSecondarySession),
+    });
 
     const deliveryId = randomUUID();
     const groupRecordId = "group:" + conversationId;
@@ -1799,7 +1842,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       revision: uploaded.revision,
       accountPublicId: accountLogin.account.id,
       async inviteFreshDevice(targetPublicId, expectedDeviceId) {
-        if (!peerManager || !peerSession) throw new Error("Peer MLS device is already disposed");
+        if (!peerSecondaryManager || !peerSecondarySession) {
+          throw new Error("Current peer MLS device is already disposed");
+        }
         if (typeof expectedDeviceId !== "string" || expectedDeviceId.length === 0) {
           throw new Error("The fresh PWA device ID is required for a device-targeted invitation");
         }
@@ -1807,7 +1852,7 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         let targetPackage = undefined;
         let observedPackages = [];
         while (!targetPackage && Date.now() < packageDeadline) {
-          const packages = await peerManager.listKeyPackages(conversationId, 20);
+          const packages = await peerSecondaryManager.listKeyPackages(conversationId, 20);
           observedPackages = packages
             .filter((item) => item.ownerPublicId === targetPublicId)
             .map((item) => ({ packageId: item.packageId, deviceId: item.deviceId }));
@@ -1823,12 +1868,12 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
           );
         }
         await prepareMlsConversationInvitation(
-          peerManager,
+          peerSecondaryManager,
           conversationId,
           targetPublicId,
           targetPackage.packageId,
         );
-        const queued = await flushMlsConversationOutbox(peerManager, conversationId);
+        const queued = await flushMlsConversationOutbox(peerSecondaryManager, conversationId);
         if (queued !== 2) {
           throw new Error("Peer did not durably deliver both Commit and targeted Welcome to the fresh PWA device");
         }
@@ -1839,8 +1884,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         };
       },
       async peerReceivedMessage(expectedText) {
-        if (!peerManager) throw new Error("Peer MLS device is already disposed");
-        const synced = await syncMlsConversation(peerManager, conversationId);
+        if (!peerSecondaryManager) throw new Error("Current peer MLS device is already disposed");
+        const synced = await syncMlsConversation(peerSecondaryManager, conversationId);
         try {
           return synced.joined && synced.messages.some((item) =>
             item.direction === "inbound" && decoder.decode(item.message) === expectedText
