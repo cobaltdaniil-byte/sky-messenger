@@ -77,7 +77,10 @@ test("direct and group chat MLS failures are visible and pending drafts are encr
   const invitationBusySend = main.slice(invitationBusyStart, invitationBusyEnd);
   assert.match(invitationBusySend, /persistPendingMlsDraft\(conversationId, text\)/);
   assert.match(invitationBusySend, /pendingMlsDraftSendConversationId = conversationId/);
-  assert.match(main, /setMlsInvitationBusy\(conversationId, false\);[\s\S]*?schedulePendingMlsDraftAutoResume\(conversationId\)/);
+  const invitationReleasedAt = main.indexOf("setMlsInvitationBusy(conversationId, false);");
+  const invitationDraftResumeAt = main.indexOf("schedulePendingMlsDraftAutoResume(conversationId)", invitationReleasedAt);
+  assert.ok(invitationReleasedAt >= 0 && invitationDraftResumeAt > invitationReleasedAt,
+    "queued message drafts must resume after the MLS invitation lock is released");
 });
 
 
