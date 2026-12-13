@@ -5400,6 +5400,7 @@ const mlsInvitationInFlight = new Set<string>();
 let pendingActiveMlsSyncConversationId: string | null = null;
 const mlsKeyPackagePublishInFlight = new Set<string>();
 const mlsKeyPackagePublishTasks = new Map<string, Promise<boolean>>();
+const pendingMlsKeyPackagePublishIds = new Map<string, string>();
 let activeMlsJoined = false;
 // Run the first render only after activeConversation and MLS state have left
 // their temporal dead zones during module initialization.
@@ -6910,8 +6911,13 @@ async function publishActiveMlsKeyPackage(): Promise<boolean> {
 
   const publicationTask = (async (): Promise<boolean> => {
     try {
-      const packageId = crypto.randomUUID();
+      // Keep the same package ID after a retryable/lost response. The
+      // manager stores the private pair locally, and the server treats an
+      // identical re-publication as an idempotent duplicate.
+      const packageId = pendingMlsKeyPackagePublishIds.get(conversationId) ?? crypto.randomUUID();
+      pendingMlsKeyPackagePublishIds.set(conversationId, packageId);
       const published = await manager.publishKeyPackage(packageId);
+      pendingMlsKeyPackagePublishIds.delete(conversationId);
       publishedMlsKeyPackages.set(conversationId, published.expiresAt);
       if (isPendingRejoin) pendingRejoinKeyPackagesPublished.add(conversationId);
       recordMessagingDiagnostic("info", "mls.device_key_package_published",
@@ -6928,6 +6934,8 @@ async function publishActiveMlsKeyPackage(): Promise<boolean> {
       return true;
     } catch (error) {
       const detail = formatMlsDiagnosticError(error);
+      const retryable = isRetryableMlsOutboxError(error);
+      if (!retryable) pendingMlsKeyPackagePublishIds.delete(conversationId);
       console.warn("[SKY] Background MLS KeyPackage publication failed:", detail);
       recordMessagingDiagnostic("warning", "mls.device_key_package_publish_failed",
         "Публикация KeyPackage не подтверждена; запрос на вступление в MLS не отправляется. " + detail, {
@@ -6945,7 +6953,7 @@ async function publishActiveMlsKeyPackage(): Promise<boolean> {
           mlsSetupStatus.textContent = "Не удалось подготовить ключ устройства: " + detail;
         }
       }
-      if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
+      if (retryable) scheduleMlsConversationSyncRetry(conversationId);
       return false;
     } finally {
       mlsKeyPackagePublishInFlight.delete(conversationId);

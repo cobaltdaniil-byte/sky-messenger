@@ -101,6 +101,9 @@ test("direct-device join waits for the KeyPackage publication to finish successf
   assert.ok(publishStart >= 0 && publishEnd > publishStart);
   const publish = main.slice(publishStart, publishEnd);
   assert.match(publish, /const existingTask = mlsKeyPackagePublishTasks\.get\(conversationId\)/);
+  assert.match(publish, /const packageId = pendingMlsKeyPackagePublishIds\.get\(conversationId\) \?\? crypto\.randomUUID\(\)/);
+  assert.match(publish, /pendingMlsKeyPackagePublishIds\.set\(conversationId, packageId\)/);
+  assert.match(publish, /pendingMlsKeyPackagePublishIds\.delete\(conversationId\)/);
   assert.match(publish, /if \(existingTask\) return existingTask/);
   assert.match(publish, /return false;/);
   assert.match(publish, /return true;/);
