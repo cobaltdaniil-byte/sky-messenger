@@ -639,6 +639,15 @@ class MemoryTransportDb {
           }
           return { results };
         }
+        if (sql.includes("SELECT DISTINCT account_uuid") &&
+            sql.includes("FROM conversation_members") &&
+            sql.includes("WHERE conversation_uuid = ?")) {
+          const [conversation] = values;
+          const results = [...db.members]
+            .filter((entry) => entry.startsWith(conversation + ":"))
+            .map((entry) => ({ account_uuid: entry.slice(conversation.length + 1) }));
+          return { results };
+        }
         if (sql.includes("FROM conversations conversation") &&
             sql.includes("INNER JOIN conversation_members mine") &&
             sql.includes("INNER JOIN conversation_members peer") &&
@@ -748,43 +757,63 @@ class MemoryTransportDb {
         if (sql.includes("FROM mls_key_packages kp") &&
             sql.includes("kp.claimed_at IS NULL") && sql.includes("kp.expires_at > ?")) {
           const groupQuery = db.groupSchemaAvailable;
-          const conversation = values[0];
-          const requester = groupQuery ? values[3] : values[1];
-          const now = groupQuery ? values[1] : values[2];
-          const currentDeviceId = groupQuery ? values[2] : null;
+          const conversation = values[4];
+          const requester = groupQuery ? values[7] : values[5];
+          const now = groupQuery ? values[5] : values[6];
+          const currentDeviceId = groupQuery ? values[6] : values[3];
+          const markerRequester = values[1];
+          const markerDevice = values[3];
           const isGroupConversation = groupQuery && db.groupConversations.has(conversation);
           const pending = db.groupPendingInvites.get(conversation) ??
             db.groupPendingInvites.get(requester) ?? null;
           const sourceDeviceJoined = db.groupDevices.has(
             conversation + ":" + requester + ":" + currentDeviceId,
           );
+          const directPending = db.directDevicePendingInvites.get(conversation) ?? null;
           const limit = values[values.length - 1];
-          return {
-            results: [...db.packages.values()]
-              .filter((item) =>
-                item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
-                item.deviceId !== currentDeviceId &&
-                db.members.has(conversation + ":" + item.accountUuid) &&
-                (!isGroupConversation || sourceDeviceJoined) &&
-                (item.accountUuid !== requester ||
-                  (pending?.accountUuid === requester && pending.deviceId === null &&
-                    !db.groupDevices.has(conversation + ":" + requester + ":" + item.deviceId))) &&
-                (!isGroupConversation ||
-                  (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
-              .sort((a, b) => sql.includes("ORDER BY kp.created_at DESC")
+          const packages = [...db.packages.values()]
+            .filter((item) =>
+              item.claimedAt === null && item.expiresAt > now && item.activeDevice &&
+              item.deviceId !== currentDeviceId &&
+              db.members.has(conversation + ":" + item.accountUuid) &&
+              (!isGroupConversation || sourceDeviceJoined) &&
+              (item.accountUuid !== requester ||
+                (pending?.accountUuid === requester && pending.deviceId === null &&
+                  !db.groupDevices.has(conversation + ":" + requester + ":" + item.deviceId))) &&
+              (!isGroupConversation ||
+                (pending?.accountUuid === item.accountUuid && pending.deviceId === null)))
+            .map((item) => ({
+              ...item,
+              directDeviceJoinRequested: Boolean(
+                directPending &&
+                directPending.accountUuid === item.accountUuid &&
+                directPending.deviceId === item.deviceId &&
+                directPending.sourceDeviceId === null &&
+                directPending.keyPackageId === null &&
+                directPending.commitDeliveryId === null &&
+                directPending.welcomeDeliveryId === null &&
+                item.accountUuid !== markerRequester &&
+                db.directDeviceMemberships.has(
+                  conversation + ":" + markerRequester + ":" + markerDevice,
+                )
+              ),
+            }))
+            .sort((a, b) => Number(b.directDeviceJoinRequested) - Number(a.directDeviceJoinRequested) ||
+              (sql.includes("ORDER BY kp.created_at DESC")
                 ? b.createdAt - a.createdAt || b.packageId.localeCompare(a.packageId)
-                : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId))
-              .slice(0, limit)
-              .map((item) => ({
-                package_uuid: item.packageId,
-                public_id: item.ownerPublicId,
-                device_uuid: item.deviceId,
-                signing_key_fingerprint: item.signingKeyFingerprint,
-                signing_public_key: item.signingPublicKey,
-                payload_sha256: item.digest,
-                created_at: item.createdAt,
-                expires_at: item.expiresAt,
-              })),
+                : a.createdAt - b.createdAt || a.packageId.localeCompare(b.packageId)));
+          return {
+            results: packages.slice(0, limit).map((item) => ({
+              package_uuid: item.packageId,
+              public_id: item.ownerPublicId,
+              device_uuid: item.deviceId,
+              signing_key_fingerprint: item.signingKeyFingerprint,
+              signing_public_key: item.signingPublicKey,
+              payload_sha256: item.digest,
+              created_at: item.createdAt,
+              expires_at: item.expiresAt,
+              direct_device_join_requested: item.directDeviceJoinRequested ? 1 : 0,
+            })),
           };
         }
         if (sql.includes("FROM mls_device_welcome_deliveries welcome")) {
