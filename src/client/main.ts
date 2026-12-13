@@ -5298,6 +5298,12 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       (pendingInviteIsThisAccount && !result.isJoinedDevice) ||
       (result.isJoinedAccount && !result.isJoinedDevice),
     );
+    if (activeGroupPendingRejoin) {
+      // The server roster has confirmed this device must rejoin. Keep the
+      // previous encrypted history, but never let its stale local epoch
+      // authorize new sends or the old outbox while a fresh Welcome is pending.
+      activeMlsJoined = false;
+    }
     if (result.isCreatorDevice) {
       activeInvitationRole = "initiator";
     } else if (pendingInviteIsThisAccount && result.isJoinedDevice) {
@@ -6621,17 +6627,25 @@ async function syncActiveMlsConversation(): Promise<void> {
     mlsSyncInFlight.add(conversation.conversation_uuid);
     if (mlsSyncButton) mlsSyncButton.disabled = true;
     let synced: Awaited<ReturnType<typeof syncMlsConversation>> | null = null;
+    const requireFreshGroupWelcome =
+      conversation.kind === "group" && activeGroupPendingRejoin;
+    if (requireFreshGroupWelcome) {
+      // An old epoch is useful for displaying local history only. Its outbox
+      // and inbox endpoints are no longer authorized after removal from MLS.
+      activeMlsJoined = false;
+      updateMlsComposerAvailability(false);
+    }
     try {
-      await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      if (!requireFreshGroupWelcome) {
+        await retryMlsConversationOutboxAutomatically(manager, conversation.conversation_uuid);
+      }
       synced = await syncMlsConversation(manager, conversation.conversation_uuid, {
         ...(activeMlsInboxCursor === undefined ? {} : { after: activeMlsInboxCursor }),
-        // A pending Welcome for a sibling device must not interrupt this
-        // device's composer. Require a fresh Welcome only for a server-confirmed
-        // rejoin of the current account after group removal.
-        // Direct chats retain the original strict Welcome behavior; only a
-        // roster-verified group can safely skip a Welcome for a sibling device.
+        // A removed-and-reinvited device must accept a fresh Welcome before
+        // touching the old epoch's server inbox or queued ciphertext.
+        // Direct chats retain their original Welcome behavior.
         ...(conversation.kind === "group"
-          ? { requireFreshWelcome: activeGroupPendingRejoin }
+          ? { requireFreshWelcome: requireFreshGroupWelcome }
           : {}),
       });
       if (activeConversationId !== conversation.conversation_uuid) return;
