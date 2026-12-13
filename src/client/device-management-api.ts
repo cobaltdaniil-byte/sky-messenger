@@ -5,6 +5,10 @@ export interface ManagedDevice {
   lastSeenAt: number;
   revokedAt: number | null;
   isCurrentDevice: boolean;
+  deviceType: "unknown" | "phone" | "tablet" | "computer" | "browser";
+  platformName: string;
+  modelName: string;
+  browserName: string;
 }
 
 export interface DeviceRevocationResult {
@@ -54,6 +58,14 @@ function expectTimestamp(record: ApiRecord, key: string): number {
   return value;
 }
 
+function expectDisplayLabel(record: ApiRecord, key: string, maximum: number): string {
+  const value = record[key] ?? "";
+  if (typeof value !== "string" || value.length > maximum || /[\\u0000-\\u001f\\u007f]/u.test(value)) {
+    throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректное название устройства.");
+  }
+  return value;
+}
+
 function parseDevice(value: unknown): ManagedDevice {
   const device = asRecord(value);
   const revokedAt = device.revokedAt;
@@ -71,6 +83,17 @@ function parseDevice(value: unknown): ManagedDevice {
     lastSeenAt: expectTimestamp(device, "lastSeenAt"),
     revokedAt,
     isCurrentDevice: device.isCurrentDevice,
+    deviceType: (() => {
+      const type = device.deviceType;
+      if (type !== "unknown" && type !== "phone" && type !== "tablet" &&
+          type !== "computer" && type !== "browser") {
+        throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректный тип устройства.");
+      }
+      return type;
+    })(),
+    platformName: expectDisplayLabel(device, "platformName", 80),
+    modelName: expectDisplayLabel(device, "modelName", 100),
+    browserName: expectDisplayLabel(device, "browserName", 80),
   };
 }
 
