@@ -991,7 +991,7 @@ class MemoryTransportDb {
           item.committedAt = committedAt;
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("DELETE FROM conversation_group_pending_invites") && sql.includes("EXISTS (")) {
+        if (sql.startsWith("DELETE FROM conversation_group_pending_invites") && sql.includes("mls_device_revocation_coordinators")) {
           const [conversation, accountUuid, targetDeviceId,
             coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId] = values;
           const item = db.coordinators.get(conversation + ":" + targetDeviceId);
@@ -1005,7 +1005,7 @@ class MemoryTransportDb {
           }
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("DELETE FROM mls_direct_device_pending_invites") && sql.includes("EXISTS (")) {
+        if (sql.startsWith("DELETE FROM mls_direct_device_pending_invites") && sql.includes("mls_device_revocation_coordinators")) {
           const [conversation, accountUuid, targetDeviceId,
             coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId] = values;
           const item = db.coordinators.get(conversation + ":" + targetDeviceId);
@@ -1019,7 +1019,7 @@ class MemoryTransportDb {
           }
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("DELETE FROM conversation_group_devices") && sql.includes("EXISTS (")) {
+        if (sql.startsWith("DELETE FROM conversation_group_devices") && sql.includes("mls_device_revocation_coordinators")) {
           const [conversation, accountUuid, targetDeviceId,
             coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId, deliveryId] = values;
           const item = db.coordinators.get(conversation + ":" + targetDeviceId);
@@ -1031,7 +1031,7 @@ class MemoryTransportDb {
           }
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.startsWith("DELETE FROM mls_direct_device_memberships") && sql.includes("EXISTS (")) {
+        if (sql.startsWith("DELETE FROM mls_direct_device_memberships") && sql.includes("mls_device_revocation_coordinators")) {
           const [conversation, accountUuid, targetDeviceId,
             coordinatorConversation, coordinatorAccount, coordinatorTarget, coordinatorDeviceId, deliveryId] = values;
           const item = db.coordinators.get(conversation + ":" + targetDeviceId);
