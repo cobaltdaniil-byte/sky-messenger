@@ -3479,15 +3479,29 @@ input::placeholder { color: #a4b5c1; }
   background: #c4e6fa;
 }
 .message-author {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   margin: 0;
   overflow: hidden;
   color: #2388c0;
   font-size: .75rem;
   font-weight: 750;
+}
+.message-author-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.message-author .verified-badge {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  margin-left: 0;
+  font-size: 9px;
 }
 .message-bubble.is-mine .message-author { color: #1677b4; }
 .message-time {
