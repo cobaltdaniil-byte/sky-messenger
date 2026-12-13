@@ -51,7 +51,6 @@ class SkyHttpClient(
     fun openLiveSocket(listener: WebSocketListener): WebSocket {
         val socketUrl = configuration.resolveApiPath("/api/v1/live")
             .newBuilder()
-            .scheme("wss")
             .build()
         val request = Request.Builder()
             .url(socketUrl)
