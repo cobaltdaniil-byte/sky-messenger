@@ -1949,7 +1949,7 @@ test("a retried pending group-device join wakes the source sibling again", async
       }),
     },
   };
-  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/group-device-join`;
+  const path = `${CONVERSATION_PREFIX}${conversationId}/mls/device-join`;
 
   try {
     const request = await makeSignedDeviceRequest(path, requester.session, { method: "POST" });
