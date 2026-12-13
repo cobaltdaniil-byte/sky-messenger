@@ -42,7 +42,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
-import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, shouldAttemptMlsOutboxRetry, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
+import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, shouldAttemptMlsOutboxRetry, syncMlsConversation, syncMlsConversationInbox, listMlsInvitationOperations, recoverMlsConversationInvitation } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadConversations } from "./unread-chat-count.js";
@@ -6122,6 +6122,54 @@ async function inviteMlsKeyPackage(
   return invitationFlushed;
 }
 
+/**
+ * Resume a durable same-account direct-device invitation before looking for a
+ * fresh KeyPackage. A previously claimed package is no longer returned by the
+ * server's unclaimed-package list, so discovery alone strands Commit/Welcome
+ * after a tab suspension or lost response.
+ */
+async function resumePendingDirectDeviceInvitation(
+  manager: MlsGroupManager,
+  conversationId: string,
+  accountPublicId: string,
+  backgroundSyncOwnsIdleSlot = false,
+): Promise<boolean> {
+  const operations = await listMlsInvitationOperations(manager);
+  const pending = operations
+    .filter((operation) =>
+      operation.conversationId === conversationId &&
+      operation.recipientPublicId === accountPublicId)
+    .sort((left, right) => left.createdAt - right.createdAt);
+
+  for (const operation of pending) {
+    if (isMlsInvitationBusy(conversationId)) return false;
+    setMlsInvitationBusy(conversationId, true);
+    try {
+      await waitForMlsGroupOperationIdle(conversationId, 15_000, backgroundSyncOwnsIdleSlot);
+      const delivered = await recoverMlsConversationInvitation(manager, operation);
+      if (delivered > 0 || operation.status === "prepared") {
+        recordMessagingDiagnostic(
+          "info",
+          "direct_device_invitation_recovered",
+          "Восстановлена сохранённая MLS-операция подключения другого устройства этого аккаунта.",
+          { conversationKind: "direct", online: navigator.onLine },
+        );
+        return true;
+      }
+    } catch (error) {
+      const detail = formatMlsDiagnosticError(error);
+      console.warn("[SKY] Persisted direct-device invitation recovery failed:", detail);
+      if (isRetryableMlsOutboxError(error)) {
+        scheduleBackgroundGroupInvitationRetry(conversationId, 10_000);
+      }
+    } finally {
+      setMlsInvitationBusy(conversationId, false);
+      schedulePendingMlsDraftAutoResume(conversationId);
+    }
+  }
+  return false;
+}
+
 function scheduleBackgroundGroupInvitationRetry(conversationId: string, delayMs = 10_000): void {
   const existing = backgroundGroupInvitationRetryTimers.get(conversationId);
   if (existing !== undefined) window.clearTimeout(existing);
@@ -6230,6 +6278,13 @@ function queueBackgroundDirectDeviceInvitation(
         activeConversationId === conversationId || isMlsInvitationBusy(conversationId)) return;
 
     try {
+      // Recover a claimed KeyPackage/Commit/Welcome operation first. Claimed
+      // packages are intentionally absent from listKeyPackages(), so a fresh
+      // discovery pass cannot repair an interrupted invitation.
+      if (await resumePendingDirectDeviceInvitation(
+        manager, conversationId, accountPublicId, backgroundSyncOwnsIdleSlot,
+      )) return;
+
       const siblingPackage = await findPendingDirectDeviceKeyPackage(
         manager,
         conversationId,
@@ -6376,6 +6431,16 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     mlsSetupStatus.textContent = "Автоматически подключаем защищённую переписку…";
   }
   try {
+    if (conversation.kind === "direct" && activeMlsJoined &&
+        activeAccountPublicId &&
+        await resumePendingDirectDeviceInvitation(
+          manager, conversation.conversation_uuid, activeAccountPublicId,
+        )) {
+      if (activeConversationId === conversation.conversation_uuid && mlsSetupStatus) {
+        mlsSetupStatus.textContent = "Восстановлено сохранённое защищённое подключение этого устройства. Передаём Welcome…";
+      }
+      return;
+    }
     const packages = await manager.listKeyPackages(conversation.conversation_uuid, 20);
     if (activeConversationId !== conversation.conversation_uuid) return;
 
