@@ -2,7 +2,17 @@ plugins {
     id("com.android.application")
 }
 
-val skyBuildNumber = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 100).coerceAtLeast(1)
+val skyBuildNumber = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 3).coerceAtLeast(3)
+val skyReleaseStoreFile = System.getenv("SKY_RELEASE_STORE_FILE")
+val skyReleaseStorePassword = System.getenv("SKY_RELEASE_STORE_PASSWORD")
+val skyReleaseKeyAlias = System.getenv("SKY_RELEASE_KEY_ALIAS")
+val skyReleaseKeyPassword = System.getenv("SKY_RELEASE_KEY_PASSWORD")
+val skyReleaseSigningReady = listOf(
+    skyReleaseStoreFile,
+    skyReleaseStorePassword,
+    skyReleaseKeyAlias,
+    skyReleaseKeyPassword
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.sky.messenger.android"
@@ -18,21 +28,28 @@ android {
     }
 
     signingConfigs {
-        create("skyPersistent") {
-            storeFile = file(System.getenv("SKY_ANDROID_KEYSTORE_PATH") ?: "missing-sky-signing-key.p12")
-            storeType = "PKCS12"
-            storePassword = System.getenv("SKY_ANDROID_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("SKY_ANDROID_KEY_ALIAS")
-            keyPassword = System.getenv("SKY_ANDROID_KEY_PASSWORD")
+        if (skyReleaseSigningReady) {
+            create("release") {
+                storeFile = file(skyReleaseStoreFile!!)
+                storePassword = skyReleaseStorePassword
+                keyAlias = skyReleaseKeyAlias
+                keyPassword = skyReleaseKeyPassword
+            }
         }
     }
 
     buildTypes {
         debug {
-            // The one-time .multi package is kept beside the older ephemeral T6
-            // install. All future builds use this same package ID and signer.
+            // Keep the isolated diagnostic install separate from the user's release app.
             applicationIdSuffix = ".multi"
-            signingConfig = signingConfigs.getByName("skyPersistent")
+            versionNameSuffix = "-multi"
+            manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST"
+        }
+        release {
+            if (skyReleaseSigningReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
             manifestPlaceholders["appLabel"] = "SKY MESSENGER"
         }
     }
