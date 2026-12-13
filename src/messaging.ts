@@ -1873,6 +1873,7 @@ WHERE conversation_uuid = ?
         const memberRowsPromise = adminRolesAvailable
           ? env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                account.is_verified AS is_verified,
                 avatar.updated_at AS avatar_updated_at,
                 COALESCE((
                   SELECT json_group_array(alias.alias_public_id)
@@ -1907,6 +1908,7 @@ WHERE conversation_uuid = ?
             `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
+              is_verified: number | string | boolean;
               avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "admin" | "member";
@@ -1914,6 +1916,7 @@ WHERE conversation_uuid = ?
             }>()
           : env.DB.prepare(`
               SELECT account.public_id, account.display_name,
+                account.is_verified AS is_verified,
                 avatar.updated_at AS avatar_updated_at,
                 COALESCE((
                   SELECT json_group_array(alias.alias_public_id)
@@ -1941,6 +1944,7 @@ WHERE conversation_uuid = ?
             `).bind(group.created_by, conversationId).all<{
               public_id: string;
               display_name: string;
+              is_verified: number | string | boolean;
               avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "member";
