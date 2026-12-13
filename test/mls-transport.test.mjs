@@ -1667,6 +1667,7 @@ class MemoryTransportDb {
       groupPendingInvites: structuredClone(this.groupPendingInvites),
       directDeviceMemberships: structuredClone(this.directDeviceMemberships),
       directDevicePendingInvites: structuredClone(this.directDevicePendingInvites),
+      deviceWelcomeDeliveries: structuredClone(this.deviceWelcomeDeliveries),
       deliveries: structuredClone(this.deliveries),
       exclusions: structuredClone(this.exclusions),
     };
@@ -1680,6 +1681,7 @@ class MemoryTransportDb {
       this.groupPendingInvites = snapshot.groupPendingInvites;
       this.directDeviceMemberships = snapshot.directDeviceMemberships;
       this.directDevicePendingInvites = snapshot.directDevicePendingInvites;
+      this.deviceWelcomeDeliveries = snapshot.deviceWelcomeDeliveries;
       this.deliveries = snapshot.deliveries;
       this.exclusions = snapshot.exclusions;
       throw error;
