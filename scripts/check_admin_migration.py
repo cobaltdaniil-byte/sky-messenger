@@ -210,7 +210,7 @@ assert connection.execute(
 ).fetchone() == (2,)
 assert connection.execute(
     "SELECT COUNT(*) FROM account_devices WHERE account_uuid IN ('owner-account', 'user-account') AND revoked_at IS NOT NULL"
-).fetchone() == (2,)
+).fetchone() == (4,)
 assert connection.execute(
     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'account_admin_roles_sync_admin_%'"
 ).fetchone() == (0,)
