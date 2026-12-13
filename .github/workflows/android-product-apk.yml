@@ -5,6 +5,7 @@ on:
     branches:
       - feature/vds-node-migration
       - fix/android-message-diagnostics-2026-12-13
+      - fix/android-chat-delivery-apk-2026-12-13
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
