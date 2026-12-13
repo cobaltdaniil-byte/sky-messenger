@@ -1185,7 +1185,7 @@ function createGroupSession(
         return {
           processed,
           acknowledged,
-          nextCursor: batch.deliveries.length > 0 ? nextCursor : batch.nextCursor,
+          nextCursor: batch.deliveries.length > 0 ? nextCursor : (batch.nextCursor ?? after ?? null),
         };
       });
     },

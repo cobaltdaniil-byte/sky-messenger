@@ -56,6 +56,7 @@ export interface GroupMemberEntry {
   public_id: string;
   display_name: string;
   avatar_updated_at?: number | string | null;
+  is_verified?: boolean | number | string | null;
   identity_public_ids?: string[];
   status: "joined" | "pending" | "not_joined";
   role: "owner" | "admin" | "member";

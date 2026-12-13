@@ -441,7 +441,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     });
     await assert.rejects(
       () => parallelManagerA.loadGroup(groupA.recordId),
-      /already open in another tab/u,
+      /Web Locks API did not grant the requested MLS group lock/u,
       "a second tab must not load a group while its MLS state lease is active",
     );
 

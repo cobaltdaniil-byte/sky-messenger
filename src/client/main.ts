@@ -3542,6 +3542,7 @@ const pendingGroupInviteCheckedAt = new Map<string, number>();
 const groupMemberSelections = new Map<string, string>();
 const groupMemberDisplayNames = new Map<string, Map<string, string>>();
 const groupMemberAvatarVersions = new Map<string, Map<string, number | null>>();
+const groupMemberVerified = new Map<string, Map<string, boolean>>();
 
 function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
@@ -5510,25 +5511,30 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     activeGroupMembersResult = result;
     const knownDisplayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
     const knownAvatarVersions = groupMemberAvatarVersions.get(conversationId) ?? new Map<string, number | null>();
+    const knownVerification = groupMemberVerified.get(conversationId) ?? new Map<string, boolean>();
     for (const member of result.members) {
       const displayName = member.display_name.trim();
       const avatarVersionValue = member.avatar_updated_at === null || member.avatar_updated_at === undefined
         ? null : Number(member.avatar_updated_at);
       const avatarVersion = avatarVersionValue !== null && Number.isSafeInteger(avatarVersionValue) && avatarVersionValue > 0
         ? avatarVersionValue : null;
+      const verified = Number(member.is_verified) === 1;
       if (displayName) {
         if (member.public_id) {
           knownDisplayNames.set(member.public_id, displayName);
           knownAvatarVersions.set(member.public_id, avatarVersion);
+          knownVerification.set(member.public_id, verified);
         }
         for (const identityPublicId of member.identity_public_ids ?? []) {
           knownDisplayNames.set(identityPublicId, displayName);
           knownAvatarVersions.set(identityPublicId, avatarVersion);
+          knownVerification.set(identityPublicId, verified);
         }
       }
     }
     groupMemberDisplayNames.set(conversationId, knownDisplayNames);
     groupMemberAvatarVersions.set(conversationId, knownAvatarVersions);
+    groupMemberVerified.set(conversationId, knownVerification);
     activeGroupRosterVerified = true;
     const pendingInviteIsThisAccount = Boolean(
       activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
@@ -5593,7 +5599,8 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     for (const member of result.members) {
       const item = document.createElement("div");
       item.className = "messenger-item group-member-item";
-      appendText(item, "strong", member.display_name || "Пользователь SKY");
+      const memberName = appendText(item, "strong", member.display_name || "Пользователь SKY");
+      if (Number(member.is_verified) === 1) memberName.append(createVerifiedBadge());
       appendText(item, "span", "SKY ID " + member.public_id, "item-meta");
       const roleText = member.role === "owner"
         ? "Создатель группы"
@@ -6569,7 +6576,7 @@ function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMes
   if (!authorsByDeliveryId?.size) return "";
   return [...authorsByDeliveryId.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName + ":" + (author.publicId ?? "") + ":" + String(author.avatarUpdatedAt ?? ""))
+    .map(([deliveryId, author]) => deliveryId + ":" + author.displayName + ":" + (author.publicId ?? "") + ":" + String(author.avatarUpdatedAt ?? "") + ":" + String(author.verified === true))
     .join("|");
 }
 
@@ -6599,6 +6606,7 @@ async function resolveGroupMessageAuthors(
 
   const displayNames = groupMemberDisplayNames.get(conversationId) ?? new Map<string, string>();
   const avatarVersions = groupMemberAvatarVersions.get(conversationId) ?? new Map<string, number | null>();
+  const verifiedByPublicId = groupMemberVerified.get(conversationId) ?? new Map<string, boolean>();
   const senderAccountByLeaf = new Map<number, string | null>();
   const manager = mlsGroupManager;
   let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
@@ -6626,6 +6634,7 @@ async function resolveGroupMessageAuthors(
         displayName,
         publicId: senderPublicId,
         avatarUpdatedAt: avatarVersions.get(senderPublicId) ?? null,
+        verified: verifiedByPublicId.get(senderPublicId) === true,
         isSelf: message.direction === "outbound"
       });
     }

@@ -69,7 +69,7 @@ test("direct and group chat MLS failures are visible and pending drafts are encr
   assert.match(main, /savePendingMessageDraft/);
   assert.match(main, /loadPendingMessageDraft/);
   assert.match(main, /ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ/);
-  assert.match(main, /mlsMessageForm\?\.requestSubmit\(\)/);
+  assert.match(main, /mlsMessageForm\.requestSubmit\(\)/);
 });
 
 

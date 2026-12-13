@@ -6,7 +6,7 @@ const main = readFileSync(new URL("../src/client/main.ts", import.meta.url), "ut
 
 test("a draft saved during Welcome acceptance is retried after the current send action unlocks", () => {
   assert.match(main, /schedulePendingMlsDraftAutoResume\(conversationId\);[\s\S]{0,220}return;/);
-  assert.match(main, /\.finally\(\(\) => \{\s*mlsMessageActionInFlight = false;\s*const conversationId = activeConversationId;\s*if \(conversationId\) schedulePendingMlsDraftAutoResume/);
+  assert.match(main, /\.finally\(\(\) => \{\s*mlsMessageActionInFlight\.delete\(conversationId\);\s*schedulePendingMlsDraftAutoResume\(conversationId\);/);
 });
 
 test("pending drafts auto-resume only after the same conversation is joined and no MLS work is active", () => {

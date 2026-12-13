@@ -29,3 +29,22 @@ test("MLS setup stays invisible and automatically resumes the direct-chat handsh
   assert.match(source, /scheduleMlsConversationSyncRetry\(conversation\.conversation_uuid\)/);
   assert.match(source, /retryDueMlsConversationSyncs\(\)/);
 });
+
+
+test("verified group members show a badge in the roster and beside every message author", async () => {
+  const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  const historyView = await readFile(new URL("../src/client/mls-history-view.ts", import.meta.url), "utf8");
+  const api = await readFile(new URL("../src/client/messaging-api.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
+
+  assert.ok(api.includes("is_verified?: boolean | number | string | null;"));
+  assert.ok(source.includes("const groupMemberVerified = new Map<string, Map<string, boolean>>();"));
+  assert.ok(source.includes("knownVerification.set(identityPublicId, verified);"));
+  assert.ok(source.includes("verified: verifiedByPublicId.get(senderPublicId) === true,"));
+  assert.ok(source.includes('if (Number(member.is_verified) === 1) memberName.append(createVerifiedBadge());'));
+  assert.ok(historyView.includes("if (authorInfo?.verified) {"));
+  assert.ok(historyView.includes('verifiedBadge.className = "verified-badge";'));
+  assert.ok(historyView.includes('verifiedBadge.setAttribute("aria-label", "Подтверждённый аккаунт");'));
+  assert.ok(styles.includes(".message-author .verified-badge"));
+  assert.ok(styles.includes(".message-author-name"));
+});
