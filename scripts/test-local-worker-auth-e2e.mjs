@@ -506,10 +506,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal((await inspectRememberedAccountKeyRecords(page)).length, 1,
       "Reload must preserve exactly one remembered account key");
 
-    // Logout lives in the Settings section header. Open Settings, then its
-    // Account tab; the settings home intentionally hides section-only actions.
+    // Logout lives in the three-dot menu on the Settings home screen.
+    // Keep the home screen open and expand its native details menu first.
     await page.locator('[data-main-nav="profile"]').click();
-    await page.locator("#settings-tab-account").click();
+    const settingsMoreMenu = page.locator(".settings-more-menu");
+    const settingsMoreSummary = settingsMoreMenu.locator("summary");
+    await settingsMoreSummary.waitFor({ state: "visible", timeout: 10000 });
+    await settingsMoreSummary.click();
+    assert.equal(
+      await settingsMoreMenu.evaluate((element) => element instanceof HTMLDetailsElement && element.open),
+      true,
+      "The Settings more-actions menu must open before logout",
+    );
     await page.locator("#logout-button").waitFor({ state: "visible", timeout: 10000 });
 
     // Explicit logout must revoke the cookie and delete the remembered local key.
