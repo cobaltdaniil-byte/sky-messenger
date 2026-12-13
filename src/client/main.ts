@@ -6214,8 +6214,22 @@ async function resumePendingDirectDeviceInvitation(
       }
     } catch (error) {
       const detail = formatMlsDiagnosticError(error);
+      const retryable = isRetryableMlsOutboxError(error);
+      recordMessagingDiagnostic(
+        retryable ? "warning" : "error",
+        "direct_device_invitation_recovery_failed",
+        detail,
+        { conversationKind: "direct", online: navigator.onLine },
+      );
       console.warn("[SKY] Persisted direct-device invitation recovery failed:", detail);
-      if (isRetryableMlsOutboxError(error)) {
+      if (activeConversationId === conversationId && activeConversation?.kind === "direct") {
+        setMlsMessageStatus(
+          "ОШИБКА MLS_DIRECT_DEVICE_WELCOME_RECOVERY: " + detail +
+          (retryable ? ". SKY повторит защищённое подключение автоматически." : ""),
+          "error",
+        );
+      }
+      if (retryable) {
         scheduleBackgroundGroupInvitationRetry(conversationId, 10_000);
       }
     } finally {
