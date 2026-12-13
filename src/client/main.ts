@@ -6009,7 +6009,15 @@ function queueBackgroundDirectDeviceInvitation(
         session.deviceId,
         conversation.other_public_id ?? undefined,
       );
-      if (!pendingDevicePackage) return;
+      if (!pendingDevicePackage) {
+        // Android WebView can miss the one-time conversation.changed event,
+        // or receive it before the target device publishes its KeyPackage.
+        // Retry the background reconciliation instead of stranding the join.
+        if (isSkyNativeAndroidApp) {
+          scheduleBackgroundGroupInvitationRetry(conversationId, 30_000);
+        }
+        return;
+      }
 
       // An existing direct-chat member can add either a sibling device or the
       // peer's newly registered device to the current MLS epoch.
@@ -6180,7 +6188,16 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
           if (directMlsInvitationsStarted.has(invitationKey)) return;
           directMlsInvitationsStarted.add(invitationKey);
           const invited = await inviteMlsKeyPackage(peerPackage);
-          if (!invited) directMlsInvitationsStarted.delete(invitationKey);
+          if (!invited) {
+            directMlsInvitationsStarted.delete(invitationKey);
+            if (isSkyNativeAndroidApp) {
+              scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
+            }
+          }
+        } else if (isSkyNativeAndroidApp) {
+          // A peer may publish its KeyPackage after the live event was missed.
+          // Recheck from the foreground APK with bounded exponential backoff.
+          scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
         }
         return;
       }
@@ -6214,12 +6231,17 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       // The first lookup can race the invitee's startup KeyPackage publication.
       // Keep reconciling with bounded backoff instead of waiting forever for
       // the one live invalidation event to arrive.
-      if (shouldRetryMlsGroupKeyPackageDiscovery(
-        conversation.kind,
-        activeInvitationRole,
-        pendingInvite.stage,
-        false,
-      )) {
+      if (
+        (isSkyNativeAndroidApp && pendingInvite.deviceRejoin === true) ||
+        shouldRetryMlsGroupKeyPackageDiscovery(
+          conversation.kind,
+          activeInvitationRole,
+          pendingInvite.stage,
+          false,
+        )
+      ) {
+        // Android rejoin is not creator-only: any currently joined group
+        // device must keep checking for the exact rejoining device's package.
         scheduleMlsConversationSyncRetry(conversation.conversation_uuid);
       }
       return;
@@ -7026,6 +7048,17 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     }
   }
 
+  if (
+    isSkyNativeAndroidApp &&
+    conversation.kind === "group" &&
+    activeGroupPendingRejoin &&
+    !activeMlsJoined
+  ) {
+    // Keep polling the current MLS epoch for a targeted Welcome. The old
+    // local epoch remains history-only until this exact device accepts it.
+    scheduleMlsConversationSyncRetry(conversationId);
+  }
+
   if (!directConversationSynced) await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
       mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
@@ -7098,6 +7131,15 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   }
   if (conversation.kind === "direct" && activeMlsJoined) {
     await refreshAvailableMlsKeyPackages();
+  } else if (
+    isSkyNativeAndroidApp &&
+    conversation.kind === "group" &&
+    activeMlsJoined &&
+    activeGroupMembersResult?.pendingInvite?.deviceRejoin === true
+  ) {
+    // Any joined Android group participant can coordinate a device Welcome;
+    // do not wait for the creator-only invitation role.
+    await refreshAvailableMlsKeyPackages();
   } else if (activeInvitationRole === "recipient") {
     if (!activeMlsJoined) await publishActiveMlsKeyPackage();
   } else if (shouldDiscoverMlsKeyPackages(
@@ -7109,6 +7151,12 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     // The creator looks for a package only while the exact serialized invite
     // is waiting for one. Stop polling as soon as Commit/Welcome advances it.
     await refreshAvailableMlsKeyPackages();
+  }
+
+  if (isSkyNativeAndroidApp && conversation.kind === "group" && activeMlsJoined) {
+    // A group device rejoin must still be found if WebSocket invalidation was
+    // missed. Only the currently open Android group is polled, with backoff.
+    scheduleMlsConversationSyncRetry(conversationId);
   }
 }
 
