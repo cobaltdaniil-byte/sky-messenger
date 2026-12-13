@@ -14,6 +14,7 @@ import com.sky.messenger.nativeapp.network.SkyNetworkException
 import com.sky.messenger.nativeapp.recovery.SkyRecoveryAuthNative
 import com.sky.messenger.nativeapp.recovery.SkyRecoveryPhrase
 import com.sky.messenger.nativeapp.security.EncryptedLocalValueStore
+import com.sky.messenger.nativeapp.security.SkyNativeDeviceRegistration
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 
@@ -64,6 +65,7 @@ class SkyNativeAuthRepository(context: Context) {
     )
     private val api = SkyAuthApi(http)
     private val vault = EncryptedLocalValueStore(appContext)
+    private val deviceRegistration = SkyNativeDeviceRegistration(http, vault)
     private val wordlist by lazy { SkyRecoveryPhrase.loadEnglishWordlist(appContext) }
     private val envelopes by lazy { SkyAccountKeyEnvelopeManager(wordlist) }
 
@@ -142,7 +144,8 @@ class SkyNativeAuthRepository(context: Context) {
                 recoveryPhrase = pending.recoveryPhrase,
                 privateProfile = profile,
             )
-            masterKey = material.masterKey
+            val accountMasterKey = material.masterKey
+            masterKey = accountMasterKey
             val recoveryPublicKey = SkyRecoveryAuthNative.derivePublicKey(
                 pending.recoveryPhrase,
                 wordlist,
@@ -159,7 +162,8 @@ class SkyNativeAuthRepository(context: Context) {
             )
 
             privateProfileBytes = profile.toString().toByteArray(StandardCharsets.UTF_8)
-            persistAuthenticatedMaterial(account.id, masterKey, privateProfileBytes)
+            persistAuthenticatedMaterial(account.id, accountMasterKey, privateProfileBytes)
+            deviceRegistration.ensureRegistered(account.id)
             return SkyNativeAuthSession(account, profile, recoveryConfigured = true)
         } catch (error: Exception) {
             http.sessionCookies.clearAccount()
@@ -200,18 +204,20 @@ class SkyNativeAuthRepository(context: Context) {
                 loginId = serverStart.loginId,
                 finishLoginRequest = opaqueFinish.finishLoginRequest,
             )
-            masterKey = envelopes.restoreMasterKeyFromPassword(
+            val accountMasterKey = envelopes.restoreMasterKeyFromPassword(
                 opaqueExportKey = opaqueFinish.exportKey,
                 envelope = SkyEncryptedEnvelope.fromJson(authenticated.passwordKeyEnvelope),
             )
+            masterKey = accountMasterKey
             val privateProfile = authenticated.privateProfileEnvelope?.let { encoded ->
                 envelopes.decryptPrivateProfile(
-                    masterKey,
+                    accountMasterKey,
                     SkyEncryptedEnvelope.fromJson(encoded),
                 )
             }
             privateProfileBytes = privateProfile?.toString()?.toByteArray(StandardCharsets.UTF_8)
-            persistAuthenticatedMaterial(authenticated.account.id, masterKey, privateProfileBytes)
+            persistAuthenticatedMaterial(authenticated.account.id, accountMasterKey, privateProfileBytes)
+            deviceRegistration.ensureRegistered(authenticated.account.id)
 
             return SkyNativeAuthSession(
                 account = authenticated.account,
@@ -235,6 +241,7 @@ class SkyNativeAuthRepository(context: Context) {
                 ?: throw SkyNativeAuthException("account_master_key_missing")
             try {
                 if (masterKey.size != 32) throw SkyNativeAuthException("account_master_key_invalid")
+                deviceRegistration.ensureRegistered(account.id)
             } finally {
                 masterKey.fill(0)
             }
