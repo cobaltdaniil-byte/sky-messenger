@@ -81,3 +81,15 @@ test("automatic setup exits after a foreground sync is deferred behind backgroun
   const afterSync = setup.slice(syncStart, syncEnd);
   assert.match(afterSync, /backgroundMlsSyncInFlight\.has\(conversationId\)/);
 });
+
+
+test("a fresh device publishes a same-account direct-chat Welcome package even when its account created the chat", () => {
+  const start = main.indexOf("async function publishActiveMlsKeyPackage(): Promise<void> {");
+  const end = main.indexOf("\n\n\nfunction updateMlsComposerAvailability", start);
+  assert.ok(start >= 0 && end > start, "direct-device KeyPackage publication helper must exist");
+  const publish = main.slice(start, end);
+  assert.match(publish, /const canPublishDirectDeviceJoin = conversation\?\.kind === "direct" && !activeMlsJoined/);
+  assert.match(publish, /activeInvitationRole !== "recipient" && !canPublishDirectDeviceJoin/);
+  assert.match(publish, /const isPendingRejoin = activeGroupPendingRejoin \|\| canPublishDirectDeviceJoin/);
+  assert.match(publish, /mls\.device_key_package_published/);
+});
