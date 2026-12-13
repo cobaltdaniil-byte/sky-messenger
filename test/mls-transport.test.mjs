@@ -899,9 +899,10 @@ class MemoryTransportDb {
         if (sql.startsWith("UPDATE mls_key_packages SET claimed_by_account_uuid")) {
           const [
             claimer, claimerDeviceId, claimedAt, id, now, excludedDeviceId,
-            requesterAccountUuid, peerJoinedAccountUuid, peerJoinedConversation,
+            requesterAccountUuid,
             pendingConversation, pendingAccountUuid,
             directPendingConversation, directSourceDeviceId, directSourceAccountUuid,
+            peerJoinedAccountUuid, peerJoinedConversation,
             requesterConversation, requesterAccountForMembership,
             groupConversation, requesterJoinedConversation, requesterJoinedAccount, requesterJoinedDevice,
             ownerConversation,
