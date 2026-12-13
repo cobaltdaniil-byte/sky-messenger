@@ -2,7 +2,6 @@ import "./styles.css";
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 import {
   copyMessagingDiagnosticReport,
-  hasMessagingDiagnostics,
   listMessagingDiagnostics,
   recordMessagingDiagnostic,
   saveMessagingDiagnosticReport,
