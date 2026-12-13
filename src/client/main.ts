@@ -5979,7 +5979,7 @@ function queueBackgroundDirectDeviceInvitation(
         conversationId,
         accountPublicId,
         session.deviceId,
-        conversation.other_public_id,
+        conversation.other_public_id ?? undefined,
       );
       if (!pendingDevicePackage) return;
 
