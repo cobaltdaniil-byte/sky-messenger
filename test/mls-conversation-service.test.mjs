@@ -673,7 +673,7 @@ test("an old local group state does not grant membership while this device await
       calls.push({ operation: "loadGroup", recordId });
       return group;
     },
-  }, conversationId);
+  }, conversationId, { requireFreshWelcome: true });
 
   assert.equal(result.joined, false,
     "A previous local ClientState must not unlock sending while a fresh Welcome is waiting for this device's KeyPackage");
