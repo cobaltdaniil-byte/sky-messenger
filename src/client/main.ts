@@ -5130,11 +5130,11 @@ let activeMlsInboxCursor: string | undefined;
 const mlsSyncInFlight = new Set<string>();
 const mlsSyncRetryTimers = new Map<string, number>();
 const mlsSyncRetrySchedules = new Map<string, { attempt: number; retryAt: number }>();
-let mlsPackageListBusy = false;
+const mlsPackageListInFlight = new Set<string>();
 const mlsSendInFlight = new Set<string>();
 const mlsInvitationInFlight = new Set<string>();
 let pendingActiveMlsSyncConversationId: string | null = null;
-let mlsKeyPackagePublishBusy = false;
+const mlsKeyPackagePublishInFlight = new Set<string>();
 let activeMlsJoined = false;
 const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
@@ -5315,7 +5315,8 @@ function setMlsInvitationBusy(conversationId: string, busy: boolean): void {
       Boolean(activeConversationId && mlsSyncInFlight.has(activeConversationId));
   }
   if (mlsRefreshPackagesButton) {
-    mlsRefreshPackagesButton.disabled = busy || mlsPackageListBusy;
+    mlsRefreshPackagesButton.disabled = busy ||
+      Boolean(activeConversationId && mlsPackageListInFlight.has(activeConversationId));
   }
   updateMlsComposerAvailability(activeMlsJoined);
 }
@@ -6347,11 +6348,13 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
   const conversation = activeConversation;
   const canCoordinateDirectDeviceJoin =
     conversation?.kind === "direct" && activeMlsJoined;
-  if (!manager || !conversation ||
+  const conversationId = conversation?.conversation_uuid;
+  if (!manager || !conversation || !conversationId ||
       (activeInvitationRole !== "initiator" && !canCoordinateDirectDeviceJoin) ||
-      !mlsKeyPackageList || !mlsSetupStatus || mlsPackageListBusy ||
-      isMlsInvitationBusy(conversation.conversation_uuid)) return;
-  mlsPackageListBusy = true;
+      !mlsKeyPackageList || !mlsSetupStatus ||
+      mlsPackageListInFlight.has(conversationId) ||
+      isMlsInvitationBusy(conversationId)) return;
+  mlsPackageListInFlight.add(conversationId);
   if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = true;
   mlsKeyPackageList.replaceChildren();
   if (conversation.kind === "group") {
@@ -6462,17 +6465,21 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       }
     }
   } finally {
-    mlsPackageListBusy = false;
-    if (mlsRefreshPackagesButton) mlsRefreshPackagesButton.disabled = false;
+    mlsPackageListInFlight.delete(conversation.conversation_uuid);
+    if (mlsRefreshPackagesButton) {
+      mlsRefreshPackagesButton.disabled = Boolean(
+        activeConversationId && mlsPackageListInFlight.has(activeConversationId),
+      );
+    }
   }
 }
 
 async function publishActiveMlsKeyPackage(): Promise<void> {
   const manager = mlsGroupManager;
   const conversation = activeConversation;
-  if (!manager || !conversation || activeInvitationRole !== "recipient" ||
-      !mlsSetupStatus || mlsKeyPackagePublishBusy || activeMlsJoined) return;
-  const conversationId = conversation.conversation_uuid;
+  const conversationId = conversation?.conversation_uuid;
+  if (!manager || !conversation || !conversationId || activeInvitationRole !== "recipient" ||
+      !mlsSetupStatus || mlsKeyPackagePublishInFlight.has(conversationId) || activeMlsJoined) return;
   const isPendingRejoin = activeGroupPendingRejoin;
   const publishedUntil = publishedMlsKeyPackages.get(conversationId) ?? 0;
   // A re-invited device's previous KeyPackage was consumed by its first
@@ -6482,7 +6489,7 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
   if (publishedUntil > Date.now() &&
       (!isPendingRejoin || rejoinPackageAlreadyPublished)) return;
 
-  mlsKeyPackagePublishBusy = true;
+  mlsKeyPackagePublishInFlight.add(conversationId);
   if (mlsPublishButton) mlsPublishButton.disabled = true;
   mlsSetupStatus.textContent = "Автоматически подготавливаем защищённую переписку…";
   try {
@@ -6503,8 +6510,12 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
       if (isRetryableMlsOutboxError(error)) scheduleMlsConversationSyncRetry(conversationId);
     }
   } finally {
-    mlsKeyPackagePublishBusy = false;
-    if (mlsPublishButton) mlsPublishButton.disabled = false;
+    mlsKeyPackagePublishInFlight.delete(conversationId);
+    if (mlsPublishButton) {
+      mlsPublishButton.disabled = Boolean(
+        activeConversationId && mlsKeyPackagePublishInFlight.has(activeConversationId),
+      );
+    }
   }
 }
 
@@ -7304,8 +7315,9 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
   if (!directConversationSynced) await syncActiveMlsConversation();
   if (activeConversationId !== conversationId || activeConversation !== conversation ||
       mlsSyncInFlight.has(conversationId) || isMlsSendBusy(conversationId) ||
-      isMlsInvitationBusy(conversationId) || mlsPackageListBusy ||
-      mlsKeyPackagePublishBusy) return;
+      isMlsInvitationBusy(conversationId) ||
+      mlsPackageListInFlight.has(conversationId) ||
+      mlsKeyPackagePublishInFlight.has(conversationId)) return;
 
   // The original creator device owns the initial MLS epoch. Create that
   // creator-only state immediately, instead of waiting for an invitee to open
