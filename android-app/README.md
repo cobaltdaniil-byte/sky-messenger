@@ -1,8 +1,8 @@
 # SKY Android application
 
-> **Migration status:** the 1.4.4 APK is a hybrid Capacitor/WebView client. It is not the fully native Android product requested for RuStore. Do not submit the current APK as the final native app.
+> **FROZEN — DO NOT MODIFY OR REBUILD.** SKY 1.4.4 is the last legacy Capacitor/WebView artifact. Keep the existing installation and its data intact. No further source changes, APK builds, packaging or distribution are allowed from this project.
 
-The Android-only migration plan and release gates are maintained in [docs/ANDROID_NATIVE_MIGRATION.md](../docs/ANDROID_NATIVE_MIGRATION.md).
+The new native Android product is developed separately under `native-android/`. Its rules are maintained in [docs/ANDROID_NATIVE_MIGRATION.md](../docs/ANDROID_NATIVE_MIGRATION.md).
 
 ## Existing hybrid runtime (kept only during migration)
 
@@ -11,7 +11,7 @@ The Android-only migration plan and release gates are maintained in [docs/ANDROI
 - The APK build compiles the Vite/TypeScript frontend and copies its HTML, JavaScript, CSS and static assets into the APK's Capacitor asset directory.
 - Kotlin modules currently provide AndroidKeyStore-backed device signing and native audio routing, while the main interface and client orchestration remain in the WebView.
 
-This runtime is retained temporarily so the current installed app is not replaced by an incomplete native client. It must not be described as a fully native implementation.
+This legacy runtime is frozen as-is. Do not use it as the foundation for new development. Do not launch another build from it.
 
 ## Product direction: native Android first, QR-paired web later
 
@@ -32,4 +32,4 @@ Do not switch the launcher activity, uninstall the existing app, clear applicati
 
 ## Build
 
-The existing workflow still builds the legacy hybrid APK until the native migration gates are complete. A successful legacy APK build is not evidence that the native migration is complete.
+The legacy APK workflow now refuses rebuilds. The 1.4.4 artifact is preserved; native builds must come from the separate `native-android/` project and its own workflow.
