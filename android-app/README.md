@@ -1,41 +1,29 @@
 # SKY Android application
 
-This is the installable Android client for SKY, not a PWA shortcut.
+> **Migration status:** the 1.4.4 APK is a hybrid Capacitor/WebView client. It is not the fully native Android product requested for RuStore. Do not submit the current APK as the final native app.
 
-## App contents
+The Android-only migration plan and release gates are maintained in [docs/ANDROID_NATIVE_MIGRATION.md](../docs/ANDROID_NATIVE_MIGRATION.md).
 
-- Application ID: `com.sky.messenger.app`; minimum Android API 33.
-- The APK contains the exact production client built from this repository. HTML, JavaScript, CSS, icons and static assets are stored inside the APK; starting the app does not download the website's JavaScript.
-- The local app content uses the HTTPS origin `https://msg.cobaltinc.ru`. Existing same-origin `/api` requests, authentication cookies and the WebSocket keep using the SKY server.
-- The native Kotlin `SkyNativeMlsKey` plugin keeps the device-signing private key in AndroidKeyStore. Only the opaque key handle, public key and signatures cross the WebView bridge.
-- The native Kotlin `SkyAudioRoute` plugin switches calls between the earpiece and the loudspeaker.
-- Camera and microphone permissions support the existing WebRTC voice/video calls.
-- The website PWA install prompt and service-worker registration are disabled inside the Android application. The website/iPhone PWA code path remains unchanged.
+## Existing hybrid runtime (kept only during migration)
 
-The UI is bundled locally; internet access is still required for account authentication, messaging, MLS synchronization, call signaling and other server-backed functions.
+- Application ID is assembled as `com.sky.messenger.app.multi` (base ID plus the existing debug suffix).
+- `MainActivity` currently extends Capacitor `BridgeActivity`.
+- The APK build compiles the Vite/TypeScript frontend and copies its HTML, JavaScript, CSS and static assets into the APK's Capacitor asset directory.
+- Kotlin modules currently provide AndroidKeyStore-backed device signing and native audio routing, while the main interface and client orchestration remain in the WebView.
+
+This runtime is retained temporarily so the current installed app is not replaced by an incomplete native client. It must not be described as a fully native implementation.
+
+## Native migration requirements
+
+- Native Kotlin UI, navigation, lifecycle, local persistence and Android integrations.
+- Native OPAQUE authentication that remains wire-compatible with the existing SKY server.
+- Native MLS that interoperates with the current RFC 9420/ts-mls implementation and uses the existing registered device identity for KeyPackage attestation.
+- Native API/WebSocket transport using AndroidKeyStore signatures.
+- Verified, lossless migration of the current installed user's account material, MLS state, history and queued drafts.
+- Stable application ID and persistent signing certificate for in-place upgrades.
+
+Do not switch the launcher activity, uninstall the existing app, clear application data, delete keys, reset MLS state, or publish an intermediate WebView APK as the native deliverable.
 
 ## Build
 
-From the repository root:
-
-```bash
-npm install --ignore-scripts --no-audit --no-fund
-npm run typecheck
-npm test
-npm run build
-node android-app/scripts/prepare-web-assets.mjs
-```
-
-With JDK 21, Android SDK 37 / Build Tools 37.0.0, and Gradle 9.8.2:
-
-```bash
-gradle --no-daemon -p android-app :app:assembleDebug
-```
-
-APK output:
-
-`android-app/app/build/outputs/apk/debug/app-debug.apk`
-
-GitHub Actions uploads the artifact `sky-messenger-android-apk` for 14 days.
-
-The initial artifact is debug-signed for device testing. A stable update/release signature needs a persistent keystore managed outside the repository; no signing key is committed to source control.
+The existing workflow still builds the legacy hybrid APK until the native migration gates are complete. A successful legacy APK build is not evidence that the native migration is complete.
