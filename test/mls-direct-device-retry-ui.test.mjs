@@ -30,3 +30,13 @@ test("KeyPackage lookup and publication busy state is scoped to the conversation
   assert.match(main, /mlsKeyPackagePublishInFlight\.has\(conversationId\)/);
   assert.doesNotMatch(main, /mlsPackageListBusy|mlsKeyPackagePublishBusy/);
 });
+
+
+test("automatic MLS setup survives reopening the same conversation object", () => {
+  const start = main.indexOf("async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {");
+  const end = main.indexOf("\nfunction conversationInitials", start);
+  assert.ok(start >= 0 && end > start);
+  const setup = main.slice(start, end);
+  assert.doesNotMatch(setup, /activeConversation !== conversation/);
+  assert.match(setup, /activeConversation\?\.conversation_uuid !== conversationId/);
+});
