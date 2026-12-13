@@ -4066,9 +4066,6 @@ function refreshMlsDiagnosticsControls(): void {
   mlsErrorConsoleEvents.replaceChildren(fragment);
 }
 
-window.addEventListener("sky:messaging-diagnostics-updated", refreshMlsDiagnosticsControls);
-refreshMlsDiagnosticsControls();
-
 mlsDiagnosticsSaveButton?.addEventListener("click", () => {
   try {
     saveMessagingDiagnosticReport();
@@ -5281,6 +5278,10 @@ const mlsInvitationInFlight = new Set<string>();
 let pendingActiveMlsSyncConversationId: string | null = null;
 const mlsKeyPackagePublishInFlight = new Set<string>();
 let activeMlsJoined = false;
+// Run the first render only after activeConversation and MLS state have left
+// their temporal dead zones during module initialization.
+window.addEventListener("sky:messaging-diagnostics-updated", refreshMlsDiagnosticsControls);
+refreshMlsDiagnosticsControls();
 const publishedMlsKeyPackages = new Map<string, number>();
 const pendingRejoinKeyPackagesPublished = new Set<string>();
 const directMlsInvitationsStarted = new Set<string>();
