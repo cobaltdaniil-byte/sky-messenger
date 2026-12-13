@@ -60,7 +60,7 @@ function expectTimestamp(record: ApiRecord, key: string): number {
 
 function expectDisplayLabel(record: ApiRecord, key: string, maximum: number): string {
   const value = record[key] ?? "";
-  if (typeof value !== "string" || value.length > maximum || /[\\u0000-\\u001f\\u007f]/u.test(value)) {
+  if (typeof value !== "string" || value.length > maximum || /[\u0000-\u001f\u007f]/u.test(value)) {
     throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректное название устройства.");
   }
   return value;
