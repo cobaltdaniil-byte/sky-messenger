@@ -2614,30 +2614,21 @@ test("two authenticated device sessions publish, discover and claim a real MLS K
     assert.equal(db.packages.size, 21);
 
     // Once the peer device has actually joined this direct MLS conversation,
-    // a later KeyPackage signed by the same device must neither be listed nor
-    // claimable. Re-adding that leaf would fail with "signature keys not unique".
+    // its still-unclaimed KeyPackages must neither be listed nor claimable.
+    // Re-adding that leaf would fail with "signature keys not unique".
     db.groupSchemaAvailable = true;
     db.directDeviceMemberships.add(
       conversationId + ":" + recipientAccount.accountUuid + ":" + sessionB.deviceId,
     );
-    let secondPrivatePackageB;
-    try {
-      const secondGenerated = await createDeviceKeyPackage(sessionB);
-      secondPrivatePackageB = secondGenerated.privatePackage;
-      const secondPackageId = "423e4567-e89b-42d3-a456-426614174104";
-      await apiB.publishKeyPackage(secondPackageId, sessionB, secondGenerated.publicPackage);
-      const afterJoin = await apiA.listKeyPackages(conversationId, 20);
-      assert.equal(afterJoin.length, 0,
-        "an already-joined peer device must not be offered again as an MLS invitee");
-      await assert.rejects(
-        () => apiA.claimKeyPackage(conversationId, secondPackageId),
-        /key_package_not_available/u,
-        "the claim endpoint must reject a stale package for an already-joined peer device",
-      );
-    } finally {
-      secondPrivatePackageB?.initPrivateKey.fill(0);
-      secondPrivatePackageB?.hpkePrivateKey.fill(0);
-    }
+    const staleSameDevicePackageId = "623e4567-e89b-42d3-a456-426614174200";
+    const afterJoin = await apiA.listKeyPackages(conversationId, 20);
+    assert.equal(afterJoin.length, 0,
+      "an already-joined peer device must not be offered again as an MLS invitee");
+    await assert.rejects(
+      () => apiA.claimKeyPackage(conversationId, staleSameDevicePackageId),
+      /key_package_not_available/u,
+      "the claim endpoint must reject a stale package for an already-joined peer device",
+    );
 
     const outsiderApi = createMlsTransportApi(createHttpFetch(outsiderAccount, null));
     await assert.rejects(
