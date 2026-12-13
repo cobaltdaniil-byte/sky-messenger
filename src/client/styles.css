@@ -7301,56 +7301,137 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.settings-home {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
 .settings-tabs {
   display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
   width: 100%;
-  gap: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0 0 1px;
-  border-bottom: 1px solid #e4eff6;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.settings-tabs::-webkit-scrollbar { display: none; }
-.settings-tabs [role="tab"] {
-  position: relative;
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 11px 13px;
+  flex-direction: column;
+  gap: 8px;
+  overflow: visible;
+  padding: 0;
   border: 0;
-  border-radius: 0;
-  color: #59788b;
-  background: transparent;
+}
+.settings-tabs [role="tab"] {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 18px;
+  align-items: center;
+  width: 100%;
+  min-height: 70px;
+  gap: 13px;
+  padding: 12px 14px;
+  border: 1px solid #e3edf4;
+  border-radius: 15px;
+  color: #284f66;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(42, 91, 120, .035);
   cursor: pointer;
   font: inherit;
-  font-size: .8rem;
-  font-weight: 650;
-  white-space: nowrap;
+  text-align: left;
+  white-space: normal;
+  transition: background .16s ease, border-color .16s ease, transform .16s ease;
 }
-.settings-tabs [role="tab"]::after {
-  position: absolute;
-  right: 12px;
-  bottom: -1px;
-  left: 12px;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: transparent;
-  content: "";
+.settings-tabs [role="tab"]:active { transform: scale(.992); }
+.settings-tab-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 14px;
+  color: #1687c5;
+  background: #edf8fe;
+}
+.settings-tab-icon svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings-tab-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.settings-tab-copy strong {
+  color: #294f65;
+  font-size: .9rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.settings-tab-copy small {
+  color: #7892a2;
+  font-size: .74rem;
+  font-weight: 450;
+  line-height: 1.35;
+}
+.settings-tab-chevron {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: #8ca4b3;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .settings-tabs [role="tab"][aria-selected="true"] {
-  border-color: transparent;
+  border-color: #b9dff3;
   color: #087fc5;
-  background: transparent;
-  box-shadow: none;
+  background: #f2faff;
+  box-shadow: 0 3px 12px rgba(22, 143, 212, .07);
 }
-.settings-tabs [role="tab"][aria-selected="true"]::after {
-  background: #168fd4;
+.settings-tabs [role="tab"][aria-selected="true"] .settings-tab-icon {
+  color: #087fc5;
+  background: #dff2fd;
+}
+.settings-section-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 15px;
+  padding: 3px 0 7px;
+}
+.settings-section-header[hidden] { display: none !important; }
+.settings-section-header h2 {
+  min-width: 0;
+  margin: 0;
+  color: #244e68;
+  font-size: 1.12rem;
+  font-weight: 750;
+}
+.settings-back-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px 8px 8px;
+  border: 1px solid #dcecf7;
+  border-radius: 12px;
+  color: #087fc5;
+  background: #f3faff;
+  cursor: pointer;
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 700;
+}
+.settings-back-button svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .settings-tabs [role="tab"]:focus-visible,
+.settings-back-button:focus-visible,
 .settings-more-menu > summary:focus-visible,
 .settings-logout-button:focus-visible {
   outline: 2px solid #168fd4;
@@ -7417,8 +7498,14 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   .settings-profile-copy .section-copy { display: none; }
   .settings-profile-id, .settings-profile-phone { font-size: .75rem; }
   .settings-more-menu > summary { width: 36px; height: 36px; }
-  .settings-tabs { gap: 5px; padding-bottom: 8px; }
-  .settings-tabs [role="tab"] { min-height: 38px; padding: 8px 12px; font-size: .78rem; }
+  .settings-home { gap: 12px; }
+  .settings-tabs { gap: 8px; padding: 0; }
+  .settings-tabs [role="tab"] { min-height: 66px; padding: 10px 11px; gap: 10px; }
+  .settings-tab-icon { width: 42px; height: 42px; border-radius: 13px; }
+  .settings-tab-copy strong { font-size: .86rem; }
+  .settings-tab-copy small { font-size: .71rem; }
+  .settings-section-header { gap: 10px; }
+  .settings-section-header h2 { font-size: 1.02rem; }
   .settings-view .settings-identity-panel,
   .settings-view .settings-theme-panel,
   .settings-view .settings-privacy-panel,
