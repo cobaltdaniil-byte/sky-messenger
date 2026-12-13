@@ -34,15 +34,9 @@ jobs:
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-37.0 build-tools;37.0.0"
+          packages: "platforms;android-37.2 build-tools;37.0.0"
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
-
-      - name: Add Android SDK 37 platform directory alias
-        run: |
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          fi
 
       - name: Set up Gradle 9.8.1
         uses: gradle/actions/setup-gradle@v6
