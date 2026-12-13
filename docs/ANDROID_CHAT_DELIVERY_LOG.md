@@ -231,3 +231,10 @@ The installable Android APK must reliably send and receive both direct (one-to-o
 - Replacement run `49107129026` is active on commit `97be020912a23f78fab5ee46dc7e4d97b67e0e28`.
 - Replacement run has completed Node setup, dependency installation and Chromium installation; isolated local Worker/D1 preparation was active at the latest status check.
 - No three-user send/receive result is available yet.
+
+
+## Checkpoint: replacement validation active; PR remains isolated
+- Current run `49107129026` remains in the combined `npm run check` step; no failed step has been reported at this status check.
+- It runs on test-harness fix commit `97be020912a23f78fab5ee46dc7e4d97b67e0e28`.
+- PR #21 is still open and Draft; its head matches repair branch head `6a5cc2233cfe1d97bfde54849c18ea639ad63027`; base is the Android diagnostic branch `fix/android-message-diagnostics-2026-12-13`.
+- PR #21 is not merged. No main/VDS/production changes, deployment or APK build have been made.
