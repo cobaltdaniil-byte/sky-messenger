@@ -73,9 +73,9 @@ function normalizeDeviceType(
   browserName = "",
 ): ManagedDevice["deviceType"] {
   if (value === "browser" &&
-      (/^Android(?:\\s|$)/iu.test(platformName) ||
+      (/^Android(?:\s|$)/iu.test(platformName) ||
        browserName === "Приложение SKY")) {
-    return /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(modelName) ? "tablet" : "phone";
+    return /\bTablet\b|SM-T[0-9]|SM-X[0-9]/iu.test(modelName) ? "tablet" : "phone";
   }
   if (value === "unknown" || value === "phone" || value === "tablet" ||
       value === "computer" || value === "browser") return value;

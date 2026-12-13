@@ -59,9 +59,9 @@ export function createDeviceDisplayMetadata(
       .filter((part, index, all) => index === 0 || part.toLowerCase() !== all[0]?.toLowerCase())
       .join(" ");
     const release = cleanLabel(nativeAndroid?.androidRelease, 20) ||
-      cleanLabel(ua.match(/Android\\s+([0-9.]+)/iu)?.[1], 20);
+      cleanLabel(ua.match(/Android\s+([0-9.]+)/iu)?.[1], 20);
     const isTablet = nativeAndroid?.isTablet ??
-      /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(ua);
+      /\bTablet\b|SM-T[0-9]|SM-X[0-9]/iu.test(ua);
     return {
       deviceType: isTablet ? "tablet" : "phone",
       platformName: release ? "Android " + release : "Android",
@@ -79,9 +79,9 @@ export function createDeviceDisplayMetadata(
   if (/Android/iu.test(ua)) {
     const release = cleanLabel(ua.match(/Android\s+([0-9.]+)/iu)?.[1], 20);
     return {
-      deviceType: /Mobile|\\bwv\\b/iu.test(ua)
+      deviceType: /Mobile|\bwv\b/iu.test(ua)
         ? "phone"
-        : /\\bTablet\\b|SM-T[0-9]|SM-X[0-9]/iu.test(ua) ? "tablet" : "tablet",
+        : "tablet",
       platformName: release ? "Android " + release : "Android",
       modelName: androidModelFromUserAgent(ua) || "Android-устройство",
       browserName: browserName(ua),
