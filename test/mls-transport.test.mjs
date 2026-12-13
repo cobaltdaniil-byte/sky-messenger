@@ -926,7 +926,7 @@ class MemoryTransportDb {
             directPending.sourceDeviceId === directSourceDeviceId &&
             directSourceJoined;
           const peerDeviceAlreadyJoined = Boolean(
-            item && item.accountUuid !== requesterAccountUuid &&
+            item && item.accountUuid !== peerJoinedAccountUuid &&
             db.directDeviceMemberships.has(
               peerJoinedConversation + ":" + item.accountUuid + ":" + item.deviceId,
             ),
