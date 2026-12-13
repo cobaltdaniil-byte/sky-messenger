@@ -2744,9 +2744,11 @@ async function runThreeUserPwaMessagingE2E(
       "The group create button must be enabled after choosing an accepted contact");
     e2eStage = "first group create submission / simulated lost response";
     const firstGroupCreateResponsePromise = pageB.waitForResponse((response) => {
-      const responsePath = new URL(response.url()).pathname.replace(/\\/+$/u, "");
-      return responsePath.endsWith("/api/v1/conversations/groups") &&
-        response.request().method() === "POST";
+      const responsePath = new URL(response.url()).pathname;
+      return (
+        responsePath.endsWith("/api/v1/conversations/groups") ||
+        responsePath.endsWith("/api/v1/conversations/groups/")
+      ) && response.request().method() === "POST";
     });
     await pageB.locator("#group-create-submit").click();
     const firstGroupCreateResponse = await firstGroupCreateResponsePromise;
