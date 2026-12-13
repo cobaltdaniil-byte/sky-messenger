@@ -5548,6 +5548,13 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         contact.other_public_id === selectedMemberPublicId)) {
         groupMemberAddSelect.value = selectedMemberPublicId;
         groupMemberSelections.set(conversationId, selectedMemberPublicId);
+      } else if (selectedMemberPublicId && acceptedContacts.some((contact) =>
+        contact.status === "accepted" && contact.other_public_id === selectedMemberPublicId)) {
+        // A transient roster response may still show this contact as joined
+        // while a removal/re-invite transition is settling. Keep the explicit
+        // local choice; a later confirmed roster can restore it when the
+        // contact becomes addable again. Successful Add clears this marker.
+        groupMemberSelections.set(conversationId, selectedMemberPublicId);
       } else {
         groupMemberSelections.delete(conversationId);
       }
