@@ -20,7 +20,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 5 Device identity | PARTIAL | Native AndroidKeyStore device signer and request proof; live device registration interop remains unverified. |
 | 6 OPAQUE auth | PARTIAL/BLOCKED | Rust/JNI protocol implementation builds; deployed server interop not tested. Independent OPAQUE server public-key pin is not yet available in trusted build configuration, so auth must remain disabled. |
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
-| 8 Contacts | NOT STARTED | No functional screens or live requests yet. |
+| 8 Contacts | PARTIAL | Runtime READ_CONTACTS permission and native phonebook reader/display in Contacts tab; names and phone numbers remain local. Phone-number account discovery/sync is not implemented. | No functional screens or live requests yet. |
 | 9 E2EE one-to-one messages | NOT STARTED | Requires native MLS interoperability and device registration. |
 | 10 Reliable chat | NOT STARTED | Durable outbox/inbox, receipts and drafts not wired. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
@@ -52,3 +52,11 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - `showNewMessage(conversationId, messageId, senderDisplayName, preview)` is the notification entry point after a message is authenticated and decrypted. The native message receive/decrypt pipeline is not implemented yet, so message notifications are not yet triggered by live messages.
 - Notifications use private lock-screen visibility and a redacted public version.
 - **Background/terminated delivery remains blocked:** Firebase Cloud Messaging client registration and trusted server-side push dispatch are not configured. A notification channel alone cannot receive events while Android has stopped the app process. Do not claim reliable push delivery until device token registration, server dispatch, and real-device background tests pass.
+
+### Local phonebook access
+
+- Android manifest declares `READ_CONTACTS`; the permission is requested only when the user opens Contacts and chooses **Разрешить доступ к контактам**.
+- Native code reads contact display names and saved phone numbers through `ContactsContract.CommonDataKinds.Phone`.
+- Entries are grouped by contact and duplicate phone rows are removed. A manual refresh is available.
+- The address book is not uploaded, hashed, cached on a server, or written into SKY account storage. No `READ_PHONE_NUMBERS` permission is requested because that permission is for the handset's own subscription number, not address-book entries.
+- Discovering which saved phone numbers belong to SKY accounts requires a separate privacy-preserving server protocol and user-visible sync control; the current profile route accepts public SKY IDs, not phonebook numbers.
