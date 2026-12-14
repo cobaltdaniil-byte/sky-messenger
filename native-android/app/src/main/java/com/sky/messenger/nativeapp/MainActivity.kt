@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -538,6 +540,8 @@ private fun NativeChatsScreen(
     var loading by remember { mutableStateOf(false) }
     var runtimeReady by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+    var conversationReady by remember { mutableStateOf(false) }
+    var chatCategory by rememberSaveable(session.account.id) { mutableStateOf("common") }
     var messageDraft by rememberSaveable(session.account.id, selectedConversationId) {
         mutableStateOf("")
     }
@@ -559,8 +563,7 @@ private fun NativeChatsScreen(
     val selectedConversation = conversations.firstOrNull {
         it.id == selectedConversationId
     }
-    val chatCanSend = runtimeReady && !sending && messageDraft.isNotBlank() &&
-        (chatStatus.startsWith("Защищ") || chatStatus.startsWith("Сообщение"))
+    val chatCanSend = runtimeReady && conversationReady && !sending && messageDraft.isNotBlank()
 
     suspend fun refreshConversations() {
         try {
@@ -575,6 +578,7 @@ private fun NativeChatsScreen(
         try {
             val result = runtime.syncConversation(conversationId, kind)
             messages = result.messages
+            conversationReady = result.status == "ready"
             chatStatus = when (result.status) {
                 "ready" -> if (result.messages.isEmpty()) {
                     "Защищённое подключение готово. Здесь пока нет сообщений."
@@ -599,6 +603,7 @@ private fun NativeChatsScreen(
                 result = result,
             )
         } catch (failure: Exception) {
+            conversationReady = false
             error = "Не удалось синхронизировать переписку: ${nativeMessagingError(failure)}"
             diagnosticVisible = true
             diagnosticText = formatNativeMlsDiagnostic(
@@ -635,6 +640,7 @@ private fun NativeChatsScreen(
         val selected = selectedConversationId
         if (selected != null && runtimeReady) {
             loading = true
+            conversationReady = false
             error = null
             refreshOpenConversation(selected)
             loading = false
@@ -643,7 +649,7 @@ private fun NativeChatsScreen(
         }
     }
 
-    DisposableEffect(api, runtime) {
+    DisposableEffect(api, runtime, selectedConversationId, selectedConversation?.kind) {
         val socket = api.openLiveEvents { changedConversationId ->
             scope.launch {
                 refreshConversations()
@@ -704,6 +710,7 @@ private fun NativeChatsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    conversationReady = false
                                     selectedConversationId = conversation.id
                                     error = null
                                 },
@@ -877,6 +884,7 @@ private fun NativeChatsScreen(
                                 displayStatus = result.detail ?: result.status,
                                 result = result,
                             )
+                            conversationReady = result.status == "ready"
                             if (result.status == "ready") {
                                 messageDraft = ""
                                 chatStatus = "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
@@ -884,6 +892,7 @@ private fun NativeChatsScreen(
                                 chatStatus = result.detail ?: "Сообщение сохранено локально; ожидаем защищённое подключение."
                             }
                         } catch (failure: Exception) {
+                            conversationReady = false
                             error = "Не удалось отправить сообщение: ${nativeMessagingError(failure)}"
                             chatStatus = "Отправка не завершена."
                             diagnosticVisible = true
