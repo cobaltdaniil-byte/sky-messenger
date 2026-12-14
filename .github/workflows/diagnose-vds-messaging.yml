@@ -82,6 +82,31 @@ jobs:
           echo "=== service state ==="
           systemctl is-active sky-messenger || true
           systemctl show sky-messenger -p ActiveState -p ActiveEnterTimestamp -p MainPID --no-pager || true
+
+          echo "=== deployed checkout revision ==="
+          git -C /opt/sky-messenger/vds-migration rev-parse --short HEAD 2>/dev/null || echo "checkout_revision_unavailable"
+          echo "=== optional FCM runtime configuration (presence only; no values are printed) ==="
+          PUSH_ENV=/etc/sky-messenger/push.env
+          if [[ -f "$PUSH_ENV" ]]; then
+            stat -c 'push_env_permissions=%a:%U:%G' "$PUSH_ENV"
+            for name in FCM_PROJECT_ID FCM_SERVICE_ACCOUNT_EMAIL FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64 PUSH_TOKEN_ENCRYPTION_KEY_B64; do
+              value="$(sed -n "s/^$name=//p" "$PUSH_ENV" | head -n 1)"
+              if [[ -n "$value" ]]; then
+                echo "$name=present"
+              else
+                echo "$name=missing"
+              fi
+              unset value
+            done
+          else
+            echo "push_env_file=missing"
+          fi
+          echo "=== service environment wiring (names only) ==="
+          if grep -q 'EnvironmentFile=-/etc/sky-messenger/push.env' /etc/systemd/system/sky-messenger.service 2>/dev/null; then
+            echo "push_env_wired=present"
+          else
+            echo "push_env_wired=missing"
+          fi
           echo "=== localhost health ==="
           curl --silent --show-error --max-time 10 http://127.0.0.1:3000/health || true
           echo
