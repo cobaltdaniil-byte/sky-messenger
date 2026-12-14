@@ -69,10 +69,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private val SkyBlue = Color(0xFF55A8E8)
-private val SkyInk = Color(0xFF203449)
-private val SkyMuted = Color(0xFF718397)
-private val SkyBackground = Color(0xFFF7FAFD)
+private val SkyBlue = SkyLuxuryPalette.blue
+private val SkyInk = SkyLuxuryPalette.ink
+private val SkyMuted = SkyLuxuryPalette.muted
+private val SkyBackground = SkyLuxuryPalette.background
 private const val SKY_NOTIFICATION_PERMISSION_REQUEST = 4017
 private val SKY_NOTIFICATION_CONVERSATION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
 
@@ -96,17 +96,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), SKY_NOTIFICATION_PERMISSION_REQUEST)
         }
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = SkyBlue,
-                    onPrimary = Color.White,
-                    background = SkyBackground,
-                    onBackground = SkyInk,
-                    surface = Color.White,
-                    onSurface = SkyInk,
-                    secondary = SkyBlue,
-                ),
-            ) {
+            SkyLuxuryTheme {
                 SkyNativeRoot(
                     notificationConversationId = pendingNotificationConversationId,
                     onNotificationHandled = { pendingNotificationConversationId = null },
@@ -418,70 +408,112 @@ private fun NativeAuthenticatedShell(
     notificationConversationId: String?,
     onNotificationHandled: () -> Unit,
 ) {
+    var selectedSettingsPage by rememberSaveable(session.account.id) { mutableStateOf<String?>(null) }
+
     LaunchedEffect(notificationConversationId) {
-        if (notificationConversationId != null) onDestinationChange(0)
+        if (notificationConversationId != null) {
+            onDestinationChange(0)
+            selectedSettingsPage = null
+        }
     }
-    val destinations = listOf("Чаты", "Контакты", "Звонки", "Настройки")
+
+    LaunchedEffect(selectedDestination) {
+        if (selectedDestination != 3) selectedSettingsPage = null
+    }
+
     Scaffold(
-        containerColor = SkyBackground,
+        containerColor = SkyLuxuryPalette.background,
         bottomBar = {
-            NavigationBar(containerColor = Color.White) {
-                destinations.forEachIndexed { index, label ->
-                    NavigationBarItem(
-                        selected = selectedDestination == index,
-                        onClick = { onDestinationChange(index) },
-                        icon = { Text(listOf("●", "◉", "⌕", "⚙")[index], fontSize = 19.sp) },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            SkyLuxuryBottomBar(
+                selectedDestination = selectedDestination,
+                onDestinationChange = onDestinationChange,
+            )
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(22.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            Text("SKY", color = SkyBlue, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text(destinations[selectedDestination], color = SkyInk, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(18.dp))
-            Text("Аккаунт: ${session.account.name}", color = SkyInk, fontWeight = FontWeight.Medium)
-            Text("ID: ${session.account.id}", color = SkyMuted, fontSize = 13.sp)
-            Spacer(Modifier.height(18.dp))
-            when (selectedDestination) {
-                1 -> PhonebookContactsScreen(
-                    session = session,
-                    modifier = Modifier.weight(1f),
+            SkyLuxuryProfileHeader(
+                displayName = session.account.name,
+                skyId = session.account.id,
+                verified = session.account.verified,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+
+            if (selectedDestination == 3 && selectedSettingsPage != null) {
+                TextButton(onClick = { selectedSettingsPage = null }) {
+                    Text("‹  Все настройки", color = SkyLuxuryPalette.gold, fontWeight = FontWeight.SemiBold)
+                }
+                when (selectedSettingsPage) {
+                    "privacy" -> PhoneDiscoverySettingsScreen(
+                        session = session,
+                        modifier = Modifier.weight(1f),
+                    )
+                    else -> SkySettingsDetailPage(
+                        page = selectedSettingsPage ?: "about",
+                        session = session,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Text(
+                    listOf("Общение", "Контакты", "Звонки", "Настройки")[selectedDestination.coerceIn(0, 3)],
+                    color = SkyLuxuryPalette.ink,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 14.dp),
                 )
-                3 -> PhoneDiscoverySettingsScreen(
-                    session = session,
-                    modifier = Modifier.weight(1f),
-                )
-                0 -> NativeChatsScreen(
-                    authRepository = authRepository,
-                    session = session,
-                    notificationConversationId = notificationConversationId,
-                    onNotificationHandled = onNotificationHandled,
-                    modifier = Modifier.weight(1f),
-                )
-                else -> Text(
-                    when (selectedDestination) {
-                        2 -> "Аудиозвонки пока отключены: нельзя запускать вызов без проверенной привязки медиаключей к устройствам."
-                        else -> "Нативная защищённая сессия активна на этом устройстве."
-                    },
-                    color = SkyMuted,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
-                )
+
+                when (selectedDestination) {
+                    0 -> NativeChatsScreen(
+                        authRepository = authRepository,
+                        session = session,
+                        notificationConversationId = notificationConversationId,
+                        onNotificationHandled = onNotificationHandled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    1 -> PhonebookContactsScreen(
+                        session = session,
+                        modifier = Modifier.weight(1f),
+                    )
+                    2 -> Surface(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        shape = RoundedCornerShape(24.dp),
+                        color = SkyLuxuryPalette.surface,
+                        border = BorderStroke(1.dp, SkyLuxuryPalette.border),
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Text("Звонки", color = SkyLuxuryPalette.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Звонки появятся после завершения проверки защищённой привязки медиасессии к устройствам.",
+                                color = SkyLuxuryPalette.muted,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                            )
+                        }
+                    }
+                    else -> SkySettingsMenu(
+                        session = session,
+                        onSelect = { selectedSettingsPage = it },
+                        onLogout = onLogout,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
+
             if (message != null) {
-                Spacer(Modifier.height(12.dp))
-                Text(message, color = Color(0xFFB3261E), fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    message,
+                    color = SkyLuxuryPalette.danger,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
             }
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = onLogout) { Text("Выйти") }
         }
     }
 }
