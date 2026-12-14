@@ -16,7 +16,21 @@ import {
   mlsInvitationOperationRecordId,
 } from "./mls-invitation-ledger.js";
 import type { MlsInvitationOperation } from "./mls-invitation-ledger.js";
-import { androidDiagnostics } from "./android-diagnostics.js";
+
+function logAndroidDiagnostic(
+  category: string,
+  event: string,
+  metadata: Record<string, string | number | boolean | null> = {},
+  severity: "debug" | "info" | "warning" | "error" = "info",
+  correlationId?: string,
+): void {
+  if (import.meta.env["VITE_SKY_ANDROID_DIAGNOSTICS"] !== "1") return;
+  void import("./android-diagnostics.js").then(({ androidDiagnostics }) => {
+    logAndroidDiagnostic(category, event, metadata, severity, correlationId);
+  }).catch(() => {
+    // Diagnostic capture is best-effort and must never block MLS.
+  });
+}
 
 const CONVERSATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -465,31 +479,31 @@ export async function acceptPendingMlsWelcomes(
     throw new Error("Invalid MLS Welcome page size");
   }
 
-  androidDiagnostics.log("mls-welcome", "welcome_queue_poll_started", { conversationId, count: limit });
+  logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_started", { conversationId, count: limit });
   const pending = await manager.listPendingWelcomes(conversationId, limit, after);
-  androidDiagnostics.log("mls-welcome", "welcome_queue_poll_completed", { conversationId, count: pending.length });
+  logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_completed", { conversationId, count: pending.length });
   const acceptedWelcomes: PendingMlsWelcome[] = [];
   const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
     const operationId = "welcome-" + Math.random().toString(36).slice(2, 12);
-    androidDiagnostics.log("mls-welcome", "welcome_processing_started", { conversationId }, "debug", operationId);
+    logAndroidDiagnostic("mls-welcome", "welcome_processing_started", { conversationId }, "debug", operationId);
     try {
       await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId, after);
       acceptedWelcomes.push(welcome);
-      androidDiagnostics.log("mls-welcome", "welcome_accepted", { conversationId }, "info", operationId);
+      logAndroidDiagnostic("mls-welcome", "welcome_accepted", { conversationId }, "info", operationId);
     } catch (error) {
       const details = error instanceof Error ? error : new Error(String(error));
       // Legacy account-level receipts may be backfilled to multiple active devices.
       // Only the device with the matching private KeyPackage can accept a Welcome.
       if (error instanceof MlsWelcomeKeyPackageNotFoundError) {
         skippedWelcomes.push(welcome);
-        androidDiagnostics.log("mls-welcome", "welcome_skipped_key_package_not_found", {
+        logAndroidDiagnostic("mls-welcome", "welcome_skipped_key_package_not_found", {
           conversationId, errorName: details.name, errorCode: "mls_welcome_key_package_not_found",
           errorMessage: details.message, stack: details.stack || "",
         }, "warning", operationId);
         continue;
       }
-      androidDiagnostics.log("mls-welcome", "welcome_processing_failed", {
+      logAndroidDiagnostic("mls-welcome", "welcome_processing_failed", {
         conversationId,
         errorName: details.name,
         errorCode: "mls_welcome_accept_failed",
@@ -588,15 +602,15 @@ export async function flushMlsConversationOutbox(
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
-  androidDiagnostics.log("mls-outbox", "flush_started", { conversationId });
+  logAndroidDiagnostic("mls-outbox", "flush_started", { conversationId });
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
-    androidDiagnostics.log("mls-outbox", "flush_blocked_no_local_group", { conversationId }, "warning");
+    logAndroidDiagnostic("mls-outbox", "flush_blocked_no_local_group", { conversationId }, "warning");
     return 0;
   }
   try {
     const delivered = await group.flushOutbox(conversationId);
-    androidDiagnostics.log("mls-outbox", "flush_completed", { conversationId, count: delivered });
+    logAndroidDiagnostic("mls-outbox", "flush_completed", { conversationId, count: delivered });
     return delivered;
   } finally {
     await group.close();
@@ -618,15 +632,15 @@ export async function queueMlsConversationMessage(
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
-  androidDiagnostics.log("mls-message", "encryption_queue_started", { conversationId, count: message.byteLength });
+  logAndroidDiagnostic("mls-message", "encryption_queue_started", { conversationId, count: message.byteLength });
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
-    androidDiagnostics.log("mls-message", "encryption_blocked_no_local_group", { conversationId }, "error");
+    logAndroidDiagnostic("mls-message", "encryption_blocked_no_local_group", { conversationId }, "error");
     throw new Error("This device has not joined the MLS conversation");
   }
   try {
     await group.send(message, authenticatedData, conversationId);
-    androidDiagnostics.log("mls-message", "encrypted_and_queued", { conversationId, count: message.byteLength });
+    logAndroidDiagnostic("mls-message", "encrypted_and_queued", { conversationId, count: message.byteLength });
   } finally {
     await group.close();
   }
@@ -668,7 +682,7 @@ export async function syncMlsConversation(
     throw new Error("Invalid stored MLS message page size");
   }
 
-  androidDiagnostics.log("mls-sync", "sync_started", {
+  logAndroidDiagnostic("mls-sync", "sync_started", {
     conversationId,
     operation: "sync_direct_or_group_inbox",
     count: deliveryLimit,
@@ -678,7 +692,7 @@ export async function syncMlsConversation(
   );
   const acceptedWelcomes = welcomes.acceptedWelcomes;
   const skippedWelcomes = welcomes.skippedWelcomes;
-  androidDiagnostics.log("mls-welcome", "pending_welcomes_processed", {
+  logAndroidDiagnostic("mls-welcome", "pending_welcomes_processed", {
     conversationId,
     processed: acceptedWelcomes.length + skippedWelcomes.length,
     count: acceptedWelcomes.length,
@@ -686,7 +700,7 @@ export async function syncMlsConversation(
   }, skippedWelcomes.length > 0 ? "warning" : "info");
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
-    androidDiagnostics.log("mls-sync", "local_group_state_missing", { conversationId }, "warning");
+    logAndroidDiagnostic("mls-sync", "local_group_state_missing", { conversationId }, "warning");
     return {
       joined: false,
       acceptedWelcomes,
@@ -699,15 +713,15 @@ export async function syncMlsConversation(
   }
 
   try {
-    androidDiagnostics.log("mls-sync", "inbox_poll_started", { conversationId, count: deliveryLimit });
+    logAndroidDiagnostic("mls-sync", "inbox_poll_started", { conversationId, count: deliveryLimit });
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
-    androidDiagnostics.log("mls-sync", "inbox_poll_completed", {
+    logAndroidDiagnostic("mls-sync", "inbox_poll_completed", {
       conversationId,
       processed: sync.processed,
       acknowledged: sync.acknowledged,
     });
     const messages = await group.listStoredMessages(conversationId, messageLimit);
-    androidDiagnostics.log("mls-sync", "local_history_loaded", { conversationId, count: messages.length });
+    logAndroidDiagnostic("mls-sync", "local_history_loaded", { conversationId, count: messages.length });
     // A skipped Welcome may belong to a sibling device of an account that is
     // already a member. Only gate the existing local state when the Worker has
     // confirmed that this account is specifically waiting to rejoin this group.
