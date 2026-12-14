@@ -2,8 +2,11 @@ package com.sky.messenger.nativeapp
 
 import android.Manifest
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -507,6 +510,8 @@ private fun NativeChatsScreen(
     }
     var chatStatus by remember { mutableStateOf("Подготавливаем защищённые переписки…") }
     var error by remember { mutableStateOf<String?>(null) }
+    var diagnosticText by remember { mutableStateOf("") }
+    var diagnosticVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(notificationConversationId) {
         val target = notificationConversationId
@@ -551,8 +556,26 @@ private fun NativeChatsScreen(
                     ?: "Локальное MLS-состояние отсутствует. Нужен персональный Welcome."
                 else -> "Ожидаем защищённое подключение."
             }
+            diagnosticVisible = result.status != "ready"
+            diagnosticText = formatNativeMlsDiagnostic(
+                operation = "sync",
+                conversationId = conversationId,
+                kind = kind,
+                runtimeReady = runtimeReady,
+                displayStatus = chatStatus,
+                result = result,
+            )
         } catch (failure: Exception) {
             error = "Не удалось синхронизировать переписку: ${nativeMessagingError(failure)}"
+            diagnosticVisible = true
+            diagnosticText = formatNativeMlsDiagnostic(
+                operation = "sync",
+                conversationId = conversationId,
+                kind = kind,
+                runtimeReady = runtimeReady,
+                displayStatus = chatStatus,
+                failure = failure,
+            )
         }
     }
 
@@ -682,6 +705,7 @@ private fun NativeChatsScreen(
                     selectedConversationId = null
                     messageDraft = ""
                     error = null
+                    diagnosticVisible = false
                 }) {
                     Text("‹ Все чаты")
                 }
@@ -702,6 +726,42 @@ private fun NativeChatsScreen(
                 lineHeight = 17.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
+
+            if (diagnosticVisible && diagnosticText.isNotBlank()) {
+                Surface(
+                    color = Color(0xFFF0F7FC),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            "Диагностика защищённого подключения",
+                            color = SkyInk,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        )
+                        OutlinedTextField(
+                            value = diagnosticText,
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            minLines = 4,
+                            maxLines = 7,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("SKY MLS diagnostic", diagnosticText))
+                                Toast.makeText(context, "Диагностика скопирована", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        ) {
+                            Text("Скопировать диагностику")
+                        }
+                    }
+                }
+            }
 
             if (loading && messages.isEmpty()) {
                 CircularProgressIndicator()
@@ -775,6 +835,15 @@ private fun NativeChatsScreen(
                         try {
                             val result = runtime.sendMessage(conversationId, kind, text)
                             messages = result.messages
+                            diagnosticVisible = result.status != "ready"
+                            diagnosticText = formatNativeMlsDiagnostic(
+                                operation = "send",
+                                conversationId = conversationId,
+                                kind = kind,
+                                runtimeReady = runtimeReady,
+                                displayStatus = result.detail ?: result.status,
+                                result = result,
+                            )
                             if (result.status == "ready") {
                                 messageDraft = ""
                                 chatStatus = "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
@@ -784,6 +853,15 @@ private fun NativeChatsScreen(
                         } catch (failure: Exception) {
                             error = "Не удалось отправить сообщение: ${nativeMessagingError(failure)}"
                             chatStatus = "Отправка не завершена."
+                            diagnosticVisible = true
+                            diagnosticText = formatNativeMlsDiagnostic(
+                                operation = "send",
+                                conversationId = conversationId,
+                                kind = kind,
+                                runtimeReady = runtimeReady,
+                                displayStatus = chatStatus,
+                                failure = failure,
+                            )
                         } finally {
                             sending = false
                         }
@@ -809,6 +887,36 @@ private fun NativeChatsScreen(
 private fun nativeMessagingError(error: Throwable): String =
     error.message?.takeIf { it.matches(Regex("^[a-zA-Z0-9_.-]{1,100}$")) }
         ?: "messaging_unavailable"
+
+private fun formatNativeMlsDiagnostic(
+    operation: String,
+    conversationId: String,
+    kind: String,
+    runtimeReady: Boolean,
+    displayStatus: String,
+    result: SkyNativeMlsSyncResult? = null,
+    failure: Throwable? = null,
+): String = buildString {
+    appendLine("SKY Android MLS diagnostic")
+    appendLine("operation=$operation")
+    appendLine("status=${result?.status ?: if (failure != null) "exception" else "unknown"}")
+    appendLine("detail=${result?.detail?.replace(Regex("[\\r\\n]+"), " ")?.take(1000) ?: "-"}")
+    appendLine("display_status=${displayStatus.replace(Regex("[\\r\\n]+"), " ").take(300)}")
+    appendLine("conversation_kind=${if (kind == "group") "group" else "direct"}")
+    appendLine("conversation_id=$conversationId")
+    appendLine("runtime_ready=$runtimeReady")
+    appendLine("messages_decrypted=${result?.messages?.size ?: 0}")
+    appendLine("processed=${result?.processed ?: 0}")
+    appendLine("acknowledged=${result?.acknowledged ?: 0}")
+    appendLine("delivered_packets=${result?.deliveredPackets ?: 0}")
+    appendLine("android_sdk=${Build.VERSION.SDK_INT}")
+    appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
+    if (failure != null) {
+        appendLine("exception_type=${failure.javaClass.simpleName}")
+        appendLine("exception_code=${nativeMessagingError(failure)}")
+    }
+    appendLine("captured_at_epoch_ms=${System.currentTimeMillis()}")
+}.trim()
 
 @Composable
 private fun PhonebookContactsScreen(
