@@ -20,7 +20,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 5 Device identity | PARTIAL | Native AndroidKeyStore device signer and request proof; live device registration interop remains unverified. |
 | 6 OPAQUE auth | PARTIAL/BLOCKED | Rust/JNI protocol implementation builds; deployed server interop not tested. Independent OPAQUE server public-key pin is not yet available in trusted build configuration, so auth must remain disabled. |
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
-| 8 Contacts | PARTIAL | Runtime READ_CONTACTS permission and native phonebook reader/display in Contacts tab; names and phone numbers remain local. Phone-number account discovery/sync is not implemented. |
+| 8 Contacts | PARTIAL | Runtime READ_CONTACTS, E.164 normalization, Contacts UI and authenticated private discovery API are implemented. The API matches only server-keyed digests and filters to opted-in accounts with verified phone ownership. SMS ownership verification is still blocked until an SMS provider is configured. |
 | 9 E2EE one-to-one messages | NOT STARTED | Requires native MLS interoperability and device registration. |
 | 10 Reliable chat | NOT STARTED | Durable outbox/inbox, receipts and drafts not wired. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
@@ -53,10 +53,11 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - Notifications use private lock-screen visibility and a redacted public version.
 - **Background/terminated delivery remains blocked:** Firebase Cloud Messaging client registration and trusted server-side push dispatch are not configured. A notification channel alone cannot receive events while Android has stopped the app process. Do not claim reliable push delivery until device token registration, server dispatch, and real-device background tests pass.
 
-### Local phonebook access
+### Native phonebook and private account discovery (December 14, 2026)
 
-- Android manifest declares `READ_CONTACTS`; the permission is requested only when the user opens Contacts and chooses **Разрешить доступ к контактам**.
-- Native code reads contact display names and saved phone numbers through `ContactsContract.CommonDataKinds.Phone`.
-- Entries are grouped by contact and duplicate phone rows are removed. A manual refresh is available.
-- The address book is not uploaded, hashed, cached on a server, or written into SKY account storage. No `READ_PHONE_NUMBERS` permission is requested because that permission is for the handset's own subscription number, not address-book entries.
-- Discovering which saved phone numbers belong to SKY accounts requires a separate privacy-preserving server protocol and user-visible sync control; the current profile route accepts public SKY IDs, not phonebook numbers.
+- Android manifest declares `READ_CONTACTS`; permission is requested only when the user opens Contacts and approves access.
+- Native code reads contact names and saved numbers through `ContactsContract.CommonDataKinds.Phone`, groups rows, removes duplicate numbers, and normalizes valid entries to E.164 with libphonenumber.
+- Contacts tab includes **Найти пользователей SKY**. A deliberate tap sends up to 250 normalized numbers over HTTPS for one-time matching. The address book is not saved by the API or stored in account data; no raw numbers are bound to SQL statements or logged.
+- Added authenticated endpoints: `GET/POST /api/v1/contacts/phone`, `POST /api/v1/contacts/phone/remove`, and `POST /api/v1/contacts/match`. Matching is account/device authenticated, rate limited, excludes blocked/disabled/admin accounts and returns only public SKY ID/name plus the phone number the requesting device submitted.
+- Database migration `0035_private_phone_discovery.sql` stores only a 43-character HMAC digest using the server-side `AUTH_INDEX_SECRET`, with explicit opt-in and unique digest constraints.
+- **Security gate:** an unverified number must never be indexed or discoverable. Match SQL requires `phone_ownership_verified_at IS NOT NULL`; the enable endpoint returns `phone_ownership_verification_required` and does not persist the number until SMS verification exists. No SMS provider or verification flow is configured yet, so discovery matching currently returns no unverified accounts. Do not claim this is live until SMS verification, migration, server rollout and native two-account tests pass.
