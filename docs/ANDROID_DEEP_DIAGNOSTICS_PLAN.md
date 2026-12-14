@@ -21,12 +21,12 @@ Working branch: `diagnostics/android-deep-logs-2026-12-14`.
 ## Progress
 
 - [x] Created isolated working branch from the current Android release branch.
-- [ ] Native persistent diagnostic store and Capacitor bridge.
-- [ ] Android-only JavaScript diagnostic client and safe global/network capture.
+- [x] Native persistent diagnostic store and Capacitor bridge.
+- [x] Android-only JavaScript diagnostic client and safe global/network capture.
 - [ ] Instrument MLS direct-device Welcome/rejoin and message delivery lifecycle.
-- [ ] Add Android Settings diagnostics panel and JSON export.
-- [ ] Add automated tests and run targeted checks.
-- [ ] Trigger APK build and verify artifact identity/signature.
+- [x] Add Android Settings diagnostics panel and native Android share-sheet JSON export.
+- [x] Add automated coverage; GitHub Actions typecheck/tests currently running.
+- [ ] Verify APK build, artifact identity, and release signature (workflow running).
 - [ ] Provide install link and request one real-device diagnostic export if the failure persists.
 
 ## Safety and compatibility invariants
