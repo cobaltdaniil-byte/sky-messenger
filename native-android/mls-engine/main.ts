@@ -725,14 +725,15 @@ async function sendMessage(args: { conversationId: string; kind: "direct" | "gro
       });
       return { ...afterSend, deliveredPackets };
     } catch {
+      if (deliveredPackets === 0) {
+        throw new Error("native_mls_outbox_delivery_pending:delivery_not_confirmed");
+      }
       // The server already accepted the durable outbox packet(s). Do not report
       // this as an unsent draft and let the user create a duplicate message.
       return {
-        status: deliveredPackets > 0 ? "ready" : "delivery_pending",
+        status: "ready",
         messages: archiveMessages.get(args.conversationId) ?? [],
-        detail: deliveredPackets > 0
-          ? "Сообщение принято сервером. История обновится после восстановления соединения."
-          : "Сообщение зашифровано, но подтверждение доставки пока не получено.",
+        detail: "Сообщение принято сервером. История обновится после восстановления соединения.",
         processed: 0,
         acknowledged: 0,
         deliveredPackets,
@@ -760,12 +761,13 @@ async function retryPendingMessages(args: {
     });
     return { ...afterRetry, deliveredPackets };
   } catch {
+    if (deliveredPackets === 0) {
+      throw new Error("native_mls_outbox_delivery_pending:delivery_not_confirmed");
+    }
     return {
-      status: deliveredPackets > 0 ? "ready" : "delivery_pending",
+      status: "ready",
       messages: archiveMessages.get(args.conversationId) ?? [],
-      detail: deliveredPackets > 0
-        ? "Сохранённое сообщение принято сервером. История обновится после восстановления соединения."
-        : "Подтверждение доставки сохранённого пакета пока не получено.",
+      detail: "Сохранённое сообщение принято сервером. История обновится после восстановления соединения.",
       processed: 0,
       acknowledged: 0,
       deliveredPackets,
