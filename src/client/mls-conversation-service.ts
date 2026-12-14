@@ -748,15 +748,27 @@ export async function findPendingDirectDeviceKeyPackage(
   activeAccountPublicId: string,
   activeDeviceId: string,
 ): Promise<AvailableMlsKeyPackage | null> {
+  logAndroidDiagnostic("mls-device-rejoin", "direct_rejoin_probe_started", { conversationId });
   const localGroup = await loadMlsConversationGroup(manager, conversationId);
-  if (!localGroup) return null;
+  if (!localGroup) {
+    logAndroidDiagnostic("mls-device-rejoin", "direct_rejoin_blocked_no_local_group", { conversationId }, "warning");
+    return null;
+  }
 
   // Release the state lock before the authenticated server KeyPackage query.
   await localGroup.close();
+  logAndroidDiagnostic("mls-device-rejoin", "key_package_lookup_started", { conversationId, count: 20 });
   const packages = await manager.listKeyPackages(conversationId, 20);
-  return packages.find((item) =>
+  const target = packages.find((item) =>
     item.ownerPublicId === activeAccountPublicId &&
     item.deviceId !== activeDeviceId) ?? null;
+  logAndroidDiagnostic("mls-device-rejoin", target ? "sibling_device_key_package_found" : "sibling_device_key_package_missing", {
+    conversationId,
+    count: packages.length,
+    deviceCount: target ? 1 : 0,
+    packageIdHash: target ? "present_redacted" : "none",
+  }, target ? "info" : "warning");
+  return target;
 }
 
 
