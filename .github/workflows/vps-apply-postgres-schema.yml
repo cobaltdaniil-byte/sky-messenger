@@ -271,11 +271,11 @@ jobs:
           value = value.replace("\\r\\n", "\\n").replace("\\n", "\n")
           value = value.replace("\\r", "\n").replace("\r\\n", "\n").replace("\r", "\n")
           value = value.strip() + "\n"
-          if not value.startswith("-----BEGIN PRIVATE KEY-----\\n"):
+          if not value.startswith("-----BEGIN PRIVATE KEY-----\n"):
               raise SystemExit("FCM private key must be an unencrypted PKCS#8 PEM (BEGIN PRIVATE KEY).")
           if not value.rstrip().endswith("-----END PRIVATE KEY-----"):
               raise SystemExit("FCM private key PEM footer is missing or malformed.")
-          with open(sys.argv[1], "w", encoding="ascii", newline="\\n") as output:
+          with open(sys.argv[1], "w", encoding="ascii", newline="\n") as output:
               output.write(value)
           PY
           chmod 600 "$PRIVATE_KEY_FILE"
