@@ -106,6 +106,12 @@ function decodeBase64Url(value: string, expectedLength?: number): Uint8Array {
   return result;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -276,7 +282,7 @@ async function bootstrap(input: NativeBootstrap): Promise<Record<string, unknown
   );
   const masterKey = await crypto.subtle.importKey(
     "raw",
-    masterBytes,
+    toArrayBuffer(masterBytes),
     { name: "HKDF" },
     false,
     ["deriveKey"],
