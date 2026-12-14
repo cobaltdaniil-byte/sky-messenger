@@ -71,3 +71,15 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - Added authenticated endpoints: `GET/POST /api/v1/contacts/phone`, `POST /api/v1/contacts/phone/remove`, and `POST /api/v1/contacts/match`. Matching is account/device authenticated, rate limited, excludes blocked/disabled/admin accounts and returns only public SKY ID/name plus the phone number the requesting device submitted.
 - Database migration `0035_private_phone_discovery.sql` stores only a 43-character HMAC digest using the server-side `AUTH_INDEX_SECRET`, with explicit opt-in and unique digest constraints.
 - **Security gate:** an unverified number must never be indexed or discoverable. Match SQL requires `phone_ownership_verified_at IS NOT NULL`; the enable endpoint returns `phone_ownership_verification_required` and does not persist the number until SMS verification exists. No SMS provider or verification flow is configured yet, so discovery matching currently returns no unverified accounts. Do not claim this is live until SMS verification, migration, server rollout and native two-account tests pass.
+
+
+### Native delivery receipts and server-side FCM (December 14, 2026)
+
+- Existing server receipt counters are reused. After a recipient fetches messages or marks a conversation read, the server publishes `receipt.updated` to the sender so an active client can refresh `delivered_count` / `read_count`.
+- New encrypted messages trigger a best-effort FCM HTTP v1 data-only wake-up to registered Android devices belonging to recipient accounts. Message plaintext and the encrypted envelope are never included in the FCM payload.
+- Added authenticated `POST /api/v1/devices/push-token` and `POST /api/v1/devices/push-token/remove`. Registration requires the session to be bound to the exact active registered device.
+- Migration `0036_device_push_tokens.sql` stores only AES-256-GCM ciphertext and a random 96-bit IV, bound to account/device associated data. Device revocation deletes the FCM registration.
+- Native Android signs in, obtains the current FCM token, registers it against the current device and re-registers after token rotation. Logout attempts to remove the token before closing the session.
+- Required Worker settings are `PUSH_TOKEN_ENCRYPTION_KEY`, `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_EMAIL`, and `FCM_SERVICE_ACCOUNT_PRIVATE_KEY`.
+- Firebase setup is documented in `native-android/FIREBASE_SETUP.md`. No project credentials have been fabricated or committed. No production deployment or D1 migration has been performed.
+- Push is a wake-up hint, not a delivery receipt. The existing message API records delivery when the recipient app fetches the encrypted message and records read when the user opens the conversation.
