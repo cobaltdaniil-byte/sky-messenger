@@ -646,7 +646,13 @@ private fun NativeChatsScreen(
     suspend fun refreshOpenConversation(conversationId: String) {
         val kind = selectedConversation?.kind ?: "direct"
         try {
-            val result = runtime.syncConversation(conversationId, kind)
+            val conversation = selectedConversation?.takeIf { it.id == conversationId }
+            val result = runtime.syncConversation(
+                conversationId = conversationId,
+                kind = kind,
+                isCreator = conversation?.createdByPublicId == session.account.id,
+                peerPublicId = conversation?.otherPublicId,
+            )
             messages = result.messages
             conversationReady = result.status == "ready"
             chatStatus = when (result.status) {
@@ -659,6 +665,8 @@ private fun NativeChatsScreen(
                     ?: "Ожидаем защищённый Welcome от устройства собеседника."
                 "waiting_for_source" -> result.detail
                     ?: "Ожидаем другое сохранённое устройство для безопасного подключения."
+                "waiting_for_peer_package" -> result.detail
+                    ?: "Ожидаем ключевой пакет собеседника для защищённого подключения."
                 "local_state_missing" -> result.detail
                     ?: "Локальное MLS-состояние отсутствует. Нужен персональный Welcome."
                 else -> "Ожидаем защищённое подключение."
@@ -706,7 +714,14 @@ private fun NativeChatsScreen(
         refreshConversations()
     }
 
-    LaunchedEffect(runtime, selectedConversationId, runtimeReady, selectedConversation?.kind) {
+    LaunchedEffect(
+        runtime,
+        selectedConversationId,
+        runtimeReady,
+        selectedConversation?.kind,
+        selectedConversation?.createdByPublicId,
+        selectedConversation?.otherPublicId,
+    ) {
         val selected = selectedConversationId
         if (selected != null && runtimeReady) {
             loading = true
@@ -725,6 +740,8 @@ private fun NativeChatsScreen(
         runtimeReady,
         selectedConversationId,
         selectedConversation?.kind,
+        selectedConversation?.createdByPublicId,
+        selectedConversation?.otherPublicId,
     ) {
         // Recreate only the live socket when the selected chat changes. The
         // MLS runtime owns device signing/session state and must outlive chat

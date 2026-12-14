@@ -141,3 +141,12 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - GitHub Actions run `49330425545` is the current native build against the VDS. Its completion and artifact are not yet confirmed.
 - The previous engineering APK already targeted the VDS and the user reported `opaque_credentials_invalid`. Therefore VDS/Cloudflare origin mismatch is not established as the cause of the failed native login. The OPAQUE wire flow, account lookup and cross-implementation compatibility remain under investigation. Do not label the login issue fixed until the native client completes login against the existing account.
 - No VDS settings, services, database records, browser/PWA files, or main branch changes were made by this correction.
+
+
+### Native direct-chat handshake parity with browser (December 14, 2026)
+
+- Native conversation metadata now includes the server's created_by_public_id and other_public_id fields, so Android can distinguish the direct-chat creator from the invited account just as the browser client does.
+- Native MLS direct sync now preserves the existing same-account Welcome path, treats an already-pending invite as serialized work (not as a first-device flow), and lets only the conversation-creating account initiate the initial peer KeyPackage -> Commit + Welcome exchange when the server reports no same-account source.
+- The initial invitation is flushed from the durable MLS outbox before Android reports the chat ready. Existing local group state also retries its exact persisted outbox safely on sync. Non-creator devices wait for the peer Welcome; the native client does not create a competing MLS group.
+- Added regression checks for creator/peer metadata, first-device peer invitation, and the distinction between an existing pending invite and a missing source.
+- Build and tests are pending; no VDS/production changes and no merge to main were made.

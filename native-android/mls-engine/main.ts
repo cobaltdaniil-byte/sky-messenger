@@ -22,6 +22,7 @@ import {
   canInitializeCreatorOnlyMlsGroup,
   ensureMlsConversationGroup,
   flushMlsConversationOutbox,
+  prepareMlsConversationInvitation,
   queueMlsConversationMessage,
   syncMlsConversation,
 } from "../../src/client/mls-conversation-service.js";
@@ -51,6 +52,7 @@ type ChatStatus =
   | "ready"
   | "waiting_for_welcome"
   | "waiting_for_source"
+  | "waiting_for_peer_package"
   | "local_state_missing";
 
 type NativeBootstrap = {
@@ -594,24 +596,36 @@ async function syncGroupConversation(
 
 async function syncDirectConversation(
   conversationId: string,
+  options: { isCreator: boolean; peerPublicId: string | null },
 ): Promise<Record<string, unknown>> {
-  const { groupManager } = requireReady();
+  const { groupManager, session } = requireReady();
   const beforeJoin = await syncMlsConversation(groupManager, conversationId, {
     deliveryLimit: 50,
     messageLimit: 200,
   });
   if (beforeJoin.joined) {
-    const messages = mergedMessages(conversationId, beforeJoin.messages);
-    for (const message of beforeJoin.messages) {
+    // A prior Commit/Welcome may be persisted locally while its exact
+    // ciphertext remains in the durable outbox. Flush it before declaring
+    // this device ready, so the browser/peer can finish the same MLS epoch.
+    const deliveredPackets = await flushMlsConversationOutbox(groupManager, conversationId);
+    const synced = deliveredPackets > 0
+      ? await syncMlsConversation(groupManager, conversationId, {
+          deliveryLimit: 50,
+          messageLimit: 200,
+        })
+      : beforeJoin;
+    const messages = mergedMessages(conversationId, synced.messages);
+    for (const message of synced.messages) {
       message.message.fill(0);
       message.authenticatedData.fill(0);
     }
     return {
       status: "ready",
       messages,
-      processed: beforeJoin.processed,
-      acknowledged: beforeJoin.acknowledged,
-      nextCursor: beforeJoin.nextCursor,
+      processed: synced.processed,
+      acknowledged: synced.acknowledged,
+      deliveredPackets,
+      nextCursor: synced.nextCursor,
     };
   }
   for (const message of beforeJoin.messages) {
@@ -621,10 +635,8 @@ async function syncDirectConversation(
 
   let joinStatus: "pending" | "source_required" | "joined" | null = null;
   try {
-    // Match the browser's direct-device handshake: publish a fresh device
-    // KeyPackage before waking an already-joined sibling device. A bootstrap
-    // pool attempt may have failed or the earlier package may have expired or
-    // been claimed, so this check must also run when the chat is opened.
+    // Match the browser's direct-chat handshake: publish a fresh device
+    // KeyPackage before asking the existing sibling for a targeted Welcome.
     const availableKeyPackages = await replenishKeyPackagePool();
     if (availableKeyPackages < 1) {
       throw new Error("native_mls_key_package_pool_empty");
@@ -633,17 +645,94 @@ async function syncDirectConversation(
     joinStatus = join.status;
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
-    if (code.includes("source_required") || code.includes("invitation_pending")) {
+    if (code.includes("source_required")) {
       joinStatus = "source_required";
+    } else if (code.includes("invitation_pending")) {
+      // A serialized same-account invitation already exists. Never start a
+      // second peer epoch while that exact Welcome is still being delivered.
+      joinStatus = "pending";
     } else {
       throw error;
     }
   }
+
   if (joinStatus === "joined") {
     return {
       status: "local_state_missing",
       messages: archiveMessages.get(conversationId) ?? [],
-      detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен Welcome с другого сохранённого устройства.",
+      detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен персональный Welcome с другого сохранённого устройства.",
+      processed: 0,
+      acknowledged: 0,
+    };
+  }
+
+  if (joinStatus === "source_required" && options.isCreator &&
+      options.peerPublicId && ACCOUNT_ID.test(options.peerPublicId) &&
+      options.peerPublicId !== session.accountPublicId) {
+    // This is the first active device for the account in this direct chat.
+    // The conversation owner follows the same peer KeyPackage -> Commit +
+    // Welcome path as the browser client. Non-owners must wait for the owner;
+    // they must never create a competing MLS group.
+    const packages = await groupManager.listKeyPackages(conversationId, 20);
+    const peerPackage = packages.find((item) => item.ownerPublicId === options.peerPublicId);
+    if (!peerPackage) {
+      return {
+        status: "waiting_for_peer_package",
+        messages: archiveMessages.get(conversationId) ?? [],
+        detail: "Ожидаем ключевой пакет собеседника. Когда его устройство откроет эту переписку, SKY автоматически отправит защищённое приглашение.",
+        processed: 0,
+        acknowledged: 0,
+      };
+    }
+
+    await prepareMlsConversationInvitation(
+      groupManager,
+      conversationId,
+      peerPackage.ownerPublicId,
+      peerPackage.packageId,
+      crypto.randomUUID(),
+    );
+    const deliveredPackets = await flushMlsConversationOutbox(groupManager, conversationId);
+    const invitedSync = await syncMlsConversation(groupManager, conversationId, {
+      deliveryLimit: 50,
+      messageLimit: 200,
+    });
+    if (!invitedSync.joined) {
+      for (const message of invitedSync.messages) {
+        message.message.fill(0);
+        message.authenticatedData.fill(0);
+      }
+      return {
+        status: "waiting_for_welcome",
+        messages: archiveMessages.get(conversationId) ?? [],
+        detail: "Защищённое приглашение собеседнику создано. Завершаем синхронизацию MLS-состояния этого устройства.",
+        processed: invitedSync.processed,
+        acknowledged: invitedSync.acknowledged,
+        deliveredPackets,
+      };
+    }
+    const messages = mergedMessages(conversationId, invitedSync.messages);
+    for (const message of invitedSync.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+    return {
+      status: "ready",
+      messages,
+      processed: invitedSync.processed,
+      acknowledged: invitedSync.acknowledged,
+      deliveredPackets,
+      nextCursor: invitedSync.nextCursor,
+    };
+  }
+
+  if (joinStatus === "source_required") {
+    return {
+      status: "waiting_for_welcome",
+      messages: archiveMessages.get(conversationId) ?? [],
+      detail: "Ключ этого устройства подготовлен. Ожидаем защищённый Welcome от устройства, которое уже состоит в личной переписке. Новая MLS-группа без подтверждённого источника не создаётся.",
+      processed: 0,
+      acknowledged: 0,
     };
   }
 
@@ -657,11 +746,9 @@ async function syncDirectConversation(
       message.authenticatedData.fill(0);
     }
     return {
-      status: joinStatus === "source_required" ? "waiting_for_source" : "waiting_for_welcome",
+      status: "waiting_for_welcome",
       messages: archiveMessages.get(conversationId) ?? [],
-      detail: joinStatus === "source_required"
-        ? "Ожидаем другое сохранённое устройство, которое сможет передать защищённый Welcome."
-        : "Ожидаем защищённый Welcome от устройства, уже подключённого к этой переписке.",
+      detail: "Ожидаем защищённый Welcome от уже подключённого устройства этого аккаунта.",
       processed: synced.processed,
       acknowledged: synced.acknowledged,
     };
@@ -679,12 +766,19 @@ async function syncDirectConversation(
     nextCursor: synced.nextCursor,
   };
 }
-
-async function syncConversation(args: { conversationId: string; kind: "direct" | "group" }): Promise<Record<string, unknown>> {
+async function syncConversation(args: {
+  conversationId: string;
+  kind: "direct" | "group";
+  isCreator?: boolean;
+  peerPublicId?: string | null;
+}): Promise<Record<string, unknown>> {
   if (!UUID.test(args.conversationId)) throw new Error("native_mls_conversation_id_invalid");
   return args.kind === "group"
     ? syncGroupConversation(args.conversationId)
-    : syncDirectConversation(args.conversationId);
+    : syncDirectConversation(args.conversationId, {
+        isCreator: args.isCreator === true,
+        peerPublicId: typeof args.peerPublicId === "string" ? args.peerPublicId : null,
+      });
 }
 
 async function sendMessage(args: { conversationId: string; kind: "direct" | "group"; text: string }): Promise<Record<string, unknown>> {
@@ -783,7 +877,12 @@ async function dispatch(action: string, args: Record<string, unknown>): Promise<
   if (action === "sync") {
     const kind = args.kind === "group" ? "group" : args.kind === "direct" ? "direct" : null;
     if (!kind || typeof args.conversationId !== "string") throw new Error("native_mls_sync_request_invalid");
-    return syncConversation({ conversationId: args.conversationId, kind });
+    return syncConversation({
+      conversationId: args.conversationId,
+      kind,
+      isCreator: args.isCreator === true,
+      peerPublicId: typeof args.peerPublicId === "string" ? args.peerPublicId : null,
+    });
   }
   if (action === "send") {
     const kind = args.kind === "group" ? "group" : args.kind === "direct" ? "direct" : null;

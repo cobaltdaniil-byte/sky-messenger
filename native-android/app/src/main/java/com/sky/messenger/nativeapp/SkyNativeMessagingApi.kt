@@ -16,6 +16,8 @@ data class SkyNativeConversation(
     val kind: String,
     val displayName: String,
     val memberCount: Int,
+    val createdByPublicId: String?,
+    val otherPublicId: String?,
 )
 
 data class SkyNativeStoredMessage(
@@ -62,6 +64,10 @@ class SkyNativeMessagingApi(context: Context) {
                         kind = kind,
                         displayName = title,
                         memberCount = row.optInt("member_count", 0).coerceAtLeast(0),
+                        createdByPublicId = row.optString("created_by_public_id")
+                            .takeIf { PUBLIC_ID_PATTERN.matches(it) },
+                        otherPublicId = row.optString("other_public_id")
+                            .takeIf { PUBLIC_ID_PATTERN.matches(it) },
                     ),
                 )
             }
@@ -189,6 +195,7 @@ class SkyNativeMessagingApi(context: Context) {
     }
 
     private companion object {
+        val PUBLIC_ID_PATTERN = Regex("^(?:1|[0-9]{9})$")
         val UUID_PATTERN = Regex(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             RegexOption.IGNORE_CASE,

@@ -141,13 +141,20 @@ class SkyNativeMlsRuntime(
         }
     }
 
-    suspend fun syncConversation(conversationId: String, kind: String): SkyNativeMlsSyncResult {
+    suspend fun syncConversation(
+        conversationId: String,
+        kind: String,
+        isCreator: Boolean = false,
+        peerPublicId: String? = null,
+    ): SkyNativeMlsSyncResult {
         ensureInitialized()
         val response = dispatch(
             "sync",
             JSONObject()
                 .put("conversationId", conversationId)
-                .put("kind", if (kind == "group") "group" else "direct"),
+                .put("kind", if (kind == "group") "group" else "direct")
+                .put("isCreator", isCreator)
+                .put("peerPublicId", peerPublicId),
         )
         return parseSyncResult(response)
     }
