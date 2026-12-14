@@ -9,6 +9,8 @@ const activity = read("../android-app/app/src/main/kotlin/com/sky/messenger/andr
 const audioPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyAudioRoutePlugin.kt");
 const diagnosticsPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyDiagnosticsPlugin.kt");
 const diagnosticsClient = read("../src/client/android-diagnostics.ts");
+const mlsService = read("../src/client/mls-conversation-service.ts");
+const mlsGroupManager = read("../src/client/mls-group-manager.ts");
 const keyPlugin = read("../android-app/app/src/main/kotlin/com/sky/messenger/android/SkyNativeMlsKeyPlugin.kt");
 const runtime = read("../src/client/android-native-runtime.ts");
 const registration = read("../src/client/device-registration.ts");
@@ -59,6 +61,18 @@ test("native Android shell disables PWA service worker and install prompt only i
   assert.match(registration, /androidNativeMlsKeyBridge/);
 });
 
+test("deep diagnostic UI and MLS hooks are compiled only into the Android APK", () => {
+  assert.match(main, /VITE_SKY_ANDROID_DIAGNOSTICS/);
+  assert.match(main, /android-diagnostics\\.js/);
+  assert.match(main, /android-diagnostics-panel/);
+  assert.match(workflow, /VITE_SKY_ANDROID_DIAGNOSTICS: "1"/);
+  assert.match(workflow, /diagnostics\\/android-deep-logs-2026-12-14/);
+  assert.match(mlsService, /welcome_queue_poll_started/);
+  assert.match(mlsService, /welcome_processing_failed/);
+  assert.match(mlsService, /sibling_device_key_package_missing/);
+  assert.match(mlsGroupManager, /runtime_initialized/);
+});
+
 test("APK registers AndroidKeyStore signing and real communication audio routing", () => {
   assert.match(activity, /registerPlugin\(SkyNativeMlsKeyPlugin::class\.java\)/);
   assert.match(activity, /registerPlugin\(SkyAudioRoutePlugin::class\.java\)/);
@@ -70,7 +84,7 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(diagnosticsPlugin, /clearReport/);
   assert.match(diagnosticsPlugin, /exportReport/);
   assert.match(diagnosticsPlugin, /FileProvider/);
-  assert.match(manifest, /androidx\\.core\\.content\\.FileProvider/);
+  assert.match(manifest, /androidx\.core\.content\.FileProvider/);
   assert.match(diagnosticsClient, /Capacitor\.getPlatform\(\) === "android"/);
   assert.match(diagnosticsClient, /unhandledrejection/);
   assert.match(diagnosticsClient, /request_started/);
