@@ -18,5 +18,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "sky-messenger-android"
 include(":app")
-include(":capacitor-android")
-project(":capacitor-android").projectDir = file("../node_modules/@capacitor/android/capacitor")
