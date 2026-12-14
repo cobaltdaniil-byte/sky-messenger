@@ -20,7 +20,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 5 Device identity | PARTIAL | Native AndroidKeyStore device signer and request proof; live device registration interop remains unverified. |
 | 6 OPAQUE auth | PARTIAL/BLOCKED | Rust/JNI protocol implementation builds; deployed server interop not tested. Independent OPAQUE server public-key pin is not yet available in trusted build configuration, so auth must remain disabled. |
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
-| 8 Contacts | PARTIAL | Runtime READ_CONTACTS permission and native phonebook reader/display in Contacts tab; names and phone numbers remain local. Phone-number account discovery/sync is not implemented. | No functional screens or live requests yet. |
+| 8 Contacts | PARTIAL | Runtime READ_CONTACTS permission and native phonebook reader/display in Contacts tab; names and phone numbers remain local. Phone-number account discovery/sync is not implemented. |
 | 9 E2EE one-to-one messages | NOT STARTED | Requires native MLS interoperability and device registration. |
 | 10 Reliable chat | NOT STARTED | Durable outbox/inbox, receipts and drafts not wired. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
