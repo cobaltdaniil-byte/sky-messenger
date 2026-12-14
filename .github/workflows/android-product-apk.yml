@@ -16,6 +16,7 @@ on:
       - "src/mls/transport.ts"
       - "test/mls-transport.test.mjs"
       - "src/client/mls-conversation-service.ts"
+      - "src/client/mls-group-manager.ts"
       - "src/auth/handlers.ts"
       - "src/client/messaging-diagnostics.ts"
       - "src/client/calls.ts"
