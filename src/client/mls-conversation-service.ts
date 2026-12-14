@@ -16,6 +16,7 @@ import {
   mlsInvitationOperationRecordId,
 } from "./mls-invitation-ledger.js";
 import type { MlsInvitationOperation } from "./mls-invitation-ledger.js";
+import { androidDiagnostics } from "./android-diagnostics.js";
 
 const CONVERSATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -570,10 +571,16 @@ export async function flushMlsConversationOutbox(
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
+  androidDiagnostics.log("mls-outbox", "flush_started", { conversationId });
   const group = await loadMlsConversationGroup(manager, conversationId);
-  if (!group) return 0;
+  if (!group) {
+    androidDiagnostics.log("mls-outbox", "flush_blocked_no_local_group", { conversationId }, "warning");
+    return 0;
+  }
   try {
-    return await group.flushOutbox(conversationId);
+    const delivered = await group.flushOutbox(conversationId);
+    androidDiagnostics.log("mls-outbox", "flush_completed", { conversationId, count: delivered });
+    return delivered;
   } finally {
     await group.close();
   }
@@ -594,10 +601,15 @@ export async function queueMlsConversationMessage(
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
     throw new Error("Invalid MLS conversation ID");
   }
+  androidDiagnostics.log("mls-message", "encryption_queue_started", { conversationId, count: message.byteLength });
   const group = await loadMlsConversationGroup(manager, conversationId);
-  if (!group) throw new Error("This device has not joined the MLS conversation");
+  if (!group) {
+    androidDiagnostics.log("mls-message", "encryption_blocked_no_local_group", { conversationId }, "error");
+    throw new Error("This device has not joined the MLS conversation");
+  }
   try {
     await group.send(message, authenticatedData, conversationId);
+    androidDiagnostics.log("mls-message", "encrypted_and_queued", { conversationId, count: message.byteLength });
   } finally {
     await group.close();
   }
@@ -639,13 +651,25 @@ export async function syncMlsConversation(
     throw new Error("Invalid stored MLS message page size");
   }
 
+  androidDiagnostics.log("mls-sync", "sync_started", {
+    conversationId,
+    operation: "sync_direct_or_group_inbox",
+    count: deliveryLimit,
+  });
   const welcomes = await acceptPendingMlsWelcomes(
     manager, conversationId, 50, options.after,
   );
   const acceptedWelcomes = welcomes.acceptedWelcomes;
   const skippedWelcomes = welcomes.skippedWelcomes;
+  androidDiagnostics.log("mls-welcome", "pending_welcomes_processed", {
+    conversationId,
+    processed: acceptedWelcomes.length + skippedWelcomes.length,
+    count: acceptedWelcomes.length,
+    welcomeState: acceptedWelcomes.length > 0 ? "accepted" : skippedWelcomes.length > 0 ? "skipped" : "none_available",
+  }, skippedWelcomes.length > 0 ? "warning" : "info");
   const group = await loadMlsConversationGroup(manager, conversationId);
   if (!group) {
+    androidDiagnostics.log("mls-sync", "local_group_state_missing", { conversationId }, "warning");
     return {
       joined: false,
       acceptedWelcomes,
@@ -658,8 +682,16 @@ export async function syncMlsConversation(
   }
 
   try {
+    androidDiagnostics.log("mls-sync", "inbox_poll_started", { conversationId, count: deliveryLimit });
     const sync = await group.syncInbox(conversationId, options.after, deliveryLimit);
+    androidDiagnostics.log("mls-sync", "inbox_poll_completed", {
+      conversationId,
+      processed: sync.processed,
+      acknowledged: sync.acknowledged,
+      deliveredPackets: sync.deliveredPackets,
+    });
     const messages = await group.listStoredMessages(conversationId, messageLimit);
+    androidDiagnostics.log("mls-sync", "local_history_loaded", { conversationId, count: messages.length });
     // A skipped Welcome may belong to a sibling device of an account that is
     // already a member. Only gate the existing local state when the Worker has
     // confirmed that this account is specifically waiting to rejoin this group.
