@@ -5,7 +5,6 @@ on:
     branches:
       - release/android-premium-2.0.3-2026-12-14
       - diagnostics/android-deep-logs-2026-12-14
-      - diagnostics/android-deep-logs-2026-12-14
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
@@ -127,7 +126,9 @@ jobs:
           unset PIN PIN_B64 SSHPASS VPS_ROOT_PASSWORD
           echo "Verified VDS OPAQUE public-key pin loaded for this Android build."
 
-      - name: Build the production SKY client
+      - name: Build the production SKY client with Android-only diagnostics
+        env:
+          VITE_SKY_ANDROID_DIAGNOSTICS: "1"
         run: npm run build
 
       - name: Package the exact production client inside the APK
