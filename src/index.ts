@@ -4,6 +4,7 @@ import { handleMessagingRequest } from "./messaging.js";
 import { handleDeviceRequest } from "./devices.js";
 import { handleMlsRequest } from "./mls/handlers.js";
 import { handleMlsTransportRequest } from "./mls/transport.js";
+import { handleContactsRequest } from "./contacts.js";
 import { handleAdminRequest } from "./admin.js";
 import { handleAdminConsoleRequest } from "./admin-console.js";
 import { handleAdminAuthRequest } from "./admin-auth.js";
@@ -125,6 +126,9 @@ export default {
 
     const liveEventsResponse = await handleLiveEventsRequest(request, url, env);
     if (liveEventsResponse) return liveEventsResponse;
+
+    const contactsResponse = await handleContactsRequest(request, url, env);
+    if (contactsResponse) return contactsResponse;
 
     const deviceResponse = await handleDeviceRequest(request, url, env);
     if (deviceResponse) return deviceResponse;
