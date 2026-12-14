@@ -229,6 +229,7 @@ jobs:
 
           echo "VDS PostgreSQL schema was applied and verified. Existing application data was not imported or overwritten."
 
+      # FCM configuration can be reapplied by running this deployment after repository secrets are added.
       - name: Configure FCM credentials on VDS when owner secrets are available
         shell: bash
         env:
