@@ -621,6 +621,14 @@ async function syncDirectConversation(
 
   let joinStatus: "pending" | "source_required" | "joined" | null = null;
   try {
+    // Match the browser's direct-device handshake: publish a fresh device
+    // KeyPackage before waking an already-joined sibling device. A bootstrap
+    // pool attempt may have failed or the earlier package may have expired or
+    // been claimed, so this check must also run when the chat is opened.
+    const availableKeyPackages = await replenishKeyPackagePool();
+    if (availableKeyPackages < 1) {
+      throw new Error("native_mls_key_package_pool_empty");
+    }
     const join = await groupManager.requestDirectDeviceJoin(conversationId);
     joinStatus = join.status;
   } catch (error) {
