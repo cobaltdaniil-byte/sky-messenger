@@ -25,6 +25,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Node.js 22 for the private contact API checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install API validation dependencies
+        run: npm install --ignore-scripts
+
+      - name: Typecheck server and API
+        run: npm run typecheck
+
+      - name: Compile API test modules
+        run: npx tsc -p tsconfig.test-build.json
+
+      - name: Test private contact discovery and database migration
+        run: |
+          node --test test/contact-discovery.test.mjs
+          python3 scripts/check_migration.py
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
