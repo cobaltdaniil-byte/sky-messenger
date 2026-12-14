@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
+import com.google.i18n.phonenumbers.PhoneNumberUtil
+import java.util.Locale
 
 data class SkyPhonebookContact(
     val contactId: Long,
@@ -23,6 +25,30 @@ class SkyPhonebookRepository(context: Context) {
     fun hasReadPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Converts a phonebook entry to canonical E.164 using the device's locale
+     * for national-format numbers. Invalid/incomplete entries are not uploaded.
+     */
+    fun normalizePhoneNumber(raw: String): String? {
+        val region = Locale.getDefault().country
+            .takeIf { it.matches(Regex("^[A-Za-z]{2}$")) }
+            ?.uppercase(Locale.ROOT)
+            ?: "US"
+        return try {
+            val parsed = PhoneNumberUtil.getInstance().parse(raw, region)
+            if (!PhoneNumberUtil.getInstance().isValidNumber(parsed)) {
+                null
+            } else {
+                PhoneNumberUtil.getInstance().format(
+                    parsed,
+                    PhoneNumberUtil.PhoneNumberFormat.E164,
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun readContacts(): List<SkyPhonebookContact> {
         check(hasReadPermission()) { "phonebook_permission_required" }
