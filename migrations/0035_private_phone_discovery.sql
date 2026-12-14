@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS account_phone_discovery (
   discoverable INTEGER NOT NULL DEFAULT 1
     CHECK (discoverable IN (0, 1)),
   phone_ownership_verified_at INTEGER,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  CHECK (discoverable = 0 OR phone_ownership_verified_at IS NOT NULL)
 );
 
 CREATE INDEX IF NOT EXISTS account_phone_discovery_enabled
