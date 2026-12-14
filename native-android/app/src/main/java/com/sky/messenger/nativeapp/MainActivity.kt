@@ -902,12 +902,31 @@ private fun NativeChatsScreen(
             Text(
                 chatStatus,
                 color = if (chatStatus.contains("отсутствует") || chatStatus.contains("Ошибка")) {
-                    Color(0xFFB3261E)
-                } else SkyMuted,
+                    SkyLuxuryPalette.danger
+                } else SkyLuxuryPalette.muted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 4.dp),
             )
+
+            if (!conversationReady && !loading && runtimeReady) {
+                val retryConversationId = selectedConversationId
+                if (retryConversationId != null) {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                loading = true
+                                error = null
+                                refreshOpenConversation(retryConversationId)
+                                loading = false
+                            }
+                        },
+                        enabled = !sending,
+                    ) {
+                        Text("Повторить защищённое подключение", color = SkyLuxuryPalette.gold)
+                    }
+                }
+            }
 
             if (diagnosticVisible && diagnosticText.isNotBlank()) {
                 Surface(
