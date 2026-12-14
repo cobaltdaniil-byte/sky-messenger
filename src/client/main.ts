@@ -1,4 +1,6 @@
 import "./styles.css";
+import { androidDiagnostics } from "./android-diagnostics.js";
+androidDiagnostics.install();
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark";
@@ -538,6 +540,21 @@ app.innerHTML = `
                   <span class="settings-state-label">Защищены</span>
                 </div>
               </section>
+              <section class="settings-privacy-panel" id="android-diagnostics-panel" aria-labelledby="android-diagnostics-title" hidden>
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="android-diagnostics-title">Диагностика Android</h3>
+                    <p>Подробный журнал работы приложения, MLS, Welcome и сетевых запросов. Журнал хранится на устройстве и не отправляется автоматически.</p>
+                  </div>
+                </div>
+                <p class="form-message" id="android-diagnostics-status" role="status" aria-live="polite">Журнал готов к сбору событий.</p>
+                <div class="profile-avatar-actions">
+                  <button class="small-action" id="android-diagnostics-refresh" type="button">Обновить</button>
+                  <button class="small-action" id="android-diagnostics-export" type="button">Скачать полный отчёт</button>
+                  <button class="small-action danger-action" id="android-diagnostics-clear" type="button">Очистить журнал</button>
+                </div>
+                <pre id="android-diagnostics-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;padding:12px;border-radius:12px;background:var(--surface-muted,#f3f7fa);font-size:12px;">События появятся здесь.</pre>
+              </section>
               <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
                 <div class="profile-avatar-heading">
                   <div>
@@ -1045,6 +1062,55 @@ themeChoiceButtons.forEach((button) => {
   });
 });
 applySkyTheme(readSavedSkyTheme(), false);
+
+const androidDiagnosticsPanel = document.querySelector<HTMLElement>("#android-diagnostics-panel");
+const androidDiagnosticsStatus = document.querySelector<HTMLElement>("#android-diagnostics-status");
+const androidDiagnosticsPreview = document.querySelector<HTMLElement>("#android-diagnostics-preview");
+const androidDiagnosticsRefresh = document.querySelector<HTMLButtonElement>("#android-diagnostics-refresh");
+const androidDiagnosticsExport = document.querySelector<HTMLButtonElement>("#android-diagnostics-export");
+const androidDiagnosticsClear = document.querySelector<HTMLButtonElement>("#android-diagnostics-clear");
+if (androidDiagnostics.active && androidDiagnosticsPanel) {
+  androidDiagnosticsPanel.hidden = false;
+  const refreshAndroidDiagnostics = async (): Promise<void> => {
+    if (!androidDiagnosticsStatus || !androidDiagnosticsPreview) return;
+    androidDiagnosticsStatus.textContent = "Читаем локальный журнал…";
+    try {
+      const report = await androidDiagnostics.report();
+      const events = Array.isArray(report.events) ? report.events : [];
+      androidDiagnosticsStatus.textContent = "Сохранено событий: " + events.length +
+        (report.logTruncated ? " · предыдущая часть журнала сохранена отдельно" : "");
+      androidDiagnosticsPreview.textContent = events.slice(-24).map((event) => {
+        const item = event as Record<string, unknown>;
+        const meta = item.metadata && typeof item.metadata === "object"
+          ? JSON.stringify(item.metadata) : "";
+        return String(item.sequenceTime || "") + " · " + String(item.severity || "info") +
+          " · " + String(item.category || "") + "/" + String(item.event || "") +
+          (meta ? " · " + meta : "");
+      }).join("\\n") || "Пока нет записанных событий.";
+    } catch (error) {
+      androidDiagnosticsStatus.textContent = "Не удалось прочитать журнал: " +
+        (error instanceof Error ? error.message : String(error));
+    }
+  };
+  androidDiagnosticsRefresh?.addEventListener("click", () => { void refreshAndroidDiagnostics(); });
+  androidDiagnosticsExport?.addEventListener("click", () => {
+    void androidDiagnostics.exportJson().then(() => {
+      if (androidDiagnosticsStatus) androidDiagnosticsStatus.textContent = "Полный JSON-отчёт подготовлен для сохранения.";
+    }).catch((error: unknown) => {
+      if (androidDiagnosticsStatus) androidDiagnosticsStatus.textContent =
+        "Ошибка экспорта: " + (error instanceof Error ? error.message : String(error));
+    });
+  });
+  androidDiagnosticsClear?.addEventListener("click", () => {
+    if (!window.confirm("Очистить диагностический журнал на этом устройстве?")) return;
+    void androidDiagnostics.clear().then(refreshAndroidDiagnostics).catch((error: unknown) => {
+      if (androidDiagnosticsStatus) androidDiagnosticsStatus.textContent =
+        "Ошибка очистки: " + (error instanceof Error ? error.message : String(error));
+    });
+  });
+  void refreshAndroidDiagnostics();
+}
+
 
 const mobileAuthLayout = window.matchMedia("(max-width: 760px), (pointer: coarse)");
 
