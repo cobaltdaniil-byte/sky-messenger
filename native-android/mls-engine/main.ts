@@ -19,6 +19,8 @@ import {
   type MlsStoredApplicationMessage,
 } from "../../src/client/mls-group-manager.js";
 import {
+  canInitializeCreatorOnlyMlsGroup,
+  ensureMlsConversationGroup,
   flushMlsConversationOutbox,
   queueMlsConversationMessage,
   syncMlsConversation,
@@ -341,13 +343,228 @@ async function bootstrap(input: NativeBootstrap): Promise<Record<string, unknown
   };
 }
 
-async function syncConversation(args: { conversationId: string; kind: "direct" | "group" }): Promise<Record<string, unknown>> {
-  const { groupManager } = requireReady();
-  const { conversationId, kind } = args;
-  if (!UUID.test(conversationId)) throw new Error("native_mls_conversation_id_invalid");
+type NativeGroupRoster = {
+  conversationId: string;
+  isCreatorDevice: boolean;
+  isJoinedDevice: boolean;
+  isJoinedAccount: boolean;
+  pendingInvite: {
+    publicId: string;
+    stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
+  } | null;
+  members: Array<{
+    public_id: string;
+    status: "joined" | "pending" | "not_joined";
+  }>;
+};
 
-  // Always check for a targeted Welcome before asking the server to open a new
-  // same-account device invitation. The Welcome may already be waiting here.
+async function loadGroupRoster(conversationId: string): Promise<NativeGroupRoster> {
+  const response = await fetch(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+    {
+      method: "GET",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    },
+  );
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error("native_mls_group_roster_invalid");
+  }
+  if (!response.ok) {
+    const code = isRecord(payload) && typeof payload.error === "string"
+      ? payload.error
+      : "native_mls_group_roster_unavailable";
+    throw new Error(code);
+  }
+  if (!isRecord(payload) ||
+      payload.ok !== true ||
+      payload.conversationId !== conversationId ||
+      typeof payload.isCreatorDevice !== "boolean" ||
+      typeof payload.isJoinedDevice !== "boolean" ||
+      typeof payload.isJoinedAccount !== "boolean" ||
+      !Array.isArray(payload.members)) {
+    throw new Error("native_mls_group_roster_invalid");
+  }
+
+  const members: NativeGroupRoster["members"] = [];
+  for (const raw of payload.members) {
+    if (!isRecord(raw) ||
+        typeof raw.public_id !== "string" ||
+        (raw.status !== "joined" && raw.status !== "pending" && raw.status !== "not_joined")) {
+      throw new Error("native_mls_group_roster_invalid");
+    }
+    members.push({
+      public_id: raw.public_id,
+      status: raw.status,
+    });
+  }
+
+  let pendingInvite: NativeGroupRoster["pendingInvite"] = null;
+  if (payload.pendingInvite !== null) {
+    if (!isRecord(payload.pendingInvite) ||
+        typeof payload.pendingInvite.publicId !== "string" ||
+        (payload.pendingInvite.stage !== "waiting_for_key_package" &&
+          payload.pendingInvite.stage !== "waiting_for_welcome_ack")) {
+      throw new Error("native_mls_group_roster_invalid");
+    }
+    pendingInvite = {
+      publicId: payload.pendingInvite.publicId,
+      stage: payload.pendingInvite.stage,
+    };
+  }
+
+  return {
+    conversationId,
+    isCreatorDevice: payload.isCreatorDevice,
+    isJoinedDevice: payload.isJoinedDevice,
+    isJoinedAccount: payload.isJoinedAccount,
+    pendingInvite,
+    members,
+  };
+}
+
+function waitingForGroupSource(
+  conversationId: string,
+  detail: string,
+): Record<string, unknown> {
+  return {
+    status: "waiting_for_source",
+    messages: archiveMessages.get(conversationId) ?? [],
+    detail,
+    processed: 0,
+    acknowledged: 0,
+  };
+}
+
+async function syncGroupConversation(
+  conversationId: string,
+): Promise<Record<string, unknown>> {
+  const { session, groupManager } = requireReady();
+  const roster = await loadGroupRoster(conversationId);
+  const ownPendingInvite = roster.pendingInvite?.publicId === session.accountPublicId;
+  const otherPendingInvite = roster.pendingInvite !== null && !ownPendingInvite;
+  const mustAcceptWelcome = !roster.isJoinedDevice;
+
+  const localGroup = await loadMlsConversationGroup(groupManager, conversationId);
+  const hadLocalGroup = localGroup !== null;
+  await localGroup?.close();
+
+  if (!hadLocalGroup) {
+    const safeCreatorBootstrap = canInitializeCreatorOnlyMlsGroup({
+      isCreatorDevice: roster.isCreatorDevice,
+      activeAccountPublicId: session.accountPublicId,
+      pendingInviteStage: roster.pendingInvite?.stage ?? null,
+      members: roster.members,
+    });
+
+    if (safeCreatorBootstrap && roster.isJoinedDevice) {
+      // Only the original creator device may create the initial, still-empty
+      // MLS epoch. An advanced group with lost state is never recreated.
+      await ensureMlsConversationGroup(groupManager, conversationId);
+    } else if (roster.isJoinedDevice) {
+      return {
+        status: "local_state_missing",
+        messages: archiveMessages.get(conversationId) ?? [],
+        detail: "Сервер подтверждает членство этого устройства, но локальное MLS-состояние отсутствует. Создавать новую группу поверх существующей запрещено.",
+        processed: 0,
+        acknowledged: 0,
+      };
+    } else if (otherPendingInvite) {
+      return waitingForGroupSource(
+        conversationId,
+        "Группа сейчас подключает другого участника. Дождись его защищённого Welcome, затем это устройство сможет присоединиться.",
+      );
+    } else if (roster.isJoinedAccount && !roster.pendingInvite) {
+      // A member's new/returned device must be invited from an already joined
+      // source device. Server serialization arbitrates concurrent epoch changes.
+      const join = await groupManager.requestGroupDeviceJoin(conversationId);
+      if (join.status === "joined") {
+        return {
+          status: "local_state_missing",
+          messages: archiveMessages.get(conversationId) ?? [],
+          detail: "Сервер уже считает это устройство подключённым, но его локального MLS-состояния нет. Нужен персональный Welcome; новая группа не создаётся.",
+          processed: 0,
+          acknowledged: 0,
+        };
+      }
+      await replenishKeyPackagePool();
+    } else if (ownPendingInvite) {
+      // An invited account must wait for the targeted Welcome; it cannot start
+      // a fresh MLS epoch or ask to rejoin as an existing group member.
+      await replenishKeyPackagePool();
+    } else {
+      return waitingForGroupSource(
+        conversationId,
+        "Для этой группы пока нет подтверждённого приглашения или локального членства. Дождись приглашения от участника.",
+      );
+    }
+  } else if (mustAcceptWelcome) {
+    if (otherPendingInvite) {
+      return waitingForGroupSource(
+        conversationId,
+        "Сейчас выполняется защищённое подключение другого участника. Старое состояние этой группы не используется для отправки.",
+      );
+    }
+    if (!roster.pendingInvite) {
+      const join = await groupManager.requestGroupDeviceJoin(conversationId);
+      if (join.status === "joined") {
+        return {
+          status: "local_state_missing",
+          messages: archiveMessages.get(conversationId) ?? [],
+          detail: "Сервер подтвердил членство, но этому устройству всё ещё требуется персональный Welcome для восстановления актуального MLS-состояния.",
+          processed: 0,
+          acknowledged: 0,
+        };
+      }
+      await replenishKeyPackagePool();
+    }
+  }
+
+  const synced = await syncMlsConversation(groupManager, conversationId, {
+    deliveryLimit: 50,
+    messageLimit: 200,
+    // The device-scoped roster is authoritative. Old local state never
+    // unlocks a device that has been removed or is waiting for its own Welcome.
+    requireFreshWelcome: mustAcceptWelcome,
+  });
+  if (!synced.joined) {
+    for (const message of synced.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+    return {
+      status: ownPendingInvite || mustAcceptWelcome ? "waiting_for_welcome" : "waiting_for_source",
+      messages: archiveMessages.get(conversationId) ?? [],
+      detail: mustAcceptWelcome
+        ? "Ожидаем персональный Welcome от устройства, уже подключённого к этой группе. Старый ключ не используется для отправки."
+        : "Ожидаем защищённое подключение участника группы.",
+      processed: synced.processed,
+      acknowledged: synced.acknowledged,
+    };
+  }
+
+  const messages = mergedMessages(conversationId, synced.messages);
+  for (const message of synced.messages) {
+    message.message.fill(0);
+    message.authenticatedData.fill(0);
+  }
+  return {
+    status: "ready",
+    messages,
+    processed: synced.processed,
+    acknowledged: synced.acknowledged,
+    nextCursor: synced.nextCursor,
+  };
+}
+
+async function syncDirectConversation(
+  conversationId: string,
+): Promise<Record<string, unknown>> {
+  const { groupManager } = requireReady();
   const beforeJoin = await syncMlsConversation(groupManager, conversationId, {
     deliveryLimit: 50,
     messageLimit: 200,
@@ -373,30 +590,24 @@ async function syncConversation(args: { conversationId: string; kind: "direct" |
 
   let joinStatus: "pending" | "source_required" | "joined" | null = null;
   try {
-    const join = kind === "direct"
-      ? await groupManager.requestDirectDeviceJoin(conversationId)
-      : await groupManager.requestGroupDeviceJoin(conversationId);
-    joinStatus = join.status === "joined" ? "joined" : join.status;
+    const join = await groupManager.requestDirectDeviceJoin(conversationId);
+    joinStatus = join.status;
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
-    if (code.includes("source_required") || code.includes("invitation_pending") ||
-        code.includes("group_operation_pending")) {
+    if (code.includes("source_required") || code.includes("invitation_pending")) {
       joinStatus = "source_required";
     } else {
       throw error;
     }
   }
-
   if (joinStatus === "joined") {
     return {
       status: "local_state_missing",
       messages: archiveMessages.get(conversationId) ?? [],
-      detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен персональный Welcome с другого сохранённого устройства.",
+      detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен Welcome с другого сохранённого устройства.",
     };
   }
 
-  // A pending Welcome is accepted by syncMlsConversation. It creates a local
-  // group only from that exact authenticated Welcome, never from a fresh group.
   const synced = await syncMlsConversation(groupManager, conversationId, {
     deliveryLimit: 50,
     messageLimit: 200,
@@ -416,7 +627,6 @@ async function syncConversation(args: { conversationId: string; kind: "direct" |
       acknowledged: synced.acknowledged,
     };
   }
-
   const messages = mergedMessages(conversationId, synced.messages);
   for (const message of synced.messages) {
     message.message.fill(0);
@@ -429,6 +639,13 @@ async function syncConversation(args: { conversationId: string; kind: "direct" |
     acknowledged: synced.acknowledged,
     nextCursor: synced.nextCursor,
   };
+}
+
+async function syncConversation(args: { conversationId: string; kind: "direct" | "group" }): Promise<Record<string, unknown>> {
+  if (!UUID.test(args.conversationId)) throw new Error("native_mls_conversation_id_invalid");
+  return args.kind === "group"
+    ? syncGroupConversation(args.conversationId)
+    : syncDirectConversation(args.conversationId);
 }
 
 async function sendMessage(args: { conversationId: string; kind: "direct" | "group"; text: string }): Promise<Record<string, unknown>> {
