@@ -1,5 +1,8 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+
+const engineDirectory = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   configFile: false,
@@ -9,10 +12,10 @@ export default defineConfig({
     minify: "esbuild",
     sourcemap: false,
     emptyOutDir: true,
-    outDir: resolve(__dirname, "../app/src/main/assets/mls-engine"),
+    outDir: resolve(engineDirectory, "../app/src/main/assets/mls-engine"),
     lib: {
-      entry: resolve(__dirname, "main.ts"),
-      name: "SkyMlsEngine",
+      entry: resolve(engineDirectory, "main.ts"),
+      name: "SkyMlsEngineBundle",
       formats: ["iife"],
       fileName: () => "sky-mls-engine.js",
     },
