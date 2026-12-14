@@ -528,7 +528,7 @@ private fun NativeChatsScreen(
         try {
             conversations = api.loadConversations()
         } catch (failure: Exception) {
-            error = "Не удалось загрузить список чатов: \${nativeMessagingError(failure)}"
+            error = "Не удалось загрузить список чатов: ${nativeMessagingError(failure)}"
         }
     }
 
@@ -552,7 +552,7 @@ private fun NativeChatsScreen(
                 else -> "Ожидаем защищённое подключение."
             }
         } catch (failure: Exception) {
-            error = "Не удалось синхронизировать переписку: \${nativeMessagingError(failure)}"
+            error = "Не удалось синхронизировать переписку: ${nativeMessagingError(failure)}"
         }
     }
 
@@ -568,7 +568,7 @@ private fun NativeChatsScreen(
                 "Нативный MLS-клиент готов. Подключаем переписки…"
             }
         } catch (failure: Exception) {
-            error = "Не удалось запустить защищённый MLS-клиент: \${nativeMessagingError(failure)}"
+            error = "Не удалось запустить защищённый MLS-клиент: ${nativeMessagingError(failure)}"
         } finally {
             loading = false
         }
@@ -660,7 +660,7 @@ private fun NativeChatsScreen(
                                 )
                                 Text(
                                     if (conversation.kind == "group") {
-                                        "Группа · участников: \${conversation.memberCount}"
+                                        "Группа · участников: ${conversation.memberCount}"
                                     } else {
                                         "Личная переписка"
                                     },
@@ -777,12 +777,12 @@ private fun NativeChatsScreen(
                             messages = result.messages
                             if (result.status == "ready") {
                                 messageDraft = ""
-                                chatStatus = "Сообщение зашифровано и отправлено. Пакетов: \${result.deliveredPackets}."
+                                chatStatus = "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
                             } else {
                                 chatStatus = result.detail ?: "Сообщение сохранено локально; ожидаем защищённое подключение."
                             }
                         } catch (failure: Exception) {
-                            error = "Не удалось отправить сообщение: \${nativeMessagingError(failure)}"
+                            error = "Не удалось отправить сообщение: ${nativeMessagingError(failure)}"
                             chatStatus = "Отправка не завершена."
                         } finally {
                             sending = false
