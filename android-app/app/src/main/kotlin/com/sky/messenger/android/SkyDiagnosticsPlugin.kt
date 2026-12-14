@@ -65,7 +65,7 @@ class SkyDiagnosticsPlugin : Plugin() {
                     rotateIfNeeded(bytes.size)
                     FileOutputStream(logFile, true).use { it.write(bytes); it.fd.sync() }
                 }
-                call.resolve(JSObject().put("stored", true))
+                call.resolve(JSObject().apply { put("stored", true) })
             } catch (error: Exception) {
                 call.reject("Could not persist Android diagnostic event", "diagnostic_persist_failed", error)
             }
@@ -82,14 +82,16 @@ class SkyDiagnosticsPlugin : Plugin() {
                     if (logFile.exists()) result.addAll(logFile.readLines(StandardCharsets.UTF_8))
                     result
                 }
+                val eventArray = JSArray()
+                lines.filter { it.isNotBlank() }.forEach { line ->
+                    runCatching { JSONObject(line) }.getOrNull()?.let { eventArray.put(it) }
+                }
                 val report = JSObject().apply {
                     put("schema", "sky.android.diagnostics.v1")
                     put("generatedAt", System.currentTimeMillis())
                     put("device", deviceInfo())
-                    put("eventCount", lines.size)
-                    put("events", JSArray(lines.filter { it.isNotBlank() }.mapNotNull {
-                        runCatching { JSONObject(it) }.getOrNull()
-                    }))
+                    put("eventCount", eventArray.length())
+                    put("events", eventArray)
                     put("logTruncated", backupFile.exists())
                 }
                 call.resolve(report)
@@ -107,7 +109,7 @@ class SkyDiagnosticsPlugin : Plugin() {
                     logFile.delete()
                     backupFile.delete()
                 }
-                call.resolve(JSObject().put("cleared", true))
+                call.resolve(JSObject().apply { put("cleared", true) })
             } catch (error: Exception) {
                 call.reject("Could not clear Android diagnostic report", "diagnostic_clear_failed", error)
             }
@@ -151,6 +153,8 @@ class SkyDiagnosticsPlugin : Plugin() {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0)
         }
+        @Suppress("DEPRECATION")
+        val versionCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = connectivity.activeNetwork
         val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
@@ -161,7 +165,7 @@ class SkyDiagnosticsPlugin : Plugin() {
             put("androidSdk", Build.VERSION.SDK_INT)
             put("packageName", context.packageName)
             put("appVersion", packageInfo.versionName ?: "unknown")
-            put("versionCode", if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else @Suppress("DEPRECATION") packageInfo.versionCode.toLong())
+            put("versionCode", versionCode)
             put("network", when {
                 capabilities == null -> "offline"
                 capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
