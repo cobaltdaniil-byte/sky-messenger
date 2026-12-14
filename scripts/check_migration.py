@@ -3702,3 +3702,55 @@ assert connection.execute(
 ).fetchone() == (2,), "Clearing the pending slot must not remove joined device leaves"
 
 print("SKY same-account MLS device Welcome/ACK membership checks passed.")
+
+
+# FCM registrations are encrypted and bound to the owning active device.
+push_token_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0034_device_push_tokens.sql"
+).read_text(encoding="utf-8")
+connection.executescript(push_token_sql)
+
+push_token_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(device_push_tokens)").fetchall()
+}
+assert {"device_uuid", "account_uuid", "token_ciphertext", "token_iv", "created_at", "updated_at"} <= push_token_columns
+assert "token" not in push_token_columns
+
+push_device_id = "group-owner-secondary-device-v2"
+connection.execute(
+    """
+    INSERT INTO device_push_tokens (
+        device_uuid, account_uuid, token_ciphertext, token_iv, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    """,
+    (push_device_id, "owner-account", "C" * 48, "D" * 16, backup_now + 200, backup_now + 200),
+)
+stored_push_token = connection.execute(
+    "SELECT account_uuid, token_ciphertext, token_iv FROM device_push_tokens WHERE device_uuid = ?",
+    (push_device_id,),
+).fetchone()
+assert stored_push_token == ("owner-account", "C" * 48, "D" * 16)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO device_push_tokens (
+            device_uuid, account_uuid, token_ciphertext, token_iv, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        ("group-owner-device", "regular-account", "E" * 48, "F" * 16, backup_now + 201, backup_now + 201),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("An FCM token cannot be registered to another account's device")
+
+connection.execute(
+    "UPDATE account_devices SET revoked_at = ? WHERE device_uuid = ? AND account_uuid = ?",
+    (backup_now + 202, push_device_id, "owner-account"),
+)
+assert connection.execute(
+    "SELECT COUNT(*) FROM device_push_tokens WHERE device_uuid = ?",
+    (push_device_id,),
+).fetchone() == (0,), "Revoking an Android device must delete its FCM registration"
+print("SKY encrypted, device-bound FCM token migration checks passed.")
