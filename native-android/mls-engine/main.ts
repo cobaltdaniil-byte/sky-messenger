@@ -708,7 +708,16 @@ async function sendMessage(args: { conversationId: string; kind: "direct" | "gro
         : "native_mls_waiting_for_welcome");
     }
     await queueMlsConversationMessage(groupManager, args.conversationId, message);
-    const deliveredPackets = await flushMlsConversationOutbox(groupManager, args.conversationId);
+    let deliveredPackets: number;
+    try {
+      deliveredPackets = await flushMlsConversationOutbox(groupManager, args.conversationId);
+    } catch (error) {
+      const cause = error instanceof Error &&
+        /^[A-Za-z0-9_.:-]{1,100}$/u.test(error.message)
+        ? error.message
+        : "mls_delivery_failed";
+      throw new Error("native_mls_outbox_delivery_pending:" + cause);
+    }
     const afterSend = await syncConversation({
       conversationId: args.conversationId,
       kind: args.kind,
@@ -717,6 +726,23 @@ async function sendMessage(args: { conversationId: string; kind: "direct" | "gro
   } finally {
     message.fill(0);
   }
+}
+
+
+async function retryPendingMessages(args: {
+  conversationId: string;
+  kind: "direct" | "group";
+}): Promise<Record<string, unknown>> {
+  const { groupManager } = requireReady();
+  if (!UUID.test(args.conversationId)) throw new Error("native_mls_conversation_id_invalid");
+  // This only flushes the exact ciphertext already persisted in the MLS outbox.
+  // It never creates a second application message.
+  const deliveredPackets = await flushMlsConversationOutbox(groupManager, args.conversationId);
+  const afterRetry = await syncConversation({
+    conversationId: args.conversationId,
+    kind: args.kind,
+  });
+  return { ...afterRetry, deliveredPackets };
 }
 
 async function dispatch(action: string, args: Record<string, unknown>): Promise<unknown> {
@@ -732,6 +758,13 @@ async function dispatch(action: string, args: Record<string, unknown>): Promise<
       throw new Error("native_mls_send_request_invalid");
     }
     return sendMessage({ conversationId: args.conversationId, kind, text: args.text });
+  }
+  if (action === "retry") {
+    const kind = args.kind === "group" ? "group" : args.kind === "direct" ? "direct" : null;
+    if (!kind || typeof args.conversationId !== "string") {
+      throw new Error("native_mls_retry_request_invalid");
+    }
+    return retryPendingMessages({ conversationId: args.conversationId, kind });
   }
   if (action === "close") {
     if (activeSession) activeSession.dispose();
