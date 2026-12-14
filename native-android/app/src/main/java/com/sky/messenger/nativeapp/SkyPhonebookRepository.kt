@@ -42,10 +42,10 @@ class SkyPhonebookRepository(context: Context) {
             null,
             "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE LOCALIZED ASC",
         )?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(phone.CONTACT_ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(phone.DISPLAY_NAME)
-            val numberColumn = cursor.getColumnIndexOrThrow(phone.NUMBER)
-            val normalizedColumn = cursor.getColumnIndexOrThrow(phone.NORMALIZED_NUMBER)
+            val idColumn = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberColumn = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val normalizedColumn = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER)
 
             while (cursor.moveToNext()) {
                 val number = cursor.getString(numberColumn)?.trim().orEmpty()
