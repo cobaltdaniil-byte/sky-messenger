@@ -32,7 +32,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 17 Bots | NOT STARTED | Requires compatible bot API/runtime. |
 | 18 Video/group calls | NOT STARTED | Requires call E2EE and service review. |
 | 19 Stories | NOT STARTED | |
-| 20 Push/multi-device | PARTIAL | Android notification permission + private call/message channels; incoming call event hook and message notification API. FCM/server delivery while app is killed is not configured. | |
+| 20 Push/multi-device | PARTIAL | Android notification permission + private call/message channels; incoming call event hook and message notification API. FCM/server delivery while app is killed is not configured. |
 | 21 Daily-use features | NOT STARTED | |
 | 22 Security/migration audit | NOT STARTED | |
 | 23 Release candidate | NOT STARTED | Final step only, explicit approval required. |
