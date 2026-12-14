@@ -60,8 +60,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("androidx.coordinatorlayout:coordinatorlayout:1.3.0")
-    implementation("androidx.core:core-splashscreen:1.2.0")
-    implementation(project(":capacitor-android"))
+    // The native application intentionally has no Capacitor or WebView dependency.
 }
