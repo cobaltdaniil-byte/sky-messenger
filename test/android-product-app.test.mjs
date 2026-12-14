@@ -68,6 +68,7 @@ test("deep diagnostic UI and MLS hooks are compiled only into the Android APK", 
   assert.match(workflow, /VITE_SKY_ANDROID_DIAGNOSTICS: "1"/);
   assert.match(workflow, /diagnostics\/android-deep-logs-2026-12-14/);
   assert.match(mlsService, /welcome_queue_poll_started/);
+  assert.match(mlsService, /welcome_queue_poll_failed/);
   assert.match(mlsService, /welcome_processing_failed/);
   assert.match(mlsService, /sibling_device_key_package_missing/);
   assert.match(mlsGroupManager, /runtime_initialized/);
@@ -80,6 +81,7 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(diagnosticsPlugin, /@CapacitorPlugin\(name = "SkyDiagnostics"\)/);
   assert.match(diagnosticsPlugin, /filesDir/);
   assert.match(diagnosticsPlugin, /maxFileBytes/);
+  assert.match(diagnosticsPlugin, /eventSequence/);
   assert.match(diagnosticsPlugin, /getReport/);
   assert.match(diagnosticsPlugin, /clearReport/);
   assert.match(diagnosticsPlugin, /exportReport/);
