@@ -26,8 +26,8 @@ Working branch: `diagnostics/android-deep-logs-2026-12-14`.
 - [ ] Instrument MLS direct-device Welcome/rejoin and message delivery lifecycle.
 - [x] Add Android Settings diagnostics panel and native Android share-sheet JSON export.
 - [x] Add automated coverage; GitHub Actions typecheck/tests currently running.
-- [ ] Verify APK build, artifact identity, and release signature (workflow running).
-- [ ] Provide install link and request one real-device diagnostic export if the failure persists.
+- [x] Build APK, verify package identity/version, verify the existing release signature, and verify SHA-256.
+- [x] Publish APK artifact for real-device update testing.
 
 ## Safety and compatibility invariants
 
@@ -36,3 +36,12 @@ Working branch: `diagnostics/android-deep-logs-2026-12-14`.
 - Do not clear or migrate user data destructively.
 - Logging must never contain plaintext messages, auth secrets, private keys, recovery phrase words, PINs, cookies, or bearer tokens.
 - Native log storage is private to the app and export is initiated only by the user.
+
+## Verified APK
+
+- Version: `2.0.4` (versionCode `204`).
+- Workflow run: `49351043275` (success).
+- Build commit: `34be81d2872b15a040f66ba69996177ccecf9783`.
+- Artifact: `sky-messenger-android-release-apk`.
+- APK SHA-256: `1d6338ae9f955fbc4067833e0c06f3bf9ade1f2b4d2687639017edbedc196b54`.
+- Package identity and original release signing certificate were verified by the workflow.
