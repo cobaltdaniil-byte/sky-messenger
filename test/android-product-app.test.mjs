@@ -62,17 +62,17 @@ test("native Android shell disables PWA service worker and install prompt only i
 test("APK registers AndroidKeyStore signing and real communication audio routing", () => {
   assert.match(activity, /registerPlugin\(SkyNativeMlsKeyPlugin::class\.java\)/);
   assert.match(activity, /registerPlugin\(SkyAudioRoutePlugin::class\.java\)/);
-  assert.match(activity, /registerPlugin\\(SkyDiagnosticsPlugin::class\\.java\\)/);
-  assert.match(diagnosticsPlugin, /@CapacitorPlugin\\(name = "SkyDiagnostics"\\)/);
+  assert.match(activity, /registerPlugin\(SkyDiagnosticsPlugin::class\.java\)/);
+  assert.match(diagnosticsPlugin, /@CapacitorPlugin\(name = "SkyDiagnostics"\)/);
   assert.match(diagnosticsPlugin, /filesDir/);
   assert.match(diagnosticsPlugin, /maxFileBytes/);
   assert.match(diagnosticsPlugin, /getReport/);
   assert.match(diagnosticsPlugin, /clearReport/);
-  assert.match(diagnosticsClient, /Capacitor\\.getPlatform\\(\\) === "android"/);
+  assert.match(diagnosticsClient, /Capacitor\.getPlatform\(\) === "android"/);
   assert.match(diagnosticsClient, /unhandledrejection/);
   assert.match(diagnosticsClient, /request_started/);
   assert.match(diagnosticsClient, /response_received/);
-  assert.doesNotMatch(diagnosticsClient, /authorization|cookie|request\\.body/i);
+  assert.doesNotMatch(diagnosticsClient, /authorization|cookie|request\.body/i);
 
   assert.match(keyPlugin, /@CapacitorPlugin\(name = "SkyNativeMlsKey"\)/);
   assert.match(audioPlugin, /@CapacitorPlugin\(name = "SkyAudioRoute"\)/);
