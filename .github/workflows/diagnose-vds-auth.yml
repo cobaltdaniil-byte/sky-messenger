@@ -77,7 +77,7 @@ jobs:
           echo "=== auth route diagnostics (last 45 minutes) ==="
           journalctl -u sky-messenger --since "45 minutes ago" --no-pager -n 240 -o short-iso |
             awk '
-              index($0, "[SKY auth]") { print; next }
+              index($0, "[SKY auth]") || index($0, "[SKY device-registration]") { print; next }
               index($0, "[sky-api] request failed") { print; in_error=1; next }
               in_error && /(method|route|errorName|databaseCode|databaseConstraint|databaseTable|databaseColumn)/ { print; next }
               in_error && /^[[:space:]]*}/ { print; in_error=0 }
