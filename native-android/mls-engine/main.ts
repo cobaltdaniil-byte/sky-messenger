@@ -718,6 +718,9 @@ async function sendMessage(args: { conversationId: string; kind: "direct" | "gro
         : "mls_delivery_failed";
       throw new Error("native_mls_outbox_delivery_pending:" + cause);
     }
+    if (deliveredPackets === 0) {
+      throw new Error("native_mls_outbox_delivery_pending:delivery_not_confirmed");
+    }
     try {
       const afterSend = await syncConversation({
         conversationId: args.conversationId,
