@@ -619,7 +619,8 @@ private fun NativeChatsScreen(
     val selectedConversation = conversations.firstOrNull {
         it.id == selectedConversationId
     }
-    val chatCanSend = runtimeReady && conversationReady && !sending && messageDraft.isNotBlank()
+    val chatCanSend = runtimeReady && conversationReady && !sending &&
+        pendingOutboxConversationId != selectedConversationId && messageDraft.isNotBlank()
 
     suspend fun refreshConversations() {
         try {
@@ -1076,7 +1077,8 @@ private fun NativeChatsScreen(
                 onValueChange = { messageDraft = it },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 placeholder = { Text("Напиши сообщение…") },
-                enabled = runtimeReady && !sending,
+                enabled = runtimeReady && !sending &&
+                    pendingOutboxConversationId != selectedConversationId,
                 maxLines = 4,
             )
             Button(
