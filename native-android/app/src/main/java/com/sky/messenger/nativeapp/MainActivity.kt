@@ -2,9 +2,12 @@ package com.sky.messenger.nativeapp
 
 import android.Manifest
 import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -46,6 +53,8 @@ import com.sky.messenger.nativeapp.auth.SkyNativeAuthException
 import com.sky.messenger.nativeapp.auth.SkyNativeAuthRepository
 import com.sky.messenger.nativeapp.auth.SkyNativeAuthSession
 import com.sky.messenger.nativeapp.auth.SkyPendingNativeRegistration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 private val SkyBlue = Color(0xFF55A8E8)
@@ -384,23 +393,159 @@ private fun NativeAuthenticatedShell(
             Text("Аккаунт: ${session.account.name}", color = SkyInk, fontWeight = FontWeight.Medium)
             Text("ID: ${session.account.id}", color = SkyMuted, fontSize = 13.sp)
             Spacer(Modifier.height(18.dp))
-            Text(
-                when (selectedDestination) {
-                    0 -> "Авторизация подтверждена. Личные сообщения пока не включены: сначала требуется нативная регистрация устройства и проверенная совместимость MLS."
-                    1 -> "Контакты станут доступны после подключения защищённого обмена и синхронизации."
-                    2 -> "Аудиозвонки пока отключены: нельзя запускать вызов без проверенной привязки медиаключей к устройствам."
-                    else -> "Нативная защищённая сессия активна на этом устройстве."
-                },
-                color = SkyMuted,
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-            )
+            if (selectedDestination == 1) {
+                PhonebookContactsScreen(modifier = Modifier.weight(1f))
+            } else {
+                Text(
+                    when (selectedDestination) {
+                        0 -> "Авторизация подтверждена. Личные сообщения пока не включены: сначала требуется нативная регистрация устройства и проверенная совместимость MLS."
+                        2 -> "Аудиозвонки пока отключены: нельзя запускать вызов без проверенной привязки медиаключей к устройствам."
+                        else -> "Нативная защищённая сессия активна на этом устройстве."
+                    },
+                    color = SkyMuted,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                )
+            }
             if (message != null) {
                 Spacer(Modifier.height(12.dp))
                 Text(message, color = Color(0xFFB3261E), fontSize = 13.sp)
             }
             Spacer(Modifier.height(24.dp))
             Button(onClick = onLogout) { Text("Выйти") }
+        }
+    }
+}
+
+@Composable
+private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val repository = remember(context) { SkyPhonebookRepository(context) }
+    var hasPermission by remember {
+        mutableStateOf(repository.hasReadPermission())
+    }
+    var contacts by remember { mutableStateOf<List<SkyPhonebookContact>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var reloadVersion by remember { mutableIntStateOf(0) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasPermission = granted
+        errorMessage = if (granted) null else "Доступ не разрешён. Разрешение можно включить в настройках Android."
+    }
+
+    LaunchedEffect(hasPermission, reloadVersion) {
+        if (!hasPermission) {
+            contacts = emptyList()
+            return@LaunchedEffect
+        }
+
+        loading = true
+        errorMessage = null
+        try {
+            contacts = withContext(Dispatchers.IO) {
+                repository.readContacts()
+            }
+        } catch (_: SecurityException) {
+            hasPermission = false
+            contacts = emptyList()
+            errorMessage = "Android не разрешил чтение телефонной книги."
+        } catch (_: Exception) {
+            contacts = emptyList()
+            errorMessage = "Не удалось прочитать телефонную книгу. Попробуй обновить список."
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text("Телефонная книга", color = SkyInk, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Имена и номера читаются с этого устройства. Они не отправляются на сервер.",
+            color = SkyMuted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+        )
+
+        if (!hasPermission) {
+            Text(
+                "Разреши SKY доступ к контактам, чтобы показать сохранённые имена и номера.",
+                color = SkyMuted,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { permissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Разрешить доступ к контактам")
+            }
+            if (errorMessage != null) {
+                Text(
+                    errorMessage.orEmpty(),
+                    color = Color(0xFFB3261E),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Контактов: ${contacts.size}", color = SkyMuted, fontSize = 12.sp)
+                TextButton(
+                    onClick = { reloadVersion += 1 },
+                    enabled = !loading,
+                ) {
+                    Text("Обновить")
+                }
+            }
+
+            when {
+                loading -> CircularProgressIndicator()
+                errorMessage != null -> Text(
+                    errorMessage.orEmpty(),
+                    color = Color(0xFFB3261E),
+                    fontSize = 13.sp,
+                )
+                contacts.isEmpty() -> Text(
+                    "В телефонной книге нет контактов с сохранёнными номерами.",
+                    color = SkyMuted,
+                    fontSize = 13.sp,
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.weight(1f),
+                ) {
+                    items(contacts, key = { it.contactId }) { contact ->
+                        Surface(
+                            color = Color.White,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    contact.displayName,
+                                    color = SkyInk,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    contact.phoneNumbers.joinToString(separator = "\n"),
+                                    color = SkyMuted,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
