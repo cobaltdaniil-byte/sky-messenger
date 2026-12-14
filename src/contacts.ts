@@ -5,8 +5,9 @@ import { readJsonObject } from "./auth/validation.js";
 
 const CONTACTS_PREFIX = "/api/v1/contacts/";
 const MAX_LOOKUP_NUMBERS = 250;
-const LOOKUP_WINDOW_MS = 10 * 60 * 1000;
-const LOOKUPS_PER_WINDOW = 2;
+const PHONE_UPDATE_WINDOW_MS = 10 * 60 * 1000;
+const CONTACT_LOOKUP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CONTACT_LOOKUPS_PER_DAY = 2;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return Response.json(body, {
@@ -33,6 +34,7 @@ async function consumeLookupLimit(
   accountUuid: string,
   action: string,
   maximum: number,
+  windowMs = PHONE_UPDATE_WINDOW_MS,
 ): Promise<boolean> {
   const subjectHash = await keyedDigest(
     secret,
@@ -40,7 +42,7 @@ async function consumeLookupLimit(
     accountUuid,
   );
   const now = Date.now();
-  const windowStart = Math.floor(now / LOOKUP_WINDOW_MS) * LOOKUP_WINDOW_MS;
+  const windowStart = Math.floor(now / windowMs) * windowMs;
   const result = await db.prepare(
     "INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits) " +
     "VALUES (?, ?, ?, 1) " +
@@ -146,7 +148,7 @@ async function matchContacts(
     normalized.add(phoneNumber);
   }
 
-  if (!(await consumeLookupLimit(db, secret, accountUuid, "contact-match", LOOKUPS_PER_WINDOW))) {
+  if (!(await consumeLookupLimit(db, secret, accountUuid, "contact-match", CONTACT_LOOKUPS_PER_DAY, CONTACT_LOOKUP_WINDOW_MS))) {
     return jsonResponse({ error: "rate_limited" }, 429);
   }
 
