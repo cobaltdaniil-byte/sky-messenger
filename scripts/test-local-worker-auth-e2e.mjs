@@ -1426,13 +1426,10 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       method: "GET",
       headers: { Accept: "application/json" },
     });
-    assert.equal(supersededSessionResponse.status, 401,
-      "A later login must invalidate the previous app's cookie session");
-    await assert.rejects(
-      () => peerManager.publishKeyPackage(randomUUID()),
-      /not_authenticated/u,
-      "The old app must not make authenticated MLS requests after a newer login",
-    );
+    assert.equal(supersededSessionResponse.status, 200,
+      "A later login must preserve the previous app's independent cookie session");
+    await peerManager.publishKeyPackage(randomUUID());
+
     const secondaryRegistration = createDeviceRegistrationManager({
       fetcher: peerSecondaryClient.network.fetcher,
       store: secondaryDeviceStore,
