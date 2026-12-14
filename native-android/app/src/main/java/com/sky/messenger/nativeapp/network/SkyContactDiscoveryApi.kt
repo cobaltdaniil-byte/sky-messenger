@@ -25,6 +25,9 @@ class SkyContactDiscoveryApi(context: Context) {
         SkyApiConfiguration.fromBuildConfiguration(),
     )
 
+    suspend fun isOwnPhoneDiscoveryEnabled(): Boolean =
+        http.getJson("/api/v1/contacts/phone").optBoolean("phoneDiscoveryEnabled")
+
     suspend fun enableOwnPhone(phoneNumber: String) {
         val response = http.postJson(
             "/api/v1/contacts/phone",
