@@ -1120,12 +1120,19 @@ private fun NativeChatsScreen(
                                 result = result,
                             )
                             conversationReady = result.status == "ready"
-                            if (result.status == "ready") {
-                                if (pendingOutboxConversationId == conversationId) pendingOutboxConversationId = null
+                            if (result.deliveredPackets > 0) {
+                                // A successful outbox flush confirms server acceptance
+                                // even if the follow-up inbox refresh is still pending.
+                                pendingOutboxConversationId = null
                                 messageDraft = ""
-                                chatStatus = "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
+                                chatStatus = if (result.status == "ready") {
+                                    "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
+                                } else {
+                                    result.detail ?: "Сообщение принято сервером. История обновится после восстановления соединения."
+                                }
                             } else {
-                                chatStatus = result.detail ?: "Сообщение сохранено локально; ожидаем защищённое подключение."
+                                pendingOutboxConversationId = conversationId
+                                chatStatus = "Сообщение сохранено в защищённой очереди. Ожидаем подтверждения доставки."
                             }
                         } catch (failure: Exception) {
                             conversationReady = false
