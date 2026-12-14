@@ -164,6 +164,17 @@ class SkyNativeMlsRuntime(
         return parseSyncResult(response)
     }
 
+    suspend fun retryPendingMessages(conversationId: String, kind: String): SkyNativeMlsSyncResult {
+        ensureInitialized()
+        val response = dispatch(
+            "retry",
+            JSONObject()
+                .put("conversationId", conversationId)
+                .put("kind", if (kind == "group") "group" else "direct"),
+        )
+        return parseSyncResult(response)
+    }
+
     private suspend fun ensureInitialized() {
         if (!initialized) initialize()
     }
