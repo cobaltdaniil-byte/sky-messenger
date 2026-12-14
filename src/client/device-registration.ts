@@ -145,20 +145,21 @@ async function postJson(
 }
 
 /**
- * Restores or creates one device signing key, stores only its account-master-key
- * encrypted envelope in IndexedDB, then proves possession using a fresh
- * server challenge. A revoked or conflicting device is never silently replaced.
+ * Restores or creates one device signing key and proves it with a fresh server
+ * challenge. If the server confirms that the stored identity was revoked, one
+ * replacement identity is created for the freshly authenticated session. The
+ * old server record remains revoked; key conflicts are never auto-replaced.
  */
 export function createDeviceRegistrationManager(
   overrides: Partial<DeviceRegistrationDependencies> = {},
 ) {
   const dependencies = { ...defaultDependencies, ...overrides };
 
-  return {
-    async ensureRegistered(
-      accountPublicId: string,
-      masterKey: CryptoKey,
-    ): Promise<ActiveDeviceSession> {
+  async function ensureRegistered(
+    accountPublicId: string,
+    masterKey: CryptoKey,
+    allowRevokedIdentityReplacement: boolean,
+  ): Promise<ActiveDeviceSession> {
       if (!isAccountPublicId(accountPublicId)) {
         throw new DeviceRegistrationError("invalid_account_id", 400, "Идентификатор аккаунта некорректен.");
       }
@@ -274,8 +275,23 @@ export function createDeviceRegistrationManager(
           const code = typeof registration.body.error === "string"
             ? registration.body.error
             : "device_registration_failed";
+
+          if (code === "device_revoked" && allowRevokedIdentityReplacement) {
+            // The account session has already authenticated successfully. Keep
+            // the revoked server-side identity revoked, retire only this local
+            // signing key, and register one fresh device UUID/key pair instead.
+            await dependencies.store.remove(accountPublicId);
+            try {
+              await dependencies.deleteKeyPair(scope, activeSignatureKeyPair, keyFormat);
+            } catch {
+              // An orphaned native alias is unusable without its removed envelope.
+              // Do not block a fresh identity from being registered.
+            }
+            return await ensureRegistered(accountPublicId, masterKey, false);
+          }
+
           const message = code === "device_revoked"
-            ? "Это устройство ранее было отозвано. Для защиты аккаунта оно не будет восстановлено автоматически."
+            ? "Старое устройство отозвано. Не удалось подтвердить новую идентичность устройства."
             : code === "device_key_conflict"
               ? "На сервере уже зарегистрирован другой ключ для этого устройства."
               : "Не удалось зарегистрировать или подтвердить это устройство.";
@@ -318,6 +334,11 @@ export function createDeviceRegistrationManager(
           activeSignatureKeyPair.signKey.fill(0);
         }
       }
+  }
+
+  return {
+    ensureRegistered(accountPublicId: string, masterKey: CryptoKey) {
+      return ensureRegistered(accountPublicId, masterKey, true);
     },
   };
 }
