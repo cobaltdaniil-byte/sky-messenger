@@ -7,6 +7,13 @@ on:
     paths:
       - ".github/workflows/android-native-apk.yml"
       - "native-android/**"
+      - "src/**"
+      - "test/**"
+      - "migrations/**"
+      - "scripts/check_migration.py"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig*.json"
   workflow_dispatch:
 
 permissions:
