@@ -84,7 +84,7 @@ async function saveOwnPhone(
     error: "phone_ownership_verification_required",
     message: "Подтверди владение номером телефона. Поиск включится после SMS-подтверждения.",
     phoneDiscoveryEnabled: false,
-    phoneOwnershipVerified: true,
+    phoneOwnershipVerified: false,
   }, 428);
 }
 async function getOwnPhoneStatus(
@@ -190,7 +190,7 @@ async function matchContacts(
       name: row.display_name,
       verified: Number(row.is_verified) === 1,
     },
-    phoneOwnershipVerified: false,
+    phoneOwnershipVerified: true,
   })).filter((match) => match.phoneNumber !== "");
 
   return jsonResponse({
