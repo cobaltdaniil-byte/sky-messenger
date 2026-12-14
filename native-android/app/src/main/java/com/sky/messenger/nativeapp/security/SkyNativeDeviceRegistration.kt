@@ -24,7 +24,6 @@ class SkyNativeDeviceRegistration(
 ) {
     suspend fun ensureRegistered(accountPublicId: String): SkyRegisteredNativeDevice {
         require(ACCOUNT_PATTERN.matches(accountPublicId)) { "native_device_account_id_invalid" }
-        require(masterKey.size == 32) { "native_device_master_key_invalid" }
 
         val stored = vault.read(accountPublicId, DEVICE_RECORD)
         val record = if (stored == null) {
