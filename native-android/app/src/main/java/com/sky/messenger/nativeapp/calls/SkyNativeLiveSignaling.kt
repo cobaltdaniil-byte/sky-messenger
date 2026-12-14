@@ -117,6 +117,9 @@ class SkyNativeLiveSignaling(
     fun reject(callId: String): Boolean =
         send(JSONObject().put("type", "call.reject").put("callId", callId))
 
+    fun markConnected(callId: String): Boolean =
+        send(JSONObject().put("type", "call.connected").put("callId", callId))
+
     fun end(callId: String): Boolean =
         send(JSONObject().put("type", "call.end").put("callId", callId))
 

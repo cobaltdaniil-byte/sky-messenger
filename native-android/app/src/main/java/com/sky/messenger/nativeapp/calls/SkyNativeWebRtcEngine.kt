@@ -42,6 +42,7 @@ class SkyNativeWebRtcEngine(
     private val factory: PeerConnectionFactory
     private val audioSource: AudioSource
     private val audioTrack: AudioTrack
+    private val remoteIceBuffer = SkyRemoteIceBuffer<IceCandidate>()
     private var peer: PeerConnection? = null
 
     init {
@@ -100,6 +101,7 @@ class SkyNativeWebRtcEngine(
         val connection = createPeer(iceServers)
         connection.setRemoteDescription(object : SdpObserver {
             override fun onSetSuccess() {
+                applyBufferedRemoteIce(connection)
                 connection.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(answer: SessionDescription) {
                         connection.setLocalDescription(object : SdpObserver {
@@ -125,7 +127,7 @@ class SkyNativeWebRtcEngine(
         checkOpen()
         val connection = peer ?: error("call_not_started")
         connection.setRemoteDescription(object : SdpObserver {
-            override fun onSetSuccess() = Unit
+            override fun onSetSuccess() = applyBufferedRemoteIce(connection)
             override fun onSetFailure(error: String) = callbacks.onError("remote_answer_rejected")
             override fun onCreateSuccess(description: SessionDescription) = Unit
             override fun onCreateFailure(error: String) = callbacks.onError("remote_answer_rejected")
@@ -135,8 +137,25 @@ class SkyNativeWebRtcEngine(
     @Synchronized
     fun addRemoteIce(candidate: IceCandidate) {
         checkOpen()
-        val connection = peer ?: error("call_not_started")
-        if (!connection.addIceCandidate(candidate)) callbacks.onError("remote_ice_rejected")
+        when (remoteIceBuffer.offer(candidate)) {
+            SkyRemoteIceBuffer.OfferResult.QUEUED -> Unit
+            SkyRemoteIceBuffer.OfferResult.REJECTED -> callbacks.onError("remote_ice_queue_overflow")
+            SkyRemoteIceBuffer.OfferResult.APPLY_NOW -> {
+                val connection = peer ?: run {
+                    callbacks.onError("call_not_started")
+                    return
+                }
+                if (!connection.addIceCandidate(candidate)) callbacks.onError("remote_ice_rejected")
+            }
+        }
+    }
+
+    private fun applyBufferedRemoteIce(connection: PeerConnection) {
+        remoteIceBuffer.remoteDescriptionApplied().forEach { candidate ->
+            if (!closed.get() && peer === connection && !connection.addIceCandidate(candidate)) {
+                callbacks.onError("remote_ice_rejected")
+            }
+        }
     }
 
     @Synchronized
@@ -151,6 +170,7 @@ class SkyNativeWebRtcEngine(
         peer?.close()
         peer?.dispose()
         peer = null
+        remoteIceBuffer.clear()
         audioTrack.setEnabled(false)
         audioTrack.dispose()
         audioSource.dispose()
