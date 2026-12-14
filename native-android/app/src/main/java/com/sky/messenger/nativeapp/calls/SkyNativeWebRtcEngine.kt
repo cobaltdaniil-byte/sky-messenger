@@ -3,6 +3,7 @@ package com.sky.messenger.nativeapp.calls
 import android.content.Context
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -56,7 +57,7 @@ class SkyNativeWebRtcEngine(
         }
         factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(
-                org.webrtc.JavaAudioDeviceModule.builder(appContext)
+                JavaAudioDeviceModule.builder(appContext)
                     .setUseHardwareAcousticEchoCanceler(true)
                     .setUseHardwareNoiseSuppressor(true)
                     .createAudioDeviceModule(),
