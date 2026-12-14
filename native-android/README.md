@@ -5,7 +5,7 @@ This is the **new, separate native Android project**. It is the only place where
 ## Non-negotiable boundaries
 
 - The frozen SKY 1.4.4 Capacitor/WebView app in `android-app/` must not be modified, rebuilt or repackaged.
-- This project must not depend on Capacitor, React Native, WebView, Vite, the browser frontend or web assets.
+- Product screens, navigation, authentication and chat UI must remain native Kotlin/Jetpack Compose. Do not use Capacitor, React Native, Vite, the browser frontend or remote web assets. The MLS protocol engine currently runs from a locally bundled JavaScript build in an invisible internal Android WebView; it is not the product UI and does not load the browser app. Replacing this internal bridge with a fully native MLS engine remains a separate engineering milestone.
 - No changes to the existing browser/PWA, desktop client, Workers, VDS, API server, database schema or production settings.
 - Android is the primary product client. The later browser client is a separate product surface that must pair by short-lived QR authorization explicitly approved in Android.
 - The current installed 1.4.4 app must remain installed and untouched while native work is incomplete.
@@ -27,10 +27,12 @@ The full product specification, mandatory encryption rules, first chat-and-audio
 - Native Rust/JNI OPAQUE client using the same Ristretto255 + TripleDH/Ristretto255/SHA-512 ciphersuite and memory-constrained Argon2id parameters as `@serenity-kit/opaque` 1.1.0.
 - Native OkHttp HTTPS transport with redirects disabled, strict `__Host-sky_session` cookie policy and AndroidKeyStore-encrypted session persistence.
 - Native adapter for the deployed status, registration, login, current-account and logout API contracts.
+- Native MLS runtime adapter with Welcome intake, inbox/history synchronization, encrypted send queue, durable outbox flush and exact-packet retry after ambiguous delivery.
+- Native Compose messenger screens with premium profile header/Sky ID, icon navigation, direct/group/bot filters, organized Settings, in-chat diagnostics and protected-sync retry.
 - Constant-time verifier for the independently pinned OPAQUE server static public key.
 - Unit tests for signed request proof compatibility and validation.
 
-The current screen is engineering scaffolding, not a feature-complete messenger. Authentication, API transport, persistence, MLS, conversations, calling, push notifications and QR web pairing are separate implementation gates.
+The native screen and local message pipeline are now implemented far enough to compile and pass current automated tests. The message path is still **not accepted as end-to-end complete** until two physical devices verify direct send/receive, Welcome/rejoin, decrypted history after restart and delivery/read receipts. Calls, full device management, settings persistence, push delivery and QR web pairing remain separate gates.
 
 ## Build
 

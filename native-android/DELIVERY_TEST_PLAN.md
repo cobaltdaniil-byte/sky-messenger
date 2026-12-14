@@ -22,12 +22,12 @@ Use two separate SKY accounts and two physical Android devices. Keep the receive
 
 1. Open SKY on the receiver once while online. The native app should retrieve its FCM registration token and register the token against the current registered device.
 2. Put SKY in the background on the receiver, but do not use Android **Force stop**.
-3. From the sender account, send an encrypted message using a client that already has working message sending. The current native Android chat shell does not yet have the MLS encrypt/send pipeline, so it cannot be used as the sender for a native-to-native test yet.
+3. From the sender account, use the native SKY app only after the direct conversation reports MLS status `ready`. The native client now includes encrypted send, durable outbox and exact-packet retry paths, but these paths are not considered accepted until this two-device test passes. A client with a separately verified send path may be used as a control.
 4. Confirm the sender first shows one grey check after server acceptance.
 5. Confirm the receiver gets a generic **SKY — Новое сообщение** Android notification. The FCM payload must contain only `type`, `conversationId` and `messageId`; it must not contain plaintext or the MLS envelope.
 6. The receiver's FCM service posts an authenticated, device-bound delivery acknowledgement. After the server accepts it, the sender should show two grey checks. Replayed acknowledgements must not add another receipt.
 7. Tap the notification. SKY should open the specific conversation.
-8. Two blue checks are **not a valid test yet** on the current native APK: the native MLS decryption and actual-message presentation pipeline is not implemented. The native shell intentionally does not mark ciphertext as read. Blue checks can currently only be tested from a client that already displays the decrypted message and sends the existing read receipt.
+8. Blue/read receipts remain a separate acceptance gate. The native chat must only mark a conversation read after MLS has successfully decrypted and presented the message. Do not treat ciphertext delivery/ACK as a read receipt. Verify read receipts separately after the native read-receipt path is wired and tested.
 
 ## Additional cases
 
@@ -42,3 +42,13 @@ Use two separate SKY accounts and two physical Android devices. Keep the receive
 ## Release gate
 
 The current green CI run validates code compilation, unit tests, API tests, migration schema, APK package identity, signing certificate and presence of the OPAQUE JNI library. It does not replace the two-physical-device FCM test or the missing native MLS encrypt/decrypt test.
+
+
+## Native send/outbox retry behaviour (December 14, 2026)
+
+- Send is enabled only after the selected MLS conversation returns `ready`.
+- After queueing, the app requires at least one confirmed delivery packet before clearing the user's draft.
+- If the server delivery result is ambiguous, the exact encrypted packet remains in the MLS outbox and the UI offers **Retry saved message**. This retry flushes the existing outbox; it does not queue a second application message.
+- While an outbox retry is pending, the normal new-message composer/send action is blocked for that conversation to avoid duplicate sends.
+- The live-events socket now reconnects on failure/close with bounded backoff and OkHttp ping frames every 30 seconds; each reconnect triggers a conversation/chat reconciliation.
+- These safeguards are automated-code changes only. They do not replace the physical two-account/two-device acceptance test below.

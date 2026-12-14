@@ -104,3 +104,17 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - Native authentication screen received the same premium brand direction.
 - The native APK build and unit test workflow is being checked against these changes. CI success proves compilation/tests only; it does not prove message delivery on a physical Samsung device.
 - **Still not approved for installation over the existing app or release.** Required next acceptance: install only after identity/migration gate, sign in, open a direct chat, send both directions between two real accounts/devices, verify decrypted history after app restart, confirm delivery/read receipts, then repeat for a group without bypassing MLS Welcome.
+
+
+### Native Compose luxury, send reliability and CI checkpoint (December 14, 2026)
+
+- Latest native branch commit before this log update: `6105dd2f13e7d1d8a29c4f8b5739bc46a81a20ff`.
+- Native Compose UI updated with the SKY premium theme, profile header (name, Sky ID and verified marker), icon navigation, organized settings, direct/group/bot filters and improved secure-message cards.
+- The auth screen now uses the same native brand theme. Settings expose real profile copy and Android notification settings; unfinished device/session, chat-preference and storage actions are explicitly identified rather than faked.
+- The chat UI enables Send only when MLS reports `ready`. An explicit retry action is available when a device Welcome/secure join is still pending.
+- A failed/ambiguous delivery keeps the exact encrypted packet in the durable MLS outbox. The retry action flushes that packet without creating a duplicate message. The normal composer is blocked while that conversation has a pending outbox retry.
+- MLS runtime page loading and bridge calls are bounded by 25-second and 45-second timeouts respectively.
+- Live events use bounded reconnect backoff and 30-second WebSocket ping frames.
+- **Automated native build passed:** GitHub Actions run `49303447858`, commit `6105dd2f13e7d1d8a29c4f8b5739bc46a81a20ff`, conclusion `success`. API tests, native MLS engine typecheck/bundle, Rust OPAQUE tests (7/7), Kotlin compilation/unit tests, native package/signer/JNI checks all passed.
+- Engineering-only artifact: `sky-native-android-alpha`, artifact ID `16759099552`, expiry `2026-12-21T14:04:33Z`. The built package is `com.sky.messenger.app.multi`, version `2.0.2`, versionCode `1005`; the pinned existing native signing certificate was verified. The APK contains the OPAQUE JNI library and excludes the legacy WebView frontend.
+- **Not a user release and not cleared for in-place installation yet.** The artifact is engineering verification only. Physical two-device acceptance (direct send/receive, MLS Welcome/rejoin, history restore after app restart and receipt behavior) and lossless user-data migration remain release gates. Do not uninstall or clear any currently installed app/data.
