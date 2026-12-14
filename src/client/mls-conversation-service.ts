@@ -24,7 +24,7 @@ function logAndroidDiagnostic(
   severity: "debug" | "info" | "warning" | "error" = "info",
   correlationId?: string,
 ): void {
-  if (import.meta.env["VITE_SKY_ANDROID_DIAGNOSTICS"] !== "1") return;
+  if (import.meta.env?.["VITE_SKY_ANDROID_DIAGNOSTICS"] !== "1") return;
   void import("./android-diagnostics.js").then(({ androidDiagnostics }) => {
     androidDiagnostics.log(category, event, metadata, severity, correlationId);
   }).catch(() => {
