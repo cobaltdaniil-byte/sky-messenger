@@ -3738,6 +3738,20 @@ try:
     connection.execute(
         """
         INSERT INTO account_phone_discovery (
+            account_uuid, phone_digest, discoverable, phone_ownership_verified_at, updated_at
+        ) VALUES (?, ?, 1, NULL, ?)
+        """,
+        ("owner-account", "G" * 43, challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("The database must reject discoverable phone numbers without ownership verification")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_phone_discovery (
             account_uuid, phone_digest, discoverable, updated_at
         ) VALUES (?, ?, 1, ?)
         """,
