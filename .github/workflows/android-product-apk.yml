@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - release/android-premium-2.0.3-2026-12-14
+      - diagnostics/android-deep-logs-2026-12-14
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
@@ -263,13 +264,13 @@ jobs:
             echo "::error::Unexpected APK package identity: $PACKAGE_ID"
             exit 1
           }
-          [[ "$VERSION_CODE" == "203" ]] || {
-            echo "::error::Expected APK versionCode 203, got $VERSION_CODE."
+          [[ "$VERSION_CODE" == "204" ]] || {
+            echo "::error::Expected APK versionCode 204, got $VERSION_CODE."
             exit 1
           }
           PACKAGE_VERSION="$( "$AAPT" dump badging "$APK" | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\\([^']*\\)'.*/\\1/p")"
-          [[ "$PACKAGE_VERSION" == "2.0.3" ]] || {
-            echo "::error::Expected APK versionName 2.0.3, got $PACKAGE_VERSION."
+          [[ "$PACKAGE_VERSION" == "2.0.4" ]] || {
+            echo "::error::Expected APK versionName 2.0.4, got $PACKAGE_VERSION."
             exit 1
           }
           sha256sum "$APK" | tee "$APK.sha256"
