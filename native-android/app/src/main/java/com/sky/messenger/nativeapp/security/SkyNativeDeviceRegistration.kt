@@ -12,6 +12,13 @@ data class SkyRegisteredNativeDevice(
     val existing: Boolean,
 )
 
+data class SkyNativeMlsIdentity(
+    val deviceId: String,
+    val fingerprint: String,
+    val publicKeyBase64Url: String,
+    val handleId: String,
+)
+
 /**
  * Registers this Android installation with the existing challenge/signature API.
  * The private Ed25519 key never leaves AndroidKeyStore; only an opaque handle is
@@ -102,6 +109,63 @@ class SkyNativeDeviceRegistration(
         }
     }
 
+    /**
+     * Exposes only the registered device's public identity and opaque KeyStore handle
+     * to the bundled MLS runtime. The Ed25519 private key never leaves AndroidKeyStore.
+     */
+    fun mlsIdentity(accountPublicId: String): SkyNativeMlsIdentity {
+        require(ACCOUNT_PATTERN.matches(accountPublicId)) { "native_device_account_id_invalid" }
+        val stored = vault.read(accountPublicId, DEVICE_RECORD)
+            ?: throw NativeKeyStorePocException("native_device_record_missing")
+        val record = try {
+            parseRecord(stored)
+        } finally {
+            stored.fill(0)
+        }
+        val scope = NativeDeviceKeyScope(accountPublicId, record.deviceId)
+        val publicKey = keyStore.publicKey(scope, record.handle)
+        return try {
+            SkyNativeMlsIdentity(
+                deviceId = record.deviceId,
+                fingerprint = fingerprint(publicKey),
+                publicKeyBase64Url = NativeBase64Url.encode(publicKey),
+                handleId = record.handle.handleId,
+            )
+        } finally {
+            publicKey.fill(0)
+        }
+    }
+
+    /** Signs MLS/device proofs through the exact account/device-scoped KeyStore alias. */
+    fun signMlsPayload(
+        accountPublicId: String,
+        deviceId: String,
+        handleId: String,
+        payload: ByteArray,
+    ): ByteArray {
+        require(ACCOUNT_PATTERN.matches(accountPublicId)) { "native_device_account_id_invalid" }
+        require(DEVICE_ID_PATTERN.matches(deviceId)) { "native_device_id_invalid" }
+        require(handleId.matches(HANDLE_ID_PATTERN)) { "native_device_handle_invalid" }
+        require(payload.isNotEmpty() && payload.size <= 64 * 1024) {
+            "native_device_signing_payload_invalid"
+        }
+        val stored = vault.read(accountPublicId, DEVICE_RECORD)
+            ?: throw NativeKeyStorePocException("native_device_record_missing")
+        val record = try {
+            parseRecord(stored)
+        } finally {
+            stored.fill(0)
+        }
+        if (record.deviceId != deviceId || record.handle.handleId != handleId) {
+            throw NativeKeyStorePocException("native_device_signing_scope_mismatch")
+        }
+        return keyStore.sign(
+            NativeDeviceKeyScope(accountPublicId, deviceId),
+            record.handle,
+            payload,
+        )
+    }
+
     private fun createAndPersist(accountPublicId: String): DeviceRecord {
         val deviceId = UUID.randomUUID().toString().lowercase()
         val scope = NativeDeviceKeyScope(accountPublicId, deviceId)
@@ -170,6 +234,7 @@ class SkyNativeDeviceRegistration(
 
     private companion object {
         const val DEVICE_RECORD = "sky-native-device-registration-v1"
+        val HANDLE_ID_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
         val ACCOUNT_PATTERN = Regex("^(?:1|[0-9]{9})$")
         val DEVICE_ID_PATTERN = Regex(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
