@@ -68,6 +68,9 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(diagnosticsPlugin, /maxFileBytes/);
   assert.match(diagnosticsPlugin, /getReport/);
   assert.match(diagnosticsPlugin, /clearReport/);
+  assert.match(diagnosticsPlugin, /exportReport/);
+  assert.match(diagnosticsPlugin, /FileProvider/);
+  assert.match(manifest, /androidx\\.core\\.content\\.FileProvider/);
   assert.match(diagnosticsClient, /Capacitor\.getPlatform\(\) === "android"/);
   assert.match(diagnosticsClient, /unhandledrejection/);
   assert.match(diagnosticsClient, /request_started/);
