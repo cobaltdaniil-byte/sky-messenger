@@ -51,6 +51,8 @@ import com.sky.messenger.nativeapp.auth.SkyNativeAuthException
 import com.sky.messenger.nativeapp.auth.SkyNativeAuthRepository
 import com.sky.messenger.nativeapp.auth.SkyNativeAuthSession
 import com.sky.messenger.nativeapp.auth.SkyPendingNativeRegistration
+import com.sky.messenger.nativeapp.network.SkyContactDiscoveryApi
+import com.sky.messenger.nativeapp.network.SkyContactMatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -60,6 +62,11 @@ private val SkyInk = Color(0xFF203449)
 private val SkyMuted = Color(0xFF718397)
 private val SkyBackground = Color(0xFFF7FAFD)
 private const val SKY_NOTIFICATION_PERMISSION_REQUEST = 4017
+
+private data class SkyResolvedPhonebookContact(
+    val localName: String,
+    val match: SkyContactMatch,
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -391,10 +398,16 @@ private fun NativeAuthenticatedShell(
             Text("Аккаунт: ${session.account.name}", color = SkyInk, fontWeight = FontWeight.Medium)
             Text("ID: ${session.account.id}", color = SkyMuted, fontSize = 13.sp)
             Spacer(Modifier.height(18.dp))
-            if (selectedDestination == 1) {
-                PhonebookContactsScreen(modifier = Modifier.weight(1f))
-            } else {
-                Text(
+            when (selectedDestination) {
+                1 -> PhonebookContactsScreen(
+                    session = session,
+                    modifier = Modifier.weight(1f),
+                )
+                3 -> PhoneDiscoverySettingsScreen(
+                    session = session,
+                    modifier = Modifier.weight(1f),
+                )
+                else -> Text(
                     when (selectedDestination) {
                         0 -> "Авторизация подтверждена. Личные сообщения пока не включены: сначала требуется нативная регистрация устройства и проверенная совместимость MLS."
                         2 -> "Аудиозвонки пока отключены: нельзя запускать вызов без проверенной привязки медиаключей к устройствам."
@@ -416,15 +429,24 @@ private fun NativeAuthenticatedShell(
 }
 
 @Composable
-private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
+private fun PhonebookContactsScreen(
+    session: SkyNativeAuthSession,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val repository = remember(context) { SkyPhonebookRepository(context) }
+    val discoveryApi = remember(context) { SkyContactDiscoveryApi(context) }
+    val scope = rememberCoroutineScope()
     var hasPermission by remember {
         mutableStateOf(repository.hasReadPermission())
     }
     var contacts by remember { mutableStateOf<List<SkyPhonebookContact>>(emptyList()) }
+    var matches by remember { mutableStateOf<List<SkyResolvedPhonebookContact>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var lookupMessage by remember { mutableStateOf<String?>(null) }
     var reloadVersion by remember { mutableIntStateOf(0) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -437,6 +459,8 @@ private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(hasPermission, reloadVersion) {
         if (!hasPermission) {
             contacts = emptyList()
+            matches = emptyList()
+            hasSearched = false
             return@LaunchedEffect
         }
 
@@ -446,6 +470,8 @@ private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
             contacts = withContext(Dispatchers.IO) {
                 repository.readContacts()
             }
+            matches = emptyList()
+            hasSearched = false
         } catch (_: SecurityException) {
             hasPermission = false
             contacts = emptyList()
@@ -461,7 +487,7 @@ private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text("Телефонная книга", color = SkyInk, fontWeight = FontWeight.SemiBold)
         Text(
-            "Имена и номера читаются с этого устройства. Они не отправляются на сервер.",
+            "Для поиска номера контактов отправляются по HTTPS на одноразовую проверку. Список контактов не сохраняется; сервер хранит только HMAC-хэши номеров пользователей, включивших поиск.",
             color = SkyMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,
@@ -495,31 +521,105 @@ private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Контактов: ${contacts.size}", color = SkyMuted, fontSize = 12.sp)
+                Text("Контактов: \${contacts.size}", color = SkyMuted, fontSize = 12.sp)
                 TextButton(
                     onClick = { reloadVersion += 1 },
-                    enabled = !loading,
+                    enabled = !loading && !searching,
                 ) {
                     Text("Обновить")
                 }
             }
 
-            when {
-                loading -> CircularProgressIndicator()
-                errorMessage != null -> Text(
+            Button(
+                onClick = {
+                    if (searching || contacts.isEmpty()) return@Button
+                    scope.launch {
+                        searching = true
+                        errorMessage = null
+                        lookupMessage = null
+                        try {
+                            val phoneToContact = withContext(Dispatchers.Default) {
+                                LinkedHashMap<String, SkyPhonebookContact>().apply {
+                                    contacts.forEach { contact ->
+                                        contact.phoneNumbers.forEach { raw ->
+                                            val normalized = repository.normalizePhoneNumber(raw)
+                                            if (normalized != null) putIfAbsent(normalized, contact)
+                                        }
+                                    }
+                                }
+                            }
+                            if (phoneToContact.isEmpty()) {
+                                throw IllegalStateException("no_valid_phone_numbers")
+                            }
+                            val selectedNumbers = phoneToContact.keys.take(250)
+                            val found = discoveryApi.matchContacts(selectedNumbers)
+                            matches = found.mapNotNull { match ->
+                                phoneToContact[match.phoneNumber]?.let { localContact ->
+                                    SkyResolvedPhonebookContact(localContact.displayName, match)
+                                }
+                            }
+                            hasSearched = true
+                            lookupMessage = if (phoneToContact.size > selectedNumbers.size) {
+                                "Проверены первые \${selectedNumbers.size} из \${phoneToContact.size} номеров."
+                            } else {
+                                "Проверено номеров: \${selectedNumbers.size}."
+                            }
+                        } catch (error: Exception) {
+                            errorMessage = "Поиск не выполнен: \${errorCode(error)}"
+                        } finally {
+                            searching = false
+                        }
+                    }
+                },
+                enabled = !loading && !searching && contacts.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (searching) "Ищем пользователей…" else "Найти пользователей SKY")
+            }
+
+            if (loading || searching) CircularProgressIndicator()
+            if (errorMessage != null) {
+                Text(
                     errorMessage.orEmpty(),
                     color = Color(0xFFB3261E),
                     fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp),
                 )
-                contacts.isEmpty() -> Text(
-                    "В телефонной книге нет контактов с сохранёнными номерами.",
+            }
+            if (lookupMessage != null) {
+                Text(
+                    lookupMessage.orEmpty(),
                     color = SkyMuted,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
                 )
-                else -> LazyColumn(
-                    modifier = Modifier.weight(1f),
-                ) {
-                    items(contacts, key = { it.contactId }) { contact ->
+            }
+
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                if (hasSearched) {
+                    item {
+                        Text(
+                            "Найдено пользователей SKY: \${matches.size}",
+                            color = SkyInk,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                        )
+                    }
+                    if (matches.isEmpty()) {
+                        item {
+                            Text(
+                                "Совпадений нет. Пользователь появится здесь, когда включит поиск по своему номеру.",
+                                color = SkyMuted,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+                    items(
+                        matches,
+                        key = { "\${it.match.accountId}:\${it.match.phoneNumber}" },
+                    ) { result ->
                         Surface(
                             color = Color.White,
                             shape = MaterialTheme.shapes.medium,
@@ -529,21 +629,195 @@ private fun PhonebookContactsScreen(modifier: Modifier = Modifier) {
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    contact.displayName,
+                                    result.localName,
                                     color = SkyInk,
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    contact.phoneNumbers.joinToString(separator = "\n"),
+                                    "SKY: \${result.match.accountName} · ID \${result.match.accountId}" +
+                                        if (result.match.accountVerified) " · ✓" else "",
                                     color = SkyMuted,
                                     fontSize = 13.sp,
-                                    lineHeight = 18.sp,
                                 )
+                                if (!result.match.phoneOwnershipVerified) {
+                                    Text(
+                                        "Номер не подтверждён SMS",
+                                        color = SkyMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                item {
+                    Text(
+                        "Все контакты",
+                        color = SkyInk,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                    )
+                }
+                if (contacts.isEmpty()) {
+                    item {
+                        Text(
+                            "В телефонной книге нет контактов с сохранёнными номерами.",
+                            color = SkyMuted,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                items(contacts, key = { it.contactId }) { contact ->
+                    Surface(
+                        color = Color.White,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                contact.displayName,
+                                color = SkyInk,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                contact.phoneNumbers.joinToString(separator = "\n"),
+                                color = SkyMuted,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun PhoneDiscoverySettingsScreen(
+    session: SkyNativeAuthSession,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val phonebook = remember(context) { SkyPhonebookRepository(context) }
+    val discoveryApi = remember(context) { SkyContactDiscoveryApi(context) }
+    val scope = rememberCoroutineScope()
+    var phone by rememberSaveable(session.account.id) {
+        mutableStateOf(session.privateProfile?.optString("phone").orEmpty())
+    }
+    var enabled by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(session.account.id) {
+        loading = true
+        try {
+            enabled = discoveryApi.isOwnPhoneDiscoveryEnabled()
+        } catch (error: Exception) {
+            message = "Не удалось проверить настройку: \${errorCode(error)}"
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text("Поиск по номеру телефона", color = SkyInk, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Добавь свой номер, чтобы люди из твоей телефонной книги могли найти твой аккаунт SKY. Это отдельная настройка — без твоего согласия номер в поиске не появится.",
+            color = SkyMuted,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
+        )
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Твой номер телефона") },
+            placeholder = { Text("+79991234567") },
+            singleLine = true,
+            enabled = !saving,
+        )
+        Text(
+            "Номер передаётся серверу по HTTPS только при включении поиска. В базе сохраняется keyed HMAC-хэш, а не сам номер. SMS-подтверждения владения номером пока нет.",
+            color = SkyMuted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+        )
+        Button(
+            onClick = {
+                if (saving) return@Button
+                scope.launch {
+                    saving = true
+                    message = null
+                    try {
+                        val normalized = withContext(Dispatchers.Default) {
+                            phonebook.normalizePhoneNumber(phone)
+                        } ?: throw IllegalArgumentException("phone_number_invalid")
+                        discoveryApi.enableOwnPhone(normalized)
+                        phone = normalized
+                        enabled = true
+                        message = "Поиск по номеру включён. Твой номер не показывается другим пользователям."
+                    } catch (error: Exception) {
+                        message = "Не удалось включить поиск: \${errorCode(error)}"
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
+            enabled = !loading && !saving && phone.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (saving) "Сохраняем…" else "Разрешить находить меня по номеру")
+        }
+        if (enabled) {
+            Text(
+                "Поиск по номеру сейчас включён.",
+                color = SkyBlue,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            TextButton(
+                onClick = {
+                    if (saving) return@TextButton
+                    scope.launch {
+                        saving = true
+                        message = null
+                        try {
+                            discoveryApi.disableOwnPhone()
+                            enabled = false
+                            message = "Поиск по номеру отключён, индекс удалён."
+                        } catch (error: Exception) {
+                            message = "Не удалось отключить поиск: \${errorCode(error)}"
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+                enabled = !saving,
+            ) {
+                Text("Отключить поиск по номеру")
+            }
+        } else if (loading) {
+            CircularProgressIndicator()
+        }
+        if (message != null) {
+            Text(
+                message.orEmpty(),
+                color = if (message!!.startsWith("Не удалось")) Color(0xFFB3261E) else SkyInk,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }
