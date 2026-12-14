@@ -1572,6 +1572,17 @@ function createGroupSession(
  * are written to the encrypted vault and read back before an operation returns.
  */
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
+  if (import.meta.env["VITE_SKY_ANDROID_DIAGNOSTICS"] === "1") {
+    void import("./android-diagnostics.js").then(({ androidDiagnostics }) => {
+      androidDiagnostics.log("mls-runtime", "runtime_initialized", {
+        runtimeReady: true,
+        source: "mls_group_manager",
+        operation: "create_manager",
+      });
+    }).catch(() => {
+      // Diagnostic capture is best-effort and must never block MLS.
+    });
+  }
   const { session, masterKey } = options;
   const vault = options.vault ?? mlsStateVault;
   const fetcher = options.fetcher ?? fetch;
