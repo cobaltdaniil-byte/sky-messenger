@@ -150,3 +150,10 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - The initial invitation is flushed from the durable MLS outbox before Android reports the chat ready. Existing local group state also retries its exact persisted outbox safely on sync. Non-creator devices wait for the peer Welcome; the native client does not create a competing MLS group.
 - Added regression checks for creator/peer metadata, first-device peer invitation, and the distinction between an existing pending invite and a missing source.
 - The first validation attempt passed 14/15 targeted tests; the remaining failure was a regression-test matcher expecting a comparison instead of the actual status assignment. Corrected the test expectation; the native bundle and Kotlin build have not yet run.
+
+
+### Increment native Android update code (December 14, 2026)
+
+- The first successful handshake-fix build used versionCode 1006, matching the prior native alpha. It must not be used as an in-place update over that APK.
+- Raised both the Gradle build and APK verification version-code inputs to 1007 so Android accepts the fixed APK as an update while retaining package ID and signing certificate.
+- The 1006 artifact remains archived for CI evidence only; use the 1007 artifact after its signature and package verification pass.
