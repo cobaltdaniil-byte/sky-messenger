@@ -706,20 +706,36 @@ private fun NativeChatsScreen(
         }
     }
 
-    DisposableEffect(api, runtime, selectedConversationId, selectedConversation?.kind) {
-        val socket = api.openLiveEvents { changedConversationId ->
-            scope.launch {
-                refreshConversations()
-                val selected = selectedConversationId
-                if (selected != null &&
-                    (changedConversationId == null || changedConversationId == selected)
-                ) {
-                    refreshOpenConversation(selected)
+    DisposableEffect(
+        api,
+        runtime,
+        runtimeReady,
+        selectedConversationId,
+        selectedConversation?.kind,
+    ) {
+        // Recreate only the live socket when the selected chat changes. The
+        // MLS runtime owns device signing/session state and must outlive chat
+        // navigation; closing it here made the next chat use a dead runtime.
+        val socket = if (runtimeReady) {
+            api.openLiveEvents { changedConversationId ->
+                scope.launch {
+                    refreshConversations()
+                    val selected = selectedConversationId
+                    if (runtimeReady && selected != null &&
+                        (changedConversationId == null || changedConversationId == selected)
+                    ) {
+                        refreshOpenConversation(selected)
+                    }
                 }
             }
-        }
+        } else null
         onDispose {
-            socket.close()
+            socket?.close()
+        }
+    }
+
+    DisposableEffect(runtime) {
+        onDispose {
             runtime.close()
         }
     }
