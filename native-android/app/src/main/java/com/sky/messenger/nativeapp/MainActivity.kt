@@ -366,6 +366,11 @@ private fun AuthScreen(
                 onValueChange = onLoginChange,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Телефон или логин") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    keyboardType = KeyboardType.Text,
+                    autoCorrectEnabled = false,
+                ),
                 singleLine = true,
             )
             if (registering) {
