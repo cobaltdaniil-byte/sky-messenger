@@ -3702,3 +3702,50 @@ assert connection.execute(
 ).fetchone() == (2,), "Clearing the pending slot must not remove joined device leaves"
 
 print("SKY same-account MLS device Welcome/ACK membership checks passed.")
+
+
+# Phone discovery is opt-in and stores only an account-keyed digest.
+phone_discovery_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0035_private_phone_discovery.sql"
+).read_text(encoding="utf-8")
+connection.executescript(phone_discovery_sql)
+
+phone_discovery_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(account_phone_discovery)").fetchall()
+}
+assert "phone_digest" in phone_discovery_columns
+assert "phone_number" not in phone_discovery_columns
+assert "phone" not in phone_discovery_columns
+
+connection.execute(
+    """
+    INSERT INTO account_phone_discovery (
+        account_uuid, phone_digest, discoverable, phone_ownership_verified_at, updated_at
+    ) VALUES (?, ?, 1, ?, ?)
+    """,
+    ("regular-account", "F" * 43, challenge_now, challenge_now),
+)
+verified_discovery = connection.execute(
+    """
+    SELECT discoverable, phone_ownership_verified_at
+    FROM account_phone_discovery WHERE account_uuid = ?
+    """,
+    ("regular-account",),
+).fetchone()
+assert verified_discovery == (1, challenge_now)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO account_phone_discovery (
+            account_uuid, phone_digest, discoverable, updated_at
+        ) VALUES (?, ?, 1, ?)
+        """,
+        ("owner-account", "F" * 43, challenge_now),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("A keyed phone digest must be unique across discoverable accounts")
+
+print("SKY verified, opt-in phone discovery schema checks passed.")
