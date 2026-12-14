@@ -158,6 +158,35 @@ class SkySessionCookieJar(
         metadata.edit().remove(KEY_ACCOUNT_ID).commit()
     }
 
+    /**
+     * Returns a short-lived host-only cookie header for the bundled same-origin MLS
+     * runtime. The caller must not log or persist the returned value.
+     */
+    fun exportCookieHeader(accountPublicId: String): String = synchronized(lock) {
+        require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
+            "Invalid account public ID"
+        }
+        if (activeAccountId != accountPublicId) {
+            throw SkyNetworkException("session_cookie_account_mismatch")
+        }
+        val payload = vault.read(accountPublicId, SESSION_RECORD_ID)
+            ?: throw SkyNetworkException("session_cookie_missing")
+        try {
+            val record = JSONObject(String(payload, StandardCharsets.UTF_8))
+            val host = record.optString("host")
+            val expiresAt = record.optLong("expiresAt", 0L)
+            val value = record.optString("value")
+            val remainingSeconds = ((expiresAt - System.currentTimeMillis()) / 1000L)
+                .coerceAtLeast(0L)
+            if (host != apiHost || remainingSeconds < 1L || !TOKEN_PATTERN.matches(value)) {
+                throw SkyNetworkException("session_cookie_record_invalid")
+            }
+            "${SkySessionCookiePolicy.COOKIE_NAME}=$value; Path=/; Max-Age=$remainingSeconds; Secure; HttpOnly; SameSite=Strict"
+        } finally {
+            payload.fill(0)
+        }
+    }
+
     fun discardPendingCookie() = synchronized(lock) {
         pendingCookie = null
     }
