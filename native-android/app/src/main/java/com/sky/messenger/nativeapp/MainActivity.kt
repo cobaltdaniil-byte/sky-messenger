@@ -1,5 +1,7 @@
 package com.sky.messenger.nativeapp
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -50,10 +52,18 @@ private val SkyBlue = Color(0xFF55A8E8)
 private val SkyInk = Color(0xFF203449)
 private val SkyMuted = Color(0xFF718397)
 private val SkyBackground = Color(0xFFF7FAFD)
+private const val SKY_NOTIFICATION_PERMISSION_REQUEST = 4017
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SkyNativeNotificationCenter.createChannels(this)
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), SKY_NOTIFICATION_PERMISSION_REQUEST)
+        }
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
