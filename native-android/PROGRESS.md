@@ -129,3 +129,15 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - **CI passed on retry:** run `49305968606`, attempt 2, conclusion `success`. The first attempt failed before Kotlin compilation because Maven Central returned HTTP 429 while Gradle resolved the Kotlin Compose plugin; the failed attempt was a dependency rate-limit, not a Kotlin source error.
 - The successful retry passed native MLS TypeScript typecheck/bundle, Rust OPAQUE JNI build and tests, native Android/Kotlin compilation and unit tests, package/signature/JNI verification, and artifact upload.
 - Engineering-only artifact: `sky-native-android-alpha`, ID `16762387303`, expires `2026-12-21T14:21:40Z`. The verified package identity is unchanged from the prior native alpha. The artifact is not a user release and remains blocked from in-place installation until live physical two-device chat acceptance and lossless user-data migration are proven.
+
+
+### Native authentication backend correction (December 14, 2026)
+
+- Confirmed the production browser Worker hostname is `https://sky-messenger.sky-messenger.workers.dev`; the previous native APK build configuration instead targeted `https://msg.cobaltinc.ru` (the VDS host).
+- This backend mismatch is a concrete likely cause of the native `opaque_credentials_invalid` result: the login handler deliberately returns a dummy OPAQUE registration response when the requested login is not present in the selected database, and the native client then reports a credential failure. This is a diagnosis to validate against the production Worker, not a claim that the account/password has been tested.
+- Native Gradle default API origin and the API-origin unit test now target the Cloudflare Worker. No browser/PWA files, VDS services, Cloudflare Worker deployment, D1 data, or production secrets were changed.
+- Native APK workflow no longer SSHes to the VDS to obtain an OPAQUE pin. It now requires the independently trusted production Cloudflare pin in GitHub Actions repository variable `SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY`, then injects it into the native build. The checked-in browser-preview pin is not assumed to be the production pin.
+- Native APK workflow target is versionCode 1006 and still uses the persistent Android signing identity and package `com.sky.messenger.app.multi`.
+- Commits: API default `2360f9b66564961926bc82068d4b6c1112cf9c3b`; API-origin test `00b3046cb6b62aa8be9c39a49f9da769ef632317`; native build target/workflow `6bcf10e11f3c4744490119dcc2097cf29bbebaa0`.
+- GitHub Actions run `49313794197` was queued for the new native workflow. Build completion and live account login are not yet verified.
+- **Required before a trusted APK can be built:** set repository variable `SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY` to the exact public key independently verified for the production Cloudflare Worker. Do not substitute the VDS pin or preview pin without proof they are the same identity.
