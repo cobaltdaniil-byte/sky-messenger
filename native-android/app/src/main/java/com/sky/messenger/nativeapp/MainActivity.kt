@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +55,7 @@ import com.sky.messenger.nativeapp.auth.SkyNativeAuthSession
 import com.sky.messenger.nativeapp.auth.SkyPendingNativeRegistration
 import com.sky.messenger.nativeapp.network.SkyContactDiscoveryApi
 import com.sky.messenger.nativeapp.network.SkyContactMatch
+import com.sky.messenger.nativeapp.messaging.SkyMessageStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -407,9 +410,12 @@ private fun NativeAuthenticatedShell(
                     session = session,
                     modifier = Modifier.weight(1f),
                 )
+                0 -> NativeChatsScreen(
+                    session = session,
+                    modifier = Modifier.weight(1f),
+                )
                 else -> Text(
                     when (selectedDestination) {
-                        0 -> "Авторизация подтверждена. Личные сообщения пока не включены: сначала требуется нативная регистрация устройства и проверенная совместимость MLS."
                         2 -> "Аудиозвонки пока отключены: нельзя запускать вызов без проверенной привязки медиаключей к устройствам."
                         else -> "Нативная защищённая сессия активна на этом устройстве."
                     },
@@ -427,6 +433,259 @@ private fun NativeAuthenticatedShell(
         }
     }
 }
+
+@Composable
+private fun NativeChatsScreen(
+    session: SkyNativeAuthSession,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val api = remember(context, session.account.id) { SkyNativeMessagingApi(context) }
+    val scope = rememberCoroutineScope()
+    var conversations by remember { mutableStateOf<List<SkyNativeConversation>>(emptyList()) }
+    var selectedConversationId by rememberSaveable(session.account.id) { mutableStateOf<String?>(null) }
+    var messages by remember { mutableStateOf<List<SkyNativeStoredMessage>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshConversations() {
+        try {
+            conversations = api.loadConversations()
+        } catch (failure: Exception) {
+            error = "Не удалось загрузить список чатов: ${nativeMessagingError(failure)}"
+        }
+    }
+
+    suspend fun refreshOpenConversation(conversationId: String, markRead: Boolean) {
+        try {
+            val loaded = api.loadMessages(conversationId)
+            messages = loaded
+            if (markRead) {
+                api.markRead(conversationId)
+                messages = api.loadMessages(conversationId)
+            }
+        } catch (failure: Exception) {
+            error = "Не удалось обновить переписку: ${nativeMessagingError(failure)}"
+        }
+    }
+
+    LaunchedEffect(api) {
+        loading = true
+        refreshConversations()
+        loading = false
+    }
+
+    LaunchedEffect(api, selectedConversationId) {
+        val selected = selectedConversationId
+        if (selected != null) {
+            loading = true
+            error = null
+            refreshOpenConversation(selected, markRead = true)
+            loading = false
+        } else {
+            messages = emptyList()
+        }
+    }
+
+    DisposableEffect(api, selectedConversationId) {
+        val socket = api.openLiveEvents { changedConversationId ->
+            scope.launch {
+                refreshConversations()
+                val selected = selectedConversationId
+                if (selected != null &&
+                    (changedConversationId == null || changedConversationId == selected)
+                ) {
+                    refreshOpenConversation(selected, markRead = true)
+                }
+            }
+        }
+        onDispose { socket.close() }
+    }
+
+    val selectedConversation = conversations.firstOrNull {
+        it.id == selectedConversationId
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        if (selectedConversationId == null) {
+            Text(
+                "Твои переписки",
+                color = SkyInk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+            )
+            Text(
+                "Обновление статусов происходит по подтверждениям сервера.",
+                color = SkyMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+            )
+            if (loading && conversations.isEmpty()) {
+                CircularProgressIndicator()
+            } else if (conversations.isEmpty()) {
+                Text(
+                    "Пока нет переписок.",
+                    color = SkyMuted,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(conversations, key = { it.id }) { conversation ->
+                        Surface(
+                            color = Color.White,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedConversationId = conversation.id
+                                    error = null
+                                },
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    conversation.displayName,
+                                    color = SkyInk,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    if (conversation.kind == "group") {
+                                        "Группа · участников: ${conversation.memberCount}"
+                                    } else {
+                                        "Личная переписка"
+                                    },
+                                    color = SkyMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(onClick = { selectedConversationId = null }) {
+                    Text("‹ Все чаты")
+                }
+                Text(
+                    selectedConversation?.displayName ?: "Переписка",
+                    color = SkyInk,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            Text(
+                "Пока отображаются записи и статусы с сервера. Нативное MLS-расшифрование и отправка сообщений ещё не подключены — текст сообщений не подменяется демонстрационным.",
+                color = SkyMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            if (loading && messages.isEmpty()) {
+                CircularProgressIndicator()
+            } else if (messages.isEmpty()) {
+                Text(
+                    "В этой переписке пока нет сообщений.",
+                    color = SkyMuted,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(messages, key = { it.id }) { item ->
+                        Surface(
+                            color = if (item.senderIsSelf) Color(0xFFEAF5FD) else Color.White,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (item.senderIsSelf) "Отправлено тобой" else "Полученное сообщение",
+                                        color = SkyMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                    Text(
+                                        "Зашифрованная запись",
+                                        color = SkyInk,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
+                                if (item.senderIsSelf) {
+                                    val status = item.status
+                                    val presentation = status?.let(SkyMessageStatusPresentationAdapter::from)
+                                    Text(
+                                        when {
+                                            presentation == null -> ""
+                                            presentation.failed -> "!"
+                                            presentation.pending -> "◷"
+                                            presentation.checkCount == 1 -> "✓"
+                                            presentation.read -> "✓✓"
+                                            presentation.checkCount == 2 -> "✓✓"
+                                            else -> ""
+                                        },
+                                        color = when {
+                                            presentation?.failed == true -> Color(0xFFB3261E)
+                                            presentation?.read == true -> SkyBlue
+                                            else -> SkyMuted
+                                        },
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(start = 10.dp, top = 14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (error != null) {
+            Text(
+                error.orEmpty(),
+                color = Color(0xFFB3261E),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+private data class SkyMessageStatusPresentationAdapter(
+    val checkCount: Int,
+    val read: Boolean,
+    val pending: Boolean,
+    val failed: Boolean,
+) {
+    companion object {
+        fun from(status: SkyMessageStatus): SkyMessageStatusPresentationAdapter {
+            val value = com.sky.messenger.nativeapp.messaging.SkyMessageStatusReducer.presentation(status)
+            return SkyMessageStatusPresentationAdapter(
+                checkCount = value.checkCount,
+                read = value.read,
+                pending = value.pending,
+                failed = value.failed,
+            )
+        }
+    }
+}
+
+private fun nativeMessagingError(error: Throwable): String =
+    error.message?.takeIf { it.matches(Regex("^[a-zA-Z0-9_.-]{1,100}$")) }
+        ?: "messaging_unavailable"
 
 @Composable
 private fun PhonebookContactsScreen(

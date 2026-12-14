@@ -21,7 +21,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 6 OPAQUE auth | PARTIAL/BLOCKED | Rust/JNI protocol implementation builds; deployed server interop not tested. Independent OPAQUE server public-key pin is not yet available in trusted build configuration, so auth must remain disabled. |
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
 | 8 Contacts | PARTIAL | Runtime READ_CONTACTS, E.164 normalization, Contacts UI and authenticated private discovery API are implemented. The API matches only server-keyed digests and filters to opted-in accounts with verified phone ownership. SMS ownership verification is still blocked until an SMS provider is configured. |
-| 9 E2EE one-to-one messages | NOT STARTED | Requires native MLS interoperability and device registration. |
+| 9 E2EE one-to-one messages | PARTIAL | Native API loads conversation/message metadata and server receipt counters; the UI explicitly shows encrypted records. Native MLS decrypt/encrypt and outgoing send remain NOT STARTED. |
 | 10 Reliable chat | PARTIAL | Added a monotonic native message-status reducer and tests for server-accepted, device-delivered, read, failed and retry transitions. Durable outbox/inbox and real receipt transport are still not wired. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
 | 12 One-to-one audio calls | BLOCKED | Existing signalling can relay WebRTC, but end-to-end media identity/fingerprint binding is not proven. |

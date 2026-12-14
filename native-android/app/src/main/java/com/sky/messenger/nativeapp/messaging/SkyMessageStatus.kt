@@ -53,6 +53,13 @@ object SkyMessageStatusReducer {
             if (current == SkyMessageStatus.FAILED) SkyMessageStatus.SENDING else current
     }
 
+    fun fromServerReceiptCounts(deliveredCount: Int, readCount: Int): SkyMessageStatus =
+        when {
+            readCount > 0 -> SkyMessageStatus.READ
+            deliveredCount > 0 -> SkyMessageStatus.DELIVERED
+            else -> SkyMessageStatus.SENT
+        }
+
     fun presentation(status: SkyMessageStatus): SkyMessageStatusPresentation =
         when (status) {
             SkyMessageStatus.SENDING -> SkyMessageStatusPresentation(

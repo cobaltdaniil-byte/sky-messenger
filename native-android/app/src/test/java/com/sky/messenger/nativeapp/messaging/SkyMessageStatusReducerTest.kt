@@ -74,3 +74,24 @@ class SkyMessageStatusReducerTest {
         )
     }
 }
+
+
+    @Test
+    fun mapsServerReceiptCountersToOneTwoGreyAndTwoBlueChecks() {
+        assertEquals(
+            SkyMessageStatus.SENT,
+            SkyMessageStatusReducer.fromServerReceiptCounts(deliveredCount = 0, readCount = 0),
+        )
+        assertEquals(
+            SkyMessageStatus.DELIVERED,
+            SkyMessageStatusReducer.fromServerReceiptCounts(deliveredCount = 1, readCount = 0),
+        )
+        assertEquals(
+            SkyMessageStatus.READ,
+            SkyMessageStatusReducer.fromServerReceiptCounts(deliveredCount = 1, readCount = 1),
+        )
+        assertEquals(
+            SkyMessageStatus.READ,
+            SkyMessageStatusReducer.fromServerReceiptCounts(deliveredCount = 0, readCount = 1),
+        )
+    }
