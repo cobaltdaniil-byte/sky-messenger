@@ -107,6 +107,23 @@ jobs:
           else
             echo "push_env_wired=missing"
           fi
+
+          echo "=== Google Cloud / Firebase tooling presence (no identity or credentials printed) ==="
+          if command -v gcloud >/dev/null 2>&1; then
+            echo "gcloud_cli=present"
+            if gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | grep -q .; then
+              echo "gcloud_active_auth=present"
+            else
+              echo "gcloud_active_auth=missing"
+            fi
+          else
+            echo "gcloud_cli=missing"
+          fi
+          if command -v firebase >/dev/null 2>&1; then
+            echo "firebase_cli=present"
+          else
+            echo "firebase_cli=missing"
+          fi
           echo "=== localhost health ==="
           curl --silent --show-error --max-time 10 http://127.0.0.1:3000/health || true
           echo
