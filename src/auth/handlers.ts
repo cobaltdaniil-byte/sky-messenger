@@ -712,16 +712,8 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
         SET expires_at = 0
         WHERE login_id_hash = ? AND expires_at > ?
       `).bind(loginIdHash, now),
-      // End older cookie sessions only after this one-time challenge was claimed.
-      // Keep account_devices, MLS group membership and encrypted local state intact.
-      db.prepare(`
-        DELETE FROM sessions
-        WHERE account_uuid = ?
-          AND EXISTS (
-            SELECT 1 FROM login_challenges
-            WHERE login_id_hash = ? AND account_uuid = ? AND expires_at = 0
-          )
-      `).bind(challenge.account_uuid, loginIdHash, challenge.account_uuid),
+      // Keep existing sessions on other installations. The new cookie gets its
+      // own row and is bound to this installation after signed device registration.
       db.prepare(`
         INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
         SELECT ?, ?, ?, ?
@@ -746,7 +738,7 @@ async function finishLogin(request: Request, env: Env): Promise<Response> {
       return errorResponse(401, "invalid_credentials", "Неверный логин или пароль.");
     }
 
-    if (results[3]?.meta.changes !== 1) {
+    if (results[2]?.meta.changes !== 1) {
       return errorResponse(503, "session_unavailable", "Не удалось создать защищённую сессию.");
     }
 
@@ -978,7 +970,8 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
   const sessionHash = await sha256Base64Url(sessionToken);
 
   try {
-    // Consume the proof, end previous app sessions and create the new session atomically.
+    // Consume the proof and create a fresh session atomically. Other installations
+    // remain signed in; users can revoke any one of them from Settings > Devices.
     // The account row lock serializes recovery against concurrent logins and recoveries.
     await db.batch([
       db.prepare(`
@@ -1005,15 +998,6 @@ async function finishRecovery(request: Request, env: Env): Promise<Response> {
         now,
         account.recovery_public_key,
       ),
-      db.prepare(`
-        DELETE FROM sessions
-        WHERE account_uuid = ?
-          AND EXISTS (
-            SELECT 1 FROM recovery_challenges
-            WHERE challenge_id_hash = ? AND account_uuid = ?
-              AND is_dummy = 0 AND consumed_at = ?
-          )
-      `).bind(account.account_uuid, challengeIdHash, account.account_uuid, now),
       db.prepare(`
         INSERT INTO sessions (token_hash, account_uuid, created_at, expires_at)
         SELECT ?, accounts.account_uuid, ?, ?
