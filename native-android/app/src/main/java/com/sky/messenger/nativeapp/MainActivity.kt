@@ -596,6 +596,7 @@ private fun NativeChatsScreen(
     var runtimeReady by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var conversationReady by remember { mutableStateOf(false) }
+    var pendingOutboxConversationId by rememberSaveable(session.account.id) { mutableStateOf<String?>(null) }
     var chatCategory by rememberSaveable(session.account.id) { mutableStateOf("common") }
     var messageDraft by rememberSaveable(session.account.id, selectedConversationId) {
         mutableStateOf("")
@@ -909,7 +910,57 @@ private fun NativeChatsScreen(
                 modifier = Modifier.padding(bottom = 4.dp),
             )
 
-            if (!conversationReady && !loading && runtimeReady) {
+            if (pendingOutboxConversationId != null &&
+                pendingOutboxConversationId == selectedConversationId
+            ) {
+                TextButton(
+                    onClick = {
+                        val retryId = selectedConversationId ?: return@TextButton
+                        val retryKind = selectedConversation?.kind ?: "direct"
+                        scope.launch {
+                            sending = true
+                            error = null
+                            try {
+                                val result = runtime.retryPendingMessages(retryId, retryKind)
+                                messages = result.messages
+                                conversationReady = result.status == "ready"
+                                if (result.deliveredPackets > 0) {
+                                    pendingOutboxConversationId = null
+                                    messageDraft = ""
+                                    chatStatus = "Сохранённое сообщение доставлено. Пакетов: " + result.deliveredPackets + "."
+                                } else {
+                                    chatStatus = "Сохранённый пакет остаётся в очереди. Повтори попытку при восстановлении сети."
+                                }
+                                diagnosticVisible = result.status != "ready"
+                                diagnosticText = formatNativeMlsDiagnostic(
+                                    operation = "retry_outbox",
+                                    conversationId = retryId,
+                                    kind = retryKind,
+                                    runtimeReady = runtimeReady,
+                                    displayStatus = chatStatus,
+                                    result = result,
+                                )
+                            } catch (failure: Exception) {
+                                error = "Не удалось повторить доставку: " + nativeMessagingError(failure)
+                                diagnosticVisible = true
+                                diagnosticText = formatNativeMlsDiagnostic(
+                                    operation = "retry_outbox",
+                                    conversationId = retryId,
+                                    kind = retryKind,
+                                    runtimeReady = runtimeReady,
+                                    displayStatus = chatStatus,
+                                    failure = failure,
+                                )
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    },
+                    enabled = !sending && runtimeReady,
+                ) {
+                    Text(if (sending) "Повторяем доставку…" else "Повторить отправку сохранённого сообщения", color = SkyLuxuryPalette.gold)
+                }
+            } else if (!conversationReady && !loading && runtimeReady) {
                 val retryConversationId = selectedConversationId
                 if (retryConversationId != null) {
                     TextButton(
@@ -1052,6 +1103,7 @@ private fun NativeChatsScreen(
                             )
                             conversationReady = result.status == "ready"
                             if (result.status == "ready") {
+                                if (pendingOutboxConversationId == conversationId) pendingOutboxConversationId = null
                                 messageDraft = ""
                                 chatStatus = "Сообщение зашифровано и отправлено. Пакетов: ${result.deliveredPackets}."
                             } else {
@@ -1059,6 +1111,10 @@ private fun NativeChatsScreen(
                             }
                         } catch (failure: Exception) {
                             conversationReady = false
+                            if (nativeMessagingError(failure).startsWith("native_mls_outbox_delivery_pending:")) {
+                                pendingOutboxConversationId = conversationId
+                                chatStatus = "Сообщение зашифровано и сохранено. Доставка ожидает повтора."
+                            }
                             error = "Не удалось отправить сообщение: ${nativeMessagingError(failure)}"
                             chatStatus = "Отправка не завершена."
                             diagnosticVisible = true
@@ -1093,7 +1149,7 @@ private fun NativeChatsScreen(
 }
 
 private fun nativeMessagingError(error: Throwable): String =
-    error.message?.takeIf { it.matches(Regex("^[a-zA-Z0-9_.-]{1,100}$")) }
+    error.message?.takeIf { it.matches(Regex("^[a-zA-Z0-9_.:-]{1,120}$")) }
         ?: "messaging_unavailable"
 
 private fun formatNativeMlsDiagnostic(
