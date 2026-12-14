@@ -34,7 +34,7 @@ test("native direct-chat first device follows the browser initiator flow and del
   assert.match(sync, /prepareMlsConversationInvitation\(/);
   assert.match(sync, /flushMlsConversationOutbox\(groupManager, conversationId\)/);
   assert.match(sync, /waiting_for_peer_package/);
-  assert.match(sync, /joinStatus === "pending"/);
+  assert.match(sync, /joinStatus = "pending"/);
   assert.match(sync, /Новая MLS-группа без подтверждённого источника/);
 });
 
