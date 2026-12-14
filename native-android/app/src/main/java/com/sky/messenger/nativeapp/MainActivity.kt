@@ -521,7 +521,7 @@ private fun PhonebookContactsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Контактов: \${contacts.size}", color = SkyMuted, fontSize = 12.sp)
+                Text("Контактов: ${contacts.size}", color = SkyMuted, fontSize = 12.sp)
                 TextButton(
                     onClick = { reloadVersion += 1 },
                     enabled = !loading && !searching,
@@ -560,12 +560,12 @@ private fun PhonebookContactsScreen(
                             }
                             hasSearched = true
                             lookupMessage = if (phoneToContact.size > selectedNumbers.size) {
-                                "Проверены первые \${selectedNumbers.size} из \${phoneToContact.size} номеров."
+                                "Проверены первые ${selectedNumbers.size} из ${phoneToContact.size} номеров."
                             } else {
-                                "Проверено номеров: \${selectedNumbers.size}."
+                                "Проверено номеров: ${selectedNumbers.size}."
                             }
                         } catch (error: Exception) {
-                            errorMessage = "Поиск не выполнен: \${errorCode(error)}"
+                            errorMessage = "Поиск не выполнен: ${errorCode(error)}"
                         } finally {
                             searching = false
                         }
@@ -599,7 +599,7 @@ private fun PhonebookContactsScreen(
                 if (hasSearched) {
                     item {
                         Text(
-                            "Найдено пользователей SKY: \${matches.size}",
+                            "Найдено пользователей SKY: ${matches.size}",
                             color = SkyInk,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
@@ -618,7 +618,7 @@ private fun PhonebookContactsScreen(
                     }
                     items(
                         matches,
-                        key = { "\${it.match.accountId}:\${it.match.phoneNumber}" },
+                        key = { "${it.match.accountId}:${it.match.phoneNumber}" },
                     ) { result ->
                         Surface(
                             color = Color.White,
@@ -634,7 +634,7 @@ private fun PhonebookContactsScreen(
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    "SKY: \${result.match.accountName} · ID \${result.match.accountId}" +
+                                    "SKY: ${result.match.accountName} · ID ${result.match.accountId}" +
                                         if (result.match.accountVerified) " · ✓" else "",
                                     color = SkyMuted,
                                     fontSize = 13.sp,
@@ -718,7 +718,7 @@ private fun PhoneDiscoverySettingsScreen(
         try {
             enabled = discoveryApi.isOwnPhoneDiscoveryEnabled()
         } catch (error: Exception) {
-            message = "Не удалось проверить настройку: \${errorCode(error)}"
+            message = "Не удалось проверить настройку: ${errorCode(error)}"
         } finally {
             loading = false
         }
@@ -768,7 +768,7 @@ private fun PhoneDiscoverySettingsScreen(
                         enabled = true
                         message = "Поиск по номеру включён. Твой номер не показывается другим пользователям."
                     } catch (error: Exception) {
-                        message = "Не удалось включить поиск: \${errorCode(error)}"
+                        message = "Не удалось включить поиск: ${errorCode(error)}"
                     } finally {
                         saving = false
                     }
@@ -797,7 +797,7 @@ private fun PhoneDiscoverySettingsScreen(
                             enabled = false
                             message = "Поиск по номеру отключён, индекс удалён."
                         } catch (error: Exception) {
-                            message = "Не удалось отключить поиск: \${errorCode(error)}"
+                            message = "Не удалось отключить поиск: ${errorCode(error)}"
                         } finally {
                             saving = false
                         }
