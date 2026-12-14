@@ -1572,7 +1572,7 @@ function createGroupSession(
  * are written to the encrypted vault and read back before an operation returns.
  */
 export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroupManager {
-  if (import.meta.env["VITE_SKY_ANDROID_DIAGNOSTICS"] === "1") {
+  if (import.meta.env?.["VITE_SKY_ANDROID_DIAGNOSTICS"] === "1") {
     void import("./android-diagnostics.js").then(({ androidDiagnostics }) => {
       androidDiagnostics.log("mls-runtime", "runtime_initialized", {
         runtimeReady: true,
