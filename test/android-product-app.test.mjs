@@ -63,10 +63,10 @@ test("native Android shell disables PWA service worker and install prompt only i
 
 test("deep diagnostic UI and MLS hooks are compiled only into the Android APK", () => {
   assert.match(main, /VITE_SKY_ANDROID_DIAGNOSTICS/);
-  assert.match(main, /android-diagnostics\\.js/);
+  assert.match(main, /android-diagnostics\.js/);
   assert.match(main, /android-diagnostics-panel/);
   assert.match(workflow, /VITE_SKY_ANDROID_DIAGNOSTICS: "1"/);
-  assert.match(workflow, /diagnostics\\/android-deep-logs-2026-12-14/);
+  assert.match(workflow, /diagnostics\/android-deep-logs-2026-12-14/);
   assert.match(mlsService, /welcome_queue_poll_started/);
   assert.match(mlsService, /welcome_processing_failed/);
   assert.match(mlsService, /sibling_device_key_package_missing/);
