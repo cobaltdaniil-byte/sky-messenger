@@ -119,7 +119,7 @@ test("SKY Android 2.0.4 is an in-place release update signed with the original V
   const gradle = read("../android-app/app/build.gradle.kts");
   assert.match(gradle, /applicationId = "com\.sky\.messenger\.app"/);
   assert.match(gradle, /versionCode = 204/);
-  assert.match(gradle, /versionName = "2\.0\.3"/);
+  assert.match(gradle, /versionName = "2\.0\.4"/);
   assert.match(gradle, /create\("release"\)/);
   assert.match(gradle, /signingConfig = signingConfigs\.getByName\("release"\)/);
   assert.match(gradle, /applicationIdSuffix = "\.icetest4"/);
@@ -131,6 +131,6 @@ test("SKY Android 2.0.4 is an in-place release update signed with the original V
   assert.match(workflow, /assembleRelease/);
   assert.match(workflow, /APK signature matches the persistent VDS signing identity/);
   assert.match(workflow, /VERSION_CODE" == "204"/);
-  assert.match(workflow, /PACKAGE_VERSION" == "2\.0\.3"/);
+  assert.match(workflow, /PACKAGE_VERSION" == "2\.0\.4"/);
   assert.match(workflow, /app-release\.apk/);
 });
