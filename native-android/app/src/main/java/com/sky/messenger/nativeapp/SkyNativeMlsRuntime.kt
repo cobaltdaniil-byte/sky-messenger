@@ -281,7 +281,7 @@ class SkyNativeMlsRuntime(
         )
     }
 
-    private inner class NativeBridge {
+    inner class NativeBridge {
         @JavascriptInterface
         fun signMls(requestId: String, payloadBase64Url: String) {
             if (!REQUEST_ID_PATTERN.matches(requestId) || closed.get()) return
