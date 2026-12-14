@@ -679,34 +679,100 @@ private fun NativeChatsScreen(
         if (selectedConversationId == null) {
             Text(
                 "Твои переписки",
-                color = SkyInk,
+                color = SkyLuxuryPalette.ink,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
+                fontSize = 19.sp,
             )
             Text(
-                "Сообщения защищены MLS. Текст появляется только после успешной расшифровки на этом устройстве.",
-                color = SkyMuted,
+                "Личные сообщения и группы с защитой MLS",
+                color = SkyLuxuryPalette.muted,
                 fontSize = 12.sp,
-                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
             )
-            if (loading && conversations.isEmpty()) {
-                CircularProgressIndicator()
-            } else if (conversations.isEmpty()) {
-                Text(
-                    "Пока нет переписок.",
-                    color = SkyMuted,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("common" to "Общие", "group" to "Группы", "bots" to "Боты").forEach { (key, label) ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (chatCategory == key) SkyLuxuryPalette.ink else SkyLuxuryPalette.surface,
+                        border = BorderStroke(1.dp, if (chatCategory == key) SkyLuxuryPalette.ink else SkyLuxuryPalette.border),
+                        modifier = Modifier.clickable { chatCategory = key },
+                    ) {
+                        Text(
+                            label,
+                            color = if (chatCategory == key) Color.White else SkyLuxuryPalette.muted,
+                            fontSize = 12.sp,
+                            fontWeight = if (chatCategory == key) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+
+            val visibleConversations = when (chatCategory) {
+                "group" -> conversations.filter { it.kind == "group" }
+                "bots" -> emptyList()
+                else -> conversations.filter { it.kind == "direct" }
+            }
+
+            if (chatCategory == "bots") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = SkyLuxuryPalette.surface,
+                    border = BorderStroke(1.dp, SkyLuxuryPalette.border),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text("Боты SKY", color = SkyLuxuryPalette.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text(
+                            "Каталог и диалоги с ботами ещё не подключены к нативному клиенту.",
+                            color = SkyLuxuryPalette.muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 5.dp),
+                        )
+                    }
+                }
+            } else if (loading && conversations.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    CircularProgressIndicator(color = SkyLuxuryPalette.gold)
+                }
+            } else if (visibleConversations.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = SkyLuxuryPalette.surface,
+                    border = BorderStroke(1.dp, SkyLuxuryPalette.border),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            if (chatCategory == "group") "Групп пока нет" else "Личных переписок пока нет",
+                            color = SkyLuxuryPalette.ink,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                        )
+                        Text(
+                            "Когда появится защищённая переписка, она будет показана здесь.",
+                            color = SkyLuxuryPalette.muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 5.dp),
+                        )
+                    }
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    items(conversations, key = { it.id }) { conversation ->
+                    items(visibleConversations, key = { it.id }) { conversation ->
                         Surface(
-                            color = Color.White,
-                            shape = MaterialTheme.shapes.large,
+                            color = SkyLuxuryPalette.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, SkyLuxuryPalette.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -715,33 +781,54 @@ private fun NativeChatsScreen(
                                     error = null
                                 },
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    conversation.displayName,
-                                    color = SkyInk,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    if (conversation.kind == "group") {
-                                        "Группа · участников: ${conversation.memberCount}"
-                                    } else {
-                                        "Личная переписка"
-                                    },
-                                    color = SkyMuted,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(top = 3.dp),
-                                )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (conversation.kind == "group") SkyLuxuryPalette.goldSoft else SkyLuxuryPalette.blueSoft,
+                                ) {
+                                    Text(
+                                        conversation.displayName.take(1).uppercase(),
+                                        color = if (conversation.kind == "group") SkyLuxuryPalette.gold else SkyLuxuryPalette.blue,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(
+                                        conversation.displayName,
+                                        color = SkyLuxuryPalette.ink,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                    )
+                                    Text(
+                                        if (conversation.kind == "group") {
+                                            "Группа · участников: " + conversation.memberCount
+                                        } else {
+                                            "Личная переписка"
+                                        },
+                                        color = SkyLuxuryPalette.muted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
+                                Text("›", color = SkyLuxuryPalette.muted, fontSize = 22.sp)
                             }
                         }
                     }
                 }
             }
+
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButton(onClick = {
+                    conversationReady = false
                     selectedConversationId = null
                     messageDraft = ""
                     error = null
