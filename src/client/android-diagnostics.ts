@@ -13,6 +13,7 @@ interface NativeDiagnosticsPlugin {
   }): Promise<{ stored: boolean }>;
   getReport(): Promise<Record<string, unknown>>;
   clearReport(): Promise<{ cleared: boolean }>;
+  exportReport(): Promise<{ exported: boolean; eventCount: number }>;
 }
 
 const nativeDiagnostics = registerPlugin<NativeDiagnosticsPlugin>("SkyDiagnostics");
@@ -176,14 +177,8 @@ export const androidDiagnostics = {
     log("diagnostics", "journal_cleared");
   },
   async exportJson(): Promise<void> {
-    const report = await this.report();
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "sky-android-diagnostics-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
-    anchor.click();
-    URL.revokeObjectURL(url);
+    if (!active) throw new Error("Android diagnostics are available only in the Android app");
+    await nativeDiagnostics.exportReport();
     log("diagnostics", "report_exported");
   },
 };
