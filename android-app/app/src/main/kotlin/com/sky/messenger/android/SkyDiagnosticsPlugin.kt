@@ -172,6 +172,17 @@ class SkyDiagnosticsPlugin : Plugin() {
         }
     }
 
+    private fun redactDiagnosticText(value: String): String {
+        return value
+            .replace(Regex("""Bearer\\s+\\S+""", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
+            .replace(
+                Regex("""(authorization|cookie|set-cookie|token|password|secret|pin|recovery|private.?key)\\s*[:=]\\s*[^,\\s;]+""", RegexOption.IGNORE_CASE),
+                "$1=[REDACTED]"
+            )
+            .replace(Regex("""\\b[A-Za-z0-9_-]{80,}\\b"""), "[REDACTED_LONG_VALUE]")
+            .replace(Regex("""\\b\\+?[0-9][0-9 ()-]{8,}[0-9]\\b"""), "[REDACTED_PHONE]")
+    }
+
     private fun sanitizeMetadata(input: JSObject): JSONObject {
         val safe = JSONObject()
         val allowed = setOf(
@@ -189,7 +200,7 @@ class SkyDiagnosticsPlugin : Plugin() {
             if (value is Number || value is Boolean) {
                 safe.put(key, value)
             } else {
-                safe.put(key, value.toString().take(2048))
+                safe.put(key, redactDiagnosticText(value.toString()).take(2048))
             }
         }
         return safe
