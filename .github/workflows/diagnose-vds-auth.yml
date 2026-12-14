@@ -122,6 +122,13 @@ jobs:
           SELECT 'owner_claimed=' || owner_claimed FROM system_state WHERE id = 1;
           SELECT 'accounts=' || count(*) FROM accounts;
           SELECT 'migrations=' || count(*) FROM sky_schema_migrations;
+          SELECT 'active_devices_total=' || count(*) FROM account_devices WHERE revoked_at IS NULL;
+          SELECT 'revoked_devices_total=' || count(*) FROM account_devices WHERE revoked_at IS NOT NULL;
+          SELECT 'sessions_unbound=' || count(*) FROM sessions WHERE device_uuid IS NULL AND expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'sessions_bound_active=' || count(*) FROM sessions s INNER JOIN account_devices d ON d.device_uuid = s.device_uuid AND d.account_uuid = s.account_uuid AND d.revoked_at IS NULL WHERE s.expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'sessions_bound_to_missing_or_revoked_device=' || count(*) FROM sessions s WHERE s.device_uuid IS NOT NULL AND s.expires_at > (extract(epoch from now()) * 1000)::bigint AND NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.device_uuid = s.device_uuid AND d.account_uuid = s.account_uuid AND d.revoked_at IS NULL);
+          SELECT 'device_challenges_live=' || count(*) FROM device_registration_challenges WHERE expires_at > (extract(epoch from now()) * 1000)::bigint;
+          SELECT 'devices_created_24h=' || count(*) FROM account_devices WHERE created_at > (extract(epoch from now()) * 1000)::bigint - 86400000;
           SELECT 'admin_role_table=' || (to_regclass('public.account_admin_roles') IS NOT NULL);
           SELECT 'challenge_count_45m=' || count(*) FROM registration_challenges WHERE created_at > (extract(epoch from now()) * 1000)::bigint - 2700000;
           SELECT 'auth_rate_limit_register_45m=' || count(*) FROM auth_rate_limits WHERE action = 'register-start' AND window_start > (extract(epoch from now()) * 1000)::bigint - 2700000;
