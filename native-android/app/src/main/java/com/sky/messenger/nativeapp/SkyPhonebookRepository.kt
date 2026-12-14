@@ -27,21 +27,20 @@ class SkyPhonebookRepository(context: Context) {
     fun readContacts(): List<SkyPhonebookContact> {
         check(hasReadPermission()) { "phonebook_permission_required" }
 
-        val phone = ContactsContract.CommonDataKinds.Phone
         val projection = arrayOf(
-            phone.CONTACT_ID,
-            phone.DISPLAY_NAME,
-            phone.NUMBER,
-            phone.NORMALIZED_NUMBER,
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
         )
         val grouped = LinkedHashMap<Long, MutablePhonebookEntry>()
 
         appContext.contentResolver.query(
-            phone.CONTENT_URI,
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             projection,
             null,
             null,
-            "${phone.DISPLAY_NAME} COLLATE LOCALIZED ASC",
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE LOCALIZED ASC",
         )?.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(phone.CONTACT_ID)
             val nameColumn = cursor.getColumnIndexOrThrow(phone.DISPLAY_NAME)
