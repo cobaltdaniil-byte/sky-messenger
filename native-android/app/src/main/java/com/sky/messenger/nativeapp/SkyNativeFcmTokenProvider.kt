@@ -18,7 +18,7 @@ class SkyNativeFcmTokenProvider(context: Context) {
         val firebaseApp = SkyNativeFirebaseBootstrap.initialize(appContext) ?: return null
         return suspendCancellableCoroutine { continuation ->
             try {
-                FirebaseMessaging.getInstance(firebaseApp).token
+                FirebaseMessaging.getInstance().token
                     .addOnSuccessListener { token ->
                         if (continuation.isActive) {
                             if (token.isNullOrBlank()) {
