@@ -15,6 +15,8 @@ import com.sky.messenger.nativeapp.recovery.SkyRecoveryAuthNative
 import com.sky.messenger.nativeapp.recovery.SkyRecoveryPhrase
 import com.sky.messenger.nativeapp.security.EncryptedLocalValueStore
 import com.sky.messenger.nativeapp.security.SkyNativeDeviceRegistration
+import com.sky.messenger.nativeapp.SkyNativeFcmTokenProvider
+import com.sky.messenger.nativeapp.SkyNativePushTokenApi
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 
@@ -66,6 +68,8 @@ class SkyNativeAuthRepository(context: Context) {
     private val api = SkyAuthApi(http)
     private val vault = EncryptedLocalValueStore(appContext)
     private val deviceRegistration = SkyNativeDeviceRegistration(http, vault)
+    private val fcmTokenProvider = SkyNativeFcmTokenProvider(appContext)
+    private val pushTokenApi = SkyNativePushTokenApi(http)
     private val wordlist by lazy { SkyRecoveryPhrase.loadEnglishWordlist(appContext) }
     private val envelopes by lazy { SkyAccountKeyEnvelopeManager(wordlist) }
 
@@ -164,6 +168,7 @@ class SkyNativeAuthRepository(context: Context) {
             privateProfileBytes = profile.toString().toByteArray(StandardCharsets.UTF_8)
             persistAuthenticatedMaterial(account.id, accountMasterKey, privateProfileBytes)
             deviceRegistration.ensureRegistered(account.id)
+            syncPushTokenIfAvailable()
             return SkyNativeAuthSession(account, profile, recoveryConfigured = true)
         } catch (error: Exception) {
             http.sessionCookies.clearAccount()
@@ -218,6 +223,7 @@ class SkyNativeAuthRepository(context: Context) {
             privateProfileBytes = privateProfile?.toString()?.toByteArray(StandardCharsets.UTF_8)
             persistAuthenticatedMaterial(authenticated.account.id, accountMasterKey, privateProfileBytes)
             deviceRegistration.ensureRegistered(authenticated.account.id)
+            syncPushTokenIfAvailable()
 
             return SkyNativeAuthSession(
                 account = authenticated.account,
@@ -264,10 +270,26 @@ class SkyNativeAuthRepository(context: Context) {
 
     suspend fun logout() {
         try {
+            try { pushTokenApi.remove() } catch (_: Exception) {
+                // Push cleanup is best-effort; it must not block logout.
+            }
             api.logout()
         } catch (error: Exception) {
             http.sessionCookies.clearAccount()
             throw mapError(error)
+        }
+    }
+
+    private suspend fun syncPushTokenIfAvailable() {
+        val token = try {
+            fcmTokenProvider.currentTokenOrNull()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            pushTokenApi.register(token)
+        } catch (_: Exception) {
+            // Authentication must still succeed if Firebase is unavailable.
         }
     }
 
