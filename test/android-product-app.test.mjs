@@ -99,3 +99,24 @@ test("premium mobile navigation and styling are bundled only into the native APK
   assert.match(nativeUi, /data-main-nav="profile"/);
   assert.match(nativeUi, /message-placeholder\.is-mine/);
 });
+
+
+test("SKY Android 2.0.3 is an in-place release update signed with the original VDS certificate", () => {
+  const gradle = read("../android-app/app/build.gradle.kts");
+  assert.match(gradle, /applicationId = "com\\.sky\\.messenger\\.app"/);
+  assert.match(gradle, /versionCode = 203/);
+  assert.match(gradle, /versionName = "2\\.0\\.3"/);
+  assert.match(gradle, /create\\("release"\\)/);
+  assert.match(gradle, /signingConfig = signingConfigs\\.getByName\\("release"\\)/);
+  assert.match(gradle, /applicationIdSuffix = "\\.icetest4"/);
+  assert.match(workflow, /Retrieve the existing persistent Android release signing key from VDS/);
+  assert.match(workflow, /REMOTE_KEY="\\$REMOTE_DIR\\/sky-release\\.jks"/);
+  assert.match(workflow, /sky-release\\.env/);
+  assert.match(workflow, /refusing to generate a replacement/);
+  assert.match(workflow, /EXPECTED_CERT_SHA256="A948F626852518EA0371D0C77B9B4257E9D5A37B349627D4AE4B7BA7A9A6A187"/);
+  assert.match(workflow, /assembleRelease/);
+  assert.match(workflow, /APK signature matches the persistent VDS signing identity/);
+  assert.match(workflow, /VERSION_CODE" == "203"/);
+  assert.match(workflow, /PACKAGE_VERSION" == "2\\.0\\.3"/);
+  assert.match(workflow, /app-release\\.apk/);
+});

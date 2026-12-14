@@ -39,3 +39,13 @@ APK output:
 GitHub Actions uploads the artifact `sky-messenger-android-apk` for 14 days.
 
 The initial artifact is debug-signed for device testing. A stable update/release signature needs a persistent keystore managed outside the repository; no signing key is committed to source control.
+
+
+## Signed in-place Android updates
+
+- Release identity is `com.sky.messenger.app`; debug builds retain the separate `.icetest4` suffix.
+- Android release version is currently `2.0.3` (versionCode `203`).
+- The release workflow retrieves the existing `sky-release.jks` and its protected settings from `/etc/sky-messenger/android-signing/` on the verified VDS. The signing key is not stored in the repository or on the user's PC.
+- The workflow verifies the certificate fingerprint against the previous signed SKY release and fails closed if that original key is missing. It must never generate a replacement signing key for an update build.
+- The release APK includes `android-native.css`; the browser/PWA source HTML does not load it.
+- Output artifact: `sky-messenger-android-release-apk`, with SHA-256 checksum.
