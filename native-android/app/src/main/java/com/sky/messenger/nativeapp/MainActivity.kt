@@ -44,6 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -247,6 +250,7 @@ private fun SkyNativeRoot(
         )
     } else {
         NativeAuthenticatedShell(
+            authRepository = repository,
             session = activeSession,
             selectedDestination = selectedDestination,
             onDestinationChange = { selectedDestination = it },
@@ -401,6 +405,7 @@ private fun AuthScreen(
 
 @Composable
 private fun NativeAuthenticatedShell(
+    authRepository: SkyNativeAuthRepository,
     session: SkyNativeAuthSession,
     selectedDestination: Int,
     onDestinationChange: (Int) -> Unit,
@@ -451,6 +456,7 @@ private fun NativeAuthenticatedShell(
                     modifier = Modifier.weight(1f),
                 )
                 0 -> NativeChatsScreen(
+                    authRepository = authRepository,
                     session = session,
                     notificationConversationId = notificationConversationId,
                     onNotificationHandled = onNotificationHandled,
@@ -478,6 +484,7 @@ private fun NativeAuthenticatedShell(
 
 @Composable
 private fun NativeChatsScreen(
+    authRepository: SkyNativeAuthRepository,
     session: SkyNativeAuthSession,
     notificationConversationId: String?,
     onNotificationHandled: () -> Unit,
@@ -485,11 +492,20 @@ private fun NativeChatsScreen(
 ) {
     val context = LocalContext.current
     val api = remember(context, session.account.id) { SkyNativeMessagingApi(context) }
+    val runtime = remember(context, authRepository, session.account.id) {
+        SkyNativeMlsRuntime(context, authRepository, session)
+    }
     val scope = rememberCoroutineScope()
     var conversations by remember { mutableStateOf<List<SkyNativeConversation>>(emptyList()) }
     var selectedConversationId by rememberSaveable(session.account.id) { mutableStateOf<String?>(null) }
-    var messages by remember { mutableStateOf<List<SkyNativeStoredMessage>>(emptyList()) }
+    var messages by remember { mutableStateOf<List<SkyNativeMlsMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var runtimeReady by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var messageDraft by rememberSaveable(session.account.id, selectedConversationId) {
+        mutableStateOf("")
+    }
+    var chatStatus by remember { mutableStateOf("Подготавливаем защищённые переписки…") }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(notificationConversationId) {
@@ -502,43 +518,76 @@ private fun NativeChatsScreen(
         }
     }
 
+    val selectedConversation = conversations.firstOrNull {
+        it.id == selectedConversationId
+    }
+    val chatCanSend = runtimeReady && !sending && messageDraft.isNotBlank() &&
+        (chatStatus.startsWith("Защищ") || chatStatus.startsWith("Сообщение"))
+
     suspend fun refreshConversations() {
         try {
             conversations = api.loadConversations()
         } catch (failure: Exception) {
-            error = "Не удалось загрузить список чатов: ${nativeMessagingError(failure)}"
+            error = "Не удалось загрузить список чатов: \${nativeMessagingError(failure)}"
         }
     }
 
     suspend fun refreshOpenConversation(conversationId: String) {
+        val kind = selectedConversation?.kind ?: "direct"
         try {
-            // Do not emit a read receipt for ciphertext that the native MLS
-            // layer has not decrypted and visibly presented to the user yet.
-            messages = api.loadMessages(conversationId)
+            val result = runtime.syncConversation(conversationId, kind)
+            messages = result.messages
+            chatStatus = when (result.status) {
+                "ready" -> if (result.messages.isEmpty()) {
+                    "Защищённое подключение готово. Здесь пока нет сообщений."
+                } else {
+                    "Защищённая переписка синхронизирована."
+                }
+                "waiting_for_welcome" -> result.detail
+                    ?: "Ожидаем защищённый Welcome от устройства собеседника."
+                "waiting_for_source" -> result.detail
+                    ?: "Ожидаем другое сохранённое устройство для безопасного подключения."
+                "local_state_missing" -> result.detail
+                    ?: "Локальное MLS-состояние отсутствует. Нужен персональный Welcome."
+                else -> "Ожидаем защищённое подключение."
+            }
         } catch (failure: Exception) {
-            error = "Не удалось обновить переписку: ${nativeMessagingError(failure)}"
+            error = "Не удалось синхронизировать переписку: \${nativeMessagingError(failure)}"
         }
     }
 
-    LaunchedEffect(api) {
+    LaunchedEffect(runtime) {
         loading = true
+        try {
+            val bootstrap = runtime.initialize()
+            runtimeReady = true
+            val restored = bootstrap.optInt("restoredMessages", 0).coerceAtLeast(0)
+            chatStatus = if (restored > 0) {
+                "Восстановлена зашифрованная история: $restored сообщений."
+            } else {
+                "Нативный MLS-клиент готов. Подключаем переписки…"
+            }
+        } catch (failure: Exception) {
+            error = "Не удалось запустить защищённый MLS-клиент: \${nativeMessagingError(failure)}"
+        } finally {
+            loading = false
+        }
         refreshConversations()
-        loading = false
     }
 
-    LaunchedEffect(api, selectedConversationId) {
+    LaunchedEffect(runtime, selectedConversationId, runtimeReady, selectedConversation?.kind) {
         val selected = selectedConversationId
-        if (selected != null) {
+        if (selected != null && runtimeReady) {
             loading = true
             error = null
             refreshOpenConversation(selected)
             loading = false
-        } else {
+        } else if (selected == null) {
             messages = emptyList()
         }
     }
 
-    DisposableEffect(api, selectedConversationId) {
+    DisposableEffect(api, runtime) {
         val socket = api.openLiveEvents { changedConversationId ->
             scope.launch {
                 refreshConversations()
@@ -550,14 +599,21 @@ private fun NativeChatsScreen(
                 }
             }
         }
-        onDispose { socket.close() }
-    }
-
-    val selectedConversation = conversations.firstOrNull {
-        it.id == selectedConversationId
+        onDispose {
+            socket.close()
+            runtime.close()
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
+        // The conversation UI remains native Compose. This 1dp host runs only
+        // the bundled local MLS protocol engine for cryptography and storage.
+        AndroidView(
+            factory = { runtime.webView },
+            modifier = Modifier.size(1.dp).alpha(0f),
+            update = {},
+        )
+
         if (selectedConversationId == null) {
             Text(
                 "Твои переписки",
@@ -566,7 +622,7 @@ private fun NativeChatsScreen(
                 fontSize = 16.sp,
             )
             Text(
-                "Серые галочки подтверждаются сервером. Синие появятся, когда нативный MLS сможет расшифровать и показать сообщение.",
+                "Сообщения защищены MLS. Текст появляется только после успешной расшифровки на этом устройстве.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
@@ -604,7 +660,7 @@ private fun NativeChatsScreen(
                                 )
                                 Text(
                                     if (conversation.kind == "group") {
-                                        "Группа · участников: ${conversation.memberCount}"
+                                        "Группа · участников: \${conversation.memberCount}"
                                     } else {
                                         "Личная переписка"
                                     },
@@ -622,7 +678,11 @@ private fun NativeChatsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = { selectedConversationId = null }) {
+                TextButton(onClick = {
+                    selectedConversationId = null
+                    messageDraft = ""
+                    error = null
+                }) {
                     Text("‹ Все чаты")
                 }
                 Text(
@@ -632,76 +692,107 @@ private fun NativeChatsScreen(
                     modifier = Modifier.padding(top = 12.dp),
                 )
             }
+
             Text(
-                "Пока отображаются зашифрованные записи и статусы с сервера. Не отмечаем их прочитанными до нативного MLS-расшифрования и показа содержимого.",
-                color = SkyMuted,
+                chatStatus,
+                color = if (chatStatus.contains("отсутствует") || chatStatus.contains("Ошибка")) {
+                    Color(0xFFB3261E)
+                } else SkyMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
+
             if (loading && messages.isEmpty()) {
                 CircularProgressIndicator()
             } else if (messages.isEmpty()) {
                 Text(
-                    "В этой переписке пока нет сообщений.",
+                    if (chatStatus.startsWith("Защищён")) {
+                        "Здесь пока нет сообщений. Напиши первым."
+                    } else {
+                        "Ожидаем защищённое подключение и расшифровку истории."
+                    },
                     color = SkyMuted,
                     fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.weight(1f).padding(top = 12.dp),
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(messages, key = { it.id }) { item ->
                         Surface(
-                            color = if (item.senderIsSelf) Color(0xFFEAF5FD) else Color.White,
+                            color = if (item.direction == "outbound") Color(0xFFEAF5FD) else Color.White,
                             shape = MaterialTheme.shapes.large,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    if (item.direction == "outbound") "Ты" else "Собеседник",
+                                    color = SkyMuted,
+                                    fontSize = 11.sp,
+                                )
+                                Text(
+                                    item.text,
+                                    color = SkyInk,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                if (item.archived) {
                                     Text(
-                                        if (item.senderIsSelf) "Отправлено тобой" else "Полученное сообщение",
+                                        "Восстановлено из зашифрованной истории",
                                         color = SkyMuted,
-                                        fontSize = 11.sp,
-                                    )
-                                    Text(
-                                        "Зашифрованная запись",
-                                        color = SkyInk,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.padding(top = 3.dp),
-                                    )
-                                }
-                                if (item.senderIsSelf) {
-                                    val status = item.status
-                                    val presentation = status?.let { SkyMessageStatusReducer.presentation(it) }
-                                    Text(
-                                        when {
-                                            presentation == null -> ""
-                                            presentation.failed -> "!"
-                                            presentation.pending -> "◷"
-                                            presentation.checkCount == 1 -> "✓"
-                                            presentation.read -> "✓✓"
-                                            presentation.checkCount == 2 -> "✓✓"
-                                            else -> ""
-                                        },
-                                        color = when {
-                                            presentation?.failed == true -> Color(0xFFB3261E)
-                                            presentation?.read == true -> SkyBlue
-                                            else -> SkyMuted
-                                        },
-                                        fontSize = 15.sp,
-                                        modifier = Modifier.padding(start = 10.dp, top = 14.dp),
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            OutlinedTextField(
+                value = messageDraft,
+                onValueChange = { messageDraft = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                placeholder = { Text("Напиши сообщение…") },
+                enabled = runtimeReady && !sending,
+                maxLines = 4,
+            )
+            Button(
+                onClick = {
+                    val conversationId = selectedConversationId ?: return@Button
+                    val text = messageDraft
+                    if (text.isBlank() || sending || !runtimeReady) return@Button
+                    val kind = selectedConversation?.kind ?: "direct"
+                    scope.launch {
+                        sending = true
+                        error = null
+                        chatStatus = "Шифруем и отправляем сообщение…"
+                        try {
+                            val result = runtime.sendMessage(conversationId, kind, text)
+                            messages = result.messages
+                            if (result.status == "ready") {
+                                messageDraft = ""
+                                chatStatus = "Сообщение зашифровано и отправлено. Пакетов: \${result.deliveredPackets}."
+                            } else {
+                                chatStatus = result.detail ?: "Сообщение сохранено локально; ожидаем защищённое подключение."
+                            }
+                        } catch (failure: Exception) {
+                            error = "Не удалось отправить сообщение: \${nativeMessagingError(failure)}"
+                            chatStatus = "Отправка не завершена."
+                        } finally {
+                            sending = false
+                        }
+                    }
+                },
+                enabled = chatCanSend,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) {
+                Text(if (sending) "Отправляем…" else "Отправить")
             }
         }
         if (error != null) {
