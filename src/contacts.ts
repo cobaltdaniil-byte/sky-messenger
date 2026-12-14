@@ -77,36 +77,16 @@ async function saveOwnPhone(
     return jsonResponse({ error: "rate_limited" }, 429);
   }
 
-  const phoneDigest = await keyedDigest(
-    secret,
-    "sky-contact-phone-index-v1",
-    phoneNumber,
-  );
-  try {
-    await db.prepare(
-      "INSERT INTO account_phone_discovery (" +
-      "account_uuid, phone_digest, discoverable, phone_ownership_verified_at, updated_at" +
-      ") VALUES (?, ?, 1, NULL, ?) " +
-      "ON CONFLICT(account_uuid) DO UPDATE SET " +
-      "phone_digest = excluded.phone_digest, discoverable = 1, " +
-      "phone_ownership_verified_at = NULL, updated_at = excluded.updated_at",
-    ).bind(accountUuid, phoneDigest, Date.now()).run();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (/unique|duplicate/i.test(message)) {
-      return jsonResponse({ error: "phone_already_registered" }, 409);
-    }
-    return jsonResponse({ error: "contact_discovery_unavailable" }, 503);
-  }
-
+  // Never publish an unverified claim. An SMS delivery/verification provider
+  // must be configured before this route can create a discoverable index entry.
+  // The number is deliberately not stored, even as a digest, at this stage.
   return jsonResponse({
-    ok: true,
-    phoneDiscoveryEnabled: true,
-    phoneOwnershipVerified: false,
-    storedValue: "keyed_hash_only",
-  });
+    error: "phone_ownership_verification_required",
+    message: "Подтверди владение номером телефона. Поиск включится после SMS-подтверждения.",
+    phoneDiscoveryEnabled: false,
+    phoneOwnershipVerified: true,
+  }, 428);
 }
-
 async function getOwnPhoneStatus(
   db: D1Database,
   accountUuid: string,
@@ -120,7 +100,7 @@ async function getOwnPhoneStatus(
   }>();
   return jsonResponse({
     ok: true,
-    phoneDiscoveryEnabled: Number(row?.discoverable ?? 0) === 1,
+    phoneDiscoveryEnabled: Number(row?.discoverable ?? 0) === 1 && row?.phone_ownership_verified_at !== null && row?.phone_ownership_verified_at !== undefined,
     phoneOwnershipVerified: row?.phone_ownership_verified_at !== null &&
       row?.phone_ownership_verified_at !== undefined,
   });
@@ -181,7 +161,9 @@ async function matchContacts(
     "SELECT indexed.phone_digest, account.public_id, account.display_name, account.is_verified " +
     "FROM account_phone_discovery indexed " +
     "INNER JOIN accounts account ON account.account_uuid = indexed.account_uuid " +
-    "WHERE indexed.discoverable = 1 AND indexed.phone_digest IN (" + placeholders + ") " +
+    "WHERE indexed.discoverable = 1 " +
+    "AND indexed.phone_ownership_verified_at IS NOT NULL " +
+    "AND indexed.phone_digest IN (" + placeholders + ") " +
     "AND indexed.account_uuid <> ? " +
     "AND NOT EXISTS (" +
       "SELECT 1 FROM contact_requests blocked WHERE blocked.status = 'blocked' AND (" +
