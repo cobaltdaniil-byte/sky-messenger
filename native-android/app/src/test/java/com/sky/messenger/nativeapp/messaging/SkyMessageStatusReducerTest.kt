@@ -73,8 +73,6 @@ class SkyMessageStatusReducerTest {
             ),
         )
     }
-}
-
 
     @Test
     fun mapsServerReceiptCountersToOneTwoGreyAndTwoBlueChecks() {
