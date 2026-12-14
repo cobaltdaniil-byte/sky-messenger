@@ -108,32 +108,83 @@ class SkyNativeMessagingApi(context: Context) {
     }
 
     fun openLiveEvents(onChanged: (String?) -> Unit): AutoCloseable {
-        val socket = http.openLiveSocket(object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val event = JSONObject(text)
-                    val type = event.optString("type")
-                    if (type != "message.created" &&
-                        type != "conversation.changed" &&
-                        type != "receipt.updated"
-                    ) return
-                    val conversationId = if (
-                        event.has("conversationId") && !event.isNull("conversationId")
-                    ) {
-                        event.optString("conversationId").takeIf { UUID_PATTERN.matches(it) }
-                    } else null
-                    onChanged(conversationId)
-                } catch (_: Exception) {
-                    // Ignore malformed live events; the next refresh reconciles state.
-                }
-            }
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val reconnectScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val retryAttempt = java.util.concurrent.atomic.AtomicInteger(0)
+        val socketRef = java.util.concurrent.atomic.AtomicReference<WebSocket?>(null)
+        val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "sky-live-reconnect").apply { isDaemon = true }
+        }
 
-            override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
-                // Screen state remains usable through manual navigation/re-entry.
+        lateinit var connect: () -> Unit
+        lateinit var scheduleReconnect: () -> Unit
+
+        scheduleReconnect = {
+            if (!closed.get() && reconnectScheduled.compareAndSet(false, true)) {
+                val attempt = retryAttempt.getAndIncrement().coerceAtMost(5)
+                val delayMillis = (1_000L shl attempt).coerceAtMost(30_000L)
+                scheduler.schedule(
+                    {
+                        reconnectScheduled.set(false)
+                        if (!closed.get()) connect()
+                    },
+                    delayMillis,
+                    java.util.concurrent.TimeUnit.MILLISECONDS,
+                )
             }
-        })
+        }
+
+        connect = {
+            if (!closed.get()) {
+                val listener = object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        if (closed.get()) {
+                            webSocket.close(1000, "native chat screen closed")
+                            return
+                        }
+                        retryAttempt.set(0)
+                        // Reconcile after every successful connection/reconnection.
+                        onChanged(null)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (closed.get()) return
+                        try {
+                            val event = JSONObject(text)
+                            val type = event.optString("type")
+                            if (type != "message.created" &&
+                                type != "conversation.changed" &&
+                                type != "receipt.updated"
+                            ) return
+                            val conversationId = if (
+                                event.has("conversationId") && !event.isNull("conversationId")
+                            ) {
+                                event.optString("conversationId").takeIf { UUID_PATTERN.matches(it) }
+                            } else null
+                            onChanged(conversationId)
+                        } catch (_: Exception) {
+                            // Ignore malformed live events; the next refresh reconciles state.
+                        }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        if (!closed.get()) scheduleReconnect()
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
+                        if (!closed.get()) scheduleReconnect()
+                    }
+                }
+                socketRef.set(http.openLiveSocket(listener))
+            }
+        }
+
+        connect()
         return AutoCloseable {
-            socket.close(1000, "native chat screen closed")
+            if (closed.compareAndSet(false, true)) {
+                socketRef.getAndSet(null)?.close(1000, "native chat screen closed")
+                scheduler.shutdownNow()
+            }
         }
     }
 
