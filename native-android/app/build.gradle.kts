@@ -87,6 +87,7 @@ dependencies {
     // Native libwebrtc AAR; supports Android audio capture, ICE, DTLS-SRTP and hardware routing.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.googlecode.libphonenumber:libphonenumber:9.0.45")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
