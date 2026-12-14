@@ -48,7 +48,7 @@ jobs:
 
       - name: Test private contact discovery, daily rate limits and database migration
         run: |
-          node --test test/contact-discovery.test.mjs test/push.test.mjs test/message-delivery-receipts.test.mjs
+          node --test test/contact-discovery.test.mjs test/push.test.mjs test/message-delivery-receipts.test.mjs test/native-android-direct-device-join.test.mjs
           python3 scripts/check_migration.py
 
       - name: Typecheck and bundle native MLS engine
@@ -227,7 +227,7 @@ jobs:
 
       - name: Compile native Android sources and unit tests
         env:
-          SKY_NATIVE_VERSION_CODE: "1004"
+          SKY_NATIVE_VERSION_CODE: "1005"
           SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
           SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
           SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
@@ -243,7 +243,7 @@ jobs:
 
       - name: Verify native package identity, signature and native crypto library
         env:
-          SKY_NATIVE_VERSION_CODE: "1004"
+          SKY_NATIVE_VERSION_CODE: "1005"
         run: |
           set -euo pipefail
           APK="native-android/app/build/outputs/apk/debug/app-debug.apk"
