@@ -107,6 +107,25 @@ async function saveOwnPhone(
   });
 }
 
+async function getOwnPhoneStatus(
+  db: D1Database,
+  accountUuid: string,
+): Promise<Response> {
+  const row = await db.prepare(
+    "SELECT discoverable, phone_ownership_verified_at " +
+    "FROM account_phone_discovery WHERE account_uuid = ?",
+  ).bind(accountUuid).first<{
+    discoverable: number | string;
+    phone_ownership_verified_at: number | null;
+  }>();
+  return jsonResponse({
+    ok: true,
+    phoneDiscoveryEnabled: Number(row?.discoverable ?? 0) === 1,
+    phoneOwnershipVerified: row?.phone_ownership_verified_at !== null &&
+      row?.phone_ownership_verified_at !== undefined,
+  });
+}
+
 async function removeOwnPhone(
   db: D1Database,
   accountUuid: string,
@@ -218,8 +237,11 @@ export async function handleContactsRequest(
 
   const endpoint = url.pathname.slice(CONTACTS_PREFIX.length);
   if (endpoint === "phone") {
+    if (request.method === "GET") {
+      return getOwnPhoneStatus(env.DB, account.accountUuid);
+    }
     if (request.method !== "POST") {
-      return jsonResponse({ error: "method_not_allowed", allow: "POST" }, 405);
+      return jsonResponse({ error: "method_not_allowed", allow: "GET, POST" }, 405);
     }
     return saveOwnPhone(request, env.DB, env.AUTH_INDEX_SECRET, account.accountUuid);
   }
