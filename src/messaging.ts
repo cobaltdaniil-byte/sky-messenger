@@ -2479,6 +2479,59 @@ WHERE conversation_uuid = ?
     return json({ conversations: rows.results, groupFeaturesAvailable });
   }
 
+  const deliveredReceiptMatch = path.match(
+    /^conversations\/([0-9a-f-]+)\/messages\/([0-9a-f-]+)\/delivered$/i,
+  );
+  if (deliveredReceiptMatch &&
+      validUuid(deliveredReceiptMatch[1]) &&
+      validUuid(deliveredReceiptMatch[2])) {
+    const conversationId = deliveredReceiptMatch[1]!.toLowerCase();
+    const messageId = deliveredReceiptMatch[2]!.toLowerCase();
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (!account.deviceId) {
+      return json({ error: "registered_device_required", message: "Подтверди это устройство, чтобы принять сообщение." }, 409);
+    }
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found" }, 404);
+    }
+    const receipt = await env.DB.prepare(`
+      SELECT message.sender_uuid, message.message_uuid, receipt.delivered_at
+      FROM encrypted_messages message
+      INNER JOIN message_receipts receipt
+        ON receipt.message_uuid = message.message_uuid
+       AND receipt.account_uuid = ?
+      WHERE message.message_uuid = ?
+        AND message.conversation_uuid = ?
+        AND message.sender_uuid <> ?
+        AND message.deleted_at IS NULL
+      LIMIT 1
+    `).bind(
+      account.accountUuid, messageId, conversationId, account.accountUuid,
+    ).first<{ sender_uuid: string; message_uuid: string; delivered_at: number | null }>();
+    if (!receipt) return json({ error: "message_not_for_recipient" }, 404);
+
+    const now = Date.now();
+    const updated = await env.DB.prepare(`
+      UPDATE message_receipts
+      SET delivered_at = ?
+      WHERE message_uuid = ?
+        AND account_uuid = ?
+        AND delivered_at IS NULL
+    `).bind(now, messageId, account.accountUuid).run();
+    if (updated.meta.changes > 0) {
+      await publishLiveEvent(
+        env,
+        [receipt.sender_uuid],
+        { type: "receipt.updated", conversationId, createdAt: now },
+      );
+    }
+    return json({
+      ok: true,
+      deliveredAt: receipt.delivered_at ?? now,
+      duplicate: updated.meta.changes === 0,
+    });
+  }
+
   const readMatch = path.match(/^conversations\/([0-9a-f-]+)\/read$/i);
   if (readMatch && validUuid(readMatch[1])) {
     const conversationId = readMatch[1];
@@ -2500,8 +2553,8 @@ WHERE conversation_uuid = ?
       env.DB.prepare("UPDATE conversation_members SET last_read_at = ? WHERE conversation_uuid = ? AND account_uuid = ?")
         .bind(now, conversationId, account.accountUuid),
       env.DB.prepare(`
-        UPDATE message_receipts SET read_at = COALESCE(read_at, ?)
-        WHERE account_uuid = ? AND message_uuid IN (
+        UPDATE message_receipts SET read_at = ?
+        WHERE account_uuid = ? AND read_at IS NULL AND message_uuid IN (
           SELECT message_uuid FROM encrypted_messages
           WHERE conversation_uuid = ? AND sender_uuid <> ? AND deleted_at IS NULL
         )
@@ -2527,8 +2580,8 @@ WHERE conversation_uuid = ?
       const cursor = Number.isFinite(before) ? before : Date.now() + 1;
       const deliveredAt = Date.now();
       const delivered = await env.DB.prepare(`
-        UPDATE message_receipts SET delivered_at = COALESCE(delivered_at, ?)
-        WHERE account_uuid = ? AND message_uuid IN (
+        UPDATE message_receipts SET delivered_at = ?
+        WHERE account_uuid = ? AND delivered_at IS NULL AND message_uuid IN (
           SELECT message_uuid FROM encrypted_messages
           WHERE conversation_uuid = ? AND sender_uuid <> ? AND created_at < ?
             AND deleted_at IS NULL

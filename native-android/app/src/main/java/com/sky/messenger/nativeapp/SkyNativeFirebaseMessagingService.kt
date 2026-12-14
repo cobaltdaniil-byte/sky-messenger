@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /**
  * Receives data-only FCM wake-up hints. No message plaintext or delivery receipt
@@ -38,6 +40,18 @@ class SkyNativeFirebaseMessagingService : FirebaseMessagingService() {
 
         val conversationId = data["conversationId"] ?: return
         val messageId = data["messageId"] ?: return
+
+        // Two grey checks are based on this authenticated device acknowledgement,
+        // never on FCM's server-side "message accepted" response.
+        runBlocking(Dispatchers.IO) {
+            try {
+                withTimeout(12_000) {
+                    SkyNativeMessagingApi(applicationContext).markDelivered(conversationId, messageId)
+                }
+            } catch (_: Exception) {
+                // Keep the notification useful; opening the chat will reconcile receipts.
+            }
+        }
         SkyNativeNotificationCenter(this).showMessageWakeup(
             conversationId = conversationId,
             messageId = messageId,

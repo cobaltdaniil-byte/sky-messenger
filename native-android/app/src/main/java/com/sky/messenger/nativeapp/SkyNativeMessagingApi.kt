@@ -93,6 +93,15 @@ class SkyNativeMessagingApi(context: Context) {
         }
     }
 
+    suspend fun markDelivered(conversationId: String, messageId: String) {
+        require(UUID_PATTERN.matches(conversationId)) { "conversation_id_invalid" }
+        require(UUID_PATTERN.matches(messageId)) { "message_id_invalid" }
+        http.postJson(
+            "/api/v1/conversations/$conversationId/messages/$messageId/delivered",
+            JSONObject(),
+        )
+    }
+
     suspend fun markRead(conversationId: String) {
         require(UUID_PATTERN.matches(conversationId)) { "conversation_id_invalid" }
         http.postJson("/api/v1/conversations/$conversationId/read", JSONObject())
