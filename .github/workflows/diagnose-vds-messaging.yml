@@ -89,7 +89,7 @@ jobs:
           PUSH_ENV=/etc/sky-messenger/push.env
           if [[ -f "$PUSH_ENV" ]]; then
             stat -c 'push_env_permissions=%a:%U:%G' "$PUSH_ENV"
-            for name in FCM_PROJECT_ID FCM_SERVICE_ACCOUNT_EMAIL FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64 PUSH_TOKEN_ENCRYPTION_KEY_B64; do
+            for name in FCM_PROJECT_ID FCM_SERVICE_ACCOUNT_EMAIL FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64 PUSH_TOKEN_ENCRYPTION_KEY; do
               value="$(sed -n "s/^$name=//p" "$PUSH_ENV" | head -n 1)"
               if [[ -n "$value" ]]; then
                 echo "$name=present"
