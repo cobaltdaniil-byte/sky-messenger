@@ -14,7 +14,7 @@ const ACCOUNT = {
   device_uuid: "device-current",
 };
 
-function makeDatabase() {
+function makeDatabase({ runChanges = 1 } = {}) {
   const calls = [];
   return {
     calls,
@@ -32,7 +32,7 @@ function makeDatabase() {
           return null;
         },
         async run() {
-          return { success: true, meta: { changes: 1 } };
+          return { success: true, meta: { changes: runChanges } };
         },
         async all() {
           return { results: [] };
@@ -139,4 +139,35 @@ test("contact match query only returns opted-in accounts with verified phone own
     false,
     "only keyed digests, never phone numbers, may be bound to SQL",
   );
+});
+
+test("contact lookup is limited to two batches per UTC day", async () => {
+  const db = makeDatabase({ runChanges: 0 });
+  const response = await handleContactsRequest(
+    request("/api/v1/contacts/match", "POST", {
+      phoneNumbers: ["+14155552671"],
+    }),
+    new URL("https://sky-messenger.test/api/v1/contacts/match"),
+    { DB: db, AUTH_INDEX_SECRET: "test-secret" },
+  );
+  assert.equal(response?.status, 429);
+  const body = await response?.json();
+  assert.equal(body.error, "rate_limited");
+  const limitQuery = db.calls.find((call) => call.query.includes("INSERT INTO auth_rate_limits"));
+  assert.ok(limitQuery);
+  assert.equal(limitQuery.values[1], "contact-match");
+  assert.equal(limitQuery.values[3], 2);
+});
+
+test("phone discovery status is false when no verified opt-in exists", async () => {
+  const db = makeDatabase();
+  const response = await handleContactsRequest(
+    request("/api/v1/contacts/phone", "GET"),
+    new URL("https://sky-messenger.test/api/v1/contacts/phone"),
+    { DB: db, AUTH_INDEX_SECRET: "test-secret" },
+  );
+  assert.equal(response?.status, 200);
+  const body = await response?.json();
+  assert.equal(body.phoneDiscoveryEnabled, false);
+  assert.equal(body.phoneOwnershipVerified, false);
 });
