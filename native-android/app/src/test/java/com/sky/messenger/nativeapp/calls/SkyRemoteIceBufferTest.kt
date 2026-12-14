@@ -39,8 +39,14 @@ class SkyRemoteIceBufferTest {
         buffer.offer("old-candidate")
         buffer.clear()
 
-        assertEquals(emptyList<String>(), buffer.remoteDescriptionApplied())
-        assertEquals(SkyRemoteIceBuffer.OfferResult.QUEUED, buffer.offer("new-call-candidate"))
+        assertEquals(
+            SkyRemoteIceBuffer.OfferResult.QUEUED,
+            buffer.offer("new-call-candidate"),
+        )
+        assertEquals(
+            listOf("new-call-candidate"),
+            buffer.remoteDescriptionApplied(),
+        )
     }
 
     @Test
