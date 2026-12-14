@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -856,8 +858,9 @@ private fun NativeChatsScreen(
 
             if (diagnosticVisible && diagnosticText.isNotBlank()) {
                 Surface(
-                    color = Color(0xFFF0F7FC),
-                    shape = MaterialTheme.shapes.medium,
+                    color = SkyLuxuryPalette.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, SkyLuxuryPalette.border),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
@@ -910,8 +913,12 @@ private fun NativeChatsScreen(
                 ) {
                     items(messages, key = { it.id }) { item ->
                         Surface(
-                            color = if (item.direction == "outbound") Color(0xFFEAF5FD) else Color.White,
-                            shape = MaterialTheme.shapes.large,
+                            color = if (item.direction == "outbound") SkyLuxuryPalette.blueSoft else SkyLuxuryPalette.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (item.direction == "outbound") Color(0xFFDCEAF0) else SkyLuxuryPalette.border,
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
