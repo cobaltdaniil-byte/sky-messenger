@@ -31,6 +31,12 @@ data class SkyNativeAuthSession(
     val recoveryConfigured: Boolean,
 )
 
+data class SkyNativeMlsRuntimeCredentials(
+    val identity: com.sky.messenger.nativeapp.security.SkyNativeMlsIdentity,
+    val masterKey: ByteArray,
+    val sessionCookieHeader: String,
+)
+
 class SkyPendingNativeRegistration internal constructor(
     val login: String,
     val displayName: String,
@@ -72,6 +78,40 @@ class SkyNativeAuthRepository(context: Context) {
     private val pushTokenApi = SkyNativePushTokenApi(http)
     private val wordlist by lazy { SkyRecoveryPhrase.loadEnglishWordlist(appContext) }
     private val envelopes by lazy { SkyAccountKeyEnvelopeManager(wordlist) }
+
+    /**
+     * Supplies only the account master key, public device identity and opaque KeyStore
+     * handle to the in-process MLS runtime. The caller must wipe masterKey after bootstrap.
+     */
+    fun mlsRuntimeCredentials(accountPublicId: String): SkyNativeMlsRuntimeCredentials {
+        val masterKey = vault.read(accountPublicId, MASTER_KEY_RECORD)
+            ?: throw SkyNativeAuthException("account_master_key_missing")
+        if (masterKey.size != 32) {
+            masterKey.fill(0)
+            throw SkyNativeAuthException("account_master_key_invalid")
+        }
+        try {
+            val identity = deviceRegistration.mlsIdentity(accountPublicId)
+            val cookie = http.sessionCookies.exportCookieHeader(accountPublicId)
+            return SkyNativeMlsRuntimeCredentials(identity, masterKey, cookie)
+        } catch (error: Exception) {
+            masterKey.fill(0)
+            throw mapError(error)
+        }
+    }
+
+    /** Signs one bounded MLS transcript with the existing non-exportable device key. */
+    fun signMlsPayload(
+        accountPublicId: String,
+        deviceId: String,
+        handleId: String,
+        payload: ByteArray,
+    ): ByteArray = deviceRegistration.signMlsPayload(
+        accountPublicId,
+        deviceId,
+        handleId,
+        payload,
+    )
 
     suspend fun status(): SkyAuthStatus = api.status()
 
