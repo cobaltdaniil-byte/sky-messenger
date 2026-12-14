@@ -7,22 +7,22 @@ import org.junit.Test
 class SkyApiConfigurationTest {
     @Test
     fun acceptsTheConfiguredHttpsOriginAndResolvesApiRoutes() {
-        val config = SkyApiConfiguration.fromBaseUrl("https://sky-messenger.sky-messenger.workers.dev")
+        val config = SkyApiConfiguration.fromBaseUrl("https://msg.cobaltinc.ru")
         val url = config.resolveApiPath("/api/v1/status")
         assertEquals("https", url.scheme)
-        assertEquals("sky-messenger.sky-messenger.workers.dev", url.host)
+        assertEquals("msg.cobaltinc.ru", url.host)
         assertEquals("/api/v1/status", url.encodedPath)
     }
 
     @Test
     fun rejectsHttpAndOriginDecorations() {
         listOf(
-            "http://sky-messenger.sky-messenger.workers.dev",
-            "https://user:password@sky-messenger.sky-messenger.workers.dev",
-            "https://sky-messenger.sky-messenger.workers.dev/path",
-            "https://sky-messenger.sky-messenger.workers.dev/?token=abc",
-            "https://sky-messenger.sky-messenger.workers.dev/#fragment",
-            "https://sky-messenger.sky-messenger.workers.dev:8443",
+            "http://msg.cobaltinc.ru",
+            "https://user:password@msg.cobaltinc.ru",
+            "https://msg.cobaltinc.ru/path",
+            "https://msg.cobaltinc.ru/?token=abc",
+            "https://msg.cobaltinc.ru/#fragment",
+            "https://msg.cobaltinc.ru:8443",
         ).forEach { value ->
             assertThrows(SkyNetworkException::class.java) {
                 SkyApiConfiguration.fromBaseUrl(value)
@@ -32,7 +32,7 @@ class SkyApiConfigurationTest {
 
     @Test
     fun rejectsPathTraversalAndNonApiRoutes() {
-        val config = SkyApiConfiguration.fromBaseUrl("https://sky-messenger.sky-messenger.workers.dev")
+        val config = SkyApiConfiguration.fromBaseUrl("https://msg.cobaltinc.ru")
         listOf(
             "/health",
             "/api/v1/../admin",
