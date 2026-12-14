@@ -2,6 +2,7 @@ package com.sky.messenger.nativeapp
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -53,7 +54,7 @@ class SkyNativeMlsRuntime(
     private val authSession: SkyNativeAuthSession,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
-    private val activity = context as? Activity
+    private val activity = findActivity(context)
         ?: throw IllegalArgumentException("SKY MLS runtime requires an Activity context")
     private val closed = AtomicBoolean(false)
     private val pageLoaded = CompletableDeferred<Unit>()
@@ -182,13 +183,9 @@ class SkyNativeMlsRuntime(
                     )
                     return@post
                 }
-                webView.evaluateJavascript(script) { value ->
-                    if (value == null || value == "null") {
-                        pending.remove(requestId)?.resumeWithException(
-                            SkyNativeMlsRuntimeException("native_mls_dispatch_unavailable"),
-                        )
-                    }
-                }
+                // dispatch() intentionally returns immediately; its actual result
+                // arrives later through the JS bridge callback.
+                webView.evaluateJavascript(script, null)
             }
         }
 
@@ -349,6 +346,17 @@ class SkyNativeMlsRuntime(
                 continuation.resumeWithException(SkyNativeMlsRuntimeException("native_mls_response_invalid"))
             }
         }
+    }
+
+    private fun findActivity(context: Context): Activity? {
+        var current = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            val next = current.baseContext
+            if (next === current) break
+            current = next
+        }
+        return current as? Activity
     }
 
     private fun runOnUiThread(block: () -> Unit) {
