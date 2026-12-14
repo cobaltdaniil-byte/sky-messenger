@@ -103,7 +103,7 @@ test("premium mobile navigation and styling are bundled only into the native APK
 });
 
 
-test("SKY Android 2.0.3 is an in-place release update signed with the original VDS certificate", () => {
+test("SKY Android 2.0.4 is an in-place release update signed with the original VDS certificate", () => {
   const gradle = read("../android-app/app/build.gradle.kts");
   assert.match(gradle, /applicationId = "com\.sky\.messenger\.app"/);
   assert.match(gradle, /versionCode = 204/);
