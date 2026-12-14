@@ -3752,10 +3752,10 @@ try:
     connection.execute(
         """
         INSERT INTO account_phone_discovery (
-            account_uuid, phone_digest, discoverable, updated_at
-        ) VALUES (?, ?, 1, ?)
+            account_uuid, phone_digest, discoverable, phone_ownership_verified_at, updated_at
+        ) VALUES (?, ?, 1, ?, ?)
         """,
-        ("owner-account", "F" * 43, challenge_now),
+        ("owner-account", "F" * 43, challenge_now, challenge_now),
     )
 except sqlite3.IntegrityError:
     pass
