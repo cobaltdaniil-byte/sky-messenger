@@ -250,6 +250,10 @@ async function start(): Promise<void> {
   const authIndexSecret = readSecretEnvironment("AUTH_INDEX_SECRET");
   const ownerBootstrapToken = readSecretEnvironment("OWNER_BOOTSTRAP_TOKEN");
   const turnSharedSecret = readSecretEnvironment("TURN_SHARED_SECRET");
+  const pushTokenEncryptionKey = readSecretEnvironment("PUSH_TOKEN_ENCRYPTION_KEY");
+  const fcmServiceAccountPrivateKey = readSecretEnvironment("FCM_SERVICE_ACCOUNT_PRIVATE_KEY");
+  const fcmServiceAccountEmail = process.env.FCM_SERVICE_ACCOUNT_EMAIL;
+  const fcmProjectId = process.env.FCM_PROJECT_ID;
   const turnPublicIp = process.env.TURN_PUBLIC_IP ?? "194.147.114.241";
   const env: Env = {
     DB: new PostgresD1Database(pool),
@@ -262,6 +266,10 @@ async function start(): Promise<void> {
       ? { OPAQUE_DUMMY_REGISTRATION_RECORD: opaqueDummyRegistrationRecord } : {}),
     ...(authIndexSecret !== undefined ? { AUTH_INDEX_SECRET: authIndexSecret } : {}),
     ...(ownerBootstrapToken !== undefined ? { OWNER_BOOTSTRAP_TOKEN: ownerBootstrapToken } : {}),
+    ...(pushTokenEncryptionKey !== undefined ? { PUSH_TOKEN_ENCRYPTION_KEY: pushTokenEncryptionKey } : {}),
+    ...(fcmServiceAccountPrivateKey !== undefined ? { FCM_SERVICE_ACCOUNT_PRIVATE_KEY: fcmServiceAccountPrivateKey } : {}),
+    ...(fcmServiceAccountEmail !== undefined ? { FCM_SERVICE_ACCOUNT_EMAIL: fcmServiceAccountEmail } : {}),
+    ...(fcmProjectId !== undefined ? { FCM_PROJECT_ID: fcmProjectId } : {}),
   };
 
   const server = createServer(async (incoming, outgoing) => {
@@ -313,6 +321,12 @@ async function start(): Promise<void> {
           callSignalingConfigured: true,
           turnRelayConfigured: Boolean(turnSharedSecret),
           turnUdp443Configured: process.env.TURN_UDP443_ENABLED === "1",
+          pushNotificationsConfigured: Boolean(
+            env.PUSH_TOKEN_ENCRYPTION_KEY &&
+            env.FCM_PROJECT_ID &&
+            env.FCM_SERVICE_ACCOUNT_EMAIL &&
+            env.FCM_SERVICE_ACCOUNT_PRIVATE_KEY
+          ),
         }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
       } else {
         response = await app.fetch(request, env);
