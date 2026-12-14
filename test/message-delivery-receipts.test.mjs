@@ -73,11 +73,11 @@ test("registered recipient device acknowledges one message and emits an idempote
   const db = makeDb();
   const response = await callReceipt(db);
   assert.equal(response?.status, 200);
-  assert.deepEqual(await response?.json(), {
-    ok: true,
-    deliveredAt: (await response!.clone().json()).deliveredAt,
-    duplicate: false,
-  });
+  assert.ok(response);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(typeof body.deliveredAt, "number");
+  assert.equal(body.duplicate, false);
   const update = db.calls.find((call) => call.query.includes("UPDATE message_receipts"));
   assert.ok(update);
   assert.match(update.query, /AND delivered_at IS NULL/);
