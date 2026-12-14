@@ -465,20 +465,37 @@ export async function acceptPendingMlsWelcomes(
     throw new Error("Invalid MLS Welcome page size");
   }
 
+  androidDiagnostics.log("mls-welcome", "welcome_queue_poll_started", { conversationId, count: limit });
   const pending = await manager.listPendingWelcomes(conversationId, limit, after);
+  androidDiagnostics.log("mls-welcome", "welcome_queue_poll_completed", { conversationId, count: pending.length });
   const acceptedWelcomes: PendingMlsWelcome[] = [];
   const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
+    const operationId = "welcome-" + Math.random().toString(36).slice(2, 12);
+    androidDiagnostics.log("mls-welcome", "welcome_processing_started", { conversationId }, "debug", operationId);
     try {
       await manager.acceptWelcomeDelivery(conversationId, welcome.deliveryId, after);
       acceptedWelcomes.push(welcome);
+      androidDiagnostics.log("mls-welcome", "welcome_accepted", { conversationId }, "info", operationId);
     } catch (error) {
+      const details = error instanceof Error ? error : new Error(String(error));
       // Legacy account-level receipts may be backfilled to multiple active devices.
       // Only the device with the matching private KeyPackage can accept a Welcome.
       if (error instanceof MlsWelcomeKeyPackageNotFoundError) {
         skippedWelcomes.push(welcome);
+        androidDiagnostics.log("mls-welcome", "welcome_skipped_key_package_not_found", {
+          conversationId, errorName: details.name, errorCode: "mls_welcome_key_package_not_found",
+          errorMessage: details.message, stack: details.stack || "",
+        }, "warning", operationId);
         continue;
       }
+      androidDiagnostics.log("mls-welcome", "welcome_processing_failed", {
+        conversationId,
+        errorName: details.name,
+        errorCode: "mls_welcome_accept_failed",
+        errorMessage: details.message,
+        stack: details.stack || "",
+      }, "error", operationId);
       throw error;
     }
   }
