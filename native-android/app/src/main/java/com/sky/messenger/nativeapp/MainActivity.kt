@@ -747,7 +747,7 @@ private fun PhoneDiscoverySettingsScreen(
             enabled = !saving,
         )
         Text(
-            "Номер передаётся серверу по HTTPS только при включении поиска. В базе сохраняется keyed HMAC-хэш, а не сам номер. SMS-подтверждения владения номером пока нет.",
+            "Перед включением сервер должен подтвердить владение номером по SMS. Пока отправка SMS не настроена, номер не сохраняется и поиск не включается.",
             color = SkyMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,
@@ -768,7 +768,11 @@ private fun PhoneDiscoverySettingsScreen(
                         enabled = true
                         message = "Поиск по номеру включён. Твой номер не показывается другим пользователям."
                     } catch (error: Exception) {
-                        message = "Не удалось включить поиск: ${errorCode(error)}"
+                        message = if (errorCode(error) == "phone_ownership_verification_required") {
+                            "Поиск пока не включён: требуется SMS-подтверждение владения номером. Номер не сохранён."
+                        } else {
+                            "Не удалось включить поиск: ${errorCode(error)}"
+                        }
                     } finally {
                         saving = false
                     }
