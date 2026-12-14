@@ -5,7 +5,7 @@ plugins {
 
 val nativeVersionCode = (System.getenv("SKY_NATIVE_VERSION_CODE")?.toIntOrNull() ?: 1000)
     .coerceAtLeast(1000)
-val skyApiBaseUrl = (System.getenv("SKY_API_BASE_URL") ?: "https://sky-messenger.sky-messenger.workers.dev")
+val skyApiBaseUrl = (System.getenv("SKY_API_BASE_URL") ?: "https://msg.cobaltinc.ru")
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 val opaqueServerPublicKey = (System.getenv("SKY_OPAQUE_SERVER_PUBLIC_KEY") ?: "")
