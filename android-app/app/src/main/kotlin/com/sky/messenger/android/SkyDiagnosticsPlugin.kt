@@ -1,6 +1,8 @@
 package com.sky.messenger.android
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.SystemClock
@@ -10,6 +12,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -102,6 +105,46 @@ class SkyDiagnosticsPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun exportReport(call: PluginCall) {
+        execute {
+            try {
+                val lines = synchronized(lock) {
+                    buildList {
+                        if (backupFile.exists()) addAll(backupFile.readLines(StandardCharsets.UTF_8))
+                        if (logFile.exists()) addAll(logFile.readLines(StandardCharsets.UTF_8))
+                    }
+                }
+                val eventArray = JSArray()
+                lines.filter { it.isNotBlank() }.forEach { line ->
+                    runCatching { JSONObject(line) }.getOrNull()?.let { eventArray.put(it) }
+                }
+                val report = JSObject().apply {
+                    put("schema", "sky.android.diagnostics.v1")
+                    put("generatedAt", System.currentTimeMillis())
+                    put("device", deviceInfo())
+                    put("eventCount", eventArray.length())
+                    put("events", eventArray)
+                    put("logTruncated", backupFile.exists())
+                }
+                val exportFile = File(context.cacheDir, "sky-android-diagnostics.json")
+                exportFile.writeText(report.toString(2), StandardCharsets.UTF_8)
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", exportFile)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(context.contentResolver, "SKY Android diagnostics", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.runOnUiThread {
+                    activity.startActivity(Intent.createChooser(send, "Сохранить диагностический отчёт SKY"))
+                }
+                call.resolve(JSObject().apply { put("exported", true); put("eventCount", eventArray.length()) })
+            } catch (error: Exception) {
+                call.reject("Could not export Android diagnostic report", "diagnostic_export_failed", error)
+            }
+        }
+    }
+    @PluginMethod
     fun clearReport(call: PluginCall) {
         execute {
             try {
@@ -140,8 +183,11 @@ class SkyDiagnosticsPlugin : Plugin() {
         for (key in allowed) {
             val value = input.opt(key) ?: continue
             if (value is JSONObject || value is org.json.JSONArray) continue
-            val text = value.toString().take(2048)
-            safe.put(key, text)
+            if (value is Number || value is Boolean) {
+                safe.put(key, value)
+            } else {
+                safe.put(key, value.toString().take(2048))
+            }
         }
         return safe
     }
