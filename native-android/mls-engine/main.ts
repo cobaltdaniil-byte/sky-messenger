@@ -1,5 +1,5 @@
 import {
-  getCiphersuiteImpl,
+  ciphersuites,
   type SignatureKeyPair,
 } from "ts-mls";
 import {
@@ -152,7 +152,11 @@ function createNativeBridge(scope: NativeMlsKeyScope, handle: NativeMlsKeyHandle
           input.handle.purpose !== "device-signing") {
         throw new Error("native_mls_signing_scope_mismatch");
       }
-      return nativeSign(input.message);
+      try {
+        return await nativeSign(input.message);
+      } finally {
+        input.message.fill(0);
+      }
     },
     async inspect() {
       return {
@@ -267,7 +271,9 @@ async function bootstrap(input: NativeBootstrap): Promise<Record<string, unknown
   };
   const bridge = createNativeBridge(scope, handle);
   const signatureProvider = createNativeEd25519SignatureProvider({ bridge, scope });
-  const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE_NAME, signatureProvider);
+  const cipherSuite = await signatureProvider.getCiphersuiteImpl(
+    ciphersuites.MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
+  );
   const masterKey = await crypto.subtle.importKey(
     "raw",
     masterBytes,
