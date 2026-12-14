@@ -480,8 +480,21 @@ export async function acceptPendingMlsWelcomes(
   }
 
   logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_started", { conversationId, count: limit });
-  const pending = await manager.listPendingWelcomes(conversationId, limit, after);
-  logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_completed", { conversationId, count: pending.length });
+  let pending: PendingMlsWelcome[];
+  try {
+    pending = await manager.listPendingWelcomes(conversationId, limit, after);
+    logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_completed", { conversationId, count: pending.length });
+  } catch (error) {
+    const details = error instanceof Error ? error : new Error(String(error));
+    logAndroidDiagnostic("mls-welcome", "welcome_queue_poll_failed", {
+      conversationId,
+      errorName: details.name,
+      errorCode: "mls_welcome_queue_poll_failed",
+      errorMessage: details.message,
+      stack: details.stack || "",
+    }, "error");
+    throw error;
+  }
   const acceptedWelcomes: PendingMlsWelcome[] = [];
   const skippedWelcomes: PendingMlsWelcome[] = [];
   for (const welcome of pending) {
