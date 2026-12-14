@@ -75,9 +75,14 @@ jobs:
           systemctl is-active sky-messenger || true
           systemctl --no-pager --full status sky-messenger | sed -n '1,18p' || true
           echo "=== auth route diagnostics (last 45 minutes) ==="
-          journalctl -u sky-messenger --since "45 minutes ago" --no-pager -n 160 -o short-iso |
-            grep -E '\[SKY auth\]|Error|error|FATAL|SQLSTATE|password authentication failed|database|registration' |
-            tail -n 100 || true
+          journalctl -u sky-messenger --since "45 minutes ago" --no-pager -n 240 -o short-iso |
+            awk '
+              index($0, "[SKY auth]") { print; next }
+              index($0, "[sky-api] request failed") { print; in_error=1; next }
+              in_error && /(method|route|errorName|databaseCode|databaseConstraint|databaseTable|databaseColumn)/ { print; next }
+              in_error && /^[[:space:]]*}/ { print; in_error=0 }
+            ' |
+            tail -n 140 || true
           echo "=== Check whether the single account is the disposable test identity ==="
           AUTH_INDEX_SECRET_B64="$(awk -F= '$1 == "AUTH_INDEX_SECRET_B64" { print substr($0, index($0, "=") + 1) }' /etc/sky-messenger/auth.env)"
           [[ -n "$AUTH_INDEX_SECRET_B64" ]] || { echo "Auth index secret missing in protected environment."; exit 1; }
