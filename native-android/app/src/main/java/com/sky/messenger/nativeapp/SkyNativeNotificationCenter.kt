@@ -91,6 +91,36 @@ class SkyNativeNotificationCenter(context: Context) {
         return post(notification, messageNotificationId(messageId))
     }
 
+    /**
+     * A data-only FCM wake-up hint. It intentionally displays no message body and
+     * does not count as a delivery receipt: delivery is confirmed only after the
+     * authenticated message receiver has fetched and accepted the ciphertext.
+     */
+    fun showMessageWakeup(conversationId: String, messageId: String): Boolean {
+        if (!isSafeNotificationId(conversationId) || !isSafeNotificationId(messageId)) return false
+        val notification = Notification.Builder(appContext, CHANNEL_MESSAGES)
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("SKY")
+            .setContentText("Новое сообщение")
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                Notification.Builder(appContext, CHANNEL_MESSAGES)
+                    .setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setContentTitle("SKY")
+                    .setContentText("Новое сообщение")
+                    .build(),
+            )
+            .setContentIntent(openAppIntent(TYPE_MESSAGE, conversationId, messageId.hashCode()))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        return post(notification, messageNotificationId(messageId))
+    }
+
+    private fun isSafeNotificationId(value: String): Boolean =
+        value.length in 1..128 && value.all { it.isLetterOrDigit() || it in "._:-" }
+
     private fun post(notification: Notification, id: Int): Boolean {
         return try {
             manager.notify(id, notification)

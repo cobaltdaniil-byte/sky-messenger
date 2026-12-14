@@ -12,6 +12,22 @@ val opaqueServerPublicKey = (System.getenv("SKY_OPAQUE_SERVER_PUBLIC_KEY") ?: ""
     .trim()
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
+val firebaseAppId = (System.getenv("SKY_FIREBASE_APP_ID") ?: "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val firebaseApiKey = (System.getenv("SKY_FIREBASE_API_KEY") ?: "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val firebaseProjectId = (System.getenv("SKY_FIREBASE_PROJECT_ID") ?: "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val firebaseSenderId = (System.getenv("SKY_FIREBASE_SENDER_ID") ?: "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.sky.messenger.nativeapp"
@@ -31,6 +47,10 @@ android {
         versionName = "2.0.0-native-alpha"
         buildConfigField("String", "SKY_API_BASE_URL", "\"$skyApiBaseUrl\"")
         buildConfigField("String", "SKY_OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
+        buildConfigField("String", "SKY_FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "SKY_FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+        buildConfigField("String", "SKY_FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "SKY_FIREBASE_SENDER_ID", "\"$firebaseSenderId\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -88,6 +108,8 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.googlecode.libphonenumber:libphonenumber:9.0.45")
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

@@ -131,6 +131,10 @@ jobs:
           SKY_NATIVE_VERSION_CODE: "1000"
           SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
           SKY_OPAQUE_SERVER_PUBLIC_KEY: ${{ vars.SKY_OPAQUE_SERVER_PUBLIC_KEY }}
+          SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
+          SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
+          SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
+          SKY_FIREBASE_SENDER_ID: ${{ vars.SKY_FIREBASE_SENDER_ID }}
         run: gradle --no-daemon --stacktrace --console=plain --info --max-workers=2 -p native-android :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify native package identity, signature and native crypto library

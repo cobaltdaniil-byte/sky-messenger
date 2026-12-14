@@ -22,7 +22,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
 | 8 Contacts | PARTIAL | Runtime READ_CONTACTS, E.164 normalization, Contacts UI and authenticated private discovery API are implemented. The API matches only server-keyed digests and filters to opted-in accounts with verified phone ownership. SMS ownership verification is still blocked until an SMS provider is configured. |
 | 9 E2EE one-to-one messages | NOT STARTED | Requires native MLS interoperability and device registration. |
-| 10 Reliable chat | NOT STARTED | Durable outbox/inbox, receipts and drafts not wired. |
+| 10 Reliable chat | PARTIAL | Added a monotonic native message-status reducer and tests for server-accepted, device-delivered, read, failed and retry transitions. Durable outbox/inbox and real receipt transport are still not wired. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
 | 12 One-to-one audio calls | BLOCKED | Existing signalling can relay WebRTC, but end-to-end media identity/fingerprint binding is not proven. |
 | 13 Real-device core QA | NOT STARTED | Do not test by replacing the installed 1.4.4 app. |
@@ -52,6 +52,16 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - `showNewMessage(conversationId, messageId, senderDisplayName, preview)` is the notification entry point after a message is authenticated and decrypted. The native message receive/decrypt pipeline is not implemented yet, so message notifications are not yet triggered by live messages.
 - Notifications use private lock-screen visibility and a redacted public version.
 - **Background/terminated delivery remains blocked:** Firebase Cloud Messaging client registration and trusted server-side push dispatch are not configured. A notification channel alone cannot receive events while Android has stopped the app process. Do not claim reliable push delivery until device token registration, server dispatch, and real-device background tests pass.
+
+
+### Native message receipt state and FCM client (December 14, 2026)
+
+- Added `SkyMessageStatusReducer`: `SENDING` → `SENT` after server acceptance (one grey check), `DELIVERED` only after a recipient-device receipt (two grey checks), and `READ` only after an explicit read receipt (two blue checks). A read receipt implies delivery; stale events cannot downgrade a stronger state. A push notification by itself is **not** a delivery receipt.
+- Added unit tests for the status transitions, including direct read, duplicate/out-of-order receipts, send failure and retry.
+- Added Firebase Messaging using BoM 35.3.0 / Messaging 26.0.3. Initialization is optional and reads the public Android client configuration from GitHub Actions variables: `SKY_FIREBASE_APP_ID`, `SKY_FIREBASE_API_KEY`, `SKY_FIREBASE_PROJECT_ID`, and `SKY_FIREBASE_SENDER_ID`. Empty values leave FCM disabled while keeping the APK buildable.
+- Added a native Firebase messaging service. It accepts only data-only `type=message` wake-up payloads with bounded conversation/message identifiers and shows a generic **SKY — Новое сообщение** notification. It never trusts a push payload for plaintext, and the notification tap targets the conversation.
+- Added a native token provider to obtain the current FCM registration token without logging or exposing it. It is not uploaded yet: the authenticated server registration endpoint and trusted server-side FCM dispatch are deliberately outside the native-only change scope.
+- The native message receive/decrypt pipeline is still absent. Therefore the reducer is not yet attached to real chat rows, no delivery/read receipts are transmitted, and push cannot yet be claimed as live end-to-end delivery. Do not mark messages delivered merely because FCM woke the app.
 
 ### Native phonebook and private account discovery (December 14, 2026)
 
