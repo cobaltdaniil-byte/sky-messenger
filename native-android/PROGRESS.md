@@ -32,7 +32,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 | 17 Bots | NOT STARTED | Requires compatible bot API/runtime. |
 | 18 Video/group calls | NOT STARTED | Requires call E2EE and service review. |
 | 19 Stories | NOT STARTED | |
-| 20 Push/multi-device | NOT STARTED | |
+| 20 Push/multi-device | PARTIAL | Android notification permission + private call/message channels; incoming call event hook and message notification API. FCM/server delivery while app is killed is not configured. | |
 | 21 Daily-use features | NOT STARTED | |
 | 22 Security/migration audit | NOT STARTED | |
 | 23 Release candidate | NOT STARTED | Final step only, explicit approval required. |
@@ -43,3 +43,12 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - The deployed VDS auth configuration is outside this phase. Do not retrieve it, rotate it, or change it.
 - The maintained WebRTC Android SDK is available from Maven Central and has been added to the native project. DTLS-SRTP protects media transport. The server forwards SDP/ICE, but peer media fingerprints are not yet bound to stable device identities; do not claim server-resistant call E2EE. Native signalling must also satisfy the server's authenticated session + registered-device requirement before a call can start.
 - Native MLS must interoperate with the deployed RFC 9420 `ts-mls` suite and its device-bound Basic Credential, KeyPackage attestation, Welcome/Commit and encrypted persistent state. Never simulate a joined group or clear live server package state.
+
+## Android notifications (December 14, 2026)
+
+- Added separate Android notification channels: **Входящие звонки** (high importance) and **Новые сообщения**.
+- Android 13+ requests `POST_NOTIFICATIONS`; no `READ_CONTACTS`, `READ_PHONE_NUMBERS`, or address-book synchronization was added.
+- Incoming `call.ringing` and terminal `call.ended` events can create/clear a native call notification through `SkyNativeNotificationCenter`.
+- `showNewMessage(conversationId, messageId, senderDisplayName, preview)` is the notification entry point after a message is authenticated and decrypted. The native message receive/decrypt pipeline is not implemented yet, so message notifications are not yet triggered by live messages.
+- Notifications use private lock-screen visibility and a redacted public version.
+- **Background/terminated delivery remains blocked:** Firebase Cloud Messaging client registration and trusted server-side push dispatch are not configured. A notification channel alone cannot receive events while Android has stopped the app process. Do not claim reliable push delivery until device token registration, server dispatch, and real-device background tests pass.
