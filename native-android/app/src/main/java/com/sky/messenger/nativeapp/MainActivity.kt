@@ -305,17 +305,57 @@ private fun AuthScreen(
             .padding(horizontal = 24.dp, vertical = 34.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("SKY", color = SkyBlue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (registering) "Создание аккаунта" else "Вход в аккаунт",
-            color = SkyInk,
-            fontSize = 23.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(serverStatus, color = SkyMuted, fontSize = 13.sp)
-        Spacer(Modifier.height(22.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 22.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = SkyLuxuryPalette.ink,
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 24.dp)) {
+                Text(
+                    "SKY",
+                    color = Color.White,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 4.sp,
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "PRIVATE MESSENGER",
+                    color = Color(0xFFD8C39C),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.2.sp,
+                )
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    if (registering) "Создание аккаунта" else "Добро пожаловать",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (registering) "Создай защищённый аккаунт SKY" else "Войди в своё личное пространство",
+                    color = Color(0xFFD5DEE3),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = SkyLuxuryPalette.surface,
+            border = BorderStroke(1.dp, SkyLuxuryPalette.border),
+        ) {
+            Text(
+                serverStatus,
+                color = SkyLuxuryPalette.muted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+        }
+        Spacer(Modifier.height(18.dp))
 
         if (pending == null) {
             OutlinedTextField(
@@ -354,8 +394,9 @@ private fun AuthScreen(
         } else {
             Text("Фраза восстановления (12 слов)", color = SkyInk, fontWeight = FontWeight.SemiBold)
             Surface(
-                color = Color.White,
-                shape = MaterialTheme.shapes.large,
+                color = SkyLuxuryPalette.surface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, SkyLuxuryPalette.border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -380,7 +421,19 @@ private fun AuthScreen(
 
         if (message != null) {
             Spacer(Modifier.height(14.dp))
-            Text(message, color = if (message.startsWith("Не удалось")) Color(0xFFB3261E) else SkyInk, fontSize = 13.sp)
+            Surface(
+                color = SkyLuxuryPalette.surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, if (message.startsWith("Не удалось")) SkyLuxuryPalette.danger else SkyLuxuryPalette.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    message,
+                    color = if (message.startsWith("Не удалось")) SkyLuxuryPalette.danger else SkyLuxuryPalette.ink,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
         }
         Spacer(Modifier.height(18.dp))
         Button(
