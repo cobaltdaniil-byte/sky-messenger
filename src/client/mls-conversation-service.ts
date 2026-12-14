@@ -705,7 +705,6 @@ export async function syncMlsConversation(
       conversationId,
       processed: sync.processed,
       acknowledged: sync.acknowledged,
-      deliveredPackets: sync.deliveredPackets,
     });
     const messages = await group.listStoredMessages(conversationId, messageLimit);
     androidDiagnostics.log("mls-sync", "local_history_loaded", { conversationId, count: messages.length });
