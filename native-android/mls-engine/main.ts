@@ -440,6 +440,25 @@ function waitingForGroupSource(
   };
 }
 
+async function requestGroupDeviceJoinSafely(
+  groupManager: MlsGroupManager,
+  conversationId: string,
+): Promise<"pending" | "joined" | "waiting"> {
+  try {
+    const result = await groupManager.requestGroupDeviceJoin(conversationId);
+    return result.status === "joined" ? "joined" : "pending";
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    if (code.includes("source_required") ||
+        code.includes("invitation_pending") ||
+        code.includes("group_operation_pending") ||
+        code.includes("invitation_recovery_unavailable")) {
+      return "waiting";
+    }
+    throw error;
+  }
+}
+
 async function syncGroupConversation(
   conversationId: string,
 ): Promise<Record<string, unknown>> {
@@ -481,8 +500,14 @@ async function syncGroupConversation(
     } else if (roster.isJoinedAccount && !roster.pendingInvite) {
       // A member's new/returned device must be invited from an already joined
       // source device. Server serialization arbitrates concurrent epoch changes.
-      const join = await groupManager.requestGroupDeviceJoin(conversationId);
-      if (join.status === "joined") {
+      const joinStatus = await requestGroupDeviceJoinSafely(groupManager, conversationId);
+      if (joinStatus === "waiting") {
+        return waitingForGroupSource(
+          conversationId,
+          "Подключение пока невозможно: другой участник должен передать этому устройству персональный Welcome.",
+        );
+      }
+      if (joinStatus === "joined") {
         return {
           status: "local_state_missing",
           messages: archiveMessages.get(conversationId) ?? [],
@@ -510,8 +535,14 @@ async function syncGroupConversation(
       );
     }
     if (!roster.pendingInvite) {
-      const join = await groupManager.requestGroupDeviceJoin(conversationId);
-      if (join.status === "joined") {
+      const joinStatus = await requestGroupDeviceJoinSafely(groupManager, conversationId);
+      if (joinStatus === "waiting") {
+        return waitingForGroupSource(
+          conversationId,
+          "Группа завершает другое изменение состава или пока не имеет активного устройства-источника. Повторим синхронизацию после события сервера.",
+        );
+      }
+      if (joinStatus === "joined") {
         return {
           status: "local_state_missing",
           messages: archiveMessages.get(conversationId) ?? [],
