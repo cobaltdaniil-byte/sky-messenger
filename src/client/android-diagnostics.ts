@@ -27,15 +27,23 @@ function correlationId(): string {
     Math.random().toString(36).slice(2, 8);
 }
 
+function redactSensitiveText(value: string): string {
+  return value
+    .replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/giu, "Bearer [REDACTED]")
+    .replace(/(authorization|cookie|set-cookie|token|password|secret|pin|recovery|private.?key)\\s*[:=]\\s*[^,\\s;]+/giu, "$1=[REDACTED]")
+    .replace(/\\b[A-Za-z0-9_-]{80,}\\b/gu, "[REDACTED_LONG_VALUE]")
+    .replace(/\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b/gu, "[REDACTED_PHONE]");
+}
+
 function safeError(error: unknown): { name: string; message: string; stack: string } {
   if (error instanceof Error) {
     return {
       name: error.name.slice(0, 120),
-      message: error.message.slice(0, 1000),
-      stack: (error.stack || "").slice(0, 6000),
+      message: redactSensitiveText(error.message).slice(0, 1000),
+      stack: redactSensitiveText(error.stack || "").slice(0, 6000),
     };
   }
-  return { name: typeof error, message: String(error).slice(0, 1000), stack: "" };
+  return { name: typeof error, message: redactSensitiveText(String(error)).slice(0, 1000), stack: "" };
 }
 
 function redactPath(input: string): string {
@@ -94,8 +102,8 @@ function installFetchProbe(): void {
       if (!response.ok) {
         try {
           const payload = await response.clone().json() as Record<string, unknown>;
-          if (typeof payload.error === "string") errorCode = payload.error.slice(0, 160);
-          else if (typeof payload.code === "string") errorCode = payload.code.slice(0, 160);
+          if (typeof payload.error === "string") errorCode = redactSensitiveText(payload.error).slice(0, 160);
+          else if (typeof payload.code === "string") errorCode = redactSensitiveText(payload.code).slice(0, 160);
         } catch {
           errorCode = "non_json_error_response";
         }
