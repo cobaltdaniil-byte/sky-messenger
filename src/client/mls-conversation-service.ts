@@ -26,7 +26,7 @@ function logAndroidDiagnostic(
 ): void {
   if (import.meta.env["VITE_SKY_ANDROID_DIAGNOSTICS"] !== "1") return;
   void import("./android-diagnostics.js").then(({ androidDiagnostics }) => {
-    logAndroidDiagnostic(category, event, metadata, severity, correlationId);
+    androidDiagnostics.log(category, event, metadata, severity, correlationId);
   }).catch(() => {
     // Diagnostic capture is best-effort and must never block MLS.
   });
