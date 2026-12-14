@@ -255,9 +255,32 @@ jobs:
             exit 1
           }
           PRIVATE_KEY_FILE="$RUNNER_TEMP/fcm-service-account.pem"
-          printf '%s' "$FCM_SERVICE_ACCOUNT_PRIVATE_KEY" > "$PRIVATE_KEY_FILE"
+          # GitHub secrets are sometimes pasted from raw JSON, where PEM line
+          # breaks are escaped as literal \\n. Decode those safely before OpenSSL.
+          python3 - "$PRIVATE_KEY_FILE" <<'PY'
+          import json
+          import os
+          import sys
+
+          value = os.environ["FCM_SERVICE_ACCOUNT_PRIVATE_KEY"].strip()
+          if value.startswith('"') and value.endswith('"'):
+              try:
+                  value = json.loads(value)
+              except json.JSONDecodeError:
+                  pass
+          value = value.replace("\\r\\n", "\\n").replace("\\n", "\n")
+          value = value.replace("\\r", "\n").replace("\r\\n", "\n").replace("\r", "\n")
+          value = value.strip() + "\n"
+          if not value.startswith("-----BEGIN PRIVATE KEY-----\\n"):
+              raise SystemExit("FCM private key must be an unencrypted PKCS#8 PEM (BEGIN PRIVATE KEY).")
+          if not value.rstrip().endswith("-----END PRIVATE KEY-----"):
+              raise SystemExit("FCM private key PEM footer is missing or malformed.")
+          with open(sys.argv[1], "w", encoding="ascii", newline="\\n") as output:
+              output.write(value)
+          PY
           chmod 600 "$PRIVATE_KEY_FILE"
           openssl pkey -in "$PRIVATE_KEY_FILE" -noout >/dev/null
+          echo "FCM private key PEM format validated."
           PRIVATE_KEY_B64="$(base64 -w0 "$PRIVATE_KEY_FILE")"
           umask 077
           printf 'FCM_PROJECT_ID=%s\nFCM_SERVICE_ACCOUNT_EMAIL=%s\nFCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64=%s\n' \
