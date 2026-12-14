@@ -23,6 +23,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   },
 });
 
+function deviceRegistrationError(code: string, status: number, stage: string): Response {
+  // Log only a bounded error code and processing stage. Never log account/device IDs,
+  // challenge values, signatures, cookies, public keys, or message content.
+  console.warn("[SKY device-registration] rejected", { stage, code, status });
+  return json({ error: code }, status);
+}
+
 const validDeviceId = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -34,11 +41,11 @@ export async function handleDeviceRequest(
 ): Promise<Response | null> {
   const collectionPath = PREFIX.slice(0, -1);
   if (url.pathname !== collectionPath && !url.pathname.startsWith(PREFIX)) return null;
-  if (!originIsAllowed(request)) return json({ error: "origin_not_allowed" }, 403);
-  if (!env.DB) return json({ error: "database_not_configured" }, 503);
+  if (!originIsAllowed(request)) return deviceRegistrationError("origin_not_allowed", 403, "request");
+  if (!env.DB) return deviceRegistrationError("database_not_configured", 503, "request");
 
   const account = await resolveAuthenticatedAccount(request, env);
-  if (!account) return json({ error: "not_authenticated" }, 401);
+  if (!account) return deviceRegistrationError("not_authenticated", 401, "request");
 
   const endpoint = url.pathname === collectionPath ? "" : url.pathname.slice(PREFIX.length);
   if (endpoint === "push-token/remove") {
@@ -192,7 +199,7 @@ export async function handleDeviceRequest(
   }
 
   if (endpoint === "challenge") {
-    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (request.method !== "POST") return deviceRegistrationError("method_not_allowed", 405, "challenge");
     const now = Date.now();
     const challenge = randomToken(32);
     const challengeHash = await sha256Base64Url(challenge);
@@ -213,13 +220,13 @@ export async function handleDeviceRequest(
   }
 
   if (endpoint === "register") {
-    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (request.method !== "POST") return deviceRegistrationError("method_not_allowed", 405, "register");
     const body = await readJsonObject(request, 4096);
     if (!body || !validDeviceId(body.deviceId) ||
         typeof body.publicKey !== "string" ||
         typeof body.challenge !== "string" ||
         typeof body.signature !== "string") {
-      return json({ error: "invalid_device_registration" }, 400);
+      return deviceRegistrationError("invalid_device_registration", 400, "register");
     }
 
     const challengeHash = await sha256Base64Url(body.challenge);
@@ -235,7 +242,7 @@ export async function handleDeviceRequest(
 
     const now = Date.now();
     if (!challenge || challenge.expires_at <= now || challenge.challenge !== body.challenge) {
-      return json({ error: "device_challenge_expired" }, 410);
+      return deviceRegistrationError("device_challenge_expired", 410, "register");
     }
 
     const verified = await verifyDeviceRegistration(
@@ -245,7 +252,7 @@ export async function handleDeviceRequest(
       body.challenge,
       body.signature,
     );
-    if (!verified) return json({ error: "invalid_device_signature" }, 401);
+    if (!verified) return deviceRegistrationError("invalid_device_signature", 401, "register");
 
     const existing = await env.DB.prepare(`
       SELECT account_uuid, signing_public_key, signing_key_fingerprint, revoked_at
@@ -269,14 +276,14 @@ export async function handleDeviceRequest(
         await env.DB.prepare(
           "DELETE FROM device_registration_challenges WHERE challenge_hash = ? AND account_uuid = ?",
         ).bind(challengeHash, account.accountUuid).run();
-        return json({ error: "device_key_conflict" }, 409);
+        return deviceRegistrationError("device_key_conflict", 409, "register");
       }
 
       if (existing.revoked_at !== null) {
         await env.DB.prepare(
           "DELETE FROM device_registration_challenges WHERE challenge_hash = ? AND account_uuid = ?",
         ).bind(challengeHash, account.accountUuid).run();
-        return json({ error: "device_revoked" }, 403);
+        return deviceRegistrationError("device_revoked", 403, "register");
       }
 
       const refreshed = await env.DB.batch([
@@ -295,10 +302,10 @@ export async function handleDeviceRequest(
       ]);
 
       if (refreshed[0]?.meta.changes !== 1 || refreshed[1]?.meta.changes !== 1) {
-        return json({ error: "device_challenge_replayed" }, 409);
+        return deviceRegistrationError("device_challenge_replayed", 409, "register");
       }
       if (!await bindAuthenticatedSessionToDevice(request, env, account.accountUuid, body.deviceId)) {
-        return json({ error: "session_device_conflict" }, 409);
+        return deviceRegistrationError("session_device_conflict", 409, "register");
       }
 
       return json({
@@ -345,7 +352,7 @@ export async function handleDeviceRequest(
         return json({ error: "device_challenge_replayed" }, 409);
       }
     } catch {
-      return json({ error: "device_already_registered" }, 409);
+      return deviceRegistrationError("device_already_registered", 409, "register");
     }
 
     if (!await bindAuthenticatedSessionToDevice(request, env, account.accountUuid, body.deviceId)) {
