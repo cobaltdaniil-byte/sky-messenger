@@ -220,7 +220,7 @@ jobs:
 
       - name: Compile native Android sources and unit tests
         env:
-          SKY_NATIVE_VERSION_CODE: "1002"
+          SKY_NATIVE_VERSION_CODE: "1003"
           SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
           SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
           SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
@@ -236,7 +236,7 @@ jobs:
 
       - name: Verify native package identity, signature and native crypto library
         env:
-          SKY_NATIVE_VERSION_CODE: "1002"
+          SKY_NATIVE_VERSION_CODE: "1003"
         run: |
           set -euo pipefail
           APK="native-android/app/build/outputs/apk/debug/app-debug.apk"
