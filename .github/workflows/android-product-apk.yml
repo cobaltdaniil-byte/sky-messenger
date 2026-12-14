@@ -5,10 +5,12 @@ on:
     branches:
       - release/android-premium-2.0.3-2026-12-14
       - diagnostics/android-deep-logs-2026-12-14
+      - diagnostics/android-deep-logs-2026-12-14
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
       - "src/client/main.ts"
+      - "src/client/android-diagnostics.ts"
       - "src/client/styles.css"
       - "src/client/auth-api.ts"
       - "src/client/auth-flow.ts"
