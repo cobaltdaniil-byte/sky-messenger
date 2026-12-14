@@ -197,10 +197,11 @@ export async function handleDeviceRequest(
     const challenge = randomToken(32);
     const challengeHash = await sha256Base64Url(challenge);
 
-    // Keep only one outstanding registration challenge per account.
+    // Each signed-in installation may register concurrently. Only prune expired
+    // challenges globally; never invalidate a different device's live challenge.
     await env.DB.prepare(
-      "DELETE FROM device_registration_challenges WHERE account_uuid = ? OR expires_at <= ?",
-    ).bind(account.accountUuid, now).run();
+      "DELETE FROM device_registration_challenges WHERE expires_at <= ?",
+    ).bind(now).run();
 
     await env.DB.prepare(`
       INSERT INTO device_registration_challenges (
