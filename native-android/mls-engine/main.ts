@@ -714,15 +714,30 @@ async function sendMessage(args: { conversationId: string; kind: "direct" | "gro
     } catch (error) {
       const cause = error instanceof Error &&
         /^[A-Za-z0-9_.:-]{1,100}$/u.test(error.message)
-        ? error.message
+        ? error.message.slice(0, 70)
         : "mls_delivery_failed";
       throw new Error("native_mls_outbox_delivery_pending:" + cause);
     }
-    const afterSend = await syncConversation({
-      conversationId: args.conversationId,
-      kind: args.kind,
-    });
-    return { ...afterSend, deliveredPackets };
+    try {
+      const afterSend = await syncConversation({
+        conversationId: args.conversationId,
+        kind: args.kind,
+      });
+      return { ...afterSend, deliveredPackets };
+    } catch {
+      // The server already accepted the durable outbox packet(s). Do not report
+      // this as an unsent draft and let the user create a duplicate message.
+      return {
+        status: deliveredPackets > 0 ? "ready" : "delivery_pending",
+        messages: archiveMessages.get(args.conversationId) ?? [],
+        detail: deliveredPackets > 0
+          ? "Сообщение принято сервером. История обновится после восстановления соединения."
+          : "Сообщение зашифровано, но подтверждение доставки пока не получено.",
+        processed: 0,
+        acknowledged: 0,
+        deliveredPackets,
+      };
+    }
   } finally {
     message.fill(0);
   }
@@ -738,11 +753,24 @@ async function retryPendingMessages(args: {
   // This only flushes the exact ciphertext already persisted in the MLS outbox.
   // It never creates a second application message.
   const deliveredPackets = await flushMlsConversationOutbox(groupManager, args.conversationId);
-  const afterRetry = await syncConversation({
-    conversationId: args.conversationId,
-    kind: args.kind,
-  });
-  return { ...afterRetry, deliveredPackets };
+  try {
+    const afterRetry = await syncConversation({
+      conversationId: args.conversationId,
+      kind: args.kind,
+    });
+    return { ...afterRetry, deliveredPackets };
+  } catch {
+    return {
+      status: deliveredPackets > 0 ? "ready" : "delivery_pending",
+      messages: archiveMessages.get(args.conversationId) ?? [],
+      detail: deliveredPackets > 0
+        ? "Сохранённое сообщение принято сервером. История обновится после восстановления соединения."
+        : "Подтверждение доставки сохранённого пакета пока не получено.",
+      processed: 0,
+      acknowledged: 0,
+      deliveredPackets,
+    };
+  }
 }
 
 async function dispatch(action: string, args: Record<string, unknown>): Promise<unknown> {
