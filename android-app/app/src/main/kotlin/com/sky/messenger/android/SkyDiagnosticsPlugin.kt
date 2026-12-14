@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Private, persistent Android diagnostic journal. It is intentionally independent
@@ -32,6 +33,7 @@ class SkyDiagnosticsPlugin : Plugin() {
     private val lock = Any()
     private val maxFileBytes = 2 * 1024 * 1024
     private val maxEventBytes = 16 * 1024
+    private val eventSequence = AtomicLong(System.currentTimeMillis() * 1000L)
     private val logFile: File by lazy {
         File(File(context.filesDir, "sky-diagnostics").apply { mkdirs() }, "events.jsonl")
     }
@@ -50,6 +52,7 @@ class SkyDiagnosticsPlugin : Plugin() {
                 val metadata = call.getObject("metadata") ?: JSObject()
                 val eventObject = JSONObject().apply {
                     put("schema", 1)
+                    put("sequence", eventSequence.incrementAndGet())
                     put("sequenceTime", System.currentTimeMillis())
                     put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
                     put("severity", call.getString("severity")?.take(16) ?: "info")
