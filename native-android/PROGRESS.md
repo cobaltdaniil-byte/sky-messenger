@@ -61,7 +61,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - Added Firebase Messaging using BoM 35.3.0 / Messaging 26.0.3. Initialization is optional and reads the public Android client configuration from GitHub Actions variables: `SKY_FIREBASE_APP_ID`, `SKY_FIREBASE_API_KEY`, `SKY_FIREBASE_PROJECT_ID`, and `SKY_FIREBASE_SENDER_ID`. Empty values leave FCM disabled while keeping the APK buildable.
 - Added a native Firebase messaging service. It accepts only data-only `type=message` wake-up payloads with bounded conversation/message identifiers and shows a generic **SKY — Новое сообщение** notification. It never trusts a push payload for plaintext, and the notification tap targets the conversation.
 - Added a native token provider to obtain the current FCM registration token without logging or exposing it. It is not uploaded yet: the authenticated server registration endpoint and trusted server-side FCM dispatch are deliberately outside the native-only change scope.
-- The native message receive/decrypt pipeline is still absent. Therefore the reducer is not yet attached to real chat rows, no delivery/read receipts are transmitted, and push cannot yet be claimed as live end-to-end delivery. Do not mark messages delivered merely because FCM woke the app.
+- The native message receive/decrypt pipeline is still absent. The native chat shell now reads server counters, but it does not mark ciphertext as read until MLS can decrypt and show the actual message. Push acknowledgement is separate and device-bound.
 
 ### Native phonebook and private account discovery (December 14, 2026)
 
@@ -75,7 +75,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 
 ### Native delivery receipts and server-side FCM (December 14, 2026)
 
-- Existing server receipt counters are reused. After a recipient fetches messages or marks a conversation read, the server publishes `receipt.updated` to the sender so an active client can refresh `delivered_count` / `read_count`.
+- Existing server receipt counters are reused. After a recipient device acknowledges delivery or a client marks a visible message read, the server publishes `receipt.updated` to the sender so an active client can refresh `delivered_count` / `read_count`.
 - New encrypted messages trigger a best-effort FCM HTTP v1 data-only wake-up to registered Android devices belonging to recipient accounts. Message plaintext and the encrypted envelope are never included in the FCM payload.
 - Added authenticated `POST /api/v1/devices/push-token` and `POST /api/v1/devices/push-token/remove`. Registration requires the session to be bound to the exact active registered device. The recipient FCM callback uses `POST /api/v1/conversations/:conversationId/messages/:messageId/delivered` to acknowledge receipt from that registered device.
 - Migration `0036_device_push_tokens.sql` stores only AES-256-GCM ciphertext and a random 96-bit IV, bound to account/device associated data. Device revocation deletes the FCM registration.
@@ -83,3 +83,9 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - Required Worker settings are `PUSH_TOKEN_ENCRYPTION_KEY`, `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_EMAIL`, and `FCM_SERVICE_ACCOUNT_PRIVATE_KEY`.
 - Firebase setup is documented in `native-android/FIREBASE_SETUP.md`. No project credentials have been fabricated or committed. No production deployment or D1 migration has been performed.
 - FCM is only the wake-up transport. After the Android FCM service receives the hint, it sends a separate authenticated device-bound delivery acknowledgement; only that server receipt creates the second grey check. If the acknowledgement cannot reach the server, opening the conversation reconciles receipt state. Read is still recorded when the user opens the chat.
+
+
+### Native notification navigation and read-state safety (December 14, 2026)
+
+- Tapping a message notification now routes to the specific validated conversation UUID and opens that conversation after the native session is available. Call notifications do not enter the message route.
+- The current native screen still displays encrypted message records, not decrypted text. It therefore deliberately does **not** call the read endpoint simply because the conversation was opened. Two blue checks from the native app must wait until MLS decryption and visible presentation are implemented. The server read API remains available for that future step.

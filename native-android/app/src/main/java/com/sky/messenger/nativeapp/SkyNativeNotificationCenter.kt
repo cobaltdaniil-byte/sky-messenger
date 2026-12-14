@@ -11,8 +11,8 @@ import android.os.Build
 /**
  * Native Android notification channels for incoming calls and messages.
  *
- * Message notifications are fed by the authenticated/decrypted message layer;
- * the class deliberately has no access to Android Contacts or phone numbers.
+ * FCM wake-up notifications contain no message plaintext. A device-bound
+ * server receipt is sent separately by the messaging service.
  */
 class SkyNativeNotificationCenter(context: Context) {
     private val appContext = context.applicationContext
@@ -92,9 +92,9 @@ class SkyNativeNotificationCenter(context: Context) {
     }
 
     /**
-     * A data-only FCM wake-up hint. It intentionally displays no message body and
-     * does not count as a delivery receipt: delivery is confirmed only after the
-     * authenticated message receiver has fetched and accepted the ciphertext.
+     * A data-only FCM wake-up hint. It intentionally displays no message body.
+     * The messaging service separately acknowledges receipt using the authenticated
+     * session bound to this registered Android device.
      */
     fun showMessageWakeup(conversationId: String, messageId: String): Boolean {
         if (!isSafeNotificationId(conversationId) || !isSafeNotificationId(messageId)) return false

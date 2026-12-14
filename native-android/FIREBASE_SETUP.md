@@ -44,7 +44,7 @@ Never send the service-account JSON, private key, or encryption key in a chat me
 3. Build the Android APK with all four GitHub Actions Variables present.
 4. Sign in on the Android app while online. The app registers the current FCM token against the already registered Android device.
 5. Put the receiver app in the background and send a message from another account. The phone should show **SKY — Новое сообщение**. The notification contains no message plaintext.
-6. Open the chat. The messages API records delivery and broadcasts `receipt.updated`; opening the chat records read state.
+6. Tap the notification to open the exact conversation. The native app currently shows encrypted records; it does not send a read receipt until MLS can decrypt and display the message. Once that path is implemented, opening and displaying the message will record read state.
 
 A Firebase notification by itself is not a two-check delivery receipt. The server counts delivery when the recipient app fetches the stored message, and read when the user opens the conversation.
 

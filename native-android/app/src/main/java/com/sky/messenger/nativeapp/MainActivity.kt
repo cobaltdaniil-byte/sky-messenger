@@ -1,6 +1,7 @@
 package com.sky.messenger.nativeapp
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -66,6 +67,7 @@ private val SkyInk = Color(0xFF203449)
 private val SkyMuted = Color(0xFF718397)
 private val SkyBackground = Color(0xFFF7FAFD)
 private const val SKY_NOTIFICATION_PERMISSION_REQUEST = 4017
+private val SKY_NOTIFICATION_CONVERSATION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
 
 private data class SkyResolvedPhonebookContact(
     val localName: String,
@@ -73,8 +75,12 @@ private data class SkyResolvedPhonebookContact(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingNotificationConversationId by mutableStateOf<String?>(null)
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingNotificationConversationId = messageConversationFromIntent(intent)
         SkyNativeNotificationCenter.createChannels(this)
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -94,14 +100,36 @@ class MainActivity : ComponentActivity() {
                     secondary = SkyBlue,
                 ),
             ) {
-                SkyNativeRoot()
+                SkyNativeRoot(
+                    notificationConversationId = pendingNotificationConversationId,
+                    onNotificationHandled = { pendingNotificationConversationId = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNotificationConversationId = messageConversationFromIntent(intent)
+    }
+
+    private fun messageConversationFromIntent(intent: Intent?): String? {
+        if (intent?.action != SkyNativeNotificationCenter.ACTION_OPEN_NOTIFICATION) return null
+        if (intent.getStringExtra(SkyNativeNotificationCenter.EXTRA_NOTIFICATION_TYPE) != "message") {
+            return null
+        }
+        val conversationId = intent.getStringExtra(SkyNativeNotificationCenter.EXTRA_NOTIFICATION_TARGET)
+            ?: return null
+        return conversationId.takeIf { SKY_NOTIFICATION_CONVERSATION_ID.matches(it) }
     }
 }
 
 @Composable
-private fun SkyNativeRoot() {
+private fun SkyNativeRoot(
+    notificationConversationId: String?,
+    onNotificationHandled: () -> Unit,
+) {
     val context = LocalContext.current
     val repository = remember(context) { SkyNativeAuthRepository(context) }
     val scope = rememberCoroutineScope()
@@ -118,6 +146,10 @@ private fun SkyNativeRoot() {
     var message by remember { mutableStateOf<String?>(null) }
     var serverStatus by remember { mutableStateOf("Проверяем доступность сервера…") }
     var selectedDestination by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(notificationConversationId) {
+        if (notificationConversationId != null) selectedDestination = 0
+    }
 
     LaunchedEffect(repository) {
         serverStatus = if (!repository.isOpaqueServerPinned()) {
@@ -235,6 +267,8 @@ private fun SkyNativeRoot() {
                 }
             },
             message = message,
+            notificationConversationId = notificationConversationId,
+            onNotificationHandled = onNotificationHandled,
         )
     }
 }
@@ -372,7 +406,12 @@ private fun NativeAuthenticatedShell(
     onDestinationChange: (Int) -> Unit,
     onLogout: () -> Unit,
     message: String?,
+    notificationConversationId: String?,
+    onNotificationHandled: () -> Unit,
 ) {
+    LaunchedEffect(notificationConversationId) {
+        if (notificationConversationId != null) onDestinationChange(0)
+    }
     val destinations = listOf("Чаты", "Контакты", "Звонки", "Настройки")
     Scaffold(
         containerColor = SkyBackground,
@@ -413,6 +452,8 @@ private fun NativeAuthenticatedShell(
                 )
                 0 -> NativeChatsScreen(
                     session = session,
+                    notificationConversationId = notificationConversationId,
+                    onNotificationHandled = onNotificationHandled,
                     modifier = Modifier.weight(1f),
                 )
                 else -> Text(
@@ -438,6 +479,8 @@ private fun NativeAuthenticatedShell(
 @Composable
 private fun NativeChatsScreen(
     session: SkyNativeAuthSession,
+    notificationConversationId: String?,
+    onNotificationHandled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -449,6 +492,16 @@ private fun NativeChatsScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(notificationConversationId) {
+        val target = notificationConversationId
+        if (target != null) {
+            if (SKY_NOTIFICATION_CONVERSATION_ID.matches(target)) {
+                selectedConversationId = target
+            }
+            onNotificationHandled()
+        }
+    }
+
     suspend fun refreshConversations() {
         try {
             conversations = api.loadConversations()
@@ -457,14 +510,11 @@ private fun NativeChatsScreen(
         }
     }
 
-    suspend fun refreshOpenConversation(conversationId: String, markRead: Boolean) {
+    suspend fun refreshOpenConversation(conversationId: String) {
         try {
-            val loaded = api.loadMessages(conversationId)
-            messages = loaded
-            if (markRead) {
-                api.markRead(conversationId)
-                messages = api.loadMessages(conversationId)
-            }
+            // Do not emit a read receipt for ciphertext that the native MLS
+            // layer has not decrypted and visibly presented to the user yet.
+            messages = api.loadMessages(conversationId)
         } catch (failure: Exception) {
             error = "Не удалось обновить переписку: ${nativeMessagingError(failure)}"
         }
@@ -481,7 +531,7 @@ private fun NativeChatsScreen(
         if (selected != null) {
             loading = true
             error = null
-            refreshOpenConversation(selected, markRead = true)
+            refreshOpenConversation(selected)
             loading = false
         } else {
             messages = emptyList()
@@ -496,7 +546,7 @@ private fun NativeChatsScreen(
                 if (selected != null &&
                     (changedConversationId == null || changedConversationId == selected)
                 ) {
-                    refreshOpenConversation(selected, markRead = true)
+                    refreshOpenConversation(selected)
                 }
             }
         }
@@ -516,7 +566,7 @@ private fun NativeChatsScreen(
                 fontSize = 16.sp,
             )
             Text(
-                "Обновление статусов происходит по подтверждениям сервера.",
+                "Серые галочки подтверждаются сервером. Синие появятся, когда нативный MLS сможет расшифровать и показать сообщение.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
@@ -583,7 +633,7 @@ private fun NativeChatsScreen(
                 )
             }
             Text(
-                "Пока отображаются записи и статусы с сервера. Нативное MLS-расшифрование и отправка сообщений ещё не подключены — текст сообщений не подменяется демонстрационным.",
+                "Пока отображаются зашифрованные записи и статусы с сервера. Не отмечаем их прочитанными до нативного MLS-расшифрования и показа содержимого.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
