@@ -41,7 +41,7 @@ jobs:
 
       - name: Test private contact discovery, daily rate limits and database migration
         run: |
-          node --test test/contact-discovery.test.mjs test/push.test.mjs
+          node --test test/contact-discovery.test.mjs test/push.test.mjs test/message-delivery-receipts.test.mjs
           python3 scripts/check_migration.py
 
       - name: Set up JDK 21

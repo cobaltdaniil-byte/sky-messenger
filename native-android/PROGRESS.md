@@ -77,7 +77,7 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 
 - Existing server receipt counters are reused. After a recipient fetches messages or marks a conversation read, the server publishes `receipt.updated` to the sender so an active client can refresh `delivered_count` / `read_count`.
 - New encrypted messages trigger a best-effort FCM HTTP v1 data-only wake-up to registered Android devices belonging to recipient accounts. Message plaintext and the encrypted envelope are never included in the FCM payload.
-- Added authenticated `POST /api/v1/devices/push-token` and `POST /api/v1/devices/push-token/remove`. Registration requires the session to be bound to the exact active registered device.
+- Added authenticated `POST /api/v1/devices/push-token` and `POST /api/v1/devices/push-token/remove`. Registration requires the session to be bound to the exact active registered device. The recipient FCM callback uses `POST /api/v1/conversations/:conversationId/messages/:messageId/delivered` to acknowledge receipt from that registered device.
 - Migration `0036_device_push_tokens.sql` stores only AES-256-GCM ciphertext and a random 96-bit IV, bound to account/device associated data. Device revocation deletes the FCM registration.
 - Native Android signs in, obtains the current FCM token, registers it against the current device and re-registers after token rotation. Logout attempts to remove the token before closing the session.
 - Required Worker settings are `PUSH_TOKEN_ENCRYPTION_KEY`, `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_EMAIL`, and `FCM_SERVICE_ACCOUNT_PRIVATE_KEY`.

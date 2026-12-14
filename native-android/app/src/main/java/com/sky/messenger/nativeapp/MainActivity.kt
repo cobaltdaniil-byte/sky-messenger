@@ -56,6 +56,7 @@ import com.sky.messenger.nativeapp.auth.SkyPendingNativeRegistration
 import com.sky.messenger.nativeapp.network.SkyContactDiscoveryApi
 import com.sky.messenger.nativeapp.network.SkyContactMatch
 import com.sky.messenger.nativeapp.messaging.SkyMessageStatus
+import com.sky.messenger.nativeapp.messaging.SkyMessageStatusReducer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -627,7 +628,7 @@ private fun NativeChatsScreen(
                                 }
                                 if (item.senderIsSelf) {
                                     val status = item.status
-                                    val presentation = status?.let(SkyMessageStatusPresentationAdapter::from)
+                                    val presentation = status?.let { SkyMessageStatusReducer.presentation(it) }
                                     Text(
                                         when {
                                             presentation == null -> ""
@@ -659,25 +660,6 @@ private fun NativeChatsScreen(
                 color = Color(0xFFB3261E),
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-private data class SkyMessageStatusPresentationAdapter(
-    val checkCount: Int,
-    val read: Boolean,
-    val pending: Boolean,
-    val failed: Boolean,
-) {
-    companion object {
-        fun from(status: SkyMessageStatus): SkyMessageStatusPresentationAdapter {
-            val value = com.sky.messenger.nativeapp.messaging.SkyMessageStatusReducer.presentation(status)
-            return SkyMessageStatusPresentationAdapter(
-                checkCount = value.checkCount,
-                read = value.read,
-                pending = value.pending,
-                failed = value.failed,
             )
         }
     }

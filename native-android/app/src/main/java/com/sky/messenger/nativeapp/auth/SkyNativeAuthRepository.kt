@@ -251,6 +251,7 @@ class SkyNativeAuthRepository(context: Context) {
             } finally {
                 masterKey.fill(0)
             }
+            syncPushTokenIfAvailable()
 
             val profileBytes = vault.read(account.id, PRIVATE_PROFILE_RECORD)
             val profile = profileBytes?.let {
