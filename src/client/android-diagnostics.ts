@@ -29,10 +29,10 @@ function correlationId(): string {
 
 function redactSensitiveText(value: string): string {
   return value
-    .replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/giu, "Bearer [REDACTED]")
-    .replace(/(authorization|cookie|set-cookie|token|password|secret|pin|recovery|private.?key)\\s*[:=]\\s*[^,\\s;]+/giu, "$1=[REDACTED]")
-    .replace(/\\b[A-Za-z0-9_-]{80,}\\b/gu, "[REDACTED_LONG_VALUE]")
-    .replace(/\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b/gu, "[REDACTED_PHONE]");
+    .replace(/Bearer\s+\S+/giu, "Bearer [REDACTED]")
+    .replace(/(authorization|cookie|set-cookie|token|password|secret|pin|recovery|private.?key)\s*[:=]\s*[^,\s;]+/giu, "$1=[REDACTED]")
+    .replace(/\b[A-Za-z0-9_-]{80,}\b/gu, "[REDACTED_LONG_VALUE]")
+    .replace(/\b\+?[0-9][0-9 ()-]{8,}[0-9]\b/gu, "[REDACTED_PHONE]");
 }
 
 function safeError(error: unknown): { name: string; message: string; stack: string } {
