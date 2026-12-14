@@ -12,8 +12,9 @@ use opaque_ke::ksf::Ksf;
 use rand::rngs::OsRng;
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
-    ClientRegistrationFinishParameters, CredentialResponse, Identifiers,
-    RegistrationResponse,
+    ClientRegistrationFinishParameters, CredentialFinalization, CredentialRequest,
+    CredentialResponse, Identifiers, RegistrationResponse, ServerLogin,
+    ServerLoginParameters, ServerRegistration, ServerSetup,
 };
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -338,6 +339,158 @@ pub extern "system" fn Java_com_sky_messenger_nativeapp_recovery_SkyRecoveryAuth
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn native_opaque_registration_and_login_round_trip_matches_server_protocol() {
+        let password = b"SKY cross implementation test password";
+        let user_identifier = b"sky-test-account-uuid";
+        let mut rng = OsRng;
+        let server_setup = ServerSetup::<SkyOpaqueCipherSuite>::new(&mut rng);
+
+        let registration_start =
+            ClientRegistration::<SkyOpaqueCipherSuite>::start(&mut rng, password)
+                .expect("client registration start");
+        let server_registration =
+            ServerRegistration::<SkyOpaqueCipherSuite>::start(
+                &server_setup,
+                registration_start.message,
+                user_identifier,
+            )
+            .expect("server registration response");
+        let registration_ksf = memory_constrained_ksf().expect("registration KSF");
+        let registration_finish = registration_start
+            .state
+            .finish(
+                &mut rng,
+                password,
+                server_registration.message,
+                ClientRegistrationFinishParameters::new(
+                    Identifiers { client: None, server: None },
+                    Some(&registration_ksf),
+                ),
+            )
+            .expect("client registration finish");
+        let registration_record =
+            ServerRegistration::<SkyOpaqueCipherSuite>::deserialize(
+                &registration_finish.message.serialize(),
+            )
+            .expect("deserialize registration record");
+
+        let login_start =
+            ClientLogin::<SkyOpaqueCipherSuite>::start(&mut rng, password)
+                .expect("client login start");
+        let server_login = ServerLogin::<SkyOpaqueCipherSuite>::start(
+            &mut rng,
+            &server_setup,
+            Some(registration_record),
+            CredentialRequest::deserialize(&login_start.message.serialize())
+                .expect("deserialize credential request"),
+            user_identifier,
+            ServerLoginParameters {
+                identifiers: Identifiers { client: None, server: None },
+                context: None,
+            },
+        )
+        .expect("server login response");
+        let login_ksf = memory_constrained_ksf().expect("login KSF");
+        let client_finish = login_start
+            .state
+            .finish(
+                &mut rng,
+                password,
+                CredentialResponse::deserialize(&server_login.message.serialize())
+                    .expect("deserialize credential response"),
+                ClientLoginFinishParameters::new(
+                    None,
+                    Identifiers { client: None, server: None },
+                    Some(&login_ksf),
+                ),
+            )
+            .expect("native client accepts server credentials");
+        let server_finish = server_login
+            .state
+            .finish(
+                CredentialFinalization::deserialize(&client_finish.message.serialize())
+                    .expect("deserialize credential finalization"),
+                ServerLoginParameters {
+                    identifiers: Identifiers { client: None, server: None },
+                    context: None,
+                },
+            )
+            .expect("server accepts native client finalization");
+
+        assert_eq!(client_finish.session_key, server_finish.session_key);
+        assert_eq!(client_finish.export_key, registration_finish.export_key);
+    }
+
+    #[test]
+    fn native_opaque_client_rejects_wrong_password_for_server_registration() {
+        let correct_password = b"SKY correct cross implementation password";
+        let wrong_password = b"SKY incorrect cross implementation password";
+        let user_identifier = b"sky-test-account-uuid";
+        let mut rng = OsRng;
+        let server_setup = ServerSetup::<SkyOpaqueCipherSuite>::new(&mut rng);
+
+        let registration_start =
+            ClientRegistration::<SkyOpaqueCipherSuite>::start(&mut rng, correct_password)
+                .expect("client registration start");
+        let server_registration =
+            ServerRegistration::<SkyOpaqueCipherSuite>::start(
+                &server_setup,
+                registration_start.message,
+                user_identifier,
+            )
+            .expect("server registration response");
+        let registration_ksf = memory_constrained_ksf().expect("registration KSF");
+        let registration_finish = registration_start
+            .state
+            .finish(
+                &mut rng,
+                correct_password,
+                server_registration.message,
+                ClientRegistrationFinishParameters::new(
+                    Identifiers { client: None, server: None },
+                    Some(&registration_ksf),
+                ),
+            )
+            .expect("client registration finish");
+        let registration_record =
+            ServerRegistration::<SkyOpaqueCipherSuite>::deserialize(
+                &registration_finish.message.serialize(),
+            )
+            .expect("deserialize registration record");
+
+        let login_start =
+            ClientLogin::<SkyOpaqueCipherSuite>::start(&mut rng, wrong_password)
+                .expect("client login start");
+        let server_login = ServerLogin::<SkyOpaqueCipherSuite>::start(
+            &mut rng,
+            &server_setup,
+            Some(registration_record),
+            CredentialRequest::deserialize(&login_start.message.serialize())
+                .expect("deserialize credential request"),
+            user_identifier,
+            ServerLoginParameters {
+                identifiers: Identifiers { client: None, server: None },
+                context: None,
+            },
+        )
+        .expect("server login response");
+        let login_ksf = memory_constrained_ksf().expect("login KSF");
+        let result = login_start.state.finish(
+            &mut rng,
+            wrong_password,
+            CredentialResponse::deserialize(&server_login.message.serialize())
+                .expect("deserialize credential response"),
+            ClientLoginFinishParameters::new(
+                None,
+                Identifiers { client: None, server: None },
+                Some(&login_ksf),
+            ),
+        );
+        assert!(result.is_err(), "Wrong password must be rejected by the native OPAQUE client");
+    }
 
     #[test]
     fn recovery_auth_hkdf_matches_the_sky_v1_vector() {
