@@ -119,7 +119,6 @@ object AesGcmLocalRecordCipher {
     private val MAGIC = byteArrayOf(
         0x53, 0x4b, 0x59, 0x56, 0x4c, 0x54, 0x30, 0x31, // SKYVLT01
     )
-    private val secureRandom = SecureRandom()
 
     fun encrypt(
         key: SecretKey,
@@ -129,11 +128,19 @@ object AesGcmLocalRecordCipher {
         require(key.algorithm.equals("AES", ignoreCase = true)) {
             "AES key required"
         }
-        val nonce = ByteArray(NONCE_SIZE_BYTES).also(secureRandom::nextBytes)
+        var nonce: ByteArray? = null
         var encrypted: ByteArray? = null
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_SIZE_BITS, nonce))
+            // AndroidKeyStore keys are generated with randomized encryption required.
+            // Supplying our own IV is rejected by that provider; let the keystore
+            // generate it and persist the exact IV returned by the cipher.
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            nonce = cipher.iv?.copyOf()
+                ?: throw VaultCryptoException("vault_nonce_unavailable")
+            if (nonce.size != NONCE_SIZE_BYTES) {
+                throw VaultCryptoException("vault_nonce_length_invalid")
+            }
             cipher.updateAAD(associatedData)
             encrypted = cipher.doFinal(plaintext)
             return ByteBuffer.allocate(MAGIC.size + nonce.size + encrypted.size)
@@ -141,10 +148,12 @@ object AesGcmLocalRecordCipher {
                 .put(nonce)
                 .put(encrypted)
                 .array()
+        } catch (error: VaultCryptoException) {
+            throw error
         } catch (error: Exception) {
             throw VaultCryptoException("vault_encrypt_failed", error)
         } finally {
-            nonce.fill(0)
+            nonce?.fill(0)
             encrypted?.fill(0)
         }
     }
