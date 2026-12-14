@@ -66,7 +66,7 @@ if (nativeUiCss.trim().length === 0) {
 await writeFile(resolve(publicDir, "android-native.css"), nativeUiCss, "utf8");
 html = html.replace(
   "</head>",
-  '  <link rel="stylesheet" href="/android-native.css" data-sky-native-ui="true" />\\n</head>',
+  '  <link rel="stylesheet" href="/android-native.css" data-sky-native-ui="true" />\n</head>',
 );
 await writeFile(indexPath, html, "utf8");
 

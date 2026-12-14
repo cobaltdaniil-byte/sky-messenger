@@ -89,13 +89,13 @@ test("Android release build retrieves the VDS OPAQUE pin over verified SSH and e
 test("premium mobile navigation and styling are bundled only into the native APK", () => {
   const nativeUi = read("../android-app/native-ui.css");
   const browserHtml = read("../index.html");
-  assert.doesNotMatch(browserHtml, /android-native\\.css/);
-  assert.match(prepare, /native-ui\\.css/);
-  assert.match(prepare, /android-native\\.css/);
+  assert.doesNotMatch(browserHtml, /android-native\.css/);
+  assert.match(prepare, /native-ui\.css/);
+  assert.match(prepare, /android-native\.css/);
   assert.match(prepare, /data-sky-native-ui/);
   assert.match(nativeUi, /data-main-nav="chats"/);
   assert.match(nativeUi, /data-main-nav="calls"/);
   assert.match(nativeUi, /data-main-nav="contacts"/);
   assert.match(nativeUi, /data-main-nav="profile"/);
-  assert.match(nativeUi, /message-placeholder\\.is-mine/);
+  assert.match(nativeUi, /message-placeholder\.is-mine/);
 });
