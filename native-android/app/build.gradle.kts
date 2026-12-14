@@ -44,7 +44,7 @@ android {
         minSdk = 33
         targetSdk = 37
         versionCode = nativeVersionCode
-        versionName = "2.0.1"
+        versionName = "2.0.2"
         buildConfigField("String", "SKY_API_BASE_URL", "\"$skyApiBaseUrl\"")
         buildConfigField("String", "SKY_OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
         buildConfigField("String", "SKY_FIREBASE_APP_ID", "\"$firebaseAppId\"")
