@@ -76,8 +76,7 @@ let manager: MlsGroupManager | null = null;
 let transport: ReturnType<typeof createMlsTransportApi> | null = null;
 let archiveMessages = new Map<string, ChatMessage[]>();
 let initialized = false;
-let accountScope: NativeMlsKeyScope | null = null;
-let expectedHandle: NativeMlsKeyHandle | null = null;
+let activeMasterKey: CryptoKey | null = null;
 
 const pendingNativeSigns = new Map<string, {
   resolve(value: Uint8Array): void;
@@ -203,10 +202,12 @@ function mergedMessages(
 
 async function restoreHistory(): Promise<{ restoredMessages: number; backupAvailable: boolean }> {
   const current = requireReady();
+  const masterKey = activeMasterKey;
+  if (!masterKey) throw new Error("native_mls_master_key_unavailable");
   const archiveStore = createIndexedDbMlsHistoryArchiveStore();
   const remote = await mlsHistoryBackupApi.download({
     accountPublicId: current.session.accountPublicId,
-    masterKey: (current.session as ActiveDeviceSession & { __masterKey?: CryptoKey }).__masterKey!,
+    masterKey,
     archiveStore,
   });
   if (!remote) {
@@ -280,22 +281,20 @@ async function bootstrap(input: NativeBootstrap): Promise<Record<string, unknown
     signKey: encodeNativeMlsKeyHandle(handle),
     publicKey,
   };
-  const session: ActiveDeviceSession & { __masterKey?: CryptoKey } = {
+  activeMasterKey = masterKey;
+  const session: ActiveDeviceSession = {
     accountPublicId: input.accountPublicId,
     deviceId: input.deviceId,
     fingerprint: input.fingerprint,
     cipherSuite,
     signatureKeyPair,
     signingKeyFormat: "native-handle",
-    __masterKey: masterKey,
     dispose() {
       signatureKeyPair.signKey.fill(0);
       signatureKeyPair.publicKey.fill(0);
     },
   };
 
-  accountScope = scope;
-  expectedHandle = handle;
   activeSession = session;
   manager = createMlsGroupManager({ session, masterKey });
   transport = createMlsTransportApi(fetch, session);
@@ -335,33 +334,57 @@ async function syncConversation(args: { conversationId: string; kind: "direct" |
   const { conversationId, kind } = args;
   if (!UUID.test(conversationId)) throw new Error("native_mls_conversation_id_invalid");
 
-  let localGroup = await loadMlsConversationGroup(groupManager, conversationId);
-  let joinStatus: "pending" | "source_required" | "joined" | null = null;
-  if (!localGroup) {
-    try {
-      const result = kind === "direct"
-        ? await groupManager.requestDirectDeviceJoin(conversationId)
-        : await groupManager.requestGroupDeviceJoin(conversationId);
-      joinStatus = result.status === "joined" ? "joined" : result.status;
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "";
-      if (code.includes("source_required") || code.includes("invitation_pending") ||
-          code.includes("group_operation_pending")) {
-        joinStatus = "source_required";
-      } else {
-        throw error;
-      }
+  // Always check for a targeted Welcome before asking the server to open a new
+  // same-account device invitation. The Welcome may already be waiting here.
+  const beforeJoin = await syncMlsConversation(groupManager, conversationId, {
+    deliveryLimit: 50,
+    messageLimit: 200,
+  });
+  if (beforeJoin.joined) {
+    const messages = mergedMessages(conversationId, beforeJoin.messages);
+    for (const message of beforeJoin.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
     }
+    return {
+      status: "ready",
+      messages,
+      processed: beforeJoin.processed,
+      acknowledged: beforeJoin.acknowledged,
+      nextCursor: beforeJoin.nextCursor,
+    };
+  }
+  for (const message of beforeJoin.messages) {
+    message.message.fill(0);
+    message.authenticatedData.fill(0);
+  }
 
-    if (joinStatus === "joined") {
-      return {
-        status: "local_state_missing",
-        messages: archiveMessages.get(conversationId) ?? [],
-        detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен Welcome с другого сохранённого устройства.",
-      };
+  let joinStatus: "pending" | "source_required" | "joined" | null = null;
+  try {
+    const join = kind === "direct"
+      ? await groupManager.requestDirectDeviceJoin(conversationId)
+      : await groupManager.requestGroupDeviceJoin(conversationId);
+    joinStatus = join.status === "joined" ? "joined" : join.status;
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    if (code.includes("source_required") || code.includes("invitation_pending") ||
+        code.includes("group_operation_pending")) {
+      joinStatus = "source_required";
+    } else {
+      throw error;
     }
   }
 
+  if (joinStatus === "joined") {
+    return {
+      status: "local_state_missing",
+      messages: archiveMessages.get(conversationId) ?? [],
+      detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен персональный Welcome с другого сохранённого устройства.",
+    };
+  }
+
+  // A pending Welcome is accepted by syncMlsConversation. It creates a local
+  // group only from that exact authenticated Welcome, never from a fresh group.
   const synced = await syncMlsConversation(groupManager, conversationId, {
     deliveryLimit: 50,
     messageLimit: 200,
@@ -447,9 +470,8 @@ async function dispatch(action: string, args: Record<string, unknown>): Promise<
     activeSession = null;
     manager = null;
     transport = null;
+    activeMasterKey = null;
     initialized = false;
-    accountScope = null;
-    expectedHandle = null;
     for (const messages of archiveMessages.values()) {
       // Strings cannot be zeroed; release all retained account history references.
       messages.length = 0;
