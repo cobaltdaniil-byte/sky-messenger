@@ -1,5 +1,6 @@
 package com.sky.messenger.nativeapp.calls
 
+import com.sky.messenger.nativeapp.SkyNativeNotificationCenter
 import com.sky.messenger.nativeapp.network.SkyHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -16,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SkyNativeLiveSignaling(
     private val http: SkyHttpClient,
     private val listener: Listener,
+    private val notifications: SkyNativeNotificationCenter,
 ) : AutoCloseable {
     interface Listener {
         fun onConnected()
@@ -42,7 +44,15 @@ class SkyNativeLiveSignaling(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (closed.get()) return
                 try {
-                    listener.onEvent(JSONObject(text))
+                    val event = JSONObject(text)
+                    when (event.optString("type")) {
+                        "call.ringing" -> notifications.showIncomingCall(
+                            event.optString("callId"),
+                            event.optString("callerDisplayName"),
+                        )
+                        "call.ended" -> notifications.clearIncomingCall(event.optString("callId"))
+                    }
+                    listener.onEvent(event)
                 } catch (_: Exception) {
                     listener.onFailure("live_event_invalid_json")
                 }
