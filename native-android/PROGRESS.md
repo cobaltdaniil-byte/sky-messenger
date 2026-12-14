@@ -118,3 +118,14 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 - **Automated native build passed:** GitHub Actions run `49303447858`, commit `6105dd2f13e7d1d8a29c4f8b5739bc46a81a20ff`, conclusion `success`. API tests, native MLS engine typecheck/bundle, Rust OPAQUE tests (7/7), Kotlin compilation/unit tests, native package/signer/JNI checks all passed.
 - Engineering-only artifact: `sky-native-android-alpha`, artifact ID `16759099552`, expiry `2026-12-21T14:04:33Z`. The built package is `com.sky.messenger.app.multi`, version `2.0.2`, versionCode `1005`; the pinned existing native signing certificate was verified. The APK contains the OPAQUE JNI library and excludes the legacy WebView frontend.
 - **Not a user release and not cleared for in-place installation yet.** The artifact is engineering verification only. Physical two-device acceptance (direct send/receive, MLS Welcome/rejoin, history restore after app restart and receipt behavior) and lossless user-data migration remain release gates. Do not uninstall or clear any currently installed app/data.
+
+
+### Native chat lifecycle correction and final CI verification (December 14, 2026)
+
+- Fixed an MLS runtime lifetime bug in `MainActivity.kt`: changing the selected conversation previously disposed both the live WebSocket and the MLS runtime. The live WebSocket now restarts independently when the selected chat changes; the MLS runtime remains alive for the lifetime of the native chat screen and closes only when that screen/runtime is disposed.
+- WebSocket callbacks do not start an MLS conversation refresh before the MLS runtime is ready.
+- After sending, the user draft now clears based on the confirmed result of the durable MLS outbox flush, even when the subsequent inbox/history refresh has a separate pending status. A failed/ambiguous flush still keeps the draft and the exact encrypted packet for retry.
+- Final native source commit for this verification: `fae91f422018ef3cb83b45b84fda03d282fddfa9`.
+- **CI passed on retry:** run `49305968606`, attempt 2, conclusion `success`. The first attempt failed before Kotlin compilation because Maven Central returned HTTP 429 while Gradle resolved the Kotlin Compose plugin; the failed attempt was a dependency rate-limit, not a Kotlin source error.
+- The successful retry passed native MLS TypeScript typecheck/bundle, Rust OPAQUE JNI build and tests, native Android/Kotlin compilation and unit tests, package/signature/JNI verification, and artifact upload.
+- Engineering-only artifact: `sky-native-android-alpha`, ID `16762387303`, expires `2026-12-21T14:21:40Z`. The verified package identity is unchanged from the prior native alpha. The artifact is not a user release and remains blocked from in-place installation until live physical two-device chat acceptance and lossless user-data migration are proven.

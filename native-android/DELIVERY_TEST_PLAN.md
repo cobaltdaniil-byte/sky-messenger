@@ -52,3 +52,11 @@ The current green CI run validates code compilation, unit tests, API tests, migr
 - While an outbox retry is pending, the normal new-message composer/send action is blocked for that conversation to avoid duplicate sends.
 - The live-events socket now reconnects on failure/close with bounded backoff and OkHttp ping frames every 30 seconds; each reconnect triggers a conversation/chat reconciliation.
 - These safeguards are automated-code changes only. They do not replace the physical two-account/two-device acceptance test below.
+
+
+## Runtime switching and send confirmation (December 14, 2026)
+
+- Switching from one chat to another must close/reopen only the live WebSocket for the selected conversation. It must not close the account's MLS runtime or device-signing session.
+- Do not refresh an open MLS conversation from a live-event callback until the runtime reports initialized/ready.
+- A successful durable outbox flush confirms that the encrypted application packet was accepted by the server, even if a subsequent history refresh is pending. The UI clears the draft only on positive delivered packet count. An ambiguous/failed flush retains the draft and retries the same stored ciphertext.
+- Latest native source CI: run `49305968606`, attempt 2, success on commit `fae91f422018ef3cb83b45b84fda03d282fddfa9`.
