@@ -140,25 +140,95 @@ jobs:
           echo "SKY_ANDROID_KEY_PASSWORD=$SKY_ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
           unset SKY_ANDROID_KEYSTORE_B64
 
-      - name: Load the independently trusted Cloudflare OPAQUE server pin
-        env:
-          SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY: ${{ vars.SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY }}
+      - name: Fetch and verify trusted OPAQUE server pin from VDS
         shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
         run: |
           set -euo pipefail
-          PUBLIC_KEY="${SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY:-}"
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "${SSHPASS:-}" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing; cannot retrieve the trusted OPAQUE server pin."
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to retrieve the OPAQUE pin."
+            exit 1
+          fi
+          PUBLIC_KEY="$(
+            sshpass -e ssh \
+              -p "$VPS_SSH_PORT" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$KEY_FILE" \
+              -o PreferredAuthentications=password \
+              -o PubkeyAuthentication=no \
+              -o PasswordAuthentication=yes \
+              -o ConnectTimeout=10 \
+              -o LogLevel=ERROR \
+              root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          APP_DIR=/opt/sky-messenger/vds-migration
+          AUTH_FILE=/etc/sky-messenger/auth.env
+          test -s "$AUTH_FILE"
+          test "$(stat -c '%a' "$AUTH_FILE")" = "640"
+          test "$(stat -c '%U:%G' "$AUTH_FILE")" = "root:skyapp"
+          cd "$APP_DIR"
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          import * as opaque from "@serenity-kit/opaque";
+
+          const lines = readFileSync("/etc/sky-messenger/auth.env", "utf8").split(/\r?\n/u);
+          const values = new Map();
+          for (const line of lines) {
+            if (!line || line.startsWith("#")) continue;
+            const separator = line.indexOf("=");
+            if (separator <= 0) continue;
+            values.set(line.slice(0, separator), line.slice(separator + 1));
+          }
+          function decode(name) {
+            const encoded = values.get(name);
+            if (!encoded || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) {
+              throw new Error("OPAQUE server identity configuration is unavailable.");
+            }
+            const decoded = Buffer.from(encoded, "base64").toString("utf8");
+            if (!decoded || Buffer.from(decoded, "utf8").toString("base64") !== encoded) {
+              throw new Error("OPAQUE server identity configuration is invalid.");
+            }
+            return decoded;
+          }
+          const setup = decode("OPAQUE_SERVER_SETUP_B64");
+          const publicKey = decode("OPAQUE_SERVER_PUBLIC_KEY_B64");
+          await opaque.ready;
+          if (!/^[A-Za-z0-9_-]{43}$/u.test(publicKey) ||
+              opaque.server.getPublicKey(setup) !== publicKey) {
+            throw new Error("OPAQUE public pin does not match the current server setup.");
+          }
+          process.stdout.write(publicKey + "\n");
+          NODE
+          REMOTE
+          )"
           if [[ ! "$PUBLIC_KEY" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
-            echo "::error::Set the GitHub Actions repository variable SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY to the trusted public key of the production Cloudflare Worker."
+            echo "::error::VDS did not return a valid OPAQUE public-key pin."
             exit 1
           fi
           printf 'SKY_OPAQUE_SERVER_PUBLIC_KEY=%s\n' "$PUBLIC_KEY" >> "$GITHUB_ENV"
-          unset PUBLIC_KEY SKY_CLOUDFLARE_OPAQUE_SERVER_PUBLIC_KEY
-          echo "Trusted Cloudflare OPAQUE server pin loaded; no VDS connection is used."
+          unset PUBLIC_KEY SSHPASS
+          echo "Trusted OPAQUE server identity verified against the VDS setup."
 
       - name: Compile native Android sources and unit tests
         env:
           SKY_NATIVE_VERSION_CODE: "1006"
-          SKY_API_BASE_URL: "https://sky-messenger.sky-messenger.workers.dev"
+          SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
           SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
           SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
           SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
