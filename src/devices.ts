@@ -7,6 +7,7 @@ import {
 } from "./auth/handlers.js";
 import { readJsonObject } from "./auth/validation.js";
 import { verifyDeviceRegistration } from "./device-identity.js";
+import { encryptPushToken } from "./push.js";
 
 const PREFIX = "/api/v1/devices/";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -40,6 +41,74 @@ export async function handleDeviceRequest(
   if (!account) return json({ error: "not_authenticated" }, 401);
 
   const endpoint = url.pathname === collectionPath ? "" : url.pathname.slice(PREFIX.length);
+  if (endpoint === "push-token/remove") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (!account.deviceId || !validDeviceId(account.deviceId)) {
+      return json({ error: "registered_device_required" }, 409);
+    }
+    try {
+      await env.DB.prepare(
+        "DELETE FROM device_push_tokens WHERE account_uuid = ? AND device_uuid = ?",
+      ).bind(account.accountUuid, account.deviceId).run();
+      return json({ ok: true, removed: true });
+    } catch {
+      return json({ error: "push_token_storage_unavailable" }, 503);
+    }
+  }
+
+  if (endpoint === "push-token") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (!account.deviceId || !validDeviceId(account.deviceId)) {
+      return json({ error: "registered_device_required" }, 409);
+    }
+    if (!env.PUSH_TOKEN_ENCRYPTION_KEY) {
+      return json({ error: "push_token_encryption_not_configured" }, 503);
+    }
+    const body = await readJsonObject(request, 8192);
+    if (!body || Object.keys(body).length !== 1 ||
+        typeof body.token !== "string" ||
+        body.token.length < 20 || body.token.length > 4096 ||
+        !/^[A-Za-z0-9:_-]+$/.test(body.token)) {
+      return json({ error: "invalid_push_token" }, 400);
+    }
+    const activeDevice = await env.DB.prepare(`
+      SELECT 1 AS active
+      FROM account_devices
+      WHERE account_uuid = ? AND device_uuid = ? AND revoked_at IS NULL
+    `).bind(account.accountUuid, account.deviceId).first<{ active: number }>();
+    if (!activeDevice) return json({ error: "registered_device_required" }, 409);
+
+    try {
+      const encrypted = await encryptPushToken(
+        body.token, env.PUSH_TOKEN_ENCRYPTION_KEY, account.accountUuid, account.deviceId,
+      );
+      await env.DB.prepare(`
+        INSERT INTO device_push_tokens (
+          device_uuid, account_uuid, token_ciphertext, token_iv, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(device_uuid) DO UPDATE SET
+          token_ciphertext = excluded.token_ciphertext,
+          token_iv = excluded.token_iv,
+          updated_at = excluded.updated_at
+        WHERE device_push_tokens.account_uuid = excluded.account_uuid
+      `).bind(
+        account.deviceId, account.accountUuid, encrypted.ciphertext, encrypted.iv, Date.now(), Date.now(),
+      ).run();
+      const saved = await env.DB.prepare(`
+        SELECT 1 AS saved
+        FROM device_push_tokens
+        WHERE device_uuid = ? AND account_uuid = ?
+      `).bind(account.deviceId, account.accountUuid).first<{ saved: number }>();
+      if (!saved) return json({ error: "push_token_device_conflict" }, 409);
+      return json({ ok: true, registered: true });
+    } catch (error) {
+      const code = error instanceof Error && error.message === "push_token_encryption_key_invalid"
+        ? "push_token_encryption_not_configured"
+        : "push_token_storage_unavailable";
+      return json({ error: code }, 503);
+    }
+  }
+
   if (endpoint === "") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const listed = await env.DB.prepare(`

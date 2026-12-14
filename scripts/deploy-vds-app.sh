@@ -133,6 +133,14 @@ sudo -u skyapp -H -- bash -lc '
   node --import tsx ./scripts/diagnose-vds-group-list.mjs
 '
 
+# FCM credentials are optional and live in a separate protected file.
+# Preserve existing credentials across ordinary application deployments.
+PUSH_ENV="/etc/sky-messenger/push.env"
+if [[ -f "$PUSH_ENV" ]]; then
+  [[ "$(stat -c '%a' "$PUSH_ENV")" == "640" ]] || fail "push.env must have mode 0640."
+  [[ "$(stat -c '%U:%G' "$PUSH_ENV")" == "root:skyapp" ]] || fail "push.env must be owned by root:skyapp."
+fi
+
 cat > "$SERVICE_FILE" <<'UNIT'
 [Unit]
 Description=SKY Messenger Node.js API and WebSocket service
@@ -151,6 +159,7 @@ Environment=AUTH_ENABLED=true
 EnvironmentFile=/etc/sky-messenger/database.env
 EnvironmentFile=/etc/sky-messenger/auth.env
 EnvironmentFile=/etc/sky-messenger/turn.env
+EnvironmentFile=-/etc/sky-messenger/push.env
 ExecStart=/usr/bin/node --import tsx ./server/index.ts
 Restart=on-failure
 RestartSec=3

@@ -229,6 +229,104 @@ jobs:
 
           echo "VDS PostgreSQL schema was applied and verified. Existing application data was not imported or overwritten."
 
+      - name: Configure FCM credentials on VDS when owner secrets are available
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          FCM_SERVICE_ACCOUNT_EMAIL: ${{ secrets.FCM_SERVICE_ACCOUNT_EMAIL }}
+          FCM_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.FCM_SERVICE_ACCOUNT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${FCM_PROJECT_ID:-}" || -z "${FCM_SERVICE_ACCOUNT_EMAIL:-}" ||
+                -z "${FCM_SERVICE_ACCOUNT_PRIVATE_KEY:-}" ]]; then
+            echo "FCM credentials are not present in repository Actions secrets; preserving any existing VPS push.env and continuing without background push."
+            exit 0
+          fi
+          [[ "${FCM_PROJECT_ID}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || {
+            echo "::error::FCM_PROJECT_ID format is invalid."
+            exit 1
+          }
+          [[ "${FCM_SERVICE_ACCOUNT_EMAIL}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]] || {
+            echo "::error::FCM_SERVICE_ACCOUNT_EMAIL format is invalid."
+            exit 1
+          }
+          PRIVATE_KEY_FILE="$RUNNER_TEMP/fcm-service-account.pem"
+          printf '%s' "$FCM_SERVICE_ACCOUNT_PRIVATE_KEY" > "$PRIVATE_KEY_FILE"
+          chmod 600 "$PRIVATE_KEY_FILE"
+          openssl pkey -in "$PRIVATE_KEY_FILE" -noout >/dev/null
+          PRIVATE_KEY_B64="$(base64 -w0 "$PRIVATE_KEY_FILE")"
+          umask 077
+          printf 'FCM_PROJECT_ID=%s\nFCM_SERVICE_ACCOUNT_EMAIL=%s\nFCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64=%s\n' \
+            "$FCM_PROJECT_ID" "$FCM_SERVICE_ACCOUNT_EMAIL" "$PRIVATE_KEY_B64" \
+            > "$RUNNER_TEMP/sky-push-settings.env"
+          chmod 600 "$RUNNER_TEMP/sky-push-settings.env"
+          unset PRIVATE_KEY_B64 FCM_SERVICE_ACCOUNT_PRIVATE_KEY
+
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          SSH_OPTS=(
+            -p "$VPS_SSH_PORT"
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$KEY_FILE"
+            -o PreferredAuthentications=password
+            -o PubkeyAuthentication=no
+            -o PasswordAuthentication=yes
+            -o ConnectTimeout=10
+            -o LogLevel=ERROR
+          )
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KEY_FILE" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            "$RUNNER_TEMP/sky-push-settings.env" root@"$VPS_HOST":/root/sky-push-settings.env
+          sshpass -e ssh "${SSH_OPTS[@]}" root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          INCOMING=/root/sky-push-settings.env
+          PUSH_ENV=/etc/sky-messenger/push.env
+          test -s "$INCOMING"
+          chown root:root "$INCOMING"
+          chmod 0600 "$INCOMING"
+          set -a
+          . "$INCOMING"
+          set +a
+          [[ "${FCM_PROJECT_ID:-}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "${FCM_SERVICE_ACCOUNT_EMAIL:-}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]]
+          [[ "${FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64:-}" =~ ^[A-Za-z0-9+/]+=*$ ]]
+          # Preserve the existing encryption key; generate it only once.
+          existing_key=""
+          if [[ -f "$PUSH_ENV" ]]; then
+            [[ "$(stat -c '%a' "$PUSH_ENV")" == "640" ]] || {
+              echo "[vds] Existing push.env has unexpected permissions; refusing to overwrite."
+              exit 1
+            }
+            existing_key="$(sed -n 's/^PUSH_TOKEN_ENCRYPTION_KEY=//p' "$PUSH_ENV" | head -n 1)"
+          fi
+          if [[ -z "$existing_key" ]]; then
+            existing_key="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+          fi
+          [[ "$existing_key" =~ ^[A-Za-z0-9_-]{43}$ ]]
+          FINAL_TMP="$PUSH_ENV.tmp.$"
+          umask 077
+          printf 'FCM_PROJECT_ID=%s\nFCM_SERVICE_ACCOUNT_EMAIL=%s\nFCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64=%s\nPUSH_TOKEN_ENCRYPTION_KEY=%s\n' \
+            "$FCM_PROJECT_ID" "$FCM_SERVICE_ACCOUNT_EMAIL" \
+            "$FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64" "$existing_key" > "$FINAL_TMP"
+          chown root:skyapp "$FINAL_TMP"
+          chmod 0640 "$FINAL_TMP"
+          mv -f "$FINAL_TMP" "$PUSH_ENV"
+          rm -f "$INCOMING"
+          unset FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64 existing_key
+          echo "VDS FCM environment installed; no key values are printed."
+          stat -c 'VDS_FCM_ENV_PERMISSIONS=%a:%U:%G' "$PUSH_ENV"
+          REMOTE
+
       - name: Build and launch the latest SKY Messenger on VDS
         shell: bash
         env:

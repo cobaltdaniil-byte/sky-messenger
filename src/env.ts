@@ -71,6 +71,10 @@ export interface Env {
   AUTH_INDEX_SECRET?: string;
   OWNER_BOOTSTRAP_TOKEN?: string;
   AUTH_ENABLED?: string;
+  PUSH_TOKEN_ENCRYPTION_KEY?: string;
+  FCM_PROJECT_ID?: string;
+  FCM_SERVICE_ACCOUNT_EMAIL?: string;
+  FCM_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_PLAN?: "free" | "paid";
   CLOUDFLARE_ANALYTICS_API_TOKEN?: string;
