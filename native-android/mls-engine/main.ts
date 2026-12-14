@@ -1,0 +1,501 @@
+import {
+  getCiphersuiteImpl,
+  type SignatureKeyPair,
+} from "ts-mls";
+import {
+  createNativeEd25519SignatureProvider,
+} from "../../src/client/mls-native-signature-provider.js";
+import {
+  encodeNativeMlsKeyHandle,
+  type NativeMlsKeyBridge,
+  type NativeMlsKeyHandle,
+  type NativeMlsKeyScope,
+} from "../../src/client/mls-native-key-handles.js";
+import type { ActiveDeviceSession } from "../../src/client/device-registration.js";
+import {
+  createMlsGroupManager,
+  loadMlsConversationGroup,
+  type MlsGroupManager,
+  type MlsStoredApplicationMessage,
+} from "../../src/client/mls-group-manager.js";
+import {
+  flushMlsConversationOutbox,
+  queueMlsConversationMessage,
+  syncMlsConversation,
+} from "../../src/client/mls-conversation-service.js";
+import { createMlsTransportApi } from "../../src/client/mls-transport-api.js";
+import { mlsHistoryBackupApi } from "../../src/client/mls-history-backup-api.js";
+import { createIndexedDbMlsHistoryArchiveStore } from "../../src/client/mls-history-archive-store.js";
+import { decodeMlsHistoryArchiveMessages, wipeMlsHistoryArchiveMap } from "../../src/client/mls-history-view.js";
+
+const CIPHERSUITE_NAME = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
+const KEY_PACKAGE_POOL_TARGET = 3;
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const ACCOUNT_ID = /^(?:1|[0-9]{9})$/u;
+const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID = DEVICE_ID;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+type ChatMessage = {
+  id: string;
+  direction: "inbound" | "outbound";
+  createdAt: number;
+  text: string;
+  archived: boolean;
+};
+
+type ChatStatus =
+  | "ready"
+  | "waiting_for_welcome"
+  | "waiting_for_source"
+  | "local_state_missing";
+
+type NativeBootstrap = {
+  accountPublicId: string;
+  deviceId: string;
+  fingerprint: string;
+  publicKeyBase64Url: string;
+  handleId: string;
+  masterKeyBase64Url: string;
+};
+
+type NativeBridgeWindow = Window & {
+  SkyNativeBridge?: {
+    signMls(requestId: string, payloadBase64Url: string): void;
+    onResult(requestId: string, responseJson: string): void;
+  };
+  SkyMlsEngine?: {
+    dispatch(requestId: string, action: string, argsJson: string): void;
+    onNativeSignResult(requestId: string, signatureBase64Url: string | null, errorCode: string | null): void;
+  };
+};
+
+let activeSession: ActiveDeviceSession | null = null;
+let manager: MlsGroupManager | null = null;
+let transport: ReturnType<typeof createMlsTransportApi> | null = null;
+let archiveMessages = new Map<string, ChatMessage[]>();
+let initialized = false;
+let accountScope: NativeMlsKeyScope | null = null;
+let expectedHandle: NativeMlsKeyHandle | null = null;
+
+const pendingNativeSigns = new Map<string, {
+  resolve(value: Uint8Array): void;
+  reject(error: Error): void;
+}>();
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return globalThis.btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
+}
+
+function decodeBase64Url(value: string, expectedLength?: number): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/u.test(value) || value.length % 4 === 1) {
+    throw new Error("native_mls_invalid_base64url");
+  }
+  const normalized = value.replace(/-/gu, "+").replace(/_/gu, "/");
+  const binary = globalThis.atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  const result = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  if ((expectedLength !== undefined && result.length !== expectedLength) ||
+      encodeBase64Url(result) !== value) {
+    result.fill(0);
+    throw new Error("native_mls_invalid_base64url_length");
+  }
+  return result;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function requireReady(): {
+  session: ActiveDeviceSession;
+  groupManager: MlsGroupManager;
+  mlsTransport: ReturnType<typeof createMlsTransportApi>;
+} {
+  if (!initialized || !activeSession || !manager || !transport) {
+    throw new Error("native_mls_engine_not_ready");
+  }
+  return { session: activeSession, groupManager: manager, mlsTransport: transport };
+}
+
+function nativeSign(message: Uint8Array): Promise<Uint8Array> {
+  const native = (window as NativeBridgeWindow).SkyNativeBridge;
+  if (!native) return Promise.reject(new Error("native_mls_signer_unavailable"));
+  if (!(message instanceof Uint8Array) || message.length > 64 * 1024) {
+    return Promise.reject(new Error("native_mls_signing_payload_invalid"));
+  }
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    pendingNativeSigns.set(requestId, { resolve, reject });
+    try {
+      native.signMls(requestId, encodeBase64Url(message));
+    } catch {
+      pendingNativeSigns.delete(requestId);
+      reject(new Error("native_mls_signing_failed"));
+    }
+  });
+}
+
+function createNativeBridge(scope: NativeMlsKeyScope, handle: NativeMlsKeyHandle): NativeMlsKeyBridge {
+  return {
+    async generateKeyPair() {
+      throw new Error("native_mls_registered_device_key_is_required");
+    },
+    async sign(input) {
+      if (input.scope.accountPublicId !== scope.accountPublicId ||
+          input.scope.deviceId !== scope.deviceId ||
+          input.handle.handleId !== handle.handleId ||
+          input.handle.algorithm !== "Ed25519" ||
+          input.handle.purpose !== "device-signing") {
+        throw new Error("native_mls_signing_scope_mismatch");
+      }
+      return nativeSign(input.message);
+    },
+    async inspect() {
+      return {
+        algorithm: "Ed25519",
+        purpose: "device-signing",
+        securityLevel: "unknown",
+        hardwareBacked: false,
+      };
+    },
+    async delete() {
+      throw new Error("native_mls_registered_device_key_cannot_be_deleted_by_runtime");
+    },
+  };
+}
+
+function toChatMessage(message: MlsStoredApplicationMessage, archived: boolean): ChatMessage {
+  let text: string;
+  try {
+    text = decoder.decode(message.message);
+  } catch {
+    text = "[Сообщение не удалось прочитать: неподдерживаемый формат]";
+  }
+  return {
+    id: message.deliveryId,
+    direction: message.direction,
+    createdAt: message.createdAt,
+    text,
+    archived,
+  };
+}
+
+function mergedMessages(
+  conversationId: string,
+  liveMessages: MlsStoredApplicationMessage[],
+): ChatMessage[] {
+  const merged = new Map<string, ChatMessage>();
+  for (const item of archiveMessages.get(conversationId) ?? []) {
+    merged.set(item.id, item);
+  }
+  for (const item of liveMessages) {
+    merged.set(item.deliveryId, toChatMessage(item, false));
+  }
+  return [...merged.values()].sort((left, right) =>
+    left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+  );
+}
+
+async function restoreHistory(): Promise<{ restoredMessages: number; backupAvailable: boolean }> {
+  const current = requireReady();
+  const archiveStore = createIndexedDbMlsHistoryArchiveStore();
+  const remote = await mlsHistoryBackupApi.download({
+    accountPublicId: current.session.accountPublicId,
+    masterKey: (current.session as ActiveDeviceSession & { __masterKey?: CryptoKey }).__masterKey!,
+    archiveStore,
+  });
+  if (!remote) {
+    archiveMessages = new Map();
+    return { restoredMessages: 0, backupAvailable: false };
+  }
+  try {
+    const decoded = decodeMlsHistoryArchiveMessages(remote.records);
+    const mapped = new Map<string, ChatMessage[]>();
+    let count = 0;
+    for (const [conversationId, messages] of decoded) {
+      const converted = messages.map((message) => toChatMessage(message, true));
+      mapped.set(conversationId, converted);
+      count += converted.length;
+    }
+    wipeMlsHistoryArchiveMap(decoded);
+    archiveMessages = mapped;
+    return { restoredMessages: count, backupAvailable: true };
+  } finally {
+    for (const record of remote.records) record.payload.fill(0);
+  }
+}
+
+async function replenishKeyPackagePool(): Promise<number> {
+  const current = requireReady();
+  let available = await current.mlsTransport.getAvailableKeyPackageCount(current.session);
+  while (available < KEY_PACKAGE_POOL_TARGET) {
+    await current.groupManager.publishKeyPackage(crypto.randomUUID());
+    available += 1;
+  }
+  return available;
+}
+
+async function bootstrap(input: NativeBootstrap): Promise<Record<string, unknown>> {
+  if (!isRecord(input) ||
+      typeof input.accountPublicId !== "string" || !ACCOUNT_ID.test(input.accountPublicId) ||
+      typeof input.deviceId !== "string" || !DEVICE_ID.test(input.deviceId) ||
+      typeof input.fingerprint !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(input.fingerprint) ||
+      typeof input.publicKeyBase64Url !== "string" ||
+      typeof input.handleId !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(input.handleId) ||
+      typeof input.masterKeyBase64Url !== "string") {
+    throw new Error("native_mls_bootstrap_invalid");
+  }
+  if (initialized) return { ready: true };
+
+  const publicKey = decodeBase64Url(input.publicKeyBase64Url, 32);
+  const masterBytes = decodeBase64Url(input.masterKeyBase64Url, 32);
+  const scope: NativeMlsKeyScope = {
+    accountPublicId: input.accountPublicId,
+    deviceId: input.deviceId,
+  };
+  const handle: NativeMlsKeyHandle = {
+    version: 1,
+    algorithm: "Ed25519",
+    purpose: "device-signing",
+    handleId: input.handleId,
+  };
+  const bridge = createNativeBridge(scope, handle);
+  const signatureProvider = createNativeEd25519SignatureProvider({ bridge, scope });
+  const cipherSuite = await getCiphersuiteImpl(CIPHERSUITE_NAME, signatureProvider);
+  const masterKey = await crypto.subtle.importKey(
+    "raw",
+    masterBytes,
+    { name: "HKDF" },
+    false,
+    ["deriveKey"],
+  );
+  masterBytes.fill(0);
+
+  const signatureKeyPair: SignatureKeyPair = {
+    signKey: encodeNativeMlsKeyHandle(handle),
+    publicKey,
+  };
+  const session: ActiveDeviceSession & { __masterKey?: CryptoKey } = {
+    accountPublicId: input.accountPublicId,
+    deviceId: input.deviceId,
+    fingerprint: input.fingerprint,
+    cipherSuite,
+    signatureKeyPair,
+    signingKeyFormat: "native-handle",
+    __masterKey: masterKey,
+    dispose() {
+      signatureKeyPair.signKey.fill(0);
+      signatureKeyPair.publicKey.fill(0);
+    },
+  };
+
+  accountScope = scope;
+  expectedHandle = handle;
+  activeSession = session;
+  manager = createMlsGroupManager({ session, masterKey });
+  transport = createMlsTransportApi(fetch, session);
+  initialized = true;
+
+  let keyPackages = 0;
+  let keyPackagePoolError: string | null = null;
+  try {
+    keyPackages = await replenishKeyPackagePool();
+  } catch (error) {
+    keyPackagePoolError = error instanceof Error ? error.message : "mls_key_package_pool_failed";
+  }
+
+  let history: { restoredMessages: number; backupAvailable: boolean } = {
+    restoredMessages: 0,
+    backupAvailable: false,
+  };
+  let historyError: string | null = null;
+  try {
+    history = await restoreHistory();
+  } catch (error) {
+    historyError = error instanceof Error ? error.message : "mls_history_backup_restore_failed";
+  }
+
+  return {
+    ready: true,
+    keyPackages,
+    keyPackagePoolError,
+    restoredMessages: history.restoredMessages,
+    backupAvailable: history.backupAvailable,
+    historyError,
+  };
+}
+
+async function syncConversation(args: { conversationId: string; kind: "direct" | "group" }): Promise<Record<string, unknown>> {
+  const { groupManager } = requireReady();
+  const { conversationId, kind } = args;
+  if (!UUID.test(conversationId)) throw new Error("native_mls_conversation_id_invalid");
+
+  let localGroup = await loadMlsConversationGroup(groupManager, conversationId);
+  let joinStatus: "pending" | "source_required" | "joined" | null = null;
+  if (!localGroup) {
+    try {
+      const result = kind === "direct"
+        ? await groupManager.requestDirectDeviceJoin(conversationId)
+        : await groupManager.requestGroupDeviceJoin(conversationId);
+      joinStatus = result.status === "joined" ? "joined" : result.status;
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code.includes("source_required") || code.includes("invitation_pending") ||
+          code.includes("group_operation_pending")) {
+        joinStatus = "source_required";
+      } else {
+        throw error;
+      }
+    }
+
+    if (joinStatus === "joined") {
+      return {
+        status: "local_state_missing",
+        messages: archiveMessages.get(conversationId) ?? [],
+        detail: "Сервер подтверждает членство устройства, но локальное MLS-состояние отсутствует. Нужен Welcome с другого сохранённого устройства.",
+      };
+    }
+  }
+
+  const synced = await syncMlsConversation(groupManager, conversationId, {
+    deliveryLimit: 50,
+    messageLimit: 200,
+  });
+  if (!synced.joined) {
+    for (const message of synced.messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+    return {
+      status: joinStatus === "source_required" ? "waiting_for_source" : "waiting_for_welcome",
+      messages: archiveMessages.get(conversationId) ?? [],
+      detail: joinStatus === "source_required"
+        ? "Ожидаем другое сохранённое устройство, которое сможет передать защищённый Welcome."
+        : "Ожидаем защищённый Welcome от устройства, уже подключённого к этой переписке.",
+      processed: synced.processed,
+      acknowledged: synced.acknowledged,
+    };
+  }
+
+  const messages = mergedMessages(conversationId, synced.messages);
+  for (const message of synced.messages) {
+    message.message.fill(0);
+    message.authenticatedData.fill(0);
+  }
+  return {
+    status: "ready",
+    messages,
+    processed: synced.processed,
+    acknowledged: synced.acknowledged,
+    nextCursor: synced.nextCursor,
+  };
+}
+
+async function sendMessage(args: { conversationId: string; kind: "direct" | "group"; text: string }): Promise<Record<string, unknown>> {
+  const { groupManager } = requireReady();
+  if (typeof args.text !== "string" || args.text.trim().length === 0) {
+    throw new Error("native_mls_message_empty");
+  }
+  const message = encoder.encode(args.text);
+  if (message.length > MAX_MESSAGE_BYTES) {
+    message.fill(0);
+    throw new Error("native_mls_message_too_large");
+  }
+  try {
+    const current = await syncConversation({
+      conversationId: args.conversationId,
+      kind: args.kind,
+    });
+    if (current.status !== "ready") {
+      throw new Error(current.status === "local_state_missing"
+        ? "native_mls_local_state_missing"
+        : "native_mls_waiting_for_welcome");
+    }
+    await queueMlsConversationMessage(groupManager, args.conversationId, message);
+    const deliveredPackets = await flushMlsConversationOutbox(groupManager, args.conversationId);
+    const afterSend = await syncConversation({
+      conversationId: args.conversationId,
+      kind: args.kind,
+    });
+    return { ...afterSend, deliveredPackets };
+  } finally {
+    message.fill(0);
+  }
+}
+
+async function dispatch(action: string, args: Record<string, unknown>): Promise<unknown> {
+  if (action === "bootstrap") return bootstrap(args as unknown as NativeBootstrap);
+  if (action === "sync") {
+    const kind = args.kind === "group" ? "group" : args.kind === "direct" ? "direct" : null;
+    if (!kind || typeof args.conversationId !== "string") throw new Error("native_mls_sync_request_invalid");
+    return syncConversation({ conversationId: args.conversationId, kind });
+  }
+  if (action === "send") {
+    const kind = args.kind === "group" ? "group" : args.kind === "direct" ? "direct" : null;
+    if (!kind || typeof args.conversationId !== "string" || typeof args.text !== "string") {
+      throw new Error("native_mls_send_request_invalid");
+    }
+    return sendMessage({ conversationId: args.conversationId, kind, text: args.text });
+  }
+  if (action === "close") {
+    if (activeSession) activeSession.dispose();
+    activeSession = null;
+    manager = null;
+    transport = null;
+    initialized = false;
+    accountScope = null;
+    expectedHandle = null;
+    for (const messages of archiveMessages.values()) {
+      // Strings cannot be zeroed; release all retained account history references.
+      messages.length = 0;
+    }
+    archiveMessages.clear();
+    return { closed: true };
+  }
+  throw new Error("native_mls_action_unknown");
+}
+
+const bridgeWindow = window as NativeBridgeWindow;
+bridgeWindow.SkyMlsEngine = {
+  dispatch(requestId, action, argsJson) {
+    void (async () => {
+      try {
+        const args = JSON.parse(argsJson) as Record<string, unknown>;
+        const result = await dispatch(action, args);
+        bridgeWindow.SkyNativeBridge?.onResult(
+          requestId,
+          JSON.stringify({ ok: true, result }),
+        );
+      } catch (error) {
+        const code = error instanceof Error &&
+          /^[A-Za-z0-9_.:-]{1,120}$/u.test(error.message)
+          ? error.message
+          : "native_mls_operation_failed";
+        bridgeWindow.SkyNativeBridge?.onResult(
+          requestId,
+          JSON.stringify({ ok: false, error: code }),
+        );
+      }
+    })();
+  },
+  onNativeSignResult(requestId, signatureBase64Url, errorCode) {
+    const pending = pendingNativeSigns.get(requestId);
+    if (!pending) return;
+    pendingNativeSigns.delete(requestId);
+    if (errorCode) {
+      pending.reject(new Error(errorCode));
+      return;
+    }
+    try {
+      if (!signatureBase64Url) throw new Error("native_mls_signature_missing");
+      pending.resolve(decodeBase64Url(signatureBase64Url, 64));
+    } catch (error) {
+      pending.reject(error instanceof Error ? error : new Error("native_mls_signature_invalid"));
+    }
+  },
+};
