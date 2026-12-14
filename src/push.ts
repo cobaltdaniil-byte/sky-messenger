@@ -3,6 +3,11 @@ import type { Env } from "./env.js";
 const OAUTH_URL = "https://oauth2.googleapis.com/token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const encoder = new TextEncoder();
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
 const encode = (bytes: Uint8Array) => {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
@@ -29,7 +34,7 @@ async function tokenKey(value: string): Promise<CryptoKey> {
   const raw = decodeUrl(value);
   if (raw.length !== 32) { raw.fill(0); throw new Error("push_token_encryption_key_invalid"); }
   try {
-    return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+    return await crypto.subtle.importKey("raw", asArrayBuffer(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
   } finally { raw.fill(0); }
 }
 
@@ -44,8 +49,8 @@ export async function encryptPushToken(
   const clear = encoder.encode(token);
   try {
     const cipher = await crypto.subtle.encrypt({
-      name: "AES-GCM", iv, additionalData: tokenAad(account, device), tagLength: 128,
-    }, cryptoKey, clear);
+      name: "AES-GCM", iv: asArrayBuffer(iv), additionalData: asArrayBuffer(tokenAad(account, device)), tagLength: 128,
+    }, cryptoKey, asArrayBuffer(clear));
     return { ciphertext: encode(new Uint8Array(cipher)), iv: encode(iv) };
   } finally { iv.fill(0); clear.fill(0); }
 }
@@ -62,8 +67,8 @@ export async function decryptPushToken(
   let clear: Uint8Array | null = null;
   try {
     const decoded = await crypto.subtle.decrypt({
-      name: "AES-GCM", iv, additionalData: tokenAad(account, device), tagLength: 128,
-    }, cryptoKey, cipher);
+      name: "AES-GCM", iv: asArrayBuffer(iv), additionalData: asArrayBuffer(tokenAad(account, device)), tagLength: 128,
+    }, cryptoKey, asArrayBuffer(cipher));
     clear = new Uint8Array(decoded);
     const token = new TextDecoder("utf-8", { fatal: true }).decode(clear);
     if (token.length < 20 || token.length > 4096 || !/^[A-Za-z0-9:_-]+$/.test(token)) {
@@ -92,7 +97,7 @@ export async function createFcmServiceAccountAssertion(
   let privateKey: CryptoKey;
   try {
     privateKey = await crypto.subtle.importKey(
-      "pkcs8", bytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
+      "pkcs8", asArrayBuffer(bytes), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
     );
   } catch { throw new Error("fcm_service_account_private_key_invalid"); }
   finally { bytes.fill(0); }
@@ -100,7 +105,7 @@ export async function createFcmServiceAccountAssertion(
   const unsigned = jwtJson({ alg: "RS256", typ: "JWT" }) + "." + jwtJson({
     iss: email, scope: FCM_SCOPE, aud: OAUTH_URL, iat: now, exp: now + 3600,
   });
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, encoder.encode(unsigned));
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, asArrayBuffer(encoder.encode(unsigned)));
   return unsigned + "." + encode(new Uint8Array(signature));
 }
 
