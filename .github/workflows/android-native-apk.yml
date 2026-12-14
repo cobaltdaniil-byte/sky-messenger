@@ -51,6 +51,13 @@ jobs:
           node --test test/contact-discovery.test.mjs test/push.test.mjs test/message-delivery-receipts.test.mjs
           python3 scripts/check_migration.py
 
+      - name: Typecheck and bundle native MLS engine
+        run: |
+          set -euo pipefail
+          npx tsc --noEmit -p native-android/mls-engine/tsconfig.json
+          npx vite build --config native-android/mls-engine/vite.config.ts
+          test -s native-android/app/src/main/assets/mls-engine/sky-mls-engine.js
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
@@ -220,7 +227,7 @@ jobs:
 
       - name: Compile native Android sources and unit tests
         env:
-          SKY_NATIVE_VERSION_CODE: "1003"
+          SKY_NATIVE_VERSION_CODE: "1004"
           SKY_API_BASE_URL: "https://msg.cobaltinc.ru"
           SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
           SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
@@ -236,7 +243,7 @@ jobs:
 
       - name: Verify native package identity, signature and native crypto library
         env:
-          SKY_NATIVE_VERSION_CODE: "1003"
+          SKY_NATIVE_VERSION_CODE: "1004"
         run: |
           set -euo pipefail
           APK="native-android/app/build/outputs/apk/debug/app-debug.apk"
