@@ -93,3 +93,4 @@ class SkyMessageStatusReducerTest {
             SkyMessageStatusReducer.fromServerReceiptCounts(deliveredCount = 0, readCount = 1),
         )
     }
+}
