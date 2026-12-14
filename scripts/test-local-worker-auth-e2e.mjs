@@ -1449,8 +1449,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     });
 
     // Exercise the named-group invitation lifecycle from the latest authenticated peer app.
-    // The previous app session is invalidated, while the registered device identity
-    // remains until the owner explicitly revokes that device.
+    // Both app sessions remain active; only the exact invited MLS device receives its Welcome.
+
     accountGroupStateStore = createMemoryMlsStateStore();
     const accountGroupVault = createMlsStateVault(accountGroupStateStore);
     let dropFinalizationResponse = true;
@@ -1536,11 +1536,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     const oldDeviceTransport = createMlsTransportApi(
       peerClient.network.fetcher, peerSession,
     );
-    await assert.rejects(
-      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
-      /not_authenticated/u,
-      "The previous app session must not receive MLS deliveries after a new login",
-    );
+    const oldDeviceBeforeWelcome = await oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId);
+    assert.deepEqual(oldDeviceBeforeWelcome.deliveries, [],
+      "The old app session remains authenticated but must not receive the Welcome targeted to the new device");
 
     // Queue an application packet in the new MLS epoch before the invitee
     // ACKs Welcome. The server must retain one receipt for that exact pending device.
@@ -1586,11 +1584,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
-    await assert.rejects(
-      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
-      /not_authenticated/u,
-      "The superseded device remains signed out after the new device joins",
-    );
+    const oldDeviceAfterWelcome = await oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId);
+    assert.deepEqual(oldDeviceAfterWelcome.deliveries, [],
+      "The old app session remains active but cannot receive deliveries for the new MLS member device");
 
     const groupMessage = encoder.encode("Device-scoped SKY group delivery E2E");
     const groupAssociatedData = encoder.encode("SKY named MLS group E2E");
@@ -1636,8 +1632,8 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
           validGroupApplication,
           randomUUID(),
         ),
-        /not_authenticated/u,
-        "A superseded app session must be rejected before attempting to send into the group",
+        /group_device_not_joined/u,
+        "An authenticated sibling device must still be rejected until it joins the MLS group",
       );
     } finally {
       validGroupApplication.fill(0);
@@ -1698,11 +1694,9 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
       }
     }
 
-    await assert.rejects(
-      () => oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId),
-      /not_authenticated/u,
-      "The previous app session remains logged out after the group messages are sent",
-    );
+    const oldDeviceAfterMessages = await oldDeviceTransport.pollDeliveries(groupCreationInput.conversationId);
+    assert.deepEqual(oldDeviceAfterMessages.deliveries, [],
+      "The old app session remains authenticated but cannot receive messages without MLS membership");
 
     accountGroupManager = null;
     accountGroupStateStore.clear();
