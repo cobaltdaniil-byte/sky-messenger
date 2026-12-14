@@ -15,14 +15,14 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 |---:|---|---|
 | 1 Scope and freeze | DONE | Boundaries are recorded in PRODUCT_PLAN.md. |
 | 2 Native foundation | PARTIAL | Compose app shell and reproducible Gradle/NDK build. |
-| 3 Diagnostics/state model | PARTIAL | Typed network/crypto error codes; no complete user-visible diagnostics UI yet. |
+| 3 Diagnostics/state model | PARTIAL | Chat screen now shows a copyable MLS diagnostic report with operation, status, conversation, processed/ACK counts and error code. Broader diagnostics remain incomplete. |
 | 4 Secure local storage | PARTIAL | AndroidKeyStore AES-GCM vault and encrypted local values; Room schema/database not yet implemented. |
 | 5 Device identity | PARTIAL | Native AndroidKeyStore device signer and request proof; live device registration interop remains unverified. |
 | 6 OPAQUE auth | PARTIAL/BLOCKED | Rust/JNI protocol implementation builds; deployed server interop not tested. Independent OPAQUE server public-key pin is not yet available in trusted build configuration, so auth must remain disabled. |
 | 7 Recovery/profile | PARTIAL | Native BIP-39 phrase/seed derivation; account key envelopes and recovery-signature interop remain to be verified. |
 | 8 Contacts | PARTIAL | Runtime READ_CONTACTS, E.164 normalization, Contacts UI and authenticated private discovery API are implemented. The API matches only server-keyed digests and filters to opted-in accounts with verified phone ownership. SMS ownership verification is still blocked until an SMS provider is configured. |
-| 9 E2EE one-to-one messages | PARTIAL | Native API loads conversation/message metadata and server receipt counters; the UI explicitly shows encrypted records. Native MLS decrypt/encrypt and outgoing send remain NOT STARTED. |
-| 10 Reliable chat | PARTIAL | Added a monotonic native message-status reducer and tests for server-accepted, device-delivered, read, failed and retry transitions. Durable outbox/inbox and real receipt transport are still not wired. |
+| 9 E2EE one-to-one messages | PARTIAL | The native app now bundles the shared MLS engine and has paths for Welcome intake, inbox sync, encrypted history restoration, send queue and outbox flush. These paths are not yet proven by a live two-account/two-device acceptance test. |
+| 10 Reliable chat | PARTIAL | Durable encrypted MLS outbox/inbox and the shared signed delivery transport are called by the native engine. The native chat now gates Send on MLS readiness, reconnects live events with bounded backoff, and keeps WebSocket sessions alive with 30-second pings. Receipt presentation and live-device validation remain. |
 | 11 Attachments/voice notes | NOT STARTED | No transfer pipeline yet. |
 | 12 One-to-one audio calls | BLOCKED | Existing signalling can relay WebRTC, but end-to-end media identity/fingerprint binding is not proven. |
 | 13 Real-device core QA | NOT STARTED | Do not test by replacing the installed 1.4.4 app. |
@@ -89,3 +89,18 @@ No end-to-end live registration/login, MLS session, real chat delivery, or audio
 
 - Tapping a message notification now routes to the specific validated conversation UUID and opens that conversation after the native session is available. Call notifications do not enter the message route.
 - The current native screen still displays encrypted message records, not decrypted text. It therefore deliberately does **not** call the read endpoint simply because the conversation was opened. Two blue checks from the native app must wait until MLS decryption and visible presentation are implemented. The server read API remains available for that future step.
+
+
+### Native Compose luxury and messaging reliability work (December 14, 2026)
+
+- Work remains limited to `native-android/**` on `fix/android-chat-delivery-apk-2026-12-13`. The legacy Capacitor/WebView product module is frozen and is not the native app build target. No browser/PWA, desktop, VDS, API, database or production files were changed in this phase.
+- Added a premium native Compose theme (deep navy, champagne accents, restrained sky-blue highlights, soft warm-grey surfaces, rounded cards), profile header with account name, Sky ID and verified marker, and icon-based bottom navigation.
+- Reorganized Settings into Account, Privacy & Security, Application, Data & Support. Profile/Sky ID copy and Android notification settings perform real actions. Device/session management, chat preferences and storage management are clearly marked as not yet wired instead of displaying fake controls.
+- Preserved the existing phone-discovery privacy screen under Settings → Privacy; SMS ownership verification remains a server-side prerequisite and is not bypassed.
+- Added native chat filters: direct conversations, groups and bots. Direct/group filters use actual API conversation types. Bots displays an honest not-yet-connected state.
+- Live chat WebSocket now reconnects after close/failure with bounded exponential backoff and refreshes the conversation list/open chat after reconnect. OkHttp sends 30-second ping frames.
+- The internal MLS runtime now has a 25-second bundled-engine page-load timeout and a 45-second bridge-operation timeout, preventing an indefinite spinner when the engine fails to load or respond.
+- Send is enabled only when the current conversation's MLS sync has returned `ready`; UI language no longer controls authorization to send.
+- Native authentication screen received the same premium brand direction.
+- The native APK build and unit test workflow is being checked against these changes. CI success proves compilation/tests only; it does not prove message delivery on a physical Samsung device.
+- **Still not approved for installation over the existing app or release.** Required next acceptance: install only after identity/migration gate, sign in, open a direct chat, send both directions between two real accounts/devices, verify decrypted history after app restart, confirm delivery/read receipts, then repeat for a group without bypassing MLS Welcome.
