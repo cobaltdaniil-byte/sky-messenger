@@ -91,7 +91,8 @@ test("APK registers AndroidKeyStore signing and real communication audio routing
   assert.match(diagnosticsClient, /unhandledrejection/);
   assert.match(diagnosticsClient, /request_started/);
   assert.match(diagnosticsClient, /response_received/);
-  assert.doesNotMatch(diagnosticsClient, /authorization|cookie|request\.body/i);
+  assert.doesNotMatch(diagnosticsClient, /request\.body|headers:/i);
+  assert.match(diagnosticsClient, /redactSensitiveText/);
 
   assert.match(keyPlugin, /@CapacitorPlugin\(name = "SkyNativeMlsKey"\)/);
   assert.match(audioPlugin, /@CapacitorPlugin\(name = "SkyAudioRoute"\)/);
