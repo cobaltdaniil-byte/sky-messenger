@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  writeFile,
 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -13,6 +14,7 @@ const repoRoot = resolve(androidAppDir, "..");
 const distDir = resolve(repoRoot, "dist");
 const publicDir = resolve(androidAppDir, "app/src/main/assets/public");
 const configPath = resolve(androidAppDir, "app/src/main/assets/capacitor.config.json");
+const nativeUiCssPath = resolve(androidAppDir, "native-ui.css");
 
 async function requirePath(path, label) {
   try {
@@ -24,6 +26,7 @@ async function requirePath(path, label) {
 
 await requirePath(resolve(distDir, "index.html"), "Vite production build");
 await requirePath(configPath, "Capacitor app configuration");
+await requirePath(nativeUiCssPath, "Android-only premium UI stylesheet");
 
 const config = JSON.parse(await readFile(configPath, "utf8"));
 if (
@@ -42,13 +45,30 @@ await mkdir(publicDir, { recursive: true });
 await cp(distDir, publicDir, { recursive: true });
 
 const indexPath = resolve(publicDir, "index.html");
-const html = await readFile(indexPath, "utf8");
+let html = await readFile(indexPath, "utf8");
 if (!html.includes('type="module"')) {
   throw new Error("The bundled SKY frontend module is missing from dist/index.html.");
 }
 if (/<(?:script|link)[^>]+(?:src|href)=["']https?:\/\//iu.test(html)) {
   throw new Error("The APK must not load JavaScript or stylesheet assets from a remote host.");
 }
+
+if (!html.includes("</head>")) {
+  throw new Error("The bundled SKY HTML document has no closing head tag.");
+}
+if (html.includes("/android-native.css")) {
+  throw new Error("The Android-only stylesheet must not be duplicated in the APK HTML.");
+}
+const nativeUiCss = await readFile(nativeUiCssPath, "utf8");
+if (nativeUiCss.trim().length === 0) {
+  throw new Error("The Android-only premium UI stylesheet is empty.");
+}
+await writeFile(resolve(publicDir, "android-native.css"), nativeUiCss, "utf8");
+html = html.replace(
+  "</head>",
+  '  <link rel="stylesheet" href="/android-native.css" data-sky-native-ui="true" />\\n</head>',
+);
+await writeFile(indexPath, html, "utf8");
 
 const assetFiles = await readdir(resolve(publicDir, "assets"));
 const jsFiles = assetFiles.filter((name) => name.endsWith(".js"));
