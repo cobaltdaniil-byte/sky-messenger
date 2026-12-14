@@ -112,7 +112,7 @@ test("SKY Android 2.0.3 is an in-place release update signed with the original V
   assert.match(workflow, /Retrieve the existing persistent Android release signing key from VDS/);
   assert.match(workflow, /REMOTE_KEY="\$REMOTE_DIR\/sky-release\.jks"/);
   assert.match(workflow, /sky-release\.env/);
-  assert.match(workflow, /refusing to generate a replacement/);
+  assert.match(workflow, /refusing to generate a replacement/i);
   assert.match(workflow, /EXPECTED_CERT_SHA256="A948F626852518EA0371D0C77B9B4257E9D5A37B349627D4AE4B7BA7A9A6A187"/);
   assert.match(workflow, /assembleRelease/);
   assert.match(workflow, /APK signature matches the persistent VDS signing identity/);
