@@ -63,6 +63,7 @@ export interface RuntimeMetricsBinding {
 }
 
 export interface Env {
+  // Baseline-only CI diagnostic: this branch contains no FCM runtime changes.
   ASSETS?: AssetsBinding;
   DB?: D1Database;
   LIVE_EVENTS?: DurableObjectNamespace;
