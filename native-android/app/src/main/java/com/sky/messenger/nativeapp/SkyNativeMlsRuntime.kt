@@ -16,6 +16,8 @@ import com.sky.messenger.nativeapp.auth.SkyNativeAuthSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -115,7 +117,11 @@ class SkyNativeMlsRuntime(
         try {
             nativeIdentity = credentials.identity
             installSessionCookie(credentials.sessionCookieHeader)
-            pageLoaded.await()
+            try {
+                withTimeout(PAGE_LOAD_TIMEOUT_MS) { pageLoaded.await() }
+            } catch (_: TimeoutCancellationException) {
+                throw SkyNativeMlsRuntimeException("native_mls_engine_page_timeout")
+            }
 
             val payload = JSONObject()
                 .put("accountPublicId", authSession.account.id)
@@ -163,30 +169,36 @@ class SkyNativeMlsRuntime(
     }
 
     private suspend fun dispatch(action: String, args: JSONObject): JSONObject =
-        suspendCancellableCoroutine { continuation ->
-            if (closed.get()) {
-                continuation.resumeWithException(SkyNativeMlsRuntimeException("native_mls_runtime_closed"))
-                return@suspendCancellableCoroutine
-            }
-            val requestId = UUID.randomUUID().toString()
-            pending[requestId] = continuation
-            continuation.invokeOnCancellation { pending.remove(requestId) }
+        try {
+            withTimeout(DISPATCH_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    if (closed.get()) {
+                        continuation.resumeWithException(SkyNativeMlsRuntimeException("native_mls_runtime_closed"))
+                        return@suspendCancellableCoroutine
+                    }
+                    val requestId = UUID.randomUUID().toString()
+                    pending[requestId] = continuation
+                    continuation.invokeOnCancellation { pending.remove(requestId) }
 
-            val script = "window.SkyMlsEngine.dispatch(" +
-                JSONObject.quote(requestId) + "," +
-                JSONObject.quote(action) + "," +
-                JSONObject.quote(args.toString()) + ");"
-            webView.post {
-                if (closed.get()) {
-                    pending.remove(requestId)?.resumeWithException(
-                        SkyNativeMlsRuntimeException("native_mls_runtime_closed"),
-                    )
-                    return@post
+                    val script = "window.SkyMlsEngine.dispatch(" +
+                        JSONObject.quote(requestId) + "," +
+                        JSONObject.quote(action) + "," +
+                        JSONObject.quote(args.toString()) + ");"
+                    webView.post {
+                        if (closed.get()) {
+                            pending.remove(requestId)?.resumeWithException(
+                                SkyNativeMlsRuntimeException("native_mls_runtime_closed"),
+                            )
+                            return@post
+                        }
+                        // dispatch() intentionally returns immediately; its actual result
+                        // arrives later through the JS bridge callback.
+                        webView.evaluateJavascript(script, null)
+                    }
                 }
-                // dispatch() intentionally returns immediately; its actual result
-                // arrives later through the JS bridge callback.
-                webView.evaluateJavascript(script, null)
             }
+        } catch (_: TimeoutCancellationException) {
+            throw SkyNativeMlsRuntimeException("native_mls_operation_timeout")
         }
 
     private fun parseSyncResult(response: JSONObject): SkyNativeMlsSyncResult {
@@ -391,6 +403,8 @@ class SkyNativeMlsRuntime(
         const val RUNTIME_PAGE_URL = API_ORIGIN + RUNTIME_PATH
         const val JS_BRIDGE_NAME = "SkyNativeBridge"
         const val MLS_BUNDLE_ASSET = "mls-engine/sky-mls-engine.js"
+        const val PAGE_LOAD_TIMEOUT_MS = 25_000L
+        const val DISPATCH_TIMEOUT_MS = 45_000L
         const val MAX_SIGNING_BYTES = 64 * 1024
         const val MAX_SIGNING_BASE64_CHARS = 90 * 1024
         const val MAX_RUNTIME_RESPONSE_CHARS = 4 * 1024 * 1024
