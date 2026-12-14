@@ -59,6 +59,7 @@ class SkyNativeMlsRuntime(
     private val pageLoaded = CompletableDeferred<Unit>()
     private val pending = ConcurrentHashMap<String, Continuation<JSONObject>>()
     private var initialized = false
+    @Volatile private var nativeIdentity: com.sky.messenger.nativeapp.security.SkyNativeMlsIdentity? = null
 
     val webView: WebView = WebView(context).apply {
         settings.javaScriptEnabled = true
@@ -111,6 +112,7 @@ class SkyNativeMlsRuntime(
             authRepository.mlsRuntimeCredentials(authSession.account.id)
         }
         try {
+            nativeIdentity = credentials.identity
             installSessionCookie(credentials.sessionCookieHeader)
             pageLoaded.await()
 
@@ -261,10 +263,11 @@ class SkyNativeMlsRuntime(
         val error = SkyNativeMlsRuntimeException("native_mls_runtime_closed")
         pending.values.forEach { it.resumeWithException(error) }
         pending.clear()
+        nativeIdentity = null
         if (initialized) {
             webView.post {
                 webView.evaluateJavascript(
-                    "window.SkyMlsEngine && window.SkyMlsEngine.dispatch('close', '');",
+                    "window.SkyMlsEngine && window.SkyMlsEngine.dispatch('close', '{}');",
                     null,
                 )
             }
@@ -289,10 +292,12 @@ class SkyNativeMlsRuntime(
             var signature: ByteArray? = null
             try {
                 payload = decodeBase64Url(payloadBase64Url, MAX_SIGNING_BYTES)
+                val identity = nativeIdentity
+                    ?: throw SkyNativeMlsRuntimeException("native_mls_device_identity_unavailable")
                 signature = authRepository.signMlsPayload(
                     authSession.account.id,
-                    authRepository.mlsRuntimeCredentials(authSession.account.id).identity.deviceId,
-                    authRepository.mlsRuntimeCredentials(authSession.account.id).identity.handleId,
+                    identity.deviceId,
+                    identity.handleId,
                     payload,
                 )
                 val encoded = encodeBase64Url(signature)
