@@ -23,7 +23,7 @@ class SkyRecoveryPhrase private constructor(private val wordListSource: () -> Li
     internal constructor(wordList: List<String>) : this({ wordList })
 
     private val words: List<String> by lazy {
-        wordListSource().also { require(it.size == WORD_COUNT) { "bip39_wordlist_invalid" } }
+        wordListSource().also { require(it.size == WORDLIST_SIZE) { "bip39_wordlist_invalid" } }
     }
 
     private val wordIndices: Map<String, Int> by lazy {
@@ -125,6 +125,7 @@ class SkyRecoveryPhrase private constructor(private val wordListSource: () -> Li
 
     private companion object {
         const val WORD_COUNT = 12
+        const val WORDLIST_SIZE = 2048
         const val BITS_PER_WORD = 11
         const val ENTROPY_BYTES = 16
         const val ENTROPY_BITS = ENTROPY_BYTES * 8
