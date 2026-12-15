@@ -30,7 +30,7 @@ impl SkyMlsSqliteProvider {
     /// Build the OpenMLS storage provider and apply OpenMLS schema migrations.
     /// The connection must already have been opened with SQLCipher enabled
     /// and the account/device-specific key applied.
-    pub fn from_keyed_connection(mut connection: Connection) -> Result<Self, String> {
+    pub fn from_keyed_connection(connection: Connection) -> Result<Self, String> {
         let cipher_version: String = connection
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))
             .map_err(|_| "sqlcipher_unavailable".to_owned())?;
