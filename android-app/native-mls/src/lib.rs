@@ -19,6 +19,6 @@ mod tests {
             sky_ciphersuite(),
             Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519
         );
-        assert_eq!(u16::from(sky_ciphersuite()), 0x0001);
+        assert_eq!(sky_ciphersuite() as u16, 0x0001);
     }
 }
