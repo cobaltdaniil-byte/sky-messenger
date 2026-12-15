@@ -83,6 +83,60 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_inspect
         .unwrap_or(std::ptr::null_mut())
 }
 
+
+/// Creates a new encrypted store only when the target path does not exist.
+/// Existing files are never opened, truncated, migrated, or removed here.
+fn initialize_new_store(path: &str, key_bytes: &mut [u8]) -> Result<String, String> {
+    if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
+        return Err("native_mls_database_path_invalid".into());
+    }
+    if key_bytes.len() != STORAGE_KEY_BYTES {
+        return Err("native_mls_storage_key_length_invalid".into());
+    }
+    let mut key = [0u8; STORAGE_KEY_BYTES];
+    key.copy_from_slice(key_bytes);
+    let result = (|| {
+        let provider = SkyMlsSqliteProvider::initialize_new_database(path, &key)?;
+        provider.crypto().supports(crate::sky_ciphersuite())
+            .map_err(|_| "native_mls_ciphersuite_unavailable".to_owned())?;
+        drop(provider);
+        Ok(r#"{"ok":true,"created":true,"ciphersuite":1,"storage":"sqlcipher"}"#.to_owned())
+    })();
+    key.zeroize();
+    result
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_initializeNewStore(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+) -> jstring {
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => {
+            return env.new_string(error_response("native_mls_database_path_invalid"))
+                .map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => {
+            return env.new_string(error_response("native_mls_storage_key_invalid"))
+                .map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| initialize_new_store(&path, &mut key_bytes)));
+    key_bytes.zeroize();
+    let response = match result {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => error_response(&error),
+        Err(_) => error_response("native_mls_internal_error"),
+    };
+    env.new_string(response).map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +176,22 @@ mod tests {
         let mut wrong_key = [0x19; STORAGE_KEY_BYTES];
         assert!(inspect_existing_store(path.to_str().unwrap(), &mut wrong_key).is_err());
 
+        fs::remove_file(path).expect("remove only isolated test database");
+    }
+
+    #[test]
+    fn jni_boundary_initializes_only_absent_store_and_preserves_existing_file() {
+        let path = test_path();
+        let mut key = TEST_KEY;
+        let created = initialize_new_store(path.to_str().unwrap(), &mut key)
+            .expect("initialize new SQLCipher store");
+        assert!(created.contains(r#""created":true"#));
+        let original = fs::read(&path).expect("read created encrypted database");
+        let mut second_key = TEST_KEY;
+        assert!(initialize_new_store(path.to_str().unwrap(), &mut second_key).is_err());
+        assert_eq!(fs::read(&path).expect("read preserved database"), original);
+        let mut inspect_key = TEST_KEY;
+        assert!(inspect_existing_store(path.to_str().unwrap(), &mut inspect_key).is_ok());
         fs::remove_file(path).expect("remove only isolated test database");
     }
 
