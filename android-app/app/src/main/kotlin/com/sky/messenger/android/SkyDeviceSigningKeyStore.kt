@@ -94,7 +94,6 @@ class SkyDeviceSigningKeyStore {
             handleId = encodeBase64Url(handleIdBytes),
         )
         val alias = aliasFor(scope, handle)
-        var generationAttempted = false
 
         try {
             val keyStore = loadKeyStore()
@@ -113,7 +112,6 @@ class SkyDeviceSigningKeyStore {
                 .build()
 
             generator.initialize(keySpec)
-            generationAttempted = true
             val generatedPair = generator.generateKeyPair()
 
             val generatedPublic = extractRawEd25519PublicKey(generatedPair.public.encoded)
@@ -142,10 +140,11 @@ class SkyDeviceSigningKeyStore {
                 info = keyInfo,
             )
         } catch (error: NativeKeyStorePocException) {
-            if (generationAttempted) deleteAliasQuietly(alias)
+            // Fail closed but preserve any alias that may already have been created.
+            // Device signing keys are never deleted automatically.
             throw error
         } catch (error: Exception) {
-            if (generationAttempted) deleteAliasQuietly(alias)
+            // Preserve any partially generated alias for forensic recovery.
             throw NativeKeyStorePocException("native_ed25519_keystore_unavailable", error)
         } finally {
             handleIdBytes.fill(0)
@@ -236,22 +235,6 @@ class SkyDeviceSigningKeyStore {
             )
         } catch (error: Exception) {
             throw NativeKeyStorePocException("native_key_security_level_unavailable", error)
-        }
-    }
-
-    /** Idempotently deletes only the exact account/device-scoped alias. */
-    fun delete(
-        scope: NativeDeviceKeyScope,
-        handle: NativeDeviceSigningHandle,
-    ) {
-        validateScope(scope)
-        validateHandle(handle)
-        val alias = aliasFor(scope, handle)
-        try {
-            val keyStore = loadKeyStore()
-            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
-        } catch (error: Exception) {
-            throw NativeKeyStorePocException("native_key_delete_failed", error)
         }
     }
 
@@ -374,12 +357,4 @@ class SkyDeviceSigningKeyStore {
         )
     }
 
-    private fun deleteAliasQuietly(alias: String) {
-        try {
-            val keyStore = loadKeyStore()
-            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
-        } catch (_: Exception) {
-            // Preserve the original generation error.
-        }
-    }
 }
