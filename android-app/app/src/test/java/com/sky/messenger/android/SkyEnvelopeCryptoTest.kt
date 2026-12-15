@@ -96,7 +96,7 @@ class SkyEnvelopeCryptoTest {
             )
             try {
                 val fromPassword = SkyEnvelopeCrypto.restoreMasterKeyFromPassword(
-                    exportKey,
+                    exportBytes,
                     material.passwordKeyEnvelope,
                 )
                 val fromRecovery = SkyEnvelopeCrypto.restoreMasterKeyFromRecovery(
