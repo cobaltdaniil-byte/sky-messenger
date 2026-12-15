@@ -2689,3 +2689,14 @@
 - CI: ранние запуски на промежуточных коммитах отменялись новым push (не считать их проверкой). Последний run `49522047066` на HEAD `3bde3fc692e3dc2248f7d8dd30fe486f1cde0e6f` запущен и ещё выполняется; проверку считать незавершённой до Rust tests и полного Android CI.
 - Реальные аккаунты и MLS-группы к хранилищу не подключались. Web/PWA/desktop, backend, VDS, PostgreSQL, DNS, production, Cloudflare, пользовательские данные и Android Keystore ключи не затрагивались. APK не собирался для установки и не устанавливался.
 - Этап: 19/23, в работе. Следующий шаг — дождаться CI, исправить только фактические compile/test ошибки, затем расширить тест с реальной сериализацией/сохранением MLS storage state, а не только проверкой marker.
+
+## 15 декабря 2026 — исправление SQLCipher PRAGMA и атомарного создания БД
+
+- Повторно проверен AGENTS.md: работа только в native/android-kotlin-foundation-2026-12-14, только нативный Android-клиент; Web/PWA/desktop, VDS/backend, PostgreSQL, production и пользовательские данные не менять.
+- CI run 49522047066 на 3bde3fc692e3dc2248f7d8dd30fe486f1cde0e6f завершился FAILURE. Выявлены две ошибки в android-app/native-mls/src/storage.rs: некорректное quoting SQLCipher PRAGMA key и отсутствие SQLITE_OPEN_EXCLUSIVE в используемом rusqlite 0.37.
+- Исправлен PRAGMA на PRAGMA key = "x'<hex>'";. Для защиты от перезаписи вместо неподдерживаемого флага используется атомарное OpenOptions::create_new(true), после чего SQLite открывает уже созданный файл только с SQLITE_OPEN_READ_WRITE без CREATE. При ошибке инициализации удаляется только файл, эксклюзивно созданный текущим вызовом.
+- Коммит исправления: 5c122cac78596cebed0e279180afdecda8612d57; blob storage.rs: 0ba30db6410330e62923219c19903450e40dd3d4. Файл повторно прочитан из GitHub: правильная PRAGMA строка присутствует, SQLITE_OPEN_EXCLUSIVE больше не используется.
+- Новый CI run 49523549669, job 152469078715, проверяет ровно этот commit. На момент записи setup JDK/Android SDK/Rust завершён успешно; шаг 7 «Test native OpenMLS ciphersuite and SQLCipher dependency foundation» ещё выполняется. Job logs пока недоступны, так как run не завершён. Не считать тесты успешными до полного результата.
+- Следующий шаг: получить итог CI; при ошибке прочитать полный job log и исправить только фактическую причину. При успехе расширить storage test реальной записью/чтением OpenMLS storage object после reopen. Не подключать аккаунтный ключ или реальные MLS данные до доказанной persistence roundtrip.
+- APK не собирался для установки и не устанавливался. Пользовательские данные, Android Keystore ключи, Web/PWA/desktop, backend/VDS, PostgreSQL, DNS, production и Cloudflare не затрагивались.
+- Этап: 19/23, в работе.
