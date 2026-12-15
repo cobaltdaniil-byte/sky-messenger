@@ -275,6 +275,7 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 15_000
         const val MAX_RESPONSE_BYTES = 64 * 1024
+        const val MAX_SIGNED_PAYLOAD_BYTES = 16 * 1024
         const val MAX_CHALLENGE_TTL_MS = 5 * 60 * 1000L
         val ACCOUNT_PATTERN = Regex("^(?:1|[0-9]{9})$")
         val CHALLENGE_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
