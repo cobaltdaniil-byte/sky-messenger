@@ -213,7 +213,7 @@ mod tests {
             .expect("open test database header")
             .read_exact(&mut header)
             .expect("read test database header");
-        assert_ne!(&header, b"SQLite format 3\\0");
+        assert_ne!(&header, b"SQLite format 3\0");
 
         let reopened = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY)
             .expect("reopen encrypted database with same key");
