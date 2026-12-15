@@ -135,7 +135,7 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         if (!ACCOUNT_PATTERN.matches(accountPublicId) ||
             !path.startsWith("/api/v1/") || path.contains("\n") ||
             method.isBlank() || method.contains("\n") ||
-            requestBinding.contains("\n")) {
+            requestBinding.contains("\r")) {
             throw SkyNativeDeviceRegistrationException("device_request_context_invalid")
         }
         val identity = identityStore.read(accountPublicId)
