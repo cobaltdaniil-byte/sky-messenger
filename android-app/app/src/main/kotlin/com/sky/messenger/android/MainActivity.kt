@@ -29,6 +29,9 @@ class MainActivity : Activity() {
     private var theme = "sky"
     private var serverStatus = "Проверяем соединение…"
     private var conversations: List<SkyNativeConversation> = emptyList()
+    private var selectedConversation: SkyNativeConversation? = null
+    private var conversationMessages: List<SkyNativeStoredMessage> = emptyList()
+    private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
     private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
     private var devicesLoading = false
@@ -70,6 +73,7 @@ class MainActivity : Activity() {
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
         if (settingsPage != null) { settingsPage = null; render() }
+        else if (selectedConversation != null) { selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render() }
         else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
         else super.onBackPressed()
     }
@@ -91,6 +95,7 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (account == null) authScreen(body)
         else if (settingsPage != null) settingsDetail(body, settingsPage!!)
+        else if (selectedConversation != null) conversationScreen(body, selectedConversation!!)
         else when (tab) {
             Tab.CHATS -> chats(body)
             Tab.CONTACTS -> contactList(body)
@@ -107,7 +112,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(15), dp(18), dp(12)) }
         val title = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         title.addView(txt("SKY", 11f, c.accent, true))
-        val pageTitle = settingsPage ?: when (tab) {
+        val pageTitle = settingsPage ?: selectedConversation?.let { it.groupName ?: it.otherDisplayName ?: "Переписка" } ?: when (tab) {
             Tab.CHATS -> "Сообщения"
             Tab.CONTACTS -> "Контакты"
             Tab.CALLS -> "Звонки"
@@ -116,6 +121,7 @@ class MainActivity : Activity() {
         title.addView(txt(pageTitle, 25f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (settingsPage != null) row.addView(headerAction("‹") { settingsPage = null; render() })
+        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render() })
         else if (tab != Tab.SETTINGS) {
             row.addView(headerAction("⌕") { Toast.makeText(this, "Поиск подключим к каталогу SKY", Toast.LENGTH_SHORT).show() })
             row.addView(headerAction("+") { Toast.makeText(this, "Создание чата подключим к существующему API", Toast.LENGTH_SHORT).show() })
@@ -153,13 +159,68 @@ class MainActivity : Activity() {
         else conversations.forEach { item ->
             val name = item.groupName ?: item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
             val subtitle = if (item.kind == "group") "Группа · " + item.memberCount + " участников" else "Личная переписка"
-            parent.addView(row(initials(name), name, subtitle) {
-                Toast.makeText(this, "Нативный экран переписки — следующий блок интеграции", Toast.LENGTH_SHORT).show()
-            })
+            parent.addView(row(initials(name), name, subtitle) { openConversation(item) })
         }
         parent.addView(heading("Подключение"))
         parent.addView(info("Сервер SKY", serverStatus, "Защищённое HTTPS-соединение"))
         parent.addView(primary("Проверить соединение") { checkServer() })
+    }
+
+    private fun openConversation(conversation: SkyNativeConversation) {
+        if (loading) return
+        selectedConversation = conversation
+        conversationMessages = emptyList()
+        conversationLoadError = null
+        render()
+        loading = true
+        worker.execute {
+            try {
+                val result = SkyNativeMessagingRepository(this).messages(conversation.id, limit = 50)
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    conversationMessages = result
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    conversationLoadError = when ((error as? SkyNativeMessagingException)?.code) {
+                        "session_missing", "not_authenticated" -> "Сессия истекла. Войди в аккаунт снова."
+                        "conversation_not_found" -> "У тебя больше нет доступа к этой переписке."
+                        "network_unavailable" -> "Нет соединения с сервером."
+                        else -> "Не удалось загрузить зашифрованную историю."
+                    }
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun conversationScreen(parent: LinearLayout, conversation: SkyNativeConversation) {
+        val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка SKY"
+        val subtitle = if (conversation.kind == "group") "Группа · ${conversation.memberCount} участников" else "Личная переписка · SKY"
+        parent.addView(info(name, subtitle, "ЗАЩИЩЁННЫЙ ДИАЛОГ"))
+        parent.addView(info("Сквозное шифрование", "История загружается с сервера в виде зашифрованных конвертов. Текст сообщений не показывается до завершения нативной MLS-расшифровки.", "MLS / E2E"))
+        if (loading) parent.addView(emptyState("Загружаем историю", "Получаем зашифрованные сообщения…"))
+        conversationLoadError?.let { parent.addView(info("Ошибка загрузки", it, "Сеть")) }
+        if (!loading && conversationLoadError == null && conversationMessages.isEmpty()) {
+            parent.addView(emptyState("Пока нет сообщений", "Когда собеседник отправит сообщение, оно появится здесь после подключения нативной MLS-расшифровки."))
+        }
+        conversationMessages.forEach { message ->
+            val card = vCard().apply {
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = rounded(if (message.senderIsSelf) c.soft else c.card, 17)
+            }
+            card.addView(txt(if (message.senderIsSelf) "Вы · зашифровано" else "Собеседник · зашифровано", 12f, c.accent, true))
+            card.addView(txt("Содержимое скрыто до проверки MLS-ключей на этом устройстве.", 12f, c.muted, false).apply { setPadding(0, dp(5), 0, dp(5)) })
+            card.addView(txt("ID: " + message.id.take(8) + "…", 10f, c.muted, false))
+            card.addView(txt("Доставлено: ${message.deliveredCount} · Прочитано: ${message.readCount}", 10f, c.muted, false))
+            parent.addView(card)
+        }
+        parent.addView(info("Отправка временно закрыта", "Не отправляю обычный текст вместо MLS-шифротекста. Поле отправки появится после подключения и проверки нативного MLS-шифрования.", "БЕЗОПАСНОСТЬ"))
+        parent.addView(primary("Обновить историю") { openConversation(conversation) })
     }
 
     private fun contactList(parent: LinearLayout) {
