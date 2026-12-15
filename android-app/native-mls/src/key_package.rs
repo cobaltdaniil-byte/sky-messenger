@@ -1,0 +1,132 @@
+use crate::{
+    keystore_signer::AndroidKeyStoreSigner,
+    storage::SkyMlsSqliteProvider,
+};
+use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage};
+use openmls::prelude::tls_codec::Serialize;
+use openmls_traits::OpenMlsProvider;
+use serde::Serialize as SerdeSerialize;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
+
+#[derive(SerdeSerialize)]
+#[serde(rename_all = "camelCase")]
+struct SkyMlsDeviceCredentialIdentity<'a> {
+    version: u8,
+    account_public_id: &'a str,
+    device_id: &'a str,
+    signing_key_fingerprint: &'a str,
+}
+
+fn encode_base64url_no_pad(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut index = 0;
+    while index + 3 <= bytes.len() {
+        let value = ((bytes[index] as u32) << 16)
+            | ((bytes[index + 1] as u32) << 8)
+            | bytes[index + 2] as u32;
+        output.push(ALPHABET[((value >> 18) & 63) as usize] as char);
+        output.push(ALPHABET[((value >> 12) & 63) as usize] as char);
+        output.push(ALPHABET[((value >> 6) & 63) as usize] as char);
+        output.push(ALPHABET[(value & 63) as usize] as char);
+        index += 3;
+    }
+    match bytes.len() - index {
+        1 => {
+            let value = (bytes[index] as u32) << 16;
+            output.push(ALPHABET[((value >> 18) & 63) as usize] as char);
+            output.push(ALPHABET[((value >> 12) & 63) as usize] as char);
+        }
+        2 => {
+            let value = ((bytes[index] as u32) << 16) | ((bytes[index + 1] as u32) << 8);
+            output.push(ALPHABET[((value >> 18) & 63) as usize] as char);
+            output.push(ALPHABET[((value >> 12) & 63) as usize] as char);
+            output.push(ALPHABET[((value >> 6) & 63) as usize] as char);
+        }
+        _ => {}
+    }
+    output
+}
+
+fn valid_account_id(value: &str) -> bool {
+    value == "1" || (value.len() == 9 && value.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn valid_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            [8, 13, 18, 23].contains(&index)
+                || byte.is_ascii_hexdigit()
+        })
+}
+
+fn valid_fingerprint(value: &str) -> bool {
+    value.len() == 43
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+        })
+}
+
+/// Generates a real OpenMLS 0x0001 KeyPackage. OpenMLS persists the associated
+/// HPKE private material through the encrypted provider storage. The signature
+/// is delegated to the registered AndroidKeyStore device key.
+pub fn generate_device_key_package(
+    path: &str,
+    storage_key: &[u8; 32],
+    signer: &AndroidKeyStoreSigner,
+    account_public_id: &str,
+    device_id: &str,
+    signing_key_fingerprint: &str,
+    signing_public_key: &[u8],
+) -> Result<Vec<u8>, String> {
+    if !valid_account_id(account_public_id) {
+        return Err("mls_account_public_id_invalid".to_owned());
+    }
+    if !valid_uuid(device_id) {
+        return Err("mls_device_id_invalid".to_owned());
+    }
+    if !valid_fingerprint(signing_key_fingerprint) || signing_public_key.len() != 32 {
+        return Err("mls_registered_signing_key_invalid".to_owned());
+    }
+    let digest = Sha256::digest(signing_public_key);
+    if encode_base64url_no_pad(&digest) != signing_key_fingerprint {
+        return Err("mls_registered_signing_key_fingerprint_mismatch".to_owned());
+    }
+
+    let provider = SkyMlsSqliteProvider::open_existing_database(path, storage_key)?;
+    provider.crypto().supports(crate::sky_ciphersuite())
+        .map_err(|_| "native_mls_ciphersuite_unavailable".to_owned())?;
+
+    let identity = SkyMlsDeviceCredentialIdentity {
+        version: 1,
+        account_public_id,
+        device_id,
+        signing_key_fingerprint,
+    };
+    let mut identity_bytes = serde_json::to_vec(&identity)
+        .map_err(|_| "mls_device_credential_encoding_failed".to_owned())?;
+    let credential = BasicCredential::new(identity_bytes.clone());
+    identity_bytes.zeroize();
+
+    let credential_with_key = CredentialWithKey {
+        credential: credential.into(),
+        signature_key: signing_public_key.to_vec().into(),
+    };
+    let bundle = KeyPackage::builder()
+        .build(crate::sky_ciphersuite(), &provider, signer, credential_with_key)
+        .map_err(|_| "mls_key_package_generation_failed".to_owned())?;
+    let mut encoded = bundle.key_package()
+        .tls_serialize_detached()
+        .map_err(|_| "mls_key_package_serialization_failed".to_owned())?;
+
+    if encoded.is_empty() || encoded.len() > 256 * 1024 {
+        encoded.zeroize();
+        return Err("mls_key_package_size_invalid".to_owned());
+    }
+    // The bundle's private HPKE keys were stored by OpenMLS in SQLCipher.
+    Ok(encoded)
+}
