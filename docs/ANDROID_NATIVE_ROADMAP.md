@@ -42,4 +42,4 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 - Latest source checkpoint for KeyPackage builder/JNI/Kotlin wiring: `4e3c99cbfa057bbce8f9a3d38871f589b50ff2ed`; latest docs checkpoint: `7feebc78b5de53d368273ff9ddebeddf7a020df2`. Awaiting a non-cancelled CI run before marking code validated.
 
-- Latest code hardening checkpoint: `a427c24191d74090b6f0f01982bca2cc03fa71d4` (safe native error propagation and Kotlin Base64 import correction). CI run `49607236212` / run 155 is in progress; wait for its result before further source edits. Latest work-log update: `249cb6384ca2416200a2fbd94e1f6de1a4822510`.
+- Latest code checkpoint: `9f7fd7aa7a0ca8bae8fcc75cde8ad75893f07b00` (imports the OpenMlsCrypto trait required by the OpenMLS ciphersuite capability check). Prior CI run `49607236212` failed at Rust test compilation because this trait import was missing; steps after Rust unit tests were skipped. A new CI run must verify the fix and continue through ARM64 JNI and Kotlin compilation. Stage 10 remains in verification, not complete. Work log: `894377e4305d17b7ff2096116493a44e140df8f8`.
