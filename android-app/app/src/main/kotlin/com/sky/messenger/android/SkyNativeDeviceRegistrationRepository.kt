@@ -55,6 +55,15 @@ data class SkyNativeDeviceSession internal constructor(
     val signingKeyFingerprint: String,
 )
 
+data class SkyNativeRegisteredDevice(
+    val id: String,
+    val fingerprint: String,
+    val createdAt: Long,
+    val lastSeenAt: Long,
+    val revokedAt: Long?,
+    val isCurrentDevice: Boolean,
+)
+
 /**
  * Native counterpart of src/client/device-registration.ts and
  * src/device-identity.ts. It registers one account-scoped AndroidKeyStore
@@ -145,6 +154,59 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         }
     }
 
+    /** Reads the authenticated account's registered-device list. */
+    fun listDevices(accountPublicId: String): List<SkyNativeRegisteredDevice> {
+        if (!ACCOUNT_PATTERN.matches(accountPublicId)) {
+            throw SkyNativeDeviceRegistrationException("invalid_account_id")
+        }
+        val session = sessionStore.read()
+            ?: throw SkyNativeDeviceRegistrationException("session_missing")
+        val root = getJson("/api/v1/devices", session)
+        val items = root.optJSONArray("devices")
+            ?: throw SkyNativeDeviceRegistrationException("device_list_response_invalid")
+        return List(items.length()) { index ->
+            val item = items.optJSONObject(index)
+                ?: throw SkyNativeDeviceRegistrationException("device_list_response_invalid")
+            val id = item.optString("id")
+            val fingerprint = item.optString("fingerprint")
+            val createdAt = item.optLong("createdAt", 0L)
+            val lastSeenAt = item.optLong("lastSeenAt", 0L)
+            val revokedAt = if (item.isNull("revokedAt")) null else item.optLong("revokedAt", 0L)
+            if (!DEVICE_ID_PATTERN.matches(id) ||
+                !FINGERPRINT_PATTERN.matches(fingerprint) ||
+                createdAt <= 0L || lastSeenAt <= 0L ||
+                (revokedAt != null && revokedAt <= 0L)) {
+                throw SkyNativeDeviceRegistrationException("device_list_response_invalid")
+            }
+            SkyNativeRegisteredDevice(
+                id = id,
+                fingerprint = fingerprint,
+                createdAt = createdAt,
+                lastSeenAt = lastSeenAt,
+                revokedAt = revokedAt,
+                isCurrentDevice = item.optBoolean("isCurrentDevice", false),
+            )
+        }
+    }
+
+    /** Revokes another device only; the current Android installation is protected. */
+    fun revokeDevice(accountPublicId: String, deviceId: String): Boolean {
+        if (!ACCOUNT_PATTERN.matches(accountPublicId) || !DEVICE_ID_PATTERN.matches(deviceId)) {
+            throw SkyNativeDeviceRegistrationException("device_revoke_context_invalid")
+        }
+        val identity = identityStore.read(accountPublicId)
+        if (identity?.deviceId == deviceId) {
+            throw SkyNativeDeviceRegistrationException("current_device_cannot_be_revoked")
+        }
+        val session = sessionStore.read()
+            ?: throw SkyNativeDeviceRegistrationException("session_missing")
+        val reply = postJson("/api/v1/devices/$deviceId/revoke", JSONObject(), session)
+        if (reply.optBoolean("ok") != true) {
+            throw SkyNativeDeviceRegistrationException(reply.optString("error", "device_revoke_failed"))
+        }
+        return reply.optBoolean("revoked", false)
+    }
+
     /** Signs a domain-separated protocol payload with the existing device key. */
     fun signDevicePayload(accountPublicId: String, payload: ByteArray): ByteArray {
         if (!ACCOUNT_PATTERN.matches(accountPublicId) || payload.isEmpty() || payload.size > MAX_SIGNED_PAYLOAD_BYTES) {
@@ -198,6 +260,48 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
             "X-SKY-Device-Nonce" to nonce,
             "X-SKY-Device-Signature" to encodedSignature,
         )
+    }
+
+    private fun getJson(path: String, cookie: String): JSONObject {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-store")
+                setRequestProperty("Cookie", SESSION_COOKIE_NAME + "=" + cookie)
+                setRequestProperty("Connection", "close")
+            }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val bytes = stream?.use { readBounded(it) } ?: ByteArray(0)
+            val result = try {
+                JSONObject(String(bytes, StandardCharsets.UTF_8))
+            } catch (_: Exception) {
+                throw SkyNativeDeviceRegistrationException("invalid_server_response", status)
+            } finally {
+                bytes.fill(0)
+            }
+            if (status !in 200..299) {
+                throw SkyNativeDeviceRegistrationException(
+                    result.optString("error", "device_api_request_failed"),
+                    status,
+                )
+            }
+            return result
+        } catch (error: SkyNativeDeviceRegistrationException) {
+            throw error
+        } catch (_: IOException) {
+            throw SkyNativeDeviceRegistrationException("device_api_unavailable")
+        } catch (_: Exception) {
+            throw SkyNativeDeviceRegistrationException("device_api_request_failed")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun postJson(path: String, payload: JSONObject, cookie: String): JSONObject {
@@ -281,6 +385,8 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         const val MAX_CHALLENGE_TTL_MS = 5 * 60 * 1000L
         val ACCOUNT_PATTERN = Regex("^(?:1|[0-9]{9})$")
         val CHALLENGE_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
+        val DEVICE_ID_PATTERN = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
+        val FINGERPRINT_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
     }
 }
 
