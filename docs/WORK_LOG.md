@@ -2944,3 +2944,15 @@
 - Existing native `SkyNativeMlsKeyPackageRepository` already implements authenticated publish/list/claim, device attestation, payload digest validation and metadata checks. Do not send live publish/claim requests during development or CI.
 - No source-code change to the Web/PWA/desktop or server/VDS was made. No production/database changes, no APK packaging, no device key export/deletion/rotation, and no merge.
 - Stage 10 remains open pending the hardware-backed signer adapter. Stage 11 KeyPackage generation is blocked until that compatibility is proven by native tests.
+
+
+### 2026-12-15 — Stage 10 correction: AndroidKeyStore-backed OpenMLS Signer adapter started
+
+- Reconfirmed the pinned OpenMLS Signer contract: synchronous sign(payload) -> Result<Vec<u8>, SignerError> plus signature_scheme(). The trait is object-safe and supports a custom adapter.
+- Added android-app/native-mls/src/keystore_signer.rs: AndroidKeyStoreSigner holds only a JNI global reference to a Kotlin callback and delegates signing to it. It rejects empty/oversized payloads and non-64-byte Ed25519 signatures. No private-key bytes are passed to Rust.
+- Registered the module in the native MLS crate.
+- Added SkyNativeMlsSigningCallback.kt: resolves the existing account/device-scoped opaque handle on each call, signs through SkyDeviceSigningKeyStore, and checks that the actual AndroidKeyStore public key equals the already-registered device public key before use.
+- Commits: f2935e88e20509562f004f13e3bc78081a41c953 (Rust adapter), 32078650e668ea643e616ab1ac329257596202a4 (module registration), e847526fcd653132ee1842d4ad617f4301f094b7 (Kotlin callback).
+- CI run 49605658137 is queued/in progress for the native code changes. Do not treat the adapter as compile-verified until the complete workflow succeeds.
+- This is the adapter foundation only: JNI invocation from the KeyPackage builder, replacement of the old standalone SQLCipher signer lifecycle, credential identity construction, KeyPackage generation/storage, and signature verification are still pending. No KeyPackage has been generated or published; no live API requests were made.
+- Scope unchanged: only native Android branch; no Web/PWA/desktop/server/VDS/database/production changes, no APK packaging, no device key export/deletion/rotation, and no merge to main.
