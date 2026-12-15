@@ -2676,3 +2676,16 @@
 - CI для нового commit пока не появился в запросе workflow runs; нельзя считать исправление проверенным до нового зелёного run. Следующий шаг — проверить появление CI на `bb0c1be46d09b2fc8569a258239e34f30c24ca01`, затем перейти к безопасному разделению явной инициализации новой SQLCipher БД и открытия существующей с marker/version validation и тестами same-key reopen / wrong-key fail-closed.
 - Никакие пользовательские данные, Android Keystore ключи, APK, Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production или Cloudflare не затрагивались.
 - Этап: 19/23, в работе. Release APK не собирался и не устанавливался.
+
+
+## 15 декабря 2026 — SQLCipher storage open/create safety
+
+- Продолжена работа только в `native/android-kotlin-foundation-2026-12-14`; повторно сверены `AGENTS.md` и текущий native Android scope.
+- У SQLCipher provider разделены явное создание новой базы и открытие существующей. Создание использует `SQLITE_OPEN_CREATE | SQLITE_OPEN_EXCLUSIVE`, существующая база открывается только с `SQLITE_OPEN_READ_WRITE` без CREATE.
+- Ключ передаётся как 32-байтовый массив; helper формирует временное hex-представление только для SQLCipher PRAGMA и очищает временные строки через `zeroize`. Сам provider ключ не сохраняет.
+- Добавлен зашифрованный marker `sky_mls_storage_meta` с версией формата. При открытии существующей базы marker проверяется до OpenMLS migrations; отсутствие/нечитаемость marker и неверный ключ завершаются ошибкой без миграции пустой базы.
+- Инициализация новой базы запрещает уже существующий файл (exclusive create) и любую БД с пользовательскими таблицами. Добавлены тесты same-key reopen, wrong-key rejection, отсутствующего файла без CREATE, отказа перезаписывать существующий файл и проверки отсутствия обычного SQLite header.
+- Кодовые коммиты: `e967deae84cf21de800d4a62936576d10b902518` (разделение init/open и marker), `e80f469c06dd6d9a590bb33ba9c7c6f76bc08655` (создание marker на принадлежащем provider соединении), `c74fe7f7cb7ba0ed236c794dbed1a605536ac825` (тест отказа для непустой БД), `a8a786bcc34846e3adfe70d01b274daec7ab069c` (ключевой API, exclusive create/no-CREATE reopen), `3bde3fc692e3dc2248f7d8dd30fe486f1cde0e6f` (корректная проверка 16-байтового SQLite header).
+- CI: ранние запуски на промежуточных коммитах отменялись новым push (не считать их проверкой). Последний run `49522047066` на HEAD `3bde3fc692e3dc2248f7d8dd30fe486f1cde0e6f` запущен и ещё выполняется; проверку считать незавершённой до Rust tests и полного Android CI.
+- Реальные аккаунты и MLS-группы к хранилищу не подключались. Web/PWA/desktop, backend, VDS, PostgreSQL, DNS, production, Cloudflare, пользовательские данные и Android Keystore ключи не затрагивались. APK не собирался для установки и не устанавливался.
+- Этап: 19/23, в работе. Следующий шаг — дождаться CI, исправить только фактические compile/test ошибки, затем расширить тест с реальной сериализацией/сохранением MLS storage state, а не только проверкой marker.
