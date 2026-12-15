@@ -2719,3 +2719,12 @@
 - Новый CI run `49524810410` создан на code HEAD `e09e35fc62355f40ad3957d19c659b9c527063ce`; на момент записи выполняется. Run `49524781856` для промежуточного dependency-only commit был отменён следующим push и не считается проверкой.
 - Ограничение теста: проверяется реальный OpenMLS persistent storage object (signing keypair), но ещё не полная сериализация и восстановление `MlsGroup` с epoch secrets/tree/ratchets. До отдельного group-state roundtrip теста нельзя подключать пользовательские MLS группы и аккаунтные ключи.
 - Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
+
+
+## 15 декабря 2026 — OpenMLS key persistence test прошёл CI
+
+- CI run `49524810410` проверяет code HEAD `e09e35fc62355f40ad3957d19c659b9c527063ce`.
+- Шаг 7 `Test native OpenMLS ciphersuite and SQLCipher dependency foundation` завершился SUCCESS. Включённый тест `openmls_signature_key_persists_across_sqlcipher_reopen` успешно сохраняет signing keypair штатным OpenMLS storage API в SQLCipher и восстанавливает его после закрытия/повторного открытия базы; совпадают public key и подпись.
+- На момент записи шаг 8 `Test OPAQUE Rust core and compile Android arm64 JNI library` ещё выполняется; остальные шаги ожидают. Весь run пока НЕ считать успешным.
+- Изучен официальный OpenMLS 0.9.0 API для следующего теста: `MlsGroupBuilder::build` сохраняет группу через штатный storage API; `MlsGroup::load` предназначен для восстановления. Следующий кодовый шаг после завершения CI — тест полной persistence roundtrip группы с проверкой epoch exporter secret и ratchet tree, без подключения пользовательских данных.
+- Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
