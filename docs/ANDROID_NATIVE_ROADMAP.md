@@ -1,0 +1,38 @@
+# SKY Messenger — Native Android roadmap (23 stages)
+
+**Scope:** only the native Android application in branch \`native/android-kotlin-foundation-2026-12-14\`.
+Do not modify Web/PWA, desktop, VDS, server, API contracts, database schema, production, DNS, or secrets.
+The final signed APK is stage 23. Intermediate CI debug compilation is only a validation check; it is not a release APK or user delivery.
+
+## Stages
+
+1. **Repository and API audit** — inspect Android architecture, existing VDS contracts, identity, signing, CI and data-preservation rules. Status: complete (source audit; live API feature status still needs read-only verification).
+2. **Native visual foundation** — premium SKY palette, fixed bottom navigation, top actions, responsive native layout. Status: implemented; CI pending.
+3. **Themes and settings shell** — light/dark/SKY themes persisted locally; Telegram-inspired settings categories. Status: implemented; individual advanced controls remain to be wired.
+4. **Native session login and restore** — use existing OPAQUE login, protected session store, current-account restore. Status: implemented; CI pending.
+5. **Native OPAQUE registration** — existing start/finish API, encrypted profile and key envelopes, 12-word recovery phrase, verification of words 3/5/11 before account creation. Status: implemented; CI pending; no live registration request sent.
+6. **Device identity lifecycle** — register current device using existing Android Keystore identity, verify session persistence, manage device sessions without deleting aliases. Status: partially present in repository; UI/API integration pending.
+7. **Contacts and user search** — load contacts, search by public ID, profile cards and contact requests using existing endpoints. Status: read-only contacts list started; search/actions pending.
+8. **Direct conversation creation** — open existing direct conversations through current API; preserve contact and block rules. Status: pending.
+9. **Safe native MLS store initialization** — create only when absent, use SQLCipher and account/device-derived key, never overwrite existing stores. Status: pending.
+10. **OpenMLS signing identity** — integrate device-scoped signing identity and persistent MLS credential handling. Status: pending.
+11. **MLS KeyPackage lifecycle** — generate, publish, fetch, validate and rotate packages using existing endpoints. Status: transport repository exists; native generation pending.
+12. **MLS group creation and joining** — create groups, process Welcome, maintain epochs and membership. Status: pending.
+13. **MLS message encryption/decryption** — real application messages only; no plaintext or fake message path. Status: pending.
+14. **Chat history and receipts** — load/decrypt history, send/read/delivery receipts and live updates. Status: pending.
+15. **Groups and group administration** — group metadata, invites, membership and permissions through existing API. Status: pending.
+16. **Files, photos, video and voice messages** — encrypted media flow, upload/download, previews and limits. Status: pending.
+17. **Push notifications** — Android notification channels, unread badges, secure notification payloads and tap routing. Status: pending.
+18. **Security and device settings** — PIN/biometric lock, active sessions, blocked users, privacy controls. Status: settings shell exists; functional controls pending.
+19. **Call protocol verification** — verify the actual VDS ICE/signaling endpoints read-only; do not infer support from Web UI code alone. Status: pending; current branch server source does not expose a complete call signaling route.
+20. **Native audio/video calls** — integrate Android WebRTC only after stage 19 confirms a compatible existing signaling service. Status: pending.
+21. **Stories and bots** — implement only where the existing API supports them; otherwise document the server dependency and do not fake it. Status: pending.
+22. **Device regression and upgrade validation** — test on Samsung Galaxy S24 FE, install over existing APK, preserve account/data/Keystore aliases, exercise all supported flows. Status: pending.
+23. **Final signed APK** — release build, verify signature/version/update compatibility, publish APK and release report. Status: not started; must remain the last stage.
+
+## Current checkpoint
+
+- Current implementation commits are recorded in \`docs/WORK_LOG.md\`.
+- Last Android code checkpoint: \`72ff234fcf263efed427743dbfc39dfcc9c7d781\`.
+- CI run for that code checkpoint: \`49544036027\`; do not mark stages 2–5 validated until it completes successfully.
+- Do not merge to \`main\` or change production without explicit approval.
