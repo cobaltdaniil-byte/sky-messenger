@@ -32,6 +32,24 @@ Android-приложение должно быть самостоятельны�
 
 До реализации UI необходимо доказать, что выбранный нативный MLS engine обменивается RFC 9420 wire messages с текущим SKY/ts-mls клиентом: KeyPackage, Welcome, Commit и Application. Нужны двусторонние interoperability fixtures, проверка epoch и signature/credential validation. Нельзя считать простую компиляцию Rust-библиотеки доказательством MLS-совместимости. После этого реализуются нативное зашифрованное состояние и атомарные outbox/inbox переходы, затем Kotlin transport, экраны и физическая двухустройственная приёмка. Web-версия, ПК-клиент, сервер и VDS не изменяются.
 
+## Подтверждённый контракт существующего VDS backend — 15 декабря 2026
+
+По исходникам выбранной ветки подтверждено, что нативный auth-клиент обращается к `https://msg.cobaltinc.ru`. VDS entrypoint `server/index.ts` требует `DATABASE_URL`, создаёт PostgreSQL Pool и передаёт его через `PostgresD1Database`; status сообщает `stage: vds-postgresql` и `database: postgresql`. Следовательно, Android-клиент должен использовать HTTP API этого backend и существующие PostgreSQL-данные. APK не получает `DATABASE_URL`, DB credentials или прямой сетевой доступ к PostgreSQL.
+
+### HTTP API, проверенный по реализации сервера
+
+- Авторизация: `GET /api/v1/status`, OPAQUE `POST /api/v1/auth/login/start` и `/login/finish`, текущая сессия `GET /api/v1/auth/me`; сервер выдаёт Secure + HttpOnly + SameSite=Strict cookie `__Host-sky_session`. Нативный `SkyNativeAuthRepository` уже выполняет этот flow и сохраняет cookie через AndroidKeyStore-backed `SkySessionStore`.
+- Контакты: `GET /api/v1/contacts` — список запросов/контактов аккаунта.
+- Список чатов: `GET /api/v1/conversations` — direct/group metadata, member count и время последнего сообщения.
+- Legacy encrypted-envelope history: `GET /api/v1/conversations/{id}/messages?before={timestamp}&limit={1..100}` — возвращает `envelope_json` как opaque encrypted envelope. Важная особенность существующего endpoint: GET также отмечает подходящие сообщения как delivered. Этот JSON envelope не является MLS TLS wire packet.
+- MLS transport — отдельный протокол: KeyPackage endpoints и `/api/v1/conversations/{id}/mls/deliveries` для opaque binary KeyPackage/Welcome/Commit/Application deliveries, polling и ack. MLS transport подписывает запросы активным Ed25519 device key; обычная account session cookie не заменяет device proof-of-possession. Нативный Kotlin signing/MLS transport ещё не подключён и не должен отправлять такие запросы только с cookie.
+
+### Состояние нативной интеграции
+
+- `SkyNativeMessagingRepository.kt` добавляет read-only Kotlin доступ к существующим `contacts`, `conversations` и legacy encrypted-envelope history через тот же VDS API и сохранённую session cookie. Запросы ограничены GET, UUID, page size и размером ответа.
+- Это первый слой интеграции с данными, а не готовая MLS-переписка: он не расшифровывает envelope, не создаёт MLS state и не читает/обрабатывает MLS deliveries. Для реальной переписки обязательны нативный RFC 9420 engine, device-signed MLS transport и сохранение durable state/outbox/inbox.
+- Сервер, PostgreSQL schema/data, VDS configuration, DNS и production этим изменением не затрагиваются.
+
 ## Следующие этапы
 
 1. **OPAQUE JNI.** Собрать Rust cryptographic core для Android с точной конфигурацией действующего @serenity-kit/opaque 1.1.0, вызвать его из Kotlin через JNI. Не менять существующий сервер и не переводить браузерную версию.
