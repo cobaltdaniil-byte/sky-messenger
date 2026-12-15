@@ -11,6 +11,28 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 
+internal object SkyNativeMlsKeyPackageProof {
+    fun attestationPayload(
+        accountPublicId: String,
+        deviceId: String,
+        packageId: String,
+        digest: String,
+    ): ByteArray {
+        require(Regex("^(?:1|[0-9]{9})$").matches(accountPublicId)) { "invalid_account_id" }
+        require(UUID_PATTERN.matches(deviceId) && UUID_PATTERN.matches(packageId)) { "invalid_key_package_id" }
+        require(Regex("^[A-Za-z0-9_-]{43}$").matches(digest)) { "invalid_key_package_digest" }
+        return listOf(
+            "SKY-MLS-KEYPACKAGE-ATTESTATION-v1",
+            accountPublicId,
+            deviceId,
+            packageId,
+            digest,
+        ).joinToString("\\n").toByteArray(StandardCharsets.UTF_8)
+    }
+
+    private val UUID_PATTERN = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
+}
+
 internal object SkyNativeDeviceProof {
     fun registrationPayload(accountPublicId: String, deviceId: String, publicKeyBase64Url: String, challenge: String): ByteArray =
         listOf("SKY-DEVICE-REGISTRATION-v1", accountPublicId, deviceId, publicKeyBase64Url, challenge)
@@ -119,6 +141,17 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
             publicKey.fill(0)
             // Do not clear the session or local identity on network/registration errors.
         }
+    }
+
+    /** Signs a domain-separated protocol payload with the existing device key. */
+    fun signDevicePayload(accountPublicId: String, payload: ByteArray): ByteArray {
+        if (!ACCOUNT_PATTERN.matches(accountPublicId) || payload.isEmpty() || payload.size > MAX_SIGNED_PAYLOAD_BYTES) {
+            throw SkyNativeDeviceRegistrationException("device_signing_payload_invalid")
+        }
+        val identity = identityStore.read(accountPublicId)
+            ?: throw SkyNativeDeviceRegistrationException("device_not_registered")
+        val scope = NativeDeviceKeyScope(accountPublicId, identity.deviceId)
+        return keyStore.sign(scope, identity.handle, payload)
     }
 
     /**
