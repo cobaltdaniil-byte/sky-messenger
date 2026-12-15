@@ -1,0 +1,121 @@
+name: VDS Codex agent preflight
+
+on:
+  push:
+    branches:
+      - ops/vds-codex-agent-2026-12-15
+    paths:
+      - .github/workflows/vds-codex-agent-preflight.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vds-codex-agent-preflight
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Read-only VDS capacity and access check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate SSH settings and install sshpass
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "${VPS_ROOT_PASSWORD:-}" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || {
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          }
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify provider-confirmed SSH host identity
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS SSH host identity verified."
+
+      - name: Inspect VDS without changing it
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== HOST ==="
+          . /etc/os-release
+          printf 'OS=%s %s\n' "$ID" "$VERSION_ID"
+          printf 'KERNEL=%s\n' "$(uname -r)"
+          printf 'ARCH=%s\n' "$(uname -m)"
+          printf 'CPU_CORES=%s\n' "$(nproc)"
+          echo "=== MEMORY ==="
+          free -h
+          echo "=== DISK ==="
+          df -h / /opt /var 2>/dev/null | awk '!seen[$1 FS $6]++'
+          echo "=== RUNTIME ==="
+          printf 'NODE=%s\n' "$(node --version 2>/dev/null || echo missing)"
+          printf 'NPM=%s\n' "$(npm --version 2>/dev/null || echo missing)"
+          printf 'GIT=%s\n' "$(git --version 2>/dev/null || echo missing)"
+          printf 'JAVA=%s\n' "$(java -version 2>&1 | head -n 1 || echo missing)"
+          printf 'GRADLE=%s\n' "$(gradle --version 2>/dev/null | grep -m1 '^Gradle ' || echo missing)"
+          printf 'CODEX=%s\n' "$(command -v codex 2>/dev/null || echo not-installed)"
+          printf 'DOCKER=%s\n' "$(docker --version 2>/dev/null || echo unavailable)"
+          echo "=== SKY SERVICE ==="
+          printf 'SKY_SERVICE_STATE=%s\n' "$(systemctl is-active sky-messenger 2>/dev/null || echo unknown)"
+          systemctl show sky-messenger --property=ActiveState,MemoryCurrent,CPUUsageNSec --no-pager 2>/dev/null || true
+          echo "=== USERS AND DIRECTORY PERMISSIONS ==="
+          id skyapp 2>/dev/null || echo "SKYAPP_USER=missing"
+          id skyagent 2>/dev/null || echo "SKYAGENT_USER=missing"
+          for path in /opt/sky-messenger /opt/sky-messenger/vds-migration /etc/sky-messenger /opt/sky-agent; do
+            if [[ -e "$path" ]]; then
+              stat -c 'PATH=%n OWNER=%U GROUP=%G MODE=%a TYPE=%F' "$path"
+            else
+              printf 'PATH=%s STATE=missing\n' "$path"
+            fi
+          done
+          echo "=== TOP MEMORY PROCESSES ==="
+          ps -eo comm,rss --sort=-rss | head -n 8
+          echo "=== RESULT ==="
+          echo "READ_ONLY_PREFLIGHT_COMPLETED"
+          REMOTE
