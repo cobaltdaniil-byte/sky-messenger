@@ -40,18 +40,20 @@ internal class SkySessionStore(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             cipher.updateAAD(aad)
-            ciphertext = cipher.doFinal(plaintext)
+            val ciphertextBytes = cipher.doFinal(plaintext)
+            ciphertext = ciphertextBytes
 
             val iv = cipher.iv
             require(iv.size == GCM_IV_BYTES) { "Unexpected AndroidKeyStore IV length." }
 
-            record = ByteArray(1 + iv.size + ciphertext.size)
-            record[0] = FORMAT_VERSION
-            iv.copyInto(record, 1)
-            ciphertext.copyInto(record, 1 + iv.size)
+            val recordBytes = ByteArray(1 + iv.size + ciphertextBytes.size)
+            record = recordBytes
+            recordBytes[0] = FORMAT_VERSION
+            iv.copyInto(recordBytes, 1)
+            ciphertextBytes.copyInto(recordBytes, 1 + iv.size)
 
             FileOutputStream(temporary).use { output ->
-                output.write(record)
+                output.write(recordBytes)
                 output.fd.sync()
             }
             Files.move(
@@ -78,25 +80,28 @@ internal class SkySessionStore(context: Context) {
         var ciphertext: ByteArray? = null
 
         try {
-            record = sessionFile.readBytes()
+            val recordBytes = sessionFile.readBytes()
+            record = recordBytes
             if (
-                record.size !in (1 + GCM_IV_BYTES + GCM_TAG_BYTES)..MAX_RECORD_BYTES ||
-                record[0] != FORMAT_VERSION
+                recordBytes.size !in (1 + GCM_IV_BYTES + GCM_TAG_BYTES)..MAX_RECORD_BYTES ||
+                recordBytes[0] != FORMAT_VERSION
             ) {
                 throw IllegalStateException("Stored SKY session record is invalid.")
             }
 
-            iv = record.copyOfRange(1, 1 + GCM_IV_BYTES)
-            ciphertext = record.copyOfRange(1 + GCM_IV_BYTES, record.size)
+            val ivBytes = recordBytes.copyOfRange(1, 1 + GCM_IV_BYTES)
+            iv = ivBytes
+            val ciphertextBytes = recordBytes.copyOfRange(1 + GCM_IV_BYTES, recordBytes.size)
+            ciphertext = ciphertextBytes
 
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
                 getOrCreateKey(),
-                GCMParameterSpec(GCM_TAG_BITS, iv),
+                GCMParameterSpec(GCM_TAG_BITS, ivBytes),
             )
             cipher.updateAAD(aad)
-            plaintext = cipher.doFinal(ciphertext)
+            plaintext = cipher.doFinal(ciphertextBytes)
 
             val value = String(plaintext, StandardCharsets.US_ASCII)
             if (!COOKIE_PATTERN.matches(value)) {
