@@ -3057,3 +3057,13 @@
 - GitHub Actions still did not return a run for the source-fix commit or the workflow-comment commit through the available run lookup. CI remains unverified; no success is claimed.
 - A temporary draft PR #26 was opened to try to trigger checks. The repository's Cloudflare GitHub integration automatically created a **Preview deployment** for commit `59ab98a415b1fd4fd0ef4d7e55f41e24fbafe9c3` (deployment ID `1cc4eb2b-70b2-489d-83a9-0f1021f1931f`, workers.dev preview URL). This was unintended; PR #26 was immediately closed and was never merged. The preview is not production. Its automatic teardown after PR closure has not been verified; do not claim it was removed. No VDS, database, production Worker, or main branch change was made by the workflow itself.
 - No further PRs should be opened for CI triggering because this repository's Cloudflare integration deploys PR previews. Use a push-triggered native workflow or a verified manual workflow-dispatch capability instead.
+
+
+
+### 2026-12-15 — MLS signer callback revalidation hardening
+
+- Re-inspected the Kotlin MLS signing callback and found that the registered Ed25519 public key was checked only when the callback object was constructed. The signing method reloaded the scoped handle but did not re-check that the current AndroidKeyStore public key still matched the registered credential.
+- Hardened `SkyNativeMlsSigningCallback`: it now pins the expected device UUID and public key at construction, then re-reads the encrypted identity record and AndroidKeyStore public key immediately before every signature. A changed device identity or mismatched/missing key fails closed. The private key remains non-exportable and is never passed into Rust.
+- Source commit: `07c36678b4d494e0a97120e9aa1807d4e8c0c783`; callback file blob verified as `5bb723441d968d2bc101a2ede828812c426916fe`.
+- CI run `49638243903` was observed for workflow-comment commit `0f92dde0eb09a2239f57a2f21c43352206819390`; at last inspection OpenMLS/SQLCipher passed, while OPAQUE Rust + ARM64 JNI compilation was still running. A separate push-triggered run for this callback hardening commit must be checked before claiming validation.
+- This is source hardening only. No live user identity was signed with, deleted, rotated, or revoked; no KeyPackage was generated or published; no APK packaging, VDS/server/database/production changes, Web/PWA/desktop changes, or main merge.
