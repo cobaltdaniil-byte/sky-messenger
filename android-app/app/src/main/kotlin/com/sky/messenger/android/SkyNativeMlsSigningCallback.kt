@@ -4,11 +4,15 @@ package com.sky.messenger.android
  * JNI callback for OpenMLS signing. It resolves the persisted account/device
  * handle for each operation and delegates directly to AndroidKeyStore.
  * The private key is never copied into Rust or application-managed storage.
+ *
+ * The narrow function boundary also permits deterministic JVM tests without
+ * mocking AndroidKeyStore or touching a live device identity.
  */
 internal class SkyNativeMlsSigningCallback(
     private val accountPublicId: String,
-    private val identityStore: SkyNativeDeviceIdentityStore,
-    private val keyStore: SkyDeviceSigningKeyStore,
+    private val readIdentity: () -> StoredNativeDeviceIdentity?,
+    private val readPublicKey: (StoredNativeDeviceIdentity) -> ByteArray,
+    private val signWithKeyStore: (StoredNativeDeviceIdentity, ByteArray) -> ByteArray,
     expectedRegisteredPublicKey: ByteArray,
 ) {
     private val expectedDeviceId: String
@@ -18,7 +22,7 @@ internal class SkyNativeMlsSigningCallback(
         require(expectedPublicKey.size == 32) {
             "mls_registered_device_public_key_invalid"
         }
-        val identity = identityStore.read(accountPublicId)
+        val identity = readIdentity()
             ?: throw IllegalStateException("mls_registered_device_identity_missing")
         expectedDeviceId = identity.deviceId
         verifyCurrentRegisteredKey(identity)
@@ -29,7 +33,7 @@ internal class SkyNativeMlsSigningCallback(
         require(payload.isNotEmpty() && payload.size <= MAX_SIGNED_PAYLOAD_BYTES) {
             "mls_signing_payload_invalid"
         }
-        val identity = identityStore.read(accountPublicId)
+        val identity = readIdentity()
             ?: throw IllegalStateException("mls_registered_device_identity_missing")
         check(identity.deviceId == expectedDeviceId) {
             "mls_registered_device_identity_changed"
@@ -39,18 +43,11 @@ internal class SkyNativeMlsSigningCallback(
         // signature. This prevents a stale callback from signing with a key
         // that no longer matches the registered device credential.
         verifyCurrentRegisteredKey(identity)
-        return keyStore.sign(
-            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
-            identity.handle,
-            payload,
-        )
+        return signWithKeyStore(identity, payload)
     }
 
     private fun verifyCurrentRegisteredKey(identity: StoredNativeDeviceIdentity) {
-        val actual = keyStore.publicKey(
-            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
-            identity.handle,
-        )
+        val actual = readPublicKey(identity)
         try {
             check(actual.contentEquals(expectedPublicKey)) {
                 "mls_registered_device_public_key_mismatch"
