@@ -27,6 +27,11 @@ class SkyNativeLoginResult internal constructor(
     val recoveryConfigured: Boolean,
 )
 
+class SkyNativeRecoveryResult internal constructor(
+    val account: SkyNativeAccount,
+    val privateProfileEnvelope: String,
+)
+
 private data class SkyApiReply(
     val body: JSONObject,
     val headers: Map<String, List<String>>,
@@ -45,6 +50,8 @@ class SkyNativeAuthRepository(
 ) {
     private val sessionStore = SkySessionStore(context.applicationContext)
     private val masterKeyStore = SkyAccountMasterKeyStore(context.applicationContext)
+    private val recoveryPhrases = SkyRecoveryPhrase(context.applicationContext)
+    private val recoverySigning = SkyRecoverySigning(recoveryPhrases)
 
     fun login(login: String, password: CharArray): SkyNativeLoginResult {
         try {
@@ -127,6 +134,95 @@ class SkyNativeAuthRepository(
             }
         } finally {
             password.fill('\u0000')
+        }
+    }
+
+
+    /**
+     * Passwordless recovery. The phrase never leaves the device: native BIP-39
+     * derives the recovery seed, Rust JNI signs the one-time Ed25519 challenge,
+     * and Android opens the returned recovery envelope locally.
+     */
+    fun recover(login: String, recoveryPhrase: String): SkyNativeRecoveryResult {
+        var seed: ByteArray? = null
+        var masterKey: ByteArray? = null
+        try {
+            if (login.isBlank() || login.length > 256) {
+                throw SkyNativeAuthException("invalid_login")
+            }
+            if (!recoveryPhrases.isValid(recoveryPhrase)) {
+                throw SkyNativeAuthException("recovery_phrase_invalid")
+            }
+
+            val status = request("GET", "/api/v1/status", useStoredSession = false).body
+            val features = status.optJSONObject("features")
+                ?: throw SkyNativeAuthException("invalid_server_status")
+            if (
+                !status.optBoolean("authenticationConfigured", false) ||
+                !features.optBoolean("authentication", false)
+            ) {
+                throw SkyNativeAuthException("authentication_not_available")
+            }
+
+            val challenge = request(
+                "POST",
+                "/api/v1/auth/recovery/start",
+                JSONObject().put("login", login),
+                useStoredSession = false,
+            ).body
+            val expiresInSeconds = challenge.optLong("expiresInSeconds", 0L)
+            val deadline = System.currentTimeMillis() + expiresInSeconds * 1000L
+            if (expiresInSeconds <= 0L || expiresInSeconds > 300L) {
+                throw SkyNativeAuthException("recovery_challenge_invalid")
+            }
+
+            val challengeId = challenge.getString("challengeId")
+            val challengeNonce = challenge.getString("challengeNonce")
+            val signature = recoverySigning.signChallenge(
+                recoveryPhrase,
+                challengeId,
+                challengeNonce,
+            )
+            if (System.currentTimeMillis() >= deadline) {
+                throw SkyNativeAuthException("recovery_challenge_expired")
+            }
+
+            val recovered = request(
+                "POST",
+                "/api/v1/auth/recovery/finish",
+                JSONObject()
+                    .put("challengeId", challengeId)
+                    .put("signature", signature),
+                useStoredSession = false,
+            )
+            val cookie = readSessionCookie(recovered.headers)
+                ?: throw SkyNativeAuthException("session_cookie_missing")
+            sessionStore.save(cookie)
+
+            try {
+                val authenticated = request("GET", "/api/v1/auth/me", useStoredSession = true).body
+                val account = parseAccount(authenticated.optJSONObject("account"))
+                seed = recoveryPhrases.deriveSeed(recoveryPhrase)
+                masterKey = try {
+                    SkyEnvelopeCrypto.restoreMasterKeyFromRecovery(
+                        seed,
+                        recovered.body.getString("recoveryKeyEnvelope"),
+                    )
+                } catch (_: Exception) {
+                    throw SkyNativeAuthException("account_master_key_restore_failed")
+                }
+                masterKeyStore.save(account.id, masterKey)
+                return SkyNativeRecoveryResult(
+                    account = account,
+                    privateProfileEnvelope = recovered.body.getString("privateProfileEnvelope"),
+                )
+            } catch (error: Exception) {
+                sessionStore.clear()
+                throw error
+            }
+        } finally {
+            seed?.fill(0)
+            masterKey?.fill(0)
         }
     }
 
