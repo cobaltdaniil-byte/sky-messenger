@@ -14,4 +14,8 @@ internal object SkyNativeMlsNative {
 
     @JvmStatic
     external fun inspectExistingStore(databasePath: String, sqlCipherKey: ByteArray): String
+
+    /** Creates a brand-new encrypted database and fails without touching an existing path. */
+    @JvmStatic
+    external fun initializeNewStore(databasePath: String, sqlCipherKey: ByteArray): String
 }
