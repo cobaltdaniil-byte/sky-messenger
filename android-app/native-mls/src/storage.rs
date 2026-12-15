@@ -59,14 +59,16 @@ impl SkyMlsSqliteProvider {
             return Err("storage_not_empty".to_owned());
         }
 
-        let mut storage =
-            SqliteStorageProvider::<SkyJsonCodec, Connection>::new(connection);
-        storage
-            .run_migrations()
-            .map_err(|_| "openmls_storage_migration_failed".to_owned())?;
+        let mut connection = connection;
+        {
+            let mut migrations =
+                SqliteStorageProvider::<SkyJsonCodec, &mut Connection>::new(&mut connection);
+            migrations
+                .run_migrations()
+                .map_err(|_| "openmls_storage_migration_failed".to_owned())?;
+        }
 
-        storage
-            .connection()
+        connection
             .execute_batch(&format!(
                 "CREATE TABLE {SKY_STORAGE_META_TABLE} (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -77,6 +79,7 @@ impl SkyMlsSqliteProvider {
             ))
             .map_err(|_| "storage_marker_create_failed".to_owned())?;
 
+        let storage = SqliteStorageProvider::<SkyJsonCodec, Connection>::new(connection);
         Ok(Self {
             crypto: RustCrypto::default(),
             storage,
