@@ -4,6 +4,7 @@ use openmls_traits::OpenMlsProvider;
 use serde::{de::DeserializeOwned, Serialize};
 use rusqlite::OpenFlags;
 use std::fmt::Write as FmtWrite;
+use std::fs::OpenOptions;
 use std::path::Path;
 use zeroize::Zeroize;
 
@@ -39,7 +40,7 @@ impl SkyMlsSqliteProvider {
             write!(&mut hex_key, "{byte:02x}")
                 .map_err(|_| "storage_key_encoding_failed".to_owned())?;
         }
-        let mut pragma = format!("PRAGMA key = \\"x'{hex_key}'\\";");
+        let mut pragma = format!("PRAGMA key = \"x'{hex_key}'\";");
         let apply_result = connection.execute_batch(&pragma);
         pragma.zeroize();
         hex_key.zeroize();
@@ -52,15 +53,28 @@ impl SkyMlsSqliteProvider {
         path: impl AsRef<Path>,
         key: &[u8; 32],
     ) -> Result<Self, String> {
-        let connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_EXCLUSIVE,
-        )
-        .map_err(|_| "storage_new_database_create_failed".to_owned())?;
-        Self::apply_key(&connection, key)?;
-        Self::initialize_keyed_connection(connection)
+        // Atomically reserve a new path; rusqlite 0.37 does not expose
+        // SQLITE_OPEN_EXCLUSIVE, so use create_new before opening without CREATE.
+        let path = path.as_ref();
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|_| "storage_new_database_create_failed".to_owned())?;
+        drop(file);
+
+        let initialized = (|| {
+            let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .map_err(|_| "storage_new_database_open_failed".to_owned())?;
+            Self::apply_key(&connection, key)?;
+            Self::initialize_keyed_connection(connection)
+        })();
+
+        if initialized.is_err() {
+            // Safe: this invocation exclusively created the file.
+            let _ = std::fs::remove_file(path);
+        }
+        initialized
     }
 
     /// Open an existing encrypted database without SQLITE_OPEN_CREATE.
