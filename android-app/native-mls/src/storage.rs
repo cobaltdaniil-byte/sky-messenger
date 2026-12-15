@@ -75,7 +75,7 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openmls_traits::storage::StorageProvider;
+    use openmls_traits::crypto::OpenMlsCrypto;
 
     #[test]
     fn provider_initializes_openmls_schema_only_on_sqlcipher_connection() {
