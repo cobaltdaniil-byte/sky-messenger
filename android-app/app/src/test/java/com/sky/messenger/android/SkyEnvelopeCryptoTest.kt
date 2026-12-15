@@ -1,6 +1,7 @@
 package com.sky.messenger.android
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import java.util.Base64
