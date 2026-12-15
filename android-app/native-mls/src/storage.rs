@@ -87,10 +87,7 @@ mod tests {
         let provider = SkyMlsSqliteProvider::from_keyed_connection(connection)
             .expect("initialize encrypted OpenMLS storage");
 
-        let tables: i64 = provider
-            .storage()
-            .connection_for_test_placeholder();
-        let _ = tables;
+        assert!(provider.crypto().supports(crate::sky_ciphersuite()).is_ok());
     }
 
     #[test]
