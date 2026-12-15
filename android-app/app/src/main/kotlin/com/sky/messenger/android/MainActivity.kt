@@ -27,6 +27,10 @@ class MainActivity : Activity() {
     private var serverStatus = "Проверяем соединение…"
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var contacts: List<SkyNativeContact> = emptyList()
+    private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
+    private var devicesLoading = false
+    private var deviceRegistrationLoading = false
+    private var devicesError: String? = null
     private var loading = false
     private var account: SkyNativeAccount? = null
     private var authChecking = true
@@ -224,9 +228,43 @@ class MainActivity : Activity() {
                 info("Активные сеансы", "Управление требует подтверждённого API.", "Аккаунт")
             }
             "Устройства" -> {
-                note(parent, "Здесь будет список зарегистрированных устройств. В проекте уже есть основа регистрации устройства через Android Keystore.")
-                info("Это устройство", "Android · локальный ключ хранится в Android Keystore.", "Текущее устройство")
-                info("Другие устройства", "Список появится после подключения API управления устройствами.", "Устройства")
+                note(parent, "Устройства привязаны к вашему аккаунту. Ключ подписи хранится в Android Keystore и не покидает телефон.")
+                if (devicesLoading) {
+                    info("Обновляем список", "Получаем зарегистрированные устройства аккаунта.", "Защищённое соединение")
+                }
+                devicesError?.let { info("Не удалось загрузить устройства", it, "Проверка") }
+                registeredDevices.forEach { device ->
+                    val current = device.isCurrentDevice
+                    val revoked = device.revokedAt != null
+                    val title = when {
+                        current -> "Это устройство"
+                        revoked -> "Отозванное устройство"
+                        else -> "Другое устройство"
+                    }
+                    val subtitle = "Ключ: " + device.fingerprint.take(12) + "… · " +
+                        if (revoked) "доступ отозван" else if (current) "текущая сессия" else "последняя активность: " + device.lastSeenAt
+                    parent.addView(row("▣", title, subtitle,
+                        if (current) "Текущее" else if (revoked) "Отозвано" else "Отозвать") {
+                        if (!current && !revoked) {
+                            android.app.AlertDialog.Builder(this)
+                                .setTitle("Отозвать устройство?")
+                                .setMessage("Это устройство потеряет доступ к аккаунту SKY. Отменить действие после отзыва нельзя.")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Отозвать") { _, _ -> revokeRegisteredDevice(device.id) }
+                                .show()
+                        }
+                    })
+                }
+                val currentRegistered = registeredDevices.any { it.isCurrentDevice && it.revokedAt == null }
+                if (!currentRegistered) {
+                    parent.addView(primary(
+                        if (deviceRegistrationLoading) "Регистрируем устройство…" else "Зарегистрировать это устройство",
+                    ) { registerCurrentDevice() })
+                } else {
+                    val current = registeredDevices.first { it.isCurrentDevice && it.revokedAt == null }
+                    info("Текущее устройство", "Зарегистрировано · ключ " + current.fingerprint.take(16) + "…", "Android Keystore")
+                }
+                parent.addView(primary(if (devicesLoading) "Обновляем…" else "Обновить список устройств") { loadDevices() })
             }
             "Аккаунт" -> {
                 note(parent, "Данные профиля будут загружаться из авторизованного аккаунта. Номер телефона не показывается другим пользователям без разрешения.")
@@ -603,7 +641,94 @@ class MainActivity : Activity() {
     }
 
     private fun note(parent: LinearLayout, message: String) { parent.addView(info("Информация", message, "SKY")) }
-    private fun openSettings(page: String) { tab = Tab.SETTINGS; settingsPage = page; render() }
+    private fun openSettings(page: String) {
+        tab = Tab.SETTINGS
+        settingsPage = page
+        render()
+        if (page == "Устройства") loadDevices()
+    }
+
+    private fun loadDevices() {
+        val currentAccount = account ?: return
+        if (devicesLoading) return
+        devicesLoading = true
+        devicesError = null
+        render()
+        worker.execute {
+            try {
+                val result = SkyNativeDeviceRegistrationRepository(this).listDevices(currentAccount.id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    registeredDevices = result
+                    devicesLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    devicesLoading = false
+                    devicesError = error.message ?: "Не удалось получить список устройств."
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun registerCurrentDevice() {
+        val currentAccount = account ?: return
+        if (deviceRegistrationLoading) return
+        deviceRegistrationLoading = true
+        devicesError = null
+        render()
+        worker.execute {
+            try {
+                val repository = SkyNativeDeviceRegistrationRepository(this)
+                repository.ensureRegistered(currentAccount.id)
+                val result = repository.listDevices(currentAccount.id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    registeredDevices = result
+                    deviceRegistrationLoading = false
+                    devicesLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    deviceRegistrationLoading = false
+                    devicesError = error.message ?: "Не удалось зарегистрировать это устройство."
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun revokeRegisteredDevice(deviceId: String) {
+        val currentAccount = account ?: return
+        if (devicesLoading) return
+        devicesLoading = true
+        devicesError = null
+        render()
+        worker.execute {
+            try {
+                SkyNativeDeviceRegistrationRepository(this).revokeDevice(currentAccount.id, deviceId)
+                val result = SkyNativeDeviceRegistrationRepository(this).listDevices(currentAccount.id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    registeredDevices = result
+                    devicesLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    devicesLoading = false
+                    devicesError = error.message ?: "Не удалось отозвать устройство."
+                    render()
+                }
+            }
+        }
+    }
 
     private fun hero(title: String, subtitle: String, symbol: String): View {
         val card = hCard(c.soft)
