@@ -27,7 +27,7 @@ internal object SkyNativeMlsKeyPackageProof {
             deviceId,
             packageId,
             digest,
-        ).joinToString("\\n").toByteArray(StandardCharsets.UTF_8)
+        ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
     }
 
     private val UUID_PATTERN = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
