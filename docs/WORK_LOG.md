@@ -2643,3 +2643,6 @@
 - Android CI расширен отдельным `cargo test` для native MLS crate до OPAQUE build. Коммиты: manifest `837858642856b32c55b5777af4f48cb9885028bd`, crate source `37638559e857e76307f8e1f8d131e648ef149170`, workflow `8e9b6abc4b0db6b819a2cdffd3ea3acbdcdd0c9c`.
 - Следующий gate — получить фактический CI результат по OpenMLS + SQLCipher dependency build. После этого реализовать persistent encrypted storage/provider и AndroidKeyStore-backed Signer callback; не подключать UI до двусторонних ts-mls interop tests.
 - Этап 18/23 остаётся открытым (package/signing/data identity); этап 19 частично реализован. APK не устанавливался и не выдавался; Web/PWA, VDS/backend, PostgreSQL и production не изменялись.
+
+
+- Дополнительная сверка официальной документации OpenMLS 0.9.0 подтвердила, что `Ciphersuite` — `#[repr(u16)]` enum с кодом `0x0001`. Тест crate использует явное enum cast `as u16`, а не несуществующее предположение о `From<Ciphersuite>`. Исправление commit `b54e4d66f844c22b092624f583e00cf1884a5b55`. OpenMLS 0.9.0 также требует Rust 1.91; workflow использует текущий stable toolchain, это будет проверено CI.
