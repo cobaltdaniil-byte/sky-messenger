@@ -1,6 +1,5 @@
 package com.sky.messenger.android
 
-import android.util.Base64
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -16,8 +15,15 @@ class SkyOpaqueException(
 class SkyOpaqueClient(
     private val pinnedServerPublicKey: String,
 ) {
+    companion object {
+        fun fromBuildConfiguration(): SkyOpaqueClient =
+            SkyOpaqueClient(BuildConfig.OPAQUE_SERVER_PUBLIC_KEY)
+    }
+
     fun startRegistration(password: CharArray): JSONObject =
-        invoke("startRegistration", JSONObject().put("password", String(password)))
+        withPassword(password) { secret ->
+            invoke("startRegistration", JSONObject().put("password", secret))
+        }
 
     fun finishRegistration(
         password: CharArray,
@@ -26,19 +32,23 @@ class SkyOpaqueClient(
         responseServerStaticPublicKey: String,
     ): JSONObject {
         requirePinnedServerKey(responseServerStaticPublicKey)
-        val result = invoke(
-            "finishRegistration",
-            JSONObject()
-                .put("password", String(password))
-                .put("clientRegistrationState", clientRegistrationState)
-                .put("registrationResponse", registrationResponse),
-        )
+        val result = withPassword(password) { secret ->
+            invoke(
+                "finishRegistration",
+                JSONObject()
+                    .put("password", secret)
+                    .put("clientRegistrationState", clientRegistrationState)
+                    .put("registrationResponse", registrationResponse),
+            )
+        }
         requirePinnedServerKey(result.getString("serverStaticPublicKey"))
         return result
     }
 
     fun startLogin(password: CharArray): JSONObject =
-        invoke("startLogin", JSONObject().put("password", String(password)))
+        withPassword(password) { secret ->
+            invoke("startLogin", JSONObject().put("password", secret))
+        }
 
     fun finishLogin(
         password: CharArray,
@@ -47,15 +57,29 @@ class SkyOpaqueClient(
         responseServerStaticPublicKey: String,
     ): JSONObject {
         requirePinnedServerKey(responseServerStaticPublicKey)
-        val result = invoke(
-            "finishLogin",
-            JSONObject()
-                .put("password", String(password))
-                .put("clientLoginState", clientLoginState)
-                .put("loginResponse", loginResponse),
-        )
+        val result = withPassword(password) { secret ->
+            invoke(
+                "finishLogin",
+                JSONObject()
+                    .put("password", secret)
+                    .put("clientLoginState", clientLoginState)
+                    .put("loginResponse", loginResponse),
+            )
+        }
         requirePinnedServerKey(result.getString("serverStaticPublicKey"))
         return result
+    }
+
+    private inline fun withPassword(
+        password: CharArray,
+        operation: (String) -> JSONObject,
+    ): JSONObject {
+        val secret = String(password)
+        return try {
+            operation(secret)
+        } finally {
+            password.fill('\u0000')
+        }
     }
 
     private fun invoke(operation: String, input: JSONObject): JSONObject {
@@ -71,7 +95,7 @@ class SkyOpaqueClient(
         } catch (_: Exception) {
             throw SkyOpaqueException("opaque_native_response_invalid")
         }
-        if (response.optBoolean("ok", true).not()) {
+        if (!response.optBoolean("ok", true)) {
             throw SkyOpaqueException(response.optString("error", "opaque_operation_failed"))
         }
         return response
