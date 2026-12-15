@@ -365,7 +365,7 @@ class SkyNativeMlsTransportRepository(context: Context) {
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 20_000
         const val MAX_PAYLOAD_BYTES = 256 * 1024
-        const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+        const val MAX_RESPONSE_BYTES = 20 * 1024 * 1024
         const val MAX_PAGE_SIZE = 50
         val EMPTY_BODY = ByteArray(0)
         val PACKET_TYPES = setOf("proposal", "commit", "welcome", "application")
