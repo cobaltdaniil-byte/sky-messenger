@@ -4,7 +4,7 @@ use jni::{
     sys::jstring,
     JNIEnv,
 };
-use openmls_traits::OpenMlsProvider;
+use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
@@ -13,9 +13,8 @@ use zeroize::Zeroize;
 
 const STORAGE_KEY_BYTES: usize = 32;
 
-/// Opens an existing SQLCipher store in read-only-by-contract mode (the
-/// provider itself opens READ_WRITE because OpenMLS migrations may be needed).
-/// This entry point never creates a database and never initializes a new store.
+/// Opens only an existing SQLCipher store. The provider may run its pinned
+/// OpenMLS storage migrations; it never creates or initializes a database.
 fn inspect_existing_store(path: &str, key_bytes: &mut [u8]) -> Result<String, String> {
     if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
         return Err("native_mls_database_path_invalid".into());
