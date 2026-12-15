@@ -41,3 +41,5 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - Latest signer compatibility correction: normal SQLCipher bootstrap no longer creates or restores the separate Rust Ed25519 signer. Commits `0556010cbcadc155e725ba8e99d727246d4505f0` and `161840f32e23a7eb96bd17d85aad0ae6e2551dde`; details in WORK_LOG. Stage 10 remains incomplete until JNI signer integration and end-to-end cryptographic tests pass.
 
 - Latest source checkpoint for KeyPackage builder/JNI/Kotlin wiring: `4e3c99cbfa057bbce8f9a3d38871f589b50ff2ed`; latest docs checkpoint: `7feebc78b5de53d368273ff9ddebeddf7a020df2`. Awaiting a non-cancelled CI run before marking code validated.
+
+- Latest code hardening checkpoint: `a427c24191d74090b6f0f01982bca2cc03fa71d4` (safe native error propagation and Kotlin Base64 import correction). CI run `49607236212` / run 155 is in progress; wait for its result before further source edits. Latest work-log update: `249cb6384ca2416200a2fbd94e1f6de1a4822510`.
