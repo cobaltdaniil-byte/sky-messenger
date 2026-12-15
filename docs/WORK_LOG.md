@@ -3081,4 +3081,4 @@
 
 
 
-- Follow-up CI observation: run `49641770564` was created for the new JVM callback tests (test commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`). At the latest check, checkout/JDK/Android SDK/Rust setup had passed and step 7 (OpenMLS + SQLCipher foundation tests) was still running; later OPAQUE/ARM64, VDS read-only, Gradle and Kotlin test/compile steps had not started. Do not treat this run as passed yet. The earlier signer-hardening run `49638963161` is the completed passing run for the preceding code SHA, not the new test SHA.
+- Follow-up CI observation: run `49641770564` was created for the new JVM callback tests (test commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`). At the latest check, checkout/JDK/Android SDK/Rust setup and step 7 (OpenMLS + SQLCipher foundation tests) had passed; step 8 (OPAQUE Rust core + ARM64 JNI build) was running. VDS read-only, Gradle and Kotlin test/compile steps had not started. Do not treat this run as passed yet. The earlier signer-hardening run `49638963161` is the completed passing run for the preceding code SHA, not the new test SHA.
