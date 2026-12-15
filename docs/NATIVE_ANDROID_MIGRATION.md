@@ -17,6 +17,21 @@ Android-приложение должно быть самостоятельны�
 
 **Подтверждённая проверка:** GitHub Actions run [49355814318](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/49355814318) завершился SUCCESS. JDK/Android SDK/Gradle настроены, проверка отсутствия Capacitor/WebView и упакованных web assets прошла, :app:assembleDebug успешно скомпилировал нативный Kotlin Android-модуль. Это техническая debug-сборка для CI, не APK для установки владельцем.
 
+## Актуальная инвентаризация нативной ветки (15 декабря 2026)
+
+Проверено непосредственно по исходникам выбранной ветки:
+
+- `android-app/native-opaque/` уже содержит Rust `cdylib` на `opaque-ke = 4.0.0` и JNI-операции регистрации, входа и подписи recovery challenge.
+- `SkyOpaqueClient.kt`, `SkyNativeAuthRepository.kt`, `SkySessionStore.kt`, `SkyAccountMasterKeyStore.kt` и `SkyEnvelopeCrypto.kt` уже реализуют значительную часть нативной OPAQUE/auth/storage основы.
+- Workflow `.github/workflows/android-native-compile.yml` запускает Rust tests, собирает arm64 JNI библиотеку и выполняет Android unit tests/compile. Workflow при сборке читает OPAQUE public-key pin с VDS в read-only режиме; это не разрешение менять VDS. Значения секретов не выводить.
+- Наличие этих исходников и зелёной компиляции само по себе **не доказывает** успешную регистрацию/авторизацию на реальном аккаунте. Нужна отдельная interop-приёмка против действующего VDS.
+- В `android-app/` на текущем HEAD нет нативного MLS engine, MLS group-state store, MLS outbox/inbox, MLS transport repository и экранов переписки. `MainActivity.kt` остаётся health-check scaffold.
+- Действующий протокол транспорта и MLS wire contract описаны в `docs/MLS_TRANSPORT_CONTRACT.md`, `docs/MLS_DURABLE_QUEUE.md`; существующий клиент использует `ts-mls@2.0.0` в `src/`. Эти файлы разрешено читать как спецификацию, но не изменять в рамках Android-only задачи.
+
+### Следующий инженерный gate
+
+До реализации UI необходимо доказать, что выбранный нативный MLS engine обменивается RFC 9420 wire messages с текущим SKY/ts-mls клиентом: KeyPackage, Welcome, Commit и Application. Нужны двусторонние interoperability fixtures, проверка epoch и signature/credential validation. Нельзя считать простую компиляцию Rust-библиотеки доказательством MLS-совместимости. После этого реализуются нативное зашифрованное состояние и атомарные outbox/inbox переходы, затем Kotlin transport, экраны и физическая двухустройственная приёмка. Web-версия, ПК-клиент, сервер и VDS не изменяются.
+
 ## Следующие этапы
 
 1. **OPAQUE JNI.** Собрать Rust cryptographic core для Android с точной конфигурацией действующего @serenity-kit/opaque 1.1.0, вызвать его из Kotlin через JNI. Не менять существующий сервер и не переводить браузерную версию.
