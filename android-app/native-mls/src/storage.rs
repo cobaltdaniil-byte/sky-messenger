@@ -2,6 +2,10 @@ use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
 use serde::{de::DeserializeOwned, Serialize};
+use rusqlite::OpenFlags;
+use std::fmt::Write as FmtWrite;
+use std::path::Path;
+use zeroize::Zeroize;
 
 const SKY_STORAGE_META_TABLE: &str = "sky_mls_storage_meta";
 const SKY_STORAGE_FORMAT_VERSION: i64 = 1;
@@ -29,6 +33,47 @@ pub struct SkyMlsSqliteProvider {
 }
 
 impl SkyMlsSqliteProvider {
+    fn apply_key(connection: &Connection, key: &[u8; 32]) -> Result<(), String> {
+        let mut hex_key = String::with_capacity(64);
+        for byte in key {
+            write!(&mut hex_key, "{byte:02x}")
+                .map_err(|_| "storage_key_encoding_failed".to_owned())?;
+        }
+        let mut pragma = format!("PRAGMA key = \\"x'{hex_key}'\\";");
+        let apply_result = connection.execute_batch(&pragma);
+        pragma.zeroize();
+        hex_key.zeroize();
+        apply_result.map_err(|_| "storage_key_apply_failed".to_owned())
+    }
+
+    /// Create a brand-new encrypted database. Exclusive create prevents
+    /// accidentally replacing an existing account's local MLS state.
+    pub fn initialize_new_database(
+        path: impl AsRef<Path>,
+        key: &[u8; 32],
+    ) -> Result<Self, String> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_EXCLUSIVE,
+        )
+        .map_err(|_| "storage_new_database_create_failed".to_owned())?;
+        Self::apply_key(&connection, key)?;
+        Self::initialize_keyed_connection(connection)
+    }
+
+    /// Open an existing encrypted database without SQLITE_OPEN_CREATE.
+    pub fn open_existing_database(
+        path: impl AsRef<Path>,
+        key: &[u8; 32],
+    ) -> Result<Self, String> {
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
+        Self::apply_key(&connection, key)?;
+        Self::open_keyed_connection(connection)
+    }
+
     fn validate_sqlcipher(connection: &Connection) -> Result<(), String> {
         let cipher_version: String = connection
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))
@@ -44,7 +89,7 @@ impl SkyMlsSqliteProvider {
 
     /// Explicitly initialize a new encrypted database. Refuses any database
     /// that already contains user tables; never use this to open existing data.
-    pub fn initialize_new_keyed_connection(connection: Connection) -> Result<Self, String> {
+    fn initialize_keyed_connection(connection: Connection) -> Result<Self, String> {
         Self::validate_sqlcipher(&connection)?;
 
         let user_table_count: i64 = connection
@@ -88,7 +133,7 @@ impl SkyMlsSqliteProvider {
 
     /// Open an existing encrypted database. The marker is read before any
     /// OpenMLS migrations; a wrong key, empty database, or unknown format fails closed.
-    pub fn open_existing_keyed_connection(connection: Connection) -> Result<Self, String> {
+    fn open_keyed_connection(connection: Connection) -> Result<Self, String> {
         Self::validate_sqlcipher(&connection)?;
 
         let format_version: i64 = connection
@@ -139,21 +184,13 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
 mod tests {
     use super::*;
     use openmls_traits::crypto::OpenMlsCrypto;
-    use rusqlite::OpenFlags;
     use std::fs;
+    use std::io::Read;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEST_DB: AtomicU64 = AtomicU64::new(0);
-    const TEST_KEY: &str = "sky-native-mls-test-key";
-
-    fn keyed_memory_connection() -> Connection {
-        let connection = Connection::open_in_memory().expect("in-memory SQLCipher connection");
-        connection
-            .execute_batch(&format!("PRAGMA key = \"{TEST_KEY}\";"))
-            .expect("apply test-only SQLCipher key");
-        connection
-    }
+    const TEST_KEY: [u8; 32] = [0x42; 32];
 
     fn unique_test_db_path() -> PathBuf {
         let id = NEXT_TEST_DB.fetch_add(1, Ordering::Relaxed);
@@ -163,66 +200,49 @@ mod tests {
         ))
     }
 
-    fn open_test_db(path: &PathBuf, key: &str) -> Connection {
-        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .expect("open existing test-only database without CREATE");
-        connection
-            .execute_batch(&format!("PRAGMA key = \"{key}\";"))
-            .expect("apply test-only database key");
-        connection
-    }
-
     #[test]
-    fn provider_initializes_only_an_empty_sqlcipher_database() {
-        let provider = SkyMlsSqliteProvider::initialize_new_keyed_connection(
-            keyed_memory_connection(),
-        )
-        .expect("initialize encrypted OpenMLS storage");
-        assert!(provider.crypto().supports(crate::sky_ciphersuite()).is_ok());
-
-        let existing = keyed_memory_connection();
-        existing
-            .execute_batch("CREATE TABLE preexisting_test_table (id INTEGER PRIMARY KEY);")
-            .expect("create test-only preexisting table");
-        let result = SkyMlsSqliteProvider::initialize_new_keyed_connection(existing);
-        assert!(matches!(result, Err(error) if error == "storage_not_empty"));
-    }
-
-    #[test]
-    fn provider_rejects_plain_sqlite_connection_without_sqlcipher() {
-        let connection = Connection::open_in_memory().expect("in-memory SQLite connection");
-        let result = SkyMlsSqliteProvider::initialize_new_keyed_connection(connection);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn existing_database_reopens_with_same_key_and_rejects_wrong_key() {
+    fn encrypted_database_reopens_with_same_key_and_rejects_wrong_key() {
         let path = unique_test_db_path();
-        let init = SkyMlsSqliteProvider::initialize_new_keyed_connection(
-            open_test_db(&path, TEST_KEY),
-        )
-        .expect("initialize test database");
-        drop(init);
+        let initialized = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize a new encrypted database");
+        assert!(initialized.crypto().supports(crate::sky_ciphersuite()).is_ok());
+        drop(initialized);
 
-        let reopened = SkyMlsSqliteProvider::open_existing_keyed_connection(
-            open_test_db(&path, TEST_KEY),
-        )
-        .expect("reopen with the same key");
+        let mut header = [0u8; 16];
+        fs::File::open(&path)
+            .expect("open test database header")
+            .read_exact(&mut header)
+            .expect("read test database header");
+        assert_ne!(&header, b"SQLite format 3\\0");
+
+        let reopened = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY)
+            .expect("reopen encrypted database with same key");
         assert!(reopened.crypto().supports(crate::sky_ciphersuite()).is_ok());
         drop(reopened);
 
-        let wrong_key = SkyMlsSqliteProvider::open_existing_keyed_connection(
-            open_test_db(&path, "incorrect-test-key"),
-        );
-        assert!(wrong_key.is_err());
-
+        let wrong_key = [0x24; 32];
+        assert!(SkyMlsSqliteProvider::open_existing_database(&path, &wrong_key).is_err());
         fs::remove_file(path).expect("remove only this test's database file");
     }
 
     #[test]
-    fn existing_database_open_does_not_initialize_an_empty_database() {
-        let connection = keyed_memory_connection();
-        let result = SkyMlsSqliteProvider::open_existing_keyed_connection(connection);
+    fn existing_open_does_not_create_missing_database() {
+        let path = unique_test_db_path();
+        let result = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY);
         assert!(result.is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn new_database_creation_refuses_existing_file() {
+        let path = unique_test_db_path();
+        fs::write(&path, b"preserve-existing-test-file").expect("create sentinel file");
+        let result = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY);
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(&path).expect("read preserved sentinel"),
+            b"preserve-existing-test-file"
+        );
+        fs::remove_file(path).expect("remove only this test's sentinel file");
     }
 }
