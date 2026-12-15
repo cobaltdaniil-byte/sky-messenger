@@ -2,6 +2,11 @@ plugins {
     id("com.android.application")
 }
 
+val opaqueServerPublicKey = System.getenv("VITE_OPAQUE_SERVER_PUBLIC_KEY")?.trim().orEmpty()
+require(opaqueServerPublicKey.isEmpty() || opaqueServerPublicKey.matches(Regex("^[A-Za-z0-9_-]+$"))) {
+    "The pinned OPAQUE server public key must be canonical Base64URL."
+}
+
 val skyReleaseStoreFile = System.getenv("SKY_RELEASE_STORE_FILE")
 val skyReleaseStorePassword = System.getenv("SKY_RELEASE_STORE_PASSWORD")
 val skyReleaseKeyAlias = System.getenv("SKY_RELEASE_KEY_ALIAS")
@@ -23,7 +28,7 @@ android {
         targetSdk = 37
         versionCode = 204
         versionName = "2.0.4"
-        manifestPlaceholders["appLabel"] = "SKY MESSENGER"
+        manifestPlaceholders["appLabel"] = "SKY MESSENGER"\n        buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\\\"$opaqueServerPublicKey\\\"")
     }
 
     signingConfigs {
