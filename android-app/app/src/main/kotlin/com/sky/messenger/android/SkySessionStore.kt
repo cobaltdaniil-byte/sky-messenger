@@ -109,7 +109,8 @@ internal class SkySessionStore(context: Context) {
             }
             return value
         } catch (_: Exception) {
-            clear()
+            // Fail closed without destroying the encrypted record or its key.
+            // A later successful authentication may atomically replace the record.
             return null
         } finally {
             record?.fill(0)
@@ -121,12 +122,8 @@ internal class SkySessionStore(context: Context) {
 
     @Synchronized
     fun clear() {
+        // Clear only the session token. Never delete AndroidKeyStore keys here.
         sessionFile.delete()
-        runCatching {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
-        }
     }
 
     private fun getOrCreateKey(): SecretKey {
