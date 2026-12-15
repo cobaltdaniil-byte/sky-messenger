@@ -58,6 +58,9 @@ fn valid_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
+        && bytes[14].is_ascii_hexdigit()
+        && matches!(bytes[14].to_ascii_lowercase(), b'1'..=b'8')
+        && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
         && bytes.iter().enumerate().all(|(index, byte)| {
             [8, 13, 18, 23].contains(&index)
                 || byte.is_ascii_hexdigit()
@@ -135,6 +138,15 @@ pub fn generate_device_key_package(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_uuid_validation_matches_server_rfc4122_contract() {
+        assert!(valid_uuid("123e4567-e89b-42d3-a456-426614174000"));
+        assert!(valid_uuid("123E4567-E89B-42D3-A456-426614174000"));
+        assert!(!valid_uuid("123e4567-e89b-02d3-a456-426614174000"));
+        assert!(!valid_uuid("123e4567-e89b-42d3-7456-426614174000"));
+        assert!(!valid_uuid("123e4567-e89b-42d3-a456-42661417400z"));
+    }
 
     #[test]
     fn base64url_fingerprint_encoding_matches_sha256_contract() {
