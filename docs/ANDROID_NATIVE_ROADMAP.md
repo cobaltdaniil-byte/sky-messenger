@@ -53,3 +53,5 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - Complete isolated KeyPackage round-trip test is now in code commit `c02de099655a12c1a36ead5082b0cdcb239a5c90` (the preceding `3c03b18` commit only introduced signer injection). CI run `49624689511` / 159 is in progress. The test uses only an ephemeral test signer and temporary SQLCipher database; it validates the public signature and confirms the stored private bundle remains available after reopen. No live account or VDS publish path is involved.
 
 - Test CI run `49624689511` failed at Rust test compilation: OpenMLS 0.9 requires a generic sized signer and the TLS Deserialize import must use OpenMLS's re-export. Both compile issues were corrected in `e5bb79a16fc87af7b224424c9f7873e1f0c8bb20`; fresh CI validation is pending. No runtime test or live data was touched by the failed run.
+
+- CI run `49625373069` exposed one test-only OpenMLS API mismatch: compare `SignaturePublicKey.as_slice()` rather than the wrapper directly to bytes. Fixed in `5664a144a6f8104c6afc17121c81042396d9fc98`; fresh CI pending. No runtime or live-account behavior affected.
