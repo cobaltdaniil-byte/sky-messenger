@@ -2617,3 +2617,13 @@
 - CI run `49515635735` для промежуточного commit `c47c053f...` был отменён новым commit; следующий run запущен на текущих изменениях. Обязательна компиляция после этих последних правок.
 
 - Завершён аудит третьего AndroidKeyStore-backed хранилища: `SkyNativeDeviceIdentityStore` ранее мог создать новый AES alias при существующей зашифрованной записи и отсутствующем alias. Исправлено: read требует существующий ключ (`allowCreate=false`), save разрешает генерацию только если файла ещё нет; существующая запись не перезаписывается новым ключом. Удаление alias отсутствует. Commit `640318213b50fa0eb778f9809508820903237e4d`.
+
+
+## 15 декабря 2026 — разбор CI Kotlin compile failure и повторная проверка
+
+- Прочитаны `AGENTS.md`, `README.md`, `docs/ROADMAP.md`, `docs/NATIVE_ANDROID_MIGRATION.md` и этот журнал. Приоритет имеют актуальные обязательные правила владельца в `AGENTS.md`: только нативный Kotlin Android, ветка `native/android-kotlin-foundation-2026-12-14`; Web/PWA, ПК, VDS/backend, PostgreSQL, DNS, production и Cloudflare не менять; APK — этап 23.
+- GitHub Actions run `49515069469` (job `152439488911`, head `2e76f2d272b2508bd6999018edc8ee3d7f23d862`) завершился failure на `:app:testDebugUnitTest` / Kotlin compile. Точная ошибка: `SkyNativeDeviceRegistrationRepository.kt:148:94 Unresolved reference MAX_SIGNED_PAYLOAD_BYTES`. Rust OPAQUE tests + arm64 JNI build, read-only VDS public-key pin check и no-WebView/Capacitor check прошли.
+- После этого branch history уже содержал исправление константы в `SkyNativeDeviceRegistrationRepository` (позднейший HEAD до текущего шага — `4c803b1c293978c6d0e80f3291ed0874a35ae638`). Чтобы ограничение было явно локализовано также в helper `SkyNativeMlsKeyPackageProof`, в нём объявлена собственная private-константа 16 KiB. Commit `65d610264cfec582877551ed72cc19b093b70656`; branch API подтвердил этот SHA как HEAD.
+- Запустить CI на новом HEAD и принять результат только после завершения всех Gradle unit tests и assembleDebug. До зелёного CI не начинать подключение MLS engine к UI. Не выполнять live publish/claim на VDS.
+- Текущий статус плана: этап 18/23 остаётся открытым из-за package/signing/data identity gate; этап 19 частично реализован (OPAQUE/device identity/KeyPackage transport groundwork). OpenMLS engine и cross-engine RFC 9420 interoperability ещё не реализованы.
+- Никаких APK для установки не собиралось/не распространялось; приложение, Keystore, аккаунт и пользовательские данные не трогались.
