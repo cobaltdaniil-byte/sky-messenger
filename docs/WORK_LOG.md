@@ -2839,3 +2839,10 @@
 - Создан `docs/ANDROID_NATIVE_ROADMAP.md`: отдельный план из 23 этапов только для Android APK; release APK зафиксирован строго на этапе 23. План явно запрещает Web/PWA, desktop, VDS, API, БД и production изменения.
 - Документ фиксирует текущие статусы: native shell/themes, OPAQUE login, registration and recovery phrase verification implemented but pending CI; MLS JNI runtime, chat send/decrypt, device management and call protocol still pending.
 - Commit: `5b184f06eb2248aed3f081b6cb7ece6f4925190f`.
+
+
+### Соблюдение ограничения «APK только на этапе 23» (2026-12-15)
+
+- В Android CI убран ранний `:app:assembleDebug`. Вместо упаковки APK workflow теперь запускает unit tests и `:app:compileDebugSources` — проверяет Kotlin/Android source compilation без создания APK.
+- Финальный подписанный APK остаётся строго на этапе 23. Изменён только native Android CI workflow, не приложение и не сервер.
+- Commit: `3d40e6e2715eea1968147a94926bf84c05237445`. Новый CI run должен проверить эту безопасную схему без APK packaging.
