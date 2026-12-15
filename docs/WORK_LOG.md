@@ -2656,3 +2656,13 @@
 - Проверены официальные исходники тега OpenMLS `openmls-v0.9.0` (tag commit `3a3e35de3feeca8f6605143c464d5452ae584d43`): `openmls_traits::OpenMlsProvider` в этой версии требует отдельные `CryptoProvider`, `RandProvider`, `StorageProvider`; `SqliteStorageProvider<C, ConnectionRef>` принимает rusqlite Connection и требует `run_migrations()`; Codec реализует `Default`, `to_vec` и `from_slice`; Signer имеет `sign(&[u8])` и `signature_scheme()`. Это уточняет API и не позволяет использовать интерфейсы более новых версий OpenMLS.
 - Следующий небольшой шаг: добавить компилируемый custom provider с JSON codec и SQLite migrations поверх SQLCipher Connection. На этом шаге не открывать пользовательскую базу, не подключать JNI/аккаунтный ключ, не менять UI или VDS. Отдельно проверить шифрование, reopen и wrong-key fail-closed до подключения к реальным MLS данным.
 - Текущий статус: этап 19/23 в работе; этап 18/23 не закрыт из-за проверки package/applicationId/signing certificate/versionCode/in-place update identity. APK не собирался для установки и не устанавливался.
+
+
+## 15 декабря 2026 — первый persistent OpenMLS SQLCipher provider
+
+- На основании точных API OpenMLS `openmls-v0.9.0` добавлен `android-app/native-mls/src/storage.rs`: JSON Codec и custom `OpenMlsProvider`, который использует OpenMLS `RustCrypto` для crypto/randomness и `SqliteStorageProvider` для долговременного состояния.
+- Provider принимает только уже keyed SQLCipher `Connection`, проверяет `PRAGMA cipher_version`, включает `cipher_memory_security` и применяет официальные OpenMLS migrations. Он не создаёт, не ротирует и не сохраняет ключ; подключение Android master-key flow/JNI пока не выполнялось.
+- Экспорт модуля добавлен в `android-app/native-mls/src/lib.rs`. Тесты: provider initialization на in-memory SQLCipher и fail-closed для обычного SQLite connection. Коммиты: `523d9905fdd56d2d8492fcf291f2e65bff1d9a33`, `e6ad03364691922a40ba57f946b1d8d396364171`, `866d68640a4211b2f27a5efd9f22ac226666c33e`, `06697acc1b576095ba7107ac1cda886e9e3bab82`.
+- Новый CI run `49520044806` на HEAD `06697acc1b576095ba7107ac1cda886e9e3bab82` создан и ожидает выполнения; код не объявлять проверенным до завершения Rust tests и Android compile.
+- Следующий шаг после CI: исправить только выявленные compile/test ошибки; затем добавить тесты зашифрованного файла, reopen с тем же ключом и отказа при неправильном ключе. Не подключать реальные пользовательские данные до прохождения этих тестов и review миграций/журналов/WAL.
+- Никаких APK для установки, изменений Web/PWA/desktop, VDS/backend, PostgreSQL, production или пользовательских данных не было.
