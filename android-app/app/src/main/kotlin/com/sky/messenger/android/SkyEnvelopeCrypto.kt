@@ -26,12 +26,26 @@ internal object SkyEnvelopeCrypto {
         serializedEnvelope: String,
     ): ByteArray {
         require(opaqueExportKey.size in 32..128) { "opaque_export_key_invalid" }
+        return restoreMasterKeyFromSecret(opaqueExportKey, "password-key", serializedEnvelope)
+    }
 
+    fun restoreMasterKeyFromRecovery(
+        bip39Seed: ByteArray,
+        serializedEnvelope: String,
+    ): ByteArray {
+        require(bip39Seed.size == 64) { "bip39_seed_invalid" }
+        return restoreMasterKeyFromSecret(bip39Seed, "recovery-key", serializedEnvelope)
+    }
+
+    private fun restoreMasterKeyFromSecret(
+        secretMaterial: ByteArray,
+        purpose: String,
+        serializedEnvelope: String,
+    ): ByteArray {
         var salt: ByteArray? = null
         var nonce: ByteArray? = null
         var ciphertext: ByteArray? = null
         var encryptionKey: ByteArray? = null
-        val purpose = "password-key"
         val aad = ("SKY-MESSENGER|ENVELOPE|v1|" + purpose)
             .toByteArray(StandardCharsets.UTF_8)
 
@@ -39,10 +53,10 @@ internal object SkyEnvelopeCrypto {
             val envelope = try {
                 JSONObject(serializedEnvelope)
             } catch (_: Exception) {
-                throw IllegalArgumentException("password_key_envelope_invalid")
+                throw IllegalArgumentException("account_key_envelope_invalid")
             }
             if (envelope.optInt("version", -1) != VERSION) {
-                throw IllegalArgumentException("password_key_envelope_version_unsupported")
+                throw IllegalArgumentException("account_key_envelope_version_unsupported")
             }
 
             salt = decodeCanonicalBase64Url(envelope.optString("salt"), "envelope_salt")
@@ -59,7 +73,7 @@ internal object SkyEnvelopeCrypto {
             }
 
             encryptionKey = hkdfSha256(
-                inputKeyMaterial = opaqueExportKey,
+                inputKeyMaterial = secretMaterial,
                 salt = salt,
                 info = aad,
                 outputLength = 32,
@@ -75,7 +89,7 @@ internal object SkyEnvelopeCrypto {
             val masterKey = try {
                 cipher.doFinal(ciphertext)
             } catch (_: Exception) {
-                throw IllegalArgumentException("password_key_envelope_authentication_failed")
+                throw IllegalArgumentException("account_key_envelope_authentication_failed")
             }
 
             if (masterKey.size != MASTER_KEY_BYTES) {
