@@ -2983,4 +2983,5 @@
 
 - Follow-up hardening: resolved the Android Base64 import collision in the Kotlin MLS manager and preserved fixed internal Rust error identifiers through the JNI exception boundary instead of collapsing them into a generic failure.
 - Latest code commit: `a427c24191d74090b6f0f01982bca2cc03fa71d4`.
-- Clean latest workflow run: `49607236212` (run 155) is queued/in progress. The previous run `49607062150` was superseded/cancelled by the subsequent code push before compile validation. Wait for run 155 to finish before further code edits so it is not cancelled again.
+- Workflow run `49607236212` completed with failure at step 7 (`cargo test --manifest-path android-app/native-mls/Cargo.toml`): `RustCrypto::supports` was available through the `OpenMlsCrypto` trait, but the trait was not imported in `key_package.rs`. Steps 8–12 were skipped; no Android Kotlin compile or ARM64 JNI build occurred in this run.
+- Corrected the missing trait import in `android-app/native-mls/src/key_package.rs`; fix commit: `9f7fd7aa7a0ca8bae8fcc75cde8ad75893f07b00`. A fresh CI run is required. Stage 10 remains unverified; no live KeyPackage generation or publication.
