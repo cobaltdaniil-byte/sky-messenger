@@ -40,17 +40,19 @@ internal class SkyAccountMasterKeyStore(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias))
             cipher.updateAAD(aad)
-            encrypted = cipher.doFinal(masterKey)
+            val encryptedBytes = cipher.doFinal(masterKey)
+            encrypted = encryptedBytes
 
             val iv = cipher.iv
             require(iv.size == GCM_IV_BYTES) { "account_master_key_iv_invalid" }
-            record = ByteArray(1 + iv.size + encrypted.size)
-            record[0] = FORMAT_VERSION
-            iv.copyInto(record, 1)
-            encrypted.copyInto(record, 1 + iv.size)
+            val recordBytes = ByteArray(1 + iv.size + encryptedBytes.size)
+            record = recordBytes
+            recordBytes[0] = FORMAT_VERSION
+            iv.copyInto(recordBytes, 1)
+            encryptedBytes.copyInto(recordBytes, 1 + iv.size)
 
             FileOutputStream(temporary).use { output ->
-                output.write(record)
+                output.write(recordBytes)
                 output.fd.sync()
             }
             Files.move(
@@ -79,24 +81,27 @@ internal class SkyAccountMasterKeyStore(context: Context) {
         val aad = aadFor(accountPublicId)
 
         try {
-            record = file.readBytes()
+            val recordBytes = file.readBytes()
+            record = recordBytes
             if (
-                record.size != RECORD_BYTES ||
-                record[0] != FORMAT_VERSION
+                recordBytes.size != RECORD_BYTES ||
+                recordBytes[0] != FORMAT_VERSION
             ) {
                 throw IllegalStateException("account_master_key_record_invalid")
             }
 
-            iv = record.copyOfRange(1, 1 + GCM_IV_BYTES)
-            encrypted = record.copyOfRange(1 + GCM_IV_BYTES, record.size)
+            val ivBytes = recordBytes.copyOfRange(1, 1 + GCM_IV_BYTES)
+            iv = ivBytes
+            val encryptedBytes = recordBytes.copyOfRange(1 + GCM_IV_BYTES, recordBytes.size)
+            encrypted = encryptedBytes
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
                 getOrCreateKey(aliasFor(accountPublicId)),
-                GCMParameterSpec(GCM_TAG_BITS, iv),
+                GCMParameterSpec(GCM_TAG_BITS, ivBytes),
             )
             cipher.updateAAD(aad)
-            val masterKey = cipher.doFinal(encrypted)
+            val masterKey = cipher.doFinal(encryptedBytes)
             if (masterKey.size != MASTER_KEY_BYTES) {
                 masterKey.fill(0)
                 throw IllegalStateException("account_master_key_length_invalid")
