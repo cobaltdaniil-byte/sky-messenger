@@ -11,10 +11,8 @@ use opaque_ke::ksf::Ksf;
 use opaque_ke::rand::rngs::OsRng;
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
-    ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse, ServerLogin,
-    ServerLoginParameters, ServerRegistration, ServerSetup,
+    ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse,
 };
-use rand::rngs::OsRng as RandOsRng;
 use serde::{Deserialize, Serialize};
 use sha2::Sha512;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -318,7 +316,11 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyOpaqueNative_invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opaque_ke::{CredentialFinalization, CredentialRequest, RegistrationRequest};
+    use opaque_ke::{
+        CredentialFinalization, CredentialRequest, RegistrationRequest, ServerLogin,
+        ServerLoginParameters, ServerRegistration, ServerSetup,
+    };
+    use rand::rngs::OsRng as RandOsRng;
 
     #[test]
     fn native_registration_and_login_match_opaque_server() {
