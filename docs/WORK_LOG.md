@@ -2846,3 +2846,12 @@
 - В Android CI убран ранний `:app:assembleDebug`. Вместо упаковки APK workflow теперь запускает unit tests и `:app:compileDebugSources` — проверяет Kotlin/Android source compilation без создания APK.
 - Финальный подписанный APK остаётся строго на этапе 23. Изменён только native Android CI workflow, не приложение и не сервер.
 - Commit: `3d40e6e2715eea1968147a94926bf84c05237445`. Новый CI run должен проверить эту безопасную схему без APK packaging.
+
+
+### Исправление Kotlin unit-test среды для envelope crypto (2026-12-15)
+
+- CI run `49545135379`: OpenMLS/SQLCipher Rust checks, OPAQUE Rust + ARM64 JNI build, read-only загрузка pinned OPAQUE public key с VDS, Gradle setup и native-only dependency guard прошли.
+- Единственный провал: `SkyEnvelopeCryptoTest.createsPasswordAndRecoveryEnvelopesThatRestoreTheSameMasterKey` — Android SDK stub `org.json.JSONObject.put()` недоступен в локальном JVM unit test.
+- Исправлено: сериализация новых envelope теперь использует уже подключённый Gson `JsonObject`, а не Android `JSONObject`. Изменён только native Android crypto-файл.
+- Commit: `90bb8693e5c3a7f726a72a2dc7fe7fac04b31a42`. CI ожидается; тесты пока не объявлять прошедшими.
+- VDS был использован workflow только для read-only получения закреплённого публичного OPAQUE ключа. Никаких изменений сервера, БД или production не выполнялось.
