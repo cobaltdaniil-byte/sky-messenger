@@ -13,12 +13,17 @@ import javax.crypto.spec.PBEKeySpec
  * BIP-39 English 12-word implementation for existing SKY recovery phrases.
  * The bundled list is the canonical 2048-word English list from bitcoin/bips.
  */
-class SkyRecoveryPhrase(context: Context) {
-    private val words: List<String> by lazy {
+class SkyRecoveryPhrase private constructor(private val wordListSource: () -> List<String>) {
+    constructor(context: Context) : this({
         context.applicationContext.resources.openRawResource(R.raw.bip39_english)
             .bufferedReader(StandardCharsets.UTF_8)
             .useLines { sequence -> sequence.map { it.trim() }.filter { it.isNotEmpty() }.toList() }
-            .also { require(it.size == WORD_COUNT) { "bip39_wordlist_invalid" } }
+    })
+
+    internal constructor(wordList: List<String>) : this({ wordList })
+
+    private val words: List<String> by lazy {
+        wordListSource().also { require(it.size == WORD_COUNT) { "bip39_wordlist_invalid" } }
     }
 
     private val wordIndices: Map<String, Int> by lazy {
