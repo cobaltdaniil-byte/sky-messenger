@@ -1,6 +1,7 @@
 package com.sky.messenger.android
 
 import android.content.Context
+import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -25,6 +26,8 @@ internal class SkyNativeMlsStoreManager(context: Context) {
     private val app = context.applicationContext
     private val auth = SkyNativeAuthRepository(app)
     private val identities = SkyNativeDeviceIdentityStore(app)
+    private val deviceRegistration = SkyNativeDeviceRegistrationRepository(app)
+    private val deviceKeys = SkyDeviceSigningKeyStore()
 
     @Synchronized
     fun ensureReady(accountPublicId: String): SkyNativeMlsStoreStatus {
@@ -87,6 +90,69 @@ internal class SkyNativeMlsStoreManager(context: Context) {
                 storage = storage,
             )
         } finally {
+            masterKey?.fill(0)
+            storageKey?.fill(0)
+        }
+    }
+
+    /**
+     * Generates one device-bound KeyPackage. The registered AndroidKeyStore key
+     * is revalidated before native signing; SQLCipher stores the HPKE private
+     * material. The caller owns and must zero the returned TLS bytes.
+     */
+    @Synchronized
+    fun generateKeyPackage(accountPublicId: String): ByteArray {
+        val store = ensureReady(accountPublicId)
+        val session = deviceRegistration.ensureRegistered(accountPublicId)
+        val identity = identities.read(accountPublicId)
+            ?: throw IllegalStateException("native_mls_device_identity_missing")
+        check(identity.deviceId == session.deviceId) {
+            "native_mls_registered_device_identity_mismatch"
+        }
+
+        val publicKey = deviceKeys.publicKey(
+            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
+            identity.handle,
+        )
+        var masterKey: ByteArray? = null
+        var storageKey: ByteArray? = null
+        try {
+            val fingerprintBytes = MessageDigest.getInstance("SHA-256").digest(publicKey)
+            val fingerprint = try {
+                Base64.encodeToString(
+                    fingerprintBytes,
+                    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+                )
+            } finally {
+                fingerprintBytes.fill(0)
+            }
+            check(fingerprint == session.signingKeyFingerprint) {
+                "native_mls_registered_signing_key_mismatch"
+            }
+            masterKey = auth.restoreAccountMasterKey(accountPublicId)
+                ?: throw IllegalStateException("native_mls_account_master_key_unavailable")
+            storageKey = SkyNativeMlsStorageKey.derive(
+                masterKey,
+                accountPublicId,
+                identity.deviceId,
+            )
+            val callback = SkyNativeMlsSigningCallback(
+                accountPublicId,
+                identities,
+                deviceKeys,
+                publicKey,
+            )
+            return SkyNativeMlsNative.generateKeyPackage(
+                store.databasePath,
+                storageKey,
+                callback,
+                accountPublicId,
+                identity.deviceId,
+                fingerprint,
+                publicKey,
+            )
+        } finally {
+            publicKey.fill(0)
             masterKey?.fill(0)
             storageKey?.fill(0)
         }
