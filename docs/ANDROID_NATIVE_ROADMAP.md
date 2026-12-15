@@ -82,4 +82,4 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 
 
-- **CI gate for callback JVM tests:** run `49641770564` is still in progress. At the latest check, the OpenMLS/SQLCipher test step was running after successful toolchain setup. The six tests are committed but not yet verified by CI. Do not advance Stage 10 or begin Stage 11 publishing until this run completes successfully.
+- **CI gate for callback JVM tests:** run `49641770564` is still in progress. At the latest check, OpenMLS/SQLCipher tests had passed and OPAQUE Rust + ARM64 JNI compilation was running after successful toolchain setup. The six tests are committed but not yet verified by CI. Do not advance Stage 10 or begin Stage 11 publishing until this run completes successfully.
