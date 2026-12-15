@@ -6,7 +6,7 @@ use jni::{
     JNIEnv,
 };
 use opaque_ke::ciphersuite::CipherSuite;
-use opaque_ke::errors::{InternalError, ProtocolError};
+use opaque_ke::errors::InternalError;
 use opaque_ke::ksf::Ksf;
 use opaque_ke::rand::rngs::OsRng;
 use opaque_ke::{
@@ -17,7 +17,7 @@ use opaque_ke::{
 };
 use rand::rngs::OsRng as RandOsRng;
 use serde::{Deserialize, Serialize};
-use sha2::{Sha256, Sha512};
+use sha2::Sha512;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use zeroize::Zeroize;
 
@@ -237,12 +237,6 @@ fn finish_login(mut input: FinishLoginInput) -> Result<String, String> {
     result
 }
 
-#[derive(Deserialize)]
-struct DispatchInput {
-    #[serde(flatten)]
-    data: serde_json::Value,
-}
-
 fn dispatch(operation: &str, payload: &str) -> Result<String, String> {
     match operation {
         "startRegistration" => {
@@ -324,17 +318,17 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyOpaqueNative_invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opaque_ke::{CredentialFinalization, RegistrationRequest};
-    use sha2::Sha512;
+    use opaque_ke::{CredentialFinalization, CredentialRequest, RegistrationRequest};
 
     #[test]
     fn native_registration_and_login_match_opaque_server() {
         let password = "sky-interoperability-test-password";
-        let server_setup = ServerSetup::<SkyCipherSuite>::new(&mut RandOsRng);
+        let mut rng = RandOsRng;
+        let server_setup = ServerSetup::<SkyCipherSuite>::new(&mut rng);
         let user_id = b"native-opaque-interop-user";
 
         let client_start = ClientRegistration::<SkyCipherSuite>::start(
-            &mut RandOsRng,
+            &mut rng,
             password.as_bytes(),
         )
         .expect("client registration start");
