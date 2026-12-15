@@ -344,7 +344,7 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_generat
 
     let mut encoded = match result {
         Ok(Ok(bytes)) => bytes,
-        Ok(Err(_)) => return fail(&mut env, "native_mls_key_package_generation_failed"),
+        Ok(Err(error)) => return fail(&mut env, &error),
         Err(_) => return fail(&mut env, "native_mls_internal_error"),
     };
     let output = match env.byte_array_from_slice(&encoded) {
