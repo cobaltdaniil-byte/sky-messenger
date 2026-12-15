@@ -77,10 +77,10 @@ fn valid_fingerprint(value: &str) -> bool {
 /// Generates a real OpenMLS 0x0001 KeyPackage. OpenMLS persists the associated
 /// HPKE private material through the encrypted provider storage. The signature
 /// is delegated to the registered AndroidKeyStore device key.
-pub fn generate_device_key_package(
+pub fn generate_device_key_package<S: Signer>(
     path: &str,
     storage_key: &[u8; 32],
-    signer: &dyn Signer,
+    signer: &S,
     account_public_id: &str,
     device_id: &str,
     signing_key_fingerprint: &str,
@@ -185,7 +185,7 @@ mod tests {
         use openmls::prelude::{KeyPackageIn, ProtocolVersion};
         use openmls_basic_credential::SignatureKeyPair;
         use openmls_traits::{OpenMlsProvider, storage::StorageProvider};
-        use tls_codec::Deserialize;
+        use openmls::prelude::tls_codec::Deserialize;
         use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 
         static NEXT_DB: AtomicU64 = AtomicU64::new(0);
