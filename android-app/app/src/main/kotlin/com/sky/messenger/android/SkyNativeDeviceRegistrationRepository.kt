@@ -12,6 +12,8 @@ import java.security.MessageDigest
 import java.util.UUID
 
 internal object SkyNativeMlsKeyPackageProof {
+    private const val MAX_SIGNED_PAYLOAD_BYTES = 16 * 1024
+
     fun attestationPayload(
         accountPublicId: String,
         deviceId: String,
