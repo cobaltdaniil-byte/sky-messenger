@@ -80,4 +80,43 @@ class SkyEnvelopeCryptoTest {
             wrongKey.fill(0)
         }
     }
+
+    @Test
+    fun createsPasswordAndRecoveryEnvelopesThatRestoreTheSameMasterKey() {
+        val exportBytes = ByteArray(64) { 0x42 }
+        val exportKey = Base64.getUrlEncoder().withoutPadding().encodeToString(exportBytes)
+        val seed = recovery.deriveSeed(phrase)
+        try {
+            val material = SkyEnvelopeCrypto.createAccountKeyMaterial(
+                opaqueExportKey = exportKey,
+                recoverySeed = seed,
+                privateProfileJson = """{"profile":"private"}""",
+                recoveryPublicKey = "A".repeat(43),
+            )
+            try {
+                val fromPassword = SkyEnvelopeCrypto.restoreMasterKeyFromPassword(
+                    exportKey,
+                    material.passwordKeyEnvelope,
+                )
+                val fromRecovery = SkyEnvelopeCrypto.restoreMasterKeyFromRecovery(
+                    seed,
+                    material.recoveryKeyEnvelope,
+                )
+                try {
+                    assertEquals(32, material.masterKey.size)
+                    assertArrayEquals(material.masterKey, fromPassword)
+                    assertArrayEquals(material.masterKey, fromRecovery)
+                } finally {
+                    fromPassword.fill(0)
+                    fromRecovery.fill(0)
+                }
+            } finally {
+                material.masterKey.fill(0)
+            }
+        } finally {
+            exportBytes.fill(0)
+            seed.fill(0)
+        }
+    }
+
 }
