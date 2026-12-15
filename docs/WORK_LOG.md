@@ -2977,3 +2977,10 @@
 - Commits: e35012788e6b7b3792ae73234d6385138047437f, 281225ede7c27636f1aaa93ab9a691c530bd310e, 6747883284784ff837dd14eb242056db73a24ccc, 8835e10f1c705ee775424591b218086158eeb2c1, ec50a86965c4ab0604fcd71eff326f88c7d8c011, 934e96831986284da4a32568282574277c830e68, f91456a320f23482ddcb3a068fc75e20b8500c10, 259aafe7b4e4557d98fb10721c3b36ef1aa5a6f0, 4e3c99cbfa057bbce8f9a3d38871f589b50ff2ed.
 - Previous CI attempts were cancelled by newer pushes before compile/test steps completed. A clean run on the latest code commit is required; do not report the implementation as verified until Rust ARM64/JNI compilation and Android Kotlin compilation pass.
 - No KeyPackage generation was invoked on a live account/device, no KeyPackage was published or claimed, no live MLS transport request was made, and no existing identity/key/database was modified. Web/PWA/desktop/server/VDS/database/production remain untouched; APK packaging remains stage 23.
+
+
+### 2026-12-15 — CI checkpoint for KeyPackage builder
+
+- Follow-up hardening: resolved the Android Base64 import collision in the Kotlin MLS manager and preserved fixed internal Rust error identifiers through the JNI exception boundary instead of collapsing them into a generic failure.
+- Latest code commit: `a427c24191d74090b6f0f01982bca2cc03fa71d4`.
+- Clean latest workflow run: `49607236212` (run 155) is queued/in progress. The previous run `49607062150` was superseded/cancelled by the subsequent code push before compile validation. Wait for run 155 to finish before further code edits so it is not cancelled again.
