@@ -52,7 +52,8 @@ class SkyNativeMessagingException(
  *
  * It reuses the authenticated session created by SkyNativeAuthRepository and
  * fetches existing contacts, conversations and encrypted message envelopes.
- * It never connects to PostgreSQL directly and never writes to the server.
+ * It never connects to PostgreSQL directly. Note: the existing GET history
+ * endpoint intentionally records delivered receipts as a server-side effect.
  *
  * Methods are blocking and must run on a background thread. The existing
  * GET /messages endpoint records delivery receipts as part of its contract.
