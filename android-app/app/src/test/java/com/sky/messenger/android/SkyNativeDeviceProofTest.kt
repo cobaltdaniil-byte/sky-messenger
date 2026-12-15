@@ -62,6 +62,6 @@ class SkyNativeDeviceProofTest {
         )
         val text = String(actual, StandardCharsets.UTF_8)
         assert(text.endsWith("\n"))
-        assert(text.split("\n").size == 9)
+        assert(text.count { it.code == 10 } == 14)
     }
 }
