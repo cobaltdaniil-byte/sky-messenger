@@ -1,6 +1,7 @@
 package com.sky.messenger.android
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -8,9 +9,11 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.text.InputType
 import android.widget.Toast
 import java.util.concurrent.Executors
 
@@ -160,16 +163,185 @@ class MainActivity : Activity() {
     }
 
     private fun contactList(parent: LinearLayout) {
+        parent.addView(heading("Контакты и поиск"))
+        parent.addView(info("Поиск по SKY ID", "Найди пользователя по его уникальному публичному ID. Номер телефона и данные для входа не раскрываются.", "Приватность"))
+        parent.addView(primary("Найти по SKY ID") { promptContactSearch() })
         parent.addView(heading("Ваши контакты"))
-        if (contacts.isEmpty()) parent.addView(emptyState("Контакты пока не загружены",
-            if (SkySessionStore(this).read() == null) "После входа в аккаунт здесь появятся контакты." else "Нажмите кнопку ниже, чтобы запросить список контактов."))
-        else contacts.filter { it.status != "blocked" }.forEach { item ->
-            val subtitle = "@" + item.publicId + if (item.verified) " · ✓" else ""
+        val visible = contacts.filter { it.status != "blocked" }
+        if (visible.isEmpty()) parent.addView(emptyState("Контактов пока нет",
+            if (SkySessionStore(this).read() == null) "После входа в аккаунт здесь появятся контакты." else "Найди человека по SKY ID или обнови список контактов."))
+        else visible.forEach { item ->
+            val state = when {
+                item.status == "accepted" -> "В контактах"
+                item.direction == "incoming" -> "Входящий запрос"
+                else -> "Запрос отправлен"
+            }
+            val subtitle = "@" + item.publicId + " · " + state + if (item.verified) " · ✓" else ""
             parent.addView(row(initials(item.displayName), item.displayName, subtitle) {
-                Toast.makeText(this, "Карточка контакта будет подключена к профилю", Toast.LENGTH_SHORT).show()
+                showContactProfile(item.publicId)
             })
         }
         parent.addView(primary(if (loading) "Загрузка…" else "Обновить контакты") { loadContacts() })
+    }
+
+    private fun promptContactSearch() {
+        val field = EditText(this).apply {
+            hint = "9 цифр SKY ID"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            maxLines = 1
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(4), dp(22), 0)
+            addView(field, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Найти пользователя")
+            .setMessage("Введи публичный SKY ID. Это не номер телефона и не логин.")
+            .setView(container)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Найти", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val publicId = field.text.toString().trim()
+                if (!Regex("^(1|[0-9]{9})$").matches(publicId)) {
+                    field.error = "Введи корректный SKY ID"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                showContactProfile(publicId)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showContactProfile(publicId: String) {
+        if (loading) return
+        loading = true
+        worker.execute {
+            try {
+                val profile = SkyNativeMessagingRepository(this).profile(publicId)
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    displayContactProfile(profile)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (!isFinishing && !isDestroyed) Toast.makeText(this, contactError(error), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun displayContactProfile(profile: SkyNativeContactProfile) {
+        val relation = when {
+            profile.blockedByMe -> "Ты заблокировал этого пользователя."
+            profile.blockedByThem -> "Этот пользователь ограничил взаимодействие с тобой."
+            profile.isContact -> "Уже находится в твоих контактах."
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" } -> "Пользователь отправил тебе запрос."
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" } -> "Запрос на добавление уже отправлен."
+            else -> "Пока не добавлен в контакты."
+        }
+        val options = when {
+            profile.blockedByMe -> listOf("Разблокировать")
+            profile.blockedByThem -> emptyList()
+            profile.isContact -> listOf("Открыть переписку", "Удалить из контактов", "Заблокировать")
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" } ->
+                listOf("Принять запрос", "Отклонить запрос", "Заблокировать")
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" } ->
+                listOf("Отменить запрос", "Открыть переписку", "Заблокировать")
+            else -> listOf("Добавить в контакты", "Открыть переписку", "Заблокировать")
+        }
+        val title = profile.displayName + if (profile.verified) "  ✓" else ""
+        val message = "SKY ID: " + profile.publicId + "\n" + relation
+        val builder = AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Закрыть", null)
+        if (options.isNotEmpty()) {
+            builder.setItems(options.toTypedArray()) { _, which ->
+                val action = when (options[which]) {
+                    "Разблокировать" -> "unblock"
+                    "Открыть переписку" -> "open"
+                    "Удалить из контактов" -> "delete"
+                    "Заблокировать" -> "block"
+                    "Принять запрос" -> "accept"
+                    "Отклонить запрос" -> "decline"
+                    "Отменить запрос" -> "cancel"
+                    else -> "request"
+                }
+                if (action == "block" || action == "delete") {
+                    AlertDialog.Builder(this)
+                        .setTitle(if (action == "block") "Заблокировать пользователя?" else "Удалить из контактов?")
+                        .setMessage(if (action == "block") "Пользователь не сможет начать с тобой переписку." else "Зашифрованная история переписки не удаляется.")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Продолжить") { _, _ -> performContactAction(action, profile.publicId) }
+                        .show()
+                } else performContactAction(action, profile.publicId)
+            }
+        }
+        builder.show()
+    }
+
+    private fun performContactAction(action: String, publicId: String) {
+        if (loading) return
+        loading = true
+        worker.execute {
+            try {
+                val repository = SkyNativeMessagingRepository(this)
+                when (action) {
+                    "request" -> repository.requestContact(publicId)
+                    "accept" -> repository.acceptContact(publicId)
+                    "cancel" -> repository.cancelContactRequest(publicId)
+                    "decline" -> repository.declineContactRequest(publicId)
+                    "block" -> repository.blockContact(publicId)
+                    "unblock" -> repository.unblockContact(publicId)
+                    "delete" -> repository.deleteContact(publicId)
+                    "open" -> repository.openDirectConversation(publicId)
+                    else -> throw IllegalArgumentException("unknown_contact_action")
+                }
+                val refreshed = repository.contacts()
+                val chats = if (action == "open" || action == "accept") repository.conversations() else null
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    contacts = refreshed
+                    if (chats != null) {
+                        conversations = chats
+                        tab = Tab.CHATS
+                    }
+                    val message = when (action) {
+                        "request" -> "Запрос на добавление отправлен"
+                        "accept" -> "Запрос принят"
+                        "cancel" -> "Запрос отменён"
+                        "decline" -> "Запрос отклонён"
+                        "block" -> "Пользователь заблокирован"
+                        "unblock" -> "Пользователь разблокирован"
+                        "delete" -> "Контакт удалён. История переписки сохранена"
+                        "open" -> "Переписка открыта"
+                        else -> "Готово"
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (!isFinishing && !isDestroyed) Toast.makeText(this, contactError(error), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun contactError(error: Exception): String = when ((error as? SkyNativeMessagingException)?.code) {
+        "account_not_found" -> "Пользователь с таким SKY ID не найден"
+        "self_contact" -> "Это твой собственный SKY ID"
+        "contact_blocked" -> "Нельзя выполнить действие: один из пользователей заблокировал другого"
+        "rate_limited" -> "Слишком много запросов. Попробуй позже"
+        "session_missing", "not_authenticated" -> "Сессия истекла. Войди в аккаунт снова"
+        "network_unavailable" -> "Нет соединения с сервером"
+        else -> "Не удалось выполнить действие. Проверь соединение и повтори попытку"
     }
 
     private fun calls(parent: LinearLayout) {
