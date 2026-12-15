@@ -2832,3 +2832,10 @@
 - Убран race при уничтожении Activity во время завершения регистрации: pending master-key bytes не обнуляются из `onDestroy`, пока фоновая операция использует их; если Activity уже закрыта и операция завершилась ошибкой, pending данные очищаются в callback.
 - Коммиты: `5d46794c6bb0b3598da16f3e74362d146495fb2a`, `bb10171f57f9cf8664ff583818c244d2df71d26d`, `72ff234fcf263efed427743dbfc39dfcc9c7d781`.
 - Следующий CI должен выполняться на SHA `72ff234fcf263efed427743dbfc39dfcc9c7d781`; предыдущие запуски отменялись новыми push до завершения. Не объявлять тесты пройденными до полного результата.
+
+
+### Native-only 23-stage roadmap (2026-12-15)
+
+- Создан `docs/ANDROID_NATIVE_ROADMAP.md`: отдельный план из 23 этапов только для Android APK; release APK зафиксирован строго на этапе 23. План явно запрещает Web/PWA, desktop, VDS, API, БД и production изменения.
+- Документ фиксирует текущие статусы: native shell/themes, OPAQUE login, registration and recovery phrase verification implemented but pending CI; MLS JNI runtime, chat send/decrypt, device management and call protocol still pending.
+- Commit: `5b184f06eb2248aed3f081b6cb7ece6f4925190f`.
