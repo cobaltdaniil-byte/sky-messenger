@@ -35,3 +35,13 @@ internal object SkyNativeMlsNative {
         signingPublicKey: ByteArray,
     ): ByteArray
 }
+
+    /** Verifies an untrusted KeyPackage's OpenMLS signature and SKY device credential. */
+    @JvmStatic
+    external fun validateKeyPackage(
+        encodedKeyPackage: ByteArray,
+        accountPublicId: String,
+        deviceId: String,
+        signingKeyFingerprint: String,
+        signingPublicKey: ByteArray,
+    ): Boolean
