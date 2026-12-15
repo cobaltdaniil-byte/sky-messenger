@@ -137,10 +137,22 @@ internal class SkyNativeMlsStoreManager(context: Context) {
                 identity.deviceId,
             )
             val callback = SkyNativeMlsSigningCallback(
-                accountPublicId,
-                identities,
-                deviceKeys,
-                publicKey,
+                accountPublicId = accountPublicId,
+                readIdentity = { identities.read(accountPublicId) },
+                readPublicKey = { current ->
+                    deviceKeys.publicKey(
+                        NativeDeviceKeyScope(accountPublicId, current.deviceId),
+                        current.handle,
+                    )
+                },
+                signWithKeyStore = { current, payload ->
+                    deviceKeys.sign(
+                        NativeDeviceKeyScope(accountPublicId, current.deviceId),
+                        current.handle,
+                        payload,
+                    )
+                },
+                expectedRegisteredPublicKey = publicKey,
             )
             return SkyNativeMlsNative.generateKeyPackage(
                 store.databasePath,
