@@ -2987,3 +2987,10 @@
 - Corrected the missing trait import in `android-app/native-mls/src/key_package.rs`; fix commit: `9f7fd7aa7a0ca8bae8fcc75cde8ad75893f07b00`.
 - Fresh CI run `49620790710` passed all 12 steps, including OpenMLS/SQLCipher Rust tests, OPAQUE Rust/ARM64 JNI compilation, read-only retrieval of the pinned OPAQUE server public key from VDS, no-Capacitor/WebView check, native envelope compatibility tests, and Kotlin Android source compilation. This workflow did not package an APK.
 - Stage 10 is compile-verified but not yet end-to-end verified: KeyPackage generation has not been exercised through the AndroidKeyStore callback on a device, and no generated KeyPackage has been published. No live account/device state was changed.
+
+
+### 2026-12-15 — Native MLS credential validation parity
+
+- Tightened Rust device UUID validation to match the server's RFC 4122 UUID contract: version nibble 1–8 and RFC variant 8/9/a/b, while retaining case-insensitive hex parsing.
+- Added positive and negative unit cases for canonical, uppercase, invalid-version, invalid-variant, and malformed UUIDs. This prevents native generation from accepting identities the server will reject.
+- Commit: `c7551d3416603d355911c01f0200dc5bfa3e8f0b`. CI is triggered for this native-only change; no live account/device state was used.
