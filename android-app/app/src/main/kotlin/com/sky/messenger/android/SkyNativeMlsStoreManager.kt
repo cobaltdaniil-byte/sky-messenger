@@ -5,7 +5,7 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
-import java.util.Base64
+import java.util.Base64 as JavaBase64
 
 internal data class SkyNativeMlsStoreStatus(
     val databasePath: String,
@@ -57,7 +57,7 @@ internal class SkyNativeMlsStoreManager(context: Context) {
                 .digest(accountPublicId.toByteArray(Charsets.UTF_8))
                 .let { digest ->
                     try {
-                        Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+                        JavaBase64.getUrlEncoder().withoutPadding().encodeToString(digest)
                     } finally {
                         digest.fill(0)
                     }
