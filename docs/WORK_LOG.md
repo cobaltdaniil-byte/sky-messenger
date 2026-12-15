@@ -2895,7 +2895,7 @@
 - В настройках безопасности добавлена ручная подготовка/проверка MLS-хранилища и понятные статусы.
 - Изменены только `android-app` Kotlin/Rust файлы. Никаких изменений сервера, VDS, БД, Web/PWA или desktop.
 - Коммиты: `4d98264da607e24c79fd365a5792511c35f47743` (Rust JNI + preservation test), `2fbe700c751bb571218018ba9bf3f4adba2dee9b` (JNI declaration), `ea61883e92f0f9d983fbf886433e825c65ab5ea0` (store manager), `23ad4286b070940f923855d20382c5dcd76415d4` (settings UI).
-- CI run для нового кода ожидает запуска/завершения. Не объявлять этап 9 проверенным до полного Rust + Kotlin CI.
+- CI run `49563216056` для нового кода завершился успешно: все 12 шагов прошли. Проверка на физическом Samsung ещё не выполнена.
 
 
 ### 2026-12-15 — Stage 9 CI verification and Stage 10 handoff
@@ -2906,3 +2906,14 @@
 - Updated `docs/ANDROID_NATIVE_ROADMAP.md` to record the exact successful run. Documentation commit: `c391e0f492a7c5adac9f9c1e4ba1c3cf058c34cf`.
 - Stage 10 begins with persistent OpenMLS signing identity. Existing Rust storage tests already demonstrate SignatureKeyPair persistence and MLS group-state reopen, but there is not yet a production JNI/Kotlin identity lifecycle. Next work must connect stable key lookup to the account/device-scoped SQLCipher store, fail closed on missing/corrupt identity metadata, and test that restart never silently regenerates an identity. Do not start KeyPackage publication until this identity lifecycle is complete.
 - Scope unchanged: only native Android branch; no Web/PWA/desktop changes, no VDS/server/database mutations, no production deployment, no APK packaging, no merge.
+
+### 2026-12-15 — Stage 10: persistent OpenMLS signing identity
+
+- Branch: `native/android-kotlin-foundation-2026-12-14`. Stage 9 CI remains green (`49563216056`).
+- Added SQLCipher-backed `sky_mls_signing_identity` metadata and persistent OpenMLS `SignatureKeyPair` load/create logic in `android-app/native-mls/src/storage.rs`. Creation is gated by the caller; an existing store with missing metadata fails closed instead of silently generating a replacement.
+- Promoted pinned `openmls_basic_credential = 0.6.0` to a runtime dependency; added JNI `ensureSigningIdentity`; Kotlin now invokes it only when the SQLCipher store was created in the same first-initialization flow, validates the Ed25519 public-key response, and reports create vs restore status in native settings.
+- Added Rust tests for stable signing identity across SQLCipher reopen and for refusal to regenerate when identity metadata is absent.
+- Code commits, in order: `bf3a3fd9d3ef943dba7d4494fa22168f956f03c2` (SQLCipher identity persistence), `ff8d0e0b17a9f1287ae151f270ca1bc8a9b27c98` (runtime dependency), `e7205aad04b8de377c88c6e8851aa6732c26e9db` (JNI), `be4ddc5361f11d067a2f403733ad90e1fbc81908` (Kotlin JNI declaration), `bd233f77a93edbdb6d2af3bc7c423b6b73e49061` (store manager), `9447c93ecf7fe07f41a5105f1d4804ac6cacbb62` (settings feedback + fail-closed error text), `881f26786ecd3e947e201e062b47bf56086955f0` (Rust tests), `5ebc1bc229e4eb246d8fb11329ab01dfe6818aaf` (accurate create/restore status).
+- CI run `49579328061` was triggered for code HEAD `5ebc1bc229e4eb246d8fb11329ab01dfe6818aaf`; at log time it was still in progress at the native OpenMLS/SQLCipher test step. Do not mark stage 10 complete until the whole Rust/JNI/Kotlin workflow passes.
+- Safety note: a SQLCipher database created by an earlier stage-9-only build, without the new identity metadata, intentionally fails closed when opened by stage 10; it is not silently assigned a new signing identity. No physical device testing or KeyPackage publication has been performed.
+- No Web/PWA/desktop files, server/VDS/database/production, DNS, secrets, or APK package/release were changed. No merge to main.
