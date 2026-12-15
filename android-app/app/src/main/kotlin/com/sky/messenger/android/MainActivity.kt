@@ -506,7 +506,6 @@ class MainActivity : Activity() {
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
-                    secretValue = ""
                     authMessage = if (result.recoveryConfigured) null else "В аккаунте ещё не настроено восстановление. Не выходите, пока не сохраните резервную фразу."
                     render()
                     loadConversations()
@@ -544,7 +543,6 @@ class MainActivity : Activity() {
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
-                    phraseValue = ""
                     authMessage = null
                     render()
                     loadConversations()
