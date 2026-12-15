@@ -333,7 +333,6 @@ class MainActivity : Activity() {
             parent.addView(primary("Войти") { performLogin() })
             parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
                 recoveryMode = true
-                phraseValue = ""
                 authMessage = null
                 render()
             })
