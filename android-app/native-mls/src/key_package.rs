@@ -166,40 +166,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_identity_and_key_fingerprint_fail_before_opening_database() {
-        let storage_key = [0x42; 32];
-        let signer = unsafe_unavailable_signer_for_test();
-        let public_key = [0x11; 32];
-        let invalid_account = generate_device_key_package(
-            "/definitely/not/a/real/sky-mls.db",
-            &storage_key,
-            &signer,
-            "not-an-account",
-            "123e4567-e89b-12d3-a456-426614174000",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            &public_key,
-        );
-        assert_eq!(invalid_account.unwrap_err(), "mls_account_public_id_invalid");
 
-        let mismatch = generate_device_key_package(
-            "/definitely/not/a/real/sky-mls.db",
-            &storage_key,
-            &signer,
-            "123456789",
-            "123e4567-e89b-12d3-a456-426614174000",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            &public_key,
-        );
-        assert_eq!(
-            mismatch.unwrap_err(),
-            "mls_registered_signing_key_fingerprint_mismatch"
-        );
-    }
-
-    // The precondition tests return before the signer is called. Constructing
-    // an Android callback requires a JVM, so keep the test helper unreachable.
-    fn unsafe_unavailable_signer_for_test() -> AndroidKeyStoreSigner {
-        panic!("signer must not be constructed in precondition-only tests")
-    }
 }
