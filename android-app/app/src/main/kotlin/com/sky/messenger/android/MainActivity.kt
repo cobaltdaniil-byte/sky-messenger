@@ -28,6 +28,12 @@ class MainActivity : Activity() {
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var contacts: List<SkyNativeContact> = emptyList()
     private var loading = false
+    private var account: SkyNativeAccount? = null
+    private var authChecking = true
+    private var authMessage: String? = null
+    private var recoveryMode = false
+    private var loginField: android.widget.EditText? = null
+    private var secretField: android.widget.EditText? = null
     private lateinit var c: Colors
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +41,7 @@ class MainActivity : Activity() {
         theme = prefs.getString("theme", "sky") ?: "sky"
         render()
         checkServer()
-        loadConversations()
+        checkAccount()
     }
 
     override fun onDestroy() {
@@ -65,7 +71,8 @@ class MainActivity : Activity() {
         root.addView(header())
         val scroll = ScrollView(this).apply { isFillViewport = true; setPadding(dp(18), dp(8), dp(18), dp(18)); clipToPadding = false }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (settingsPage != null) settingsDetail(body, settingsPage!!)
+        if (account == null) authScreen(body)
+        else if (settingsPage != null) settingsDetail(body, settingsPage!!)
         else when (tab) {
             Tab.CHATS -> chats(body)
             Tab.CONTACTS -> contactList(body)
@@ -74,7 +81,7 @@ class MainActivity : Activity() {
         }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        root.addView(bottomBar())
+        if (account != null) root.addView(bottomBar())
         setContentView(root)
     }
 
@@ -228,12 +235,174 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun authScreen(parent: LinearLayout) {
+        parent.addView(hero("Добро пожаловать в SKY", "Войдите в свой аккаунт. Сессия будет сохранена в защищённом хранилище Android.", "☁"))
+        if (authChecking) {
+            parent.addView(info("Проверяем аккаунт", "Проверяем сохранённую защищённую сессию.", "Безопасный вход"))
+            return
+        }
+        parent.addView(heading(if (recoveryMode) "Восстановление доступа" else "Вход в аккаунт"))
+        val login = android.widget.EditText(this).apply {
+            hint = "Телефон или логин аккаунта"
+            setSingleLine(true)
+            setTextColor(c.text)
+            setHintTextColor(c.muted)
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            background = rounded(c.card, 14)
+            setTextColor(c.text)
+            textSize = 15f
+        }
+        parent.addView(login, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        loginField = login
+        if (recoveryMode) {
+            val phrase = android.widget.EditText(this).apply {
+                hint = "12 английских слов через пробел"
+                minLines = 3
+                gravity = Gravity.TOP
+                setTextColor(c.text)
+                setHintTextColor(c.muted)
+                setPadding(dp(15), dp(13), dp(15), dp(13))
+                background = rounded(c.card, 14)
+                textSize = 15f
+            }
+            parent.addView(phrase, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+            secretField = phrase
+            parent.addView(primary("Восстановить аккаунт") { performRecovery() })
+            parent.addView(linkText("Вернуться ко входу") { recoveryMode = false; authMessage = null; render() })
+        } else {
+            val password = android.widget.EditText(this).apply {
+                hint = "Пароль"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setSingleLine(true)
+                setTextColor(c.text)
+                setHintTextColor(c.muted)
+                setPadding(dp(15), dp(13), dp(15), dp(13))
+                background = rounded(c.card, 14)
+                textSize = 15f
+            }
+            parent.addView(password, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+            secretField = password
+            parent.addView(primary("Войти") { performLogin() })
+            parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
+                recoveryMode = true
+                authMessage = null
+                render()
+            })
+            parent.addView(info("Новый аккаунт", "Регистрация будет подключена через нативный OPAQUE-поток после проверки полного серверного контракта.", "SKY"))
+        }
+        authMessage?.let { parent.addView(info("Не удалось выполнить действие", it, "Проверка")) }
+    }
+
+    private fun linkText(value: String, click: () -> Unit): View =
+        txt(value, 13f, c.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(15), dp(10), dp(15))
+            setOnClickListener { click() }
+        }
+
+    private fun checkAccount() {
+        if (SkySessionStore(this).read() == null) {
+            authChecking = false
+            render()
+            return
+        }
+        worker.execute {
+            try {
+                val current = SkyNativeAuthRepository(this).currentAccount()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    account = current
+                    authChecking = false
+                    render()
+                    if (account != null) loadConversations()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    authChecking = false
+                    authMessage = "Не удалось проверить сохранённую сессию. Повторите вход."
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun performLogin() {
+        val login = loginField?.text?.toString()?.trim().orEmpty()
+        val password = secretField?.text?.toString()?.toCharArray() ?: charArrayOf()
+        if (login.isBlank() || password.isEmpty()) {
+            password.fill('\u0000')
+            authMessage = "Введите логин и пароль."
+            render()
+            return
+        }
+        authChecking = true
+        authMessage = null
+        render()
+        worker.execute {
+            try {
+                val result = SkyNativeAuthRepository(this).login(login, password)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    account = result.account
+                    authChecking = false
+                    recoveryMode = false
+                    authMessage = if (result.recoveryConfigured) null else "В аккаунте ещё не настроено восстановление. Не выходите, пока не сохраните резервную фразу."
+                    render()
+                    loadConversations()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    authChecking = false
+                    authMessage = error.message ?: "Проверьте данные и повторите попытку."
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun performRecovery() {
+        val login = loginField?.text?.toString()?.trim().orEmpty()
+        val phrase = secretField?.text?.toString().orEmpty()
+        if (login.isBlank() || phrase.isBlank()) {
+            authMessage = "Введите логин и все 12 слов резервной фразы."
+            render()
+            return
+        }
+        authChecking = true
+        authMessage = null
+        render()
+        worker.execute {
+            try {
+                val result = SkyNativeAuthRepository(this).recover(login, phrase)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    account = result.account
+                    authChecking = false
+                    recoveryMode = false
+                    authMessage = null
+                    render()
+                    loadConversations()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    authChecking = false
+                    authMessage = error.message ?: "Не удалось восстановить аккаунт."
+                    render()
+                }
+            }
+        }
+    }
+
     private fun profileCard(): View {
         val card = hCard()
         card.addView(txt("S", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(c.accent, 30) }, LinearLayout.LayoutParams(dp(52), dp(52)))
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        details.addView(txt(if (SkySessionStore(this).read() == null) "Аккаунт не подключён" else "Аккаунт SKY", 15f, c.text, true))
-        details.addView(txt("Профиль и настройки аккаунта", 12f, c.muted, false))
+        details.addView(txt(account?.name ?: "Аккаунт SKY", 15f, c.text, true))
+        details.addView(txt("ID: " + (account?.id ?: "—"), 12f, c.muted, false))
         card.addView(details, LinearLayout.LayoutParams(0, WRAP, 1f))
         card.addView(txt("›", 22f, c.muted, false))
         card.setOnClickListener { openSettings("Аккаунт") }
