@@ -2966,3 +2966,14 @@
 - Commits: 0556010cbcadc155e725ba8e99d727246d4505f0 (remove wrong signer from bootstrap), 161840f32e23a7eb96bd17d85aad0ae6e2551dde (correct UI status).
 - The legacy native ensureSigningIdentity JNI/Rust implementation remains in source but is no longer called by the app bootstrap; it must be retired or safely replaced as the adapter is wired into KeyPackage generation.
 - No KeyPackages generated or published; no live API requests; no existing local identity/key/database modified. Native-only scope remains in force.
+
+
+### 2026-12-15 — Native device-bound KeyPackage generation wired (not yet CI-verified)
+
+- Added a native OpenMLS KeyPackage builder using the registered AndroidKeyStore-backed `Signer` adapter. OpenMLS creates the HPKE init/leaf private material and persists its bundle in the existing SQLCipher storage provider; only the serialized public TLS KeyPackage is returned to Kotlin.
+- The MLS BasicCredential identity is serialized with exactly the server-required fields: version, accountPublicId, deviceId, signingKeyFingerprint. The builder checks the 32-byte public key against SHA-256 fingerprint before opening storage or signing.
+- Added JNI entry point and Kotlin manager method. The manager re-checks device registration, local device UUID, public key and fingerprint, re-derives the existing account/device storage key, and wipes transient key buffers. No publish call is made by this method.
+- Added Rust unit tests for Base64URL SHA-256 fingerprint encoding and exact credential JSON shape. Hardened the JNI signer adapter to clear Kotlin exceptions before returning OpenMLS SignerError.
+- Commits: e35012788e6b7b3792ae73234d6385138047437f, 281225ede7c27636f1aaa93ab9a691c530bd310e, 6747883284784ff837dd14eb242056db73a24ccc, 8835e10f1c705ee775424591b218086158eeb2c1, ec50a86965c4ab0604fcd71eff326f88c7d8c011, 934e96831986284da4a32568282574277c830e68, f91456a320f23482ddcb3a068fc75e20b8500c10, 259aafe7b4e4557d98fb10721c3b36ef1aa5a6f0, 4e3c99cbfa057bbce8f9a3d38871f589b50ff2ed.
+- Previous CI attempts were cancelled by newer pushes before compile/test steps completed. A clean run on the latest code commit is required; do not report the implementation as verified until Rust ARM64/JNI compilation and Android Kotlin compilation pass.
+- No KeyPackage generation was invoked on a live account/device, no KeyPackage was published or claimed, no live MLS transport request was made, and no existing identity/key/database was modified. Web/PWA/desktop/server/VDS/database/production remain untouched; APK packaging remains stage 23.
