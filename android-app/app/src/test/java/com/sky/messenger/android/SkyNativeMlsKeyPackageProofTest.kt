@@ -15,7 +15,7 @@ class SkyNativeMlsKeyPackageProofTest {
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         )
         val expected = (
-            "SKY-MLS-KEYPACKAGE-ATTESTATION-v1\\n" +
+            "SKY-MLS-KEYPACKAGE-ATTESTATION-v1\n" +
                 "123456789\\n" +
                 "123e4567-e89b-42d3-a456-426614174000\\n" +
                 "123e4567-e89b-42d3-a456-426614174001\\n" +
