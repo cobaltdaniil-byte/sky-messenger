@@ -19,6 +19,22 @@ data class SkyNativeContact(
     val direction: String,
 )
 
+data class SkyNativeContactProfile(
+    val publicId: String,
+    val displayName: String,
+    val verified: Boolean,
+    val avatarUpdatedAt: Long?,
+    val isContact: Boolean,
+    val blockedByMe: Boolean,
+    val blockedByThem: Boolean,
+    val conversationId: String?,
+)
+
+data class SkyNativeContactActionResult(
+    val conversationId: String?,
+    val status: String?,
+)
+
 data class SkyNativeConversation(
     val id: String,
     val kind: String,
@@ -78,6 +94,52 @@ class SkyNativeMessagingRepository(context: Context) {
                 require(it.direction == "incoming" || it.direction == "outgoing")
             }
         }
+    }
+
+    fun profile(publicId: String): SkyNativeContactProfile {
+        require(PUBLIC_ID_PATTERN.matches(publicId)) { "invalid_public_id" }
+        val root = get("/api/v1/contacts/profile?publicId=" + publicId)
+        val item = root.optJSONObject("profile")
+            ?: throw SkyNativeMessagingException("invalid_profile")
+        return SkyNativeContactProfile(
+            publicId = requiredString(item, "publicId"),
+            displayName = requiredString(item, "displayName"),
+            verified = item.optBoolean("verified", false),
+            avatarUpdatedAt = nullableLong(item, "avatarUpdatedAt"),
+            isContact = item.optBoolean("isContact", false),
+            blockedByMe = item.optBoolean("blockedByMe", false),
+            blockedByThem = item.optBoolean("blockedByThem", false),
+            conversationId = nullableString(item, "conversationId"),
+        ).also {
+            require(PUBLIC_ID_PATTERN.matches(it.publicId))
+            require(it.conversationId == null || UUID_PATTERN.matches(it.conversationId))
+        }
+    }
+
+    fun requestContact(publicId: String) = postContactAction("request", publicId)
+    fun acceptContact(publicId: String) = postContactAction("accept", publicId)
+    fun cancelContactRequest(publicId: String) = postContactAction("cancel", publicId)
+    fun declineContactRequest(publicId: String) = postContactAction("decline", publicId)
+    fun blockContact(publicId: String) = postContactAction("block", publicId)
+    fun unblockContact(publicId: String) = postContactAction("unblock", publicId)
+    fun deleteContact(publicId: String) = postContactAction("delete", publicId)
+
+    fun openDirectConversation(publicId: String): SkyNativeContactActionResult {
+        val root = post("/api/v1/contacts/open", JSONObject().put("publicId", publicId))
+        return SkyNativeContactActionResult(
+            conversationId = requiredString(root, "conversationId"),
+            status = null,
+        ).also { require(UUID_PATTERN.matches(it.conversationId!!)) }
+    }
+
+    private fun postContactAction(action: String, publicId: String): SkyNativeContactActionResult {
+        require(action in CONTACT_ACTIONS) { "invalid_contact_action" }
+        require(PUBLIC_ID_PATTERN.matches(publicId)) { "invalid_public_id" }
+        val root = post("/api/v1/contacts/" + action, JSONObject().put("publicId", publicId))
+        return SkyNativeContactActionResult(
+            conversationId = nullableString(root, "conversationId"),
+            status = nullableString(root, "status"),
+        )
     }
 
     fun conversations(): List<SkyNativeConversation> {
@@ -146,15 +208,20 @@ class SkyNativeMessagingRepository(context: Context) {
         }
     }
 
-    private fun get(path: String): JSONObject {
+    private fun get(path: String): JSONObject = request(path, "GET", null)
+
+    private fun post(path: String, body: JSONObject): JSONObject = request(path, "POST", body)
+
+    private fun request(path: String, method: String, body: JSONObject?): JSONObject {
         require(path.startsWith("/api/v1/") && !path.contains("..")) {
             "api_path_rejected"
         }
+        require(method == "GET" || method == "POST") { "api_method_rejected" }
         val token = sessionStore.read() ?: throw SkyNativeMessagingException("session_missing")
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
+                requestMethod = method
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 instanceFollowRedirects = false
@@ -164,11 +231,23 @@ class SkyNativeMessagingRepository(context: Context) {
                 setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("Cookie", SESSION_COOKIE_NAME + "=" + token)
                 setRequestProperty("Connection", "close")
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+            }
+            if (body != null) {
+                val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
+                try {
+                    connection.outputStream.use { it.write(payload) }
+                } finally {
+                    payload.fill(0)
+                }
             }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { readBounded(it) } ?: ByteArray(0)
-            val body = try {
+            val response = try {
                 JSONObject(String(bytes, StandardCharsets.UTF_8))
             } catch (_: Exception) {
                 throw SkyNativeMessagingException("invalid_server_response", status)
@@ -176,9 +255,9 @@ class SkyNativeMessagingRepository(context: Context) {
                 bytes.fill(0)
             }
             if (status !in 200..299) {
-                throw SkyNativeMessagingException(body.optString("error", "request_failed"), status)
+                throw SkyNativeMessagingException(response.optString("error", "request_failed"), status)
             }
-            return body
+            return response
         } catch (error: SkyNativeMessagingException) {
             throw error
         } catch (_: IOException) {
@@ -259,6 +338,8 @@ class SkyNativeMessagingRepository(context: Context) {
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         const val MAX_ITEMS = 200
         val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+        val PUBLIC_ID_PATTERN = Regex("^(1|[0-9]{9})$")
+        val CONTACT_ACTIONS = setOf("request", "accept", "cancel", "decline", "block", "unblock", "delete")
         val CLIENT_MESSAGE_ID_PATTERN = Regex("^[A-Za-z0-9_-]{16,80}$")
     }
 }
