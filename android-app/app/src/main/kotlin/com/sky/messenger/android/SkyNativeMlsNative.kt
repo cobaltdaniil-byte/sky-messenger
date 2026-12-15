@@ -22,4 +22,16 @@ internal object SkyNativeMlsNative {
     /** Loads the persistent OpenMLS Ed25519 signer; creation is allowed only on first store initialization. */
     @JvmStatic
     external fun ensureSigningIdentity(databasePath: String, sqlCipherKey: ByteArray, allowCreate: Boolean): String
+
+    /** Generates a device-bound OpenMLS KeyPackage and stores its private HPKE material in SQLCipher. */
+    @JvmStatic
+    external fun generateKeyPackage(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        signerCallback: Any,
+        accountPublicId: String,
+        deviceId: String,
+        signingKeyFingerprint: String,
+        signingPublicKey: ByteArray,
+    ): ByteArray
 }
