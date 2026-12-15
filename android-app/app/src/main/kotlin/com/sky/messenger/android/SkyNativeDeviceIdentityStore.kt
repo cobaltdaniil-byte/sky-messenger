@@ -59,7 +59,7 @@ internal class SkyNativeDeviceIdentityStore(context: Context) {
             cipher.updateAAD(aad)
             plaintext = cipher.doFinal(ciphertext)
             val json = JSONObject(String(plaintext, StandardCharsets.UTF_8))
-            if (json.length() != 2 || json.optInt("version", -1) != 1) {
+            if (json.length() != 3 || json.optInt("version", -1) != 1) {
                 throw IllegalStateException("device_identity_record_invalid")
             }
             val deviceId = json.getString("deviceId")
