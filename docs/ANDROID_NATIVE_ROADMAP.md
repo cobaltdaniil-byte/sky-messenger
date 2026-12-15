@@ -14,7 +14,7 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 6. **Device identity lifecycle** — register current device using existing Android Keystore identity, verify session persistence, manage device sessions without deleting aliases. Status: native API client + settings UI implemented; CI and Samsung device validation pending.
 7. **Contacts and user search** — load contacts, search by public ID, profile cards and contact requests using existing endpoints. Status: implemented in native UI and API client; CI passed on commit `b1073b0aa2703c6b3a4a08c0d78a7daa16c1149b`; real account/device validation pending.
 8. **Direct conversation creation** — open existing direct conversations through current API; preserve contact and block rules. Status: native conversation screen and encrypted-history fetch implemented; CI and Samsung device validation pending. Message plaintext remains hidden until native MLS decrypt is ready.
-9. **Safe native MLS store initialization** — create only when absent, use SQLCipher and account/device-derived key, never overwrite existing stores. Status: pending.
+9. **Safe native MLS store initialization** — create only when absent, use SQLCipher and account/device-derived key, never overwrite existing stores. Status: native Rust JNI + Android manager + settings action implemented; CI and Samsung device validation pending.
 10. **OpenMLS signing identity** — integrate device-scoped signing identity and persistent MLS credential handling. Status: pending.
 11. **MLS KeyPackage lifecycle** — generate, publish, fetch, validate and rotate packages using existing endpoints. Status: transport repository exists; native generation pending.
 12. **MLS group creation and joining** — create groups, process Welcome, maintain epochs and membership. Status: pending.
@@ -33,6 +33,6 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 ## Current checkpoint
 
 - Current implementation commits are recorded in \`docs/WORK_LOG.md\`.
-- Latest Android code checkpoint: `b1073b0aa2703c6b3a4a08c0d78a7daa16c1149b` (contacts search/actions). CI run `49558460664` passed all checks without APK packaging.
+- Contacts checkpoint: `b1073b0aa2703c6b3a4a08c0d78a7daa16c1149b`; CI run `49558460664` passed all checks without APK packaging. Current MLS store implementation checkpoint: `23ad4286b070940f923855d20382c5dcd76415d4`; CI pending.
 - CI run for that code checkpoint: \`49544036027\`; do not mark stages 2–5 validated until it completes successfully.
 - Do not merge to \`main\` or change production without explicit approval.
