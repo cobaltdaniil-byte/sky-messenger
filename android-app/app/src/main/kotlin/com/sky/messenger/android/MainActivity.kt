@@ -139,7 +139,7 @@ class MainActivity : Activity() {
                 setPadding(dp(3), dp(6), dp(3), dp(5))
                 background = rounded(if (selected) c.soft else Color.TRANSPARENT, 15)
                 setOnClickListener {
-                    tab = item.first; settingsPage = null; render()
+                    tab = item.first; settingsPage = null; selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render()
                     if (tab == Tab.CONTACTS) loadContacts()
                     if (tab == Tab.CHATS) loadConversations()
                 }
@@ -171,8 +171,8 @@ class MainActivity : Activity() {
         selectedConversation = conversation
         conversationMessages = emptyList()
         conversationLoadError = null
-        render()
         loading = true
+        render()
         worker.execute {
             try {
                 val result = SkyNativeMessagingRepository(this).messages(conversation.id, limit = 50)
