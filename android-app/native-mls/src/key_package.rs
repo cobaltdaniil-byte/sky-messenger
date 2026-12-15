@@ -1,8 +1,8 @@
 use crate::{
-    keystore_signer::AndroidKeyStoreSigner,
     storage::SkyMlsSqliteProvider,
 };
 use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage, OpenMlsCrypto};
+use openmls_traits::signatures::Signer;
 use openmls::prelude::tls_codec::Serialize;
 use openmls_traits::OpenMlsProvider;
 use serde::Serialize as SerdeSerialize;
@@ -80,7 +80,7 @@ fn valid_fingerprint(value: &str) -> bool {
 pub fn generate_device_key_package(
     path: &str,
     storage_key: &[u8; 32],
-    signer: &AndroidKeyStoreSigner,
+    signer: &dyn Signer,
     account_public_id: &str,
     device_id: &str,
     signing_key_fingerprint: &str,
