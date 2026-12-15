@@ -71,6 +71,13 @@ jobs:
           mkdir -p android-app/app/src/main/jniLibs/arm64-v8a
           install -m 0644 android-app/native-opaque/target/aarch64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          # openssl-src (used by SQLCipher's vendored OpenSSL feature) does not
+          # infer the NDK's API-suffixed compiler name from Cargo's linker setting.
+          export CC="$TOOLCHAIN/aarch64-linux-android33-clang"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export CC_aarch64_linux_android="$CC"
+          export AR_aarch64_linux_android="$AR"
           cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target aarch64-linux-android
           install -m 0644 android-app/native-mls/target/aarch64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
