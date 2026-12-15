@@ -99,7 +99,7 @@ class SkyNativeAuthRepository(
                     ?: throw SkyNativeAuthException("session_cookie_missing")
                 sessionStore.save(cookie)
 
-                val authenticated = request("/api/v1/auth/me", useStoredSession = true).body
+                val authenticated = request("GET", "/api/v1/auth/me", useStoredSession = true).body
                 val account = parseAccount(authenticated.optJSONObject("account"))
 
                 val restoredMasterKey = try {
