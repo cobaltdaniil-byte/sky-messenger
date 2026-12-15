@@ -2567,3 +2567,11 @@
 - CI run `49513000241` успешно прошёл Rust OPAQUE/JNI build, VDS OPAQUE pin read-only, Gradle setup и no-WebView/Capacitor checks, но был отменён во время Gradle unit tests/assembleDebug новым коммитом. Повторный run `49513404622` запущен на коде с запретом удаления ключей; итог Kotlin compile/unit tests пока не подтверждён.
 - Никакой APK не устанавливался и не распространялся. Release signing/package compatibility по-прежнему не доказаны. Сервер, PostgreSQL, VDS, DNS, production и Web/PWA не менялись.
 - Текущий статус: этап 18 из 23 остаётся открытым из-за package/signing compatibility gate; этап 19 частично реализован. Следующий шаг — дождаться CI и завершить KeyPackage publish/claim transport, затем начать OpenMLS engine/interoperability.
+
+
+## 15 декабря 2026 — исправление native Android unit test
+
+- Проверены логи GitHub Actions run `49513404622` (job `152433909261`, commit сборки `5974f0f0682b7e1a03a5a02c0728cead942e4005`). Rust OPAQUE/JNI build, чтение pinned OPAQUE public key с VDS в read-only режиме, настройка Gradle и проверка отсутствия WebView/Capacitor прошли успешно.
+- Gradle Kotlin unit tests упали ровно на `SkyNativeDeviceProofTest.requestProofPayloadPreservesEmptyBindingForNonDeliveryRoutes`, строка 65: тест ожидал 14 символов LF, хотя канонический payload содержит 9 полей и при пустом последнем поле — 8 разделителей LF. Реализация `requestPayload` оставляет завершающий LF корректно; ошибка была в счётчике теста, не в proof-коде.
+- Исправлено только ожидание теста: 14 → 8. Commit: `3a106a0603a33d1a0efda602e2d797de624c60d0`. Повторное чтение файла подтвердило строку `assert(text.count { it.code == 10 } == 8)`, а GitHub branch API подтвердил этот commit как HEAD.
+- Следующее: дождаться CI, запущенного этим commit; при успехе продолжить нативный KeyPackage publish/claim по существующим VDS контрактам. Не менять сервер, Web/PWA, БД или production. APK не устанавливать.
