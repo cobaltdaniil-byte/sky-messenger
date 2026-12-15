@@ -29,7 +29,16 @@ internal class SkyNativeDeviceIdentityStore(context: Context) {
     fun read(accountPublicId: String): StoredNativeDeviceIdentity? {
         validateAccount(accountPublicId)
         val file = fileFor(accountPublicId)
-        if (!file.isFile) return null
+        if (!file.isFile) {
+            // A surviving Keystore alias with a missing encrypted handle record
+            // means local identity state was lost. Never silently create a new
+            // device identity over an orphaned registered key.
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(aliasFor(accountPublicId))) {
+                throw IllegalStateException("device_identity_record_missing")
+            }
+            return null
+        }
 
         var record: ByteArray? = null
         var iv: ByteArray? = null
