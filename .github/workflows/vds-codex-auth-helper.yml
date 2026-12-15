@@ -85,6 +85,7 @@ jobs:
           set -euo pipefail
           test -x /opt/sky-agent/npm/bin/codex
           test -d /opt/sky-agent/home/.codex
+          install -d -o root -g root -m 0755 /opt/sky-agent/bin
           cat > /opt/sky-agent/bin/authorize-codex <<'SCRIPT'
           #!/usr/bin/env bash
           set -euo pipefail
