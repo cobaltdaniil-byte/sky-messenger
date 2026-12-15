@@ -2543,3 +2543,11 @@
 - Обновлён приоритетный раздел 3 в `AGENTS.md`. Коммит правил: `ba917b35b15e589f8030c2b6fa2943a05ec3aaf2`; после записи повторно прочитаны файл и HEAD выбранной ветки — SHA совпадает.
 - Установленный APK не заменять: артефакты из других веток не доказывают совместимость подписи. Package/signing/data compatibility остаётся обязательным gate до любой установки; аккаунт, данные, Keystore и MLS state не трогать.
 - Текущий статус: этап 18 из 23. Следующий шаг — инвентаризировать существующие VDS API-контракты и сопоставить их с Kotlin-клиентом, не меняя сервер и базу.
+
+
+## 15 декабря 2026 — этап 18: нативный read-only доступ к данным VDS
+
+- По действующим исходникам проверены контракты текущего сервера: `GET /api/v1/contacts`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{conversationId}/messages?before={timestamp}&limit={n}`. Все требуют существующую HttpOnly session cookie; список переписок возвращает direct/group метаданные, а история — непрозрачный `envelope_json`. GET истории также выставляет receipt delivered согласно серверному контракту.
+- Нативный `SkyNativeAuthRepository` уже выполняет OPAQUE login и сохраняет cookie в зашифрованном Android Keystore-backed `SkySessionStore`; этот механизм повторно используется без изменения auth API и серверной стороны.
+- Добавлен `SkyNativeMessagingRepository.kt`: только GET-запросы к действующему VDS API для контактов, списка бесед и страниц зашифрованной истории; ограничены пути, UUID, page size и размер ответа; сессия берётся из существующего защищённого хранилища. Envelope сохраняется как opaque ciphertext JSON, расшифровка/MLS не имитируется. Ни прямого подключения к PostgreSQL, ни DB credentials в APK нет.
+- Коммит реализации: `576f1b21f437289d5cd48e7f8c0f6a83e1a91296`. Требуется дождаться native Android CI и проверить compile result. UI и отправка сообщений пока не подключены; production/VDS/server/database не менялись.
