@@ -2666,3 +2666,13 @@
 - Новый CI run `49520044806` на HEAD `06697acc1b576095ba7107ac1cda886e9e3bab82` создан и ожидает выполнения; код не объявлять проверенным до завершения Rust tests и Android compile.
 - Следующий шаг после CI: исправить только выявленные compile/test ошибки; затем добавить тесты зашифрованного файла, reopen с тем же ключом и отказа при неправильном ключе. Не подключать реальные пользовательские данные до прохождения этих тестов и review миграций/журналов/WAL.
 - Никаких APK для установки, изменений Web/PWA/desktop, VDS/backend, PostgreSQL, production или пользовательских данных не было.
+
+
+## 15 декабря 2026 — исправление Rust lint в SQLCipher provider
+
+- Восстановление сессии: повторно прочитан `AGENTS.md`; подтверждены рабочая ветка `native/android-kotlin-foundation-2026-12-14`, только нативный Kotlin Android, запрет изменений Web/PWA/desktop/VDS/backend/production и APK только на последнем этапе. Также прочитаны `docs/ROADMAP.md` и этот журнал. В ROADMAP и старых частях журнала остались исторические указания на прежнюю веб-работу; они противоречат приоритетному разделу владельца в `AGENTS.md` и текущей задаче, поэтому не используются как инструкция к действию.
+- CI run `49520044806`, job `152456864480`, проверял HEAD `06697acc1b576095ba7107ac1cda886e9e3bab82` и завершился FAILURE. Точная причина из job log: `android-app/native-mls/src/storage.rs:33` — `variable does not need to be mutable`; Rust lint `-D unused-mut` трактует предупреждение как ошибку. OpenMLS/SQLCipher dependencies дошли до компиляции; дальнейшие workflow steps были пропущены.
+- Удалён только лишний `mut` у аргумента `from_keyed_connection` в `android-app/native-mls/src/storage.rs`. Коммит: `bb0c1be46d09b2fc8569a258239e34f30c24ca01`. Commit API повторно прочитан; diff подтверждает ровно один файл и ровно это изменение.
+- CI для нового commit пока не появился в запросе workflow runs; нельзя считать исправление проверенным до нового зелёного run. Следующий шаг — проверить появление CI на `bb0c1be46d09b2fc8569a258239e34f30c24ca01`, затем перейти к безопасному разделению явной инициализации новой SQLCipher БД и открытия существующей с marker/version validation и тестами same-key reopen / wrong-key fail-closed.
+- Никакие пользовательские данные, Android Keystore ключи, APK, Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production или Cloudflare не затрагивались.
+- Этап: 19/23, в работе. Release APK не собирался и не устанавливался.
