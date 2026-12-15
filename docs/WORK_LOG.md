@@ -3011,3 +3011,10 @@
 - The test now creates only a temporary SQLCipher database and ephemeral OpenMLS test signer; it generates a device-shaped KeyPackage, deserializes and validates its signature, reopens SQLCipher, and reads the corresponding stored KeyPackageBundle to confirm private HPKE material persisted.
 - CI run `49624689511` (run 159) is executing against the complete test commit. The previous run `49624561683` was cancelled when the follow-up test commit arrived before substantive steps began; it is not counted as a pass.
 - No live account/device, AndroidKeyStore alias, VDS endpoint, or production data was used or changed. No KeyPackage was published. No APK packaging or main merge.
+
+
+### 2026-12-15 — KeyPackage round-trip test compile feedback and correction
+
+- CI run `49624689511` / 159 failed in Rust step 7, before ARM64/JNI or Kotlin checks. Compiler identified three test-path issues: OpenMLS 0.9 builder requires a sized generic signer type (not `dyn Signer`), the TLS Deserialize trait must be imported through OpenMLS's re-export, and the test's direct `tls_codec` crate import was not declared.
+- Corrected the builder function to be generic over `S: Signer` (production still passes AndroidKeyStoreSigner; tests pass a temporary SignatureKeyPair) and changed the Deserialize import to `openmls::prelude::tls_codec::Deserialize`. Fix commit: `e5bb79a16fc87af7b224424c9f7873e1f0c8bb20`.
+- A fresh CI run on the fix commit is required. The failure was exposed by the new isolated test; no user account/device or live VDS action was involved. No APK, no production changes, no merge.
