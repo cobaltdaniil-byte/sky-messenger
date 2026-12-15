@@ -305,6 +305,46 @@ mod tests {
     }
 
     #[test]
+    fn native_signing_identity_is_stable_across_reopen() {
+        let path = unique_test_db_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize encrypted store");
+        drop(provider);
+
+        let (first_signer, first_public, created) =
+            SkyMlsSqliteProvider::ensure_signing_identity(&path, &TEST_KEY, true)
+                .expect("create persistent MLS signer");
+        assert!(created);
+        let message = b"SKY persistent MLS identity";
+        let signature_before = first_signer.sign(message).expect("sign before reopen");
+        drop(first_signer);
+
+        let (restored_signer, restored_public, created_again) =
+            SkyMlsSqliteProvider::ensure_signing_identity(&path, &TEST_KEY, false)
+                .expect("restore existing MLS signer");
+        assert!(!created_again);
+        assert_eq!(restored_public, first_public);
+        assert_eq!(
+            restored_signer.sign(message).expect("sign after reopen"),
+            signature_before
+        );
+        drop(restored_signer);
+        fs::remove_file(path).expect("remove isolated test database");
+    }
+
+    #[test]
+    fn native_signing_identity_does_not_regenerate_when_metadata_is_missing() {
+        let path = unique_test_db_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize encrypted store");
+        drop(provider);
+        let result = SkyMlsSqliteProvider::ensure_signing_identity(&path, &TEST_KEY, false);
+        assert!(result.is_err());
+        assert_eq!(result.err().unwrap(), "mls_signing_identity_metadata_missing");
+        fs::remove_file(path).expect("remove isolated test database");
+    }
+
+    #[test]
     fn encrypted_database_reopens_with_same_key_and_rejects_wrong_key() {
         let path = unique_test_db_path();
         let initialized = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
