@@ -13,16 +13,34 @@ class SkyNativeRegistrationException(
     val httpStatus: Int = 0,
 ) : Exception(code)
 
-data class SkyNativeRegistrationResult(
-    val account: SkyNativeAccount,
-    val recoveryPhrase: String,
-    val message: String,
-)
+/** A registration challenge held only in memory until the user verifies the recovery phrase. */
+class SkyPendingRegistration internal constructor(
+    internal var ticket: String?,
+    internal var record: String?,
+    internal var keyMaterial: SkyAccountKeyMaterial?,
+    recoveryPhrase: String,
+    internal val phoneSource: String,
+    internal val expiresAtMillis: Long,
+) {
+    var recoveryPhrase: String = recoveryPhrase
+        private set
+    internal var active: Boolean = true
+        private set
+
+    internal fun close() {
+        keyMaterial?.masterKey?.fill(0)
+        keyMaterial = null
+        ticket = null
+        record = null
+        recoveryPhrase = ""
+        active = false
+    }
+}
 
 /**
  * Native OPAQUE registration adapter for the existing SKY API contract.
  * Plaintext phone data is included only inside the locally encrypted profile envelope.
- * Registration is invoked only after an explicit user action.
+ * The account is not created until complete() is called after recovery-word verification.
  */
 class SkyNativeRegistrationRepository(context: Context) {
     private val app = context.applicationContext
@@ -32,15 +50,15 @@ class SkyNativeRegistrationRepository(context: Context) {
     private val sessions = SkySessionStore(app)
     private val opaque = SkyOpaqueClient.fromBuildConfiguration()
 
-    fun register(
+    fun begin(
         login: String,
         displayName: String,
         password: CharArray,
         privatePhone: String?,
         phoneSource: String = "manual",
-    ): SkyNativeRegistrationResult {
+    ): SkyPendingRegistration {
         try {
-            validateInput(login, displayName, password, phoneSource)
+            validateInput(login, displayName, password, privatePhone, phoneSource)
             val status = request("GET", "/api/v1/status").body
             val features = status.optJSONObject("features")
                 ?: throw SkyNativeRegistrationException("invalid_server_status")
@@ -62,11 +80,11 @@ class SkyNativeRegistrationRepository(context: Context) {
             val registrationResponse = start.body.optString("registrationResponse")
             val serverPublicKey = start.body.optString("serverStaticPublicKey")
             val expiresIn = start.body.optLong("expiresInSeconds", 0L)
-            val deadline = System.currentTimeMillis() + expiresIn * 1000L
             if (!TICKET_PATTERN.matches(ticket) || registrationResponse.isBlank() ||
                 serverPublicKey.isBlank() || expiresIn !in 1L..600L) {
                 throw SkyNativeRegistrationException("registration_challenge_invalid")
             }
+            val deadline = System.currentTimeMillis() + expiresIn * 1000L
 
             val opaqueFinish = opaque.finishRegistration(
                 password.copyOf(),
@@ -84,84 +102,96 @@ class SkyNativeRegistrationRepository(context: Context) {
             }
 
             val recoveryPhrase = phrases.generate()
-            val recoverySeed = phrases.deriveSeed(recoveryPhrase)
-            val recoveryPublicKey = try {
-                recoverySigning.derivePublicKey(recoveryPhrase)
-            } finally {
-                recoverySeed.fill(0)
-            }
-
-            val privateProfile = JSONObject()
+            val recoveryPublicKey = recoverySigning.derivePublicKey(recoveryPhrase)
+            val seed = phrases.deriveSeed(recoveryPhrase)
+            val profile = JSONObject()
                 .put("phone", privatePhone?.trim().orEmpty())
                 .put("phoneVisibility", "private")
                 .put("phoneSource", phoneSource)
-            val recoverySeedForEnvelope = phrases.deriveSeed(recoveryPhrase)
             val keyMaterial = try {
                 SkyEnvelopeCrypto.createAccountKeyMaterial(
                     opaqueExportKey = exportKey,
-                    recoverySeed = recoverySeedForEnvelope,
-                    privateProfileJson = privateProfile.toString(),
+                    recoverySeed = seed,
+                    privateProfileJson = profile.toString(),
                     recoveryPublicKey = recoveryPublicKey,
                 )
             } finally {
-                recoverySeedForEnvelope.fill(0)
+                seed.fill(0)
             }
 
-            try {
-                if (System.currentTimeMillis() >= deadline) {
-                    throw SkyNativeRegistrationException("registration_ticket_expired")
-                }
-                val finish = request(
-                    "POST",
-                    "/api/v1/auth/registration/finish",
-                    JSONObject()
-                        .put("registrationTicket", ticket)
-                        .put("registrationRecord", registrationRecord)
-                        .put("passwordKeyEnvelope", JSONObject(keyMaterial.passwordKeyEnvelope))
-                        .put("recoveryKeyEnvelope", JSONObject(keyMaterial.recoveryKeyEnvelope))
-                        .put("privateProfileEnvelope", JSONObject(keyMaterial.privateProfileEnvelope))
-                        .put("recoveryPublicKey", keyMaterial.recoveryPublicKey)
-                        .put("phoneSource", phoneSource),
-                )
-                if (!finish.body.optBoolean("ok", false)) {
-                    throw SkyNativeRegistrationException("registration_finish_rejected", finish.status)
-                }
-                val account = parseAccount(finish.body.optJSONObject("account"))
-                val cookie = readSessionCookie(finish.headers)
-                    ?: throw SkyNativeRegistrationException("session_cookie_missing", finish.status)
-
-                // Persist the account master key before exposing the new session to the UI.
-                masterKeys.save(account.id, keyMaterial.masterKey)
-                sessions.save(cookie)
-                return SkyNativeRegistrationResult(
-                    account = account,
-                    recoveryPhrase = recoveryPhrase,
-                    message = finish.body.optString("message", "Аккаунт создан."),
-                )
-            } finally {
-                keyMaterial.masterKey.fill(0)
-            }
+            return SkyPendingRegistration(
+                ticket = ticket,
+                record = registrationRecord,
+                keyMaterial = keyMaterial,
+                recoveryPhrase = recoveryPhrase,
+                phoneSource = phoneSource,
+                expiresAtMillis = deadline,
+            )
         } finally {
             password.fill('\u0000')
         }
     }
 
-    private fun validateInput(login: String, displayName: String, password: CharArray, phoneSource: String) {
+    /** Completes server registration only after the user has confirmed recovery words. */
+    fun complete(pending: SkyPendingRegistration): SkyNativeAccount {
+        check(pending.active) { "registration_session_closed" }
+        if (System.currentTimeMillis() >= pending.expiresAtMillis) {
+            pending.close()
+            throw SkyNativeRegistrationException("registration_ticket_expired")
+        }
+        val ticket = pending.ticket ?: throw SkyNativeRegistrationException("registration_ticket_missing")
+        val record = pending.record ?: throw SkyNativeRegistrationException("registration_record_missing")
+        val material = pending.keyMaterial ?: throw SkyNativeRegistrationException("registration_key_material_missing")
+        val finish = request(
+            "POST",
+            "/api/v1/auth/registration/finish",
+            JSONObject()
+                .put("registrationTicket", ticket)
+                .put("registrationRecord", record)
+                .put("passwordKeyEnvelope", JSONObject(material.passwordKeyEnvelope))
+                .put("recoveryKeyEnvelope", JSONObject(material.recoveryKeyEnvelope))
+                .put("privateProfileEnvelope", JSONObject(material.privateProfileEnvelope))
+                .put("recoveryPublicKey", material.recoveryPublicKey)
+                .put("phoneSource", pending.phoneSource),
+        )
+        if (!finish.body.optBoolean("ok", false)) {
+            throw SkyNativeRegistrationException("registration_finish_rejected", finish.status)
+        }
+        val account = parseAccount(finish.body.optJSONObject("account"))
+        val cookie = readSessionCookie(finish.headers)
+            ?: throw SkyNativeRegistrationException("session_cookie_missing", finish.status)
+
+        try {
+            masterKeys.save(account.id, material.masterKey)
+            sessions.save(cookie)
+        } catch (error: Exception) {
+            sessions.clear()
+            throw SkyNativeRegistrationException("registration_local_storage_failed")
+        } finally {
+            pending.close()
+        }
+        return account
+    }
+
+    fun cancel(pending: SkyPendingRegistration) {
+        pending.close()
+    }
+
+    private fun validateInput(
+        login: String,
+        displayName: String,
+        password: CharArray,
+        privatePhone: String?,
+        phoneSource: String,
+    ) {
         require(LOGIN_PATTERN.matches(login.trim().lowercase())) { "invalid_login" }
         require(displayName.trim().isNotEmpty() && displayName.trim().length <= 48) { "invalid_display_name" }
         require(password.isNotEmpty() && password.size <= 1024) { "invalid_password" }
+        require(privatePhone == null || privatePhone.length <= 40) { "private_phone_invalid" }
         require(phoneSource == "manual" || phoneSource == "android_hint") { "invalid_phone_source" }
-        require(privatePhoneLengthAllowed(phoneSource)) { "invalid_phone_source" }
     }
 
-    private fun privatePhoneLengthAllowed(phoneSource: String): Boolean =
-        phoneSource == "manual" || phoneSource == "android_hint"
-
-    private data class ApiReply(
-        val body: JSONObject,
-        val headers: Map<String, List<String>>,
-        val status: Int,
-    )
+    private data class ApiReply(val body: JSONObject, val headers: Map<String, List<String>>, val status: Int)
 
     private fun request(method: String, path: String, payload: JSONObject? = null): ApiReply {
         require(path.startsWith("/api/v1/") && !path.contains("..")) { "api_path_rejected" }
@@ -184,11 +214,8 @@ class SkyNativeRegistrationRepository(context: Context) {
             }
             if (payload != null) {
                 val bytes = payload.toString().toByteArray(StandardCharsets.UTF_8)
-                try {
-                    connection.outputStream.use { it.write(bytes); it.flush() }
-                } finally {
-                    bytes.fill(0)
-                }
+                try { connection.outputStream.use { it.write(bytes); it.flush() } }
+                finally { bytes.fill(0) }
             }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
@@ -197,9 +224,7 @@ class SkyNativeRegistrationRepository(context: Context) {
                 if (bytes.isEmpty()) JSONObject() else JSONObject(String(bytes, StandardCharsets.UTF_8))
             } catch (_: Exception) {
                 throw SkyNativeRegistrationException("invalid_server_response", status)
-            } finally {
-                bytes.fill(0)
-            }
+            } finally { bytes.fill(0) }
             val headers = connection.headerFields.filterKeys { it != null }.mapKeys { it.key!! }
             if (status !in 200..299) {
                 throw SkyNativeRegistrationException(body.optString("error", "request_failed"), status)
@@ -235,8 +260,7 @@ class SkyNativeRegistrationRepository(context: Context) {
     }
 
     private fun readSessionCookie(headers: Map<String, List<String>>): String? {
-        val setCookie = headers.entries.firstOrNull { it.key.equals("Set-Cookie", true) }
-            ?.value?.firstOrNull() ?: return null
+        val setCookie = headers.entries.firstOrNull { it.key.equals("Set-Cookie", true) }?.value?.firstOrNull() ?: return null
         val parts = setCookie.split(';').map { it.trim() }
         val nameValue = parts.firstOrNull() ?: return null
         val separator = nameValue.indexOf('=')
@@ -244,8 +268,7 @@ class SkyNativeRegistrationRepository(context: Context) {
         val value = nameValue.substring(separator + 1)
         if (!SESSION_PATTERN.matches(value)) return null
         val attributes = parts.drop(1).map { it.lowercase() }
-        if ("secure" !in attributes || "httponly" !in attributes ||
-            "path=/" !in attributes || "samesite=strict" !in attributes) return null
+        if ("secure" !in attributes || "httponly" !in attributes || "path=/" !in attributes || "samesite=strict" !in attributes) return null
         return value
     }
 
@@ -253,9 +276,7 @@ class SkyNativeRegistrationRepository(context: Context) {
         val account = value ?: throw SkyNativeRegistrationException("account_missing")
         val id = account.optString("id")
         val name = account.optString("name")
-        if (!ACCOUNT_PATTERN.matches(id) || name.isBlank()) {
-            throw SkyNativeRegistrationException("account_response_invalid")
-        }
+        if (!ACCOUNT_PATTERN.matches(id) || name.isBlank()) throw SkyNativeRegistrationException("account_response_invalid")
         return SkyNativeAccount(id, name, account.optString("role", "user"), account.optBoolean("verified", false))
     }
 
