@@ -102,7 +102,7 @@ class SkyNativeAuthRepository(
                 val authenticated = request("/api/v1/auth/me", useStoredSession = true).body
                 val account = parseAccount(authenticated.optJSONObject("account"))
 
-                masterKey = try {
+                val restoredMasterKey = try {
                     SkyEnvelopeCrypto.restoreMasterKeyFromPassword(
                         exportKey,
                         finishReply.body.getString("passwordKeyEnvelope"),
@@ -110,7 +110,8 @@ class SkyNativeAuthRepository(
                 } catch (_: Exception) {
                     throw SkyNativeAuthException("account_master_key_restore_failed")
                 }
-                masterKeyStore.save(account.id, masterKey)
+                masterKey = restoredMasterKey
+                masterKeyStore.save(account.id, restoredMasterKey)
 
                 return SkyNativeLoginResult(
                     account = account,
