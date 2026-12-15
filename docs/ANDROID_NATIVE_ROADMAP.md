@@ -66,3 +66,12 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 
 - **Current validation correction — 2026-12-15:** CI run `49629742854` on commit `ac7139b0825c5a37e94fb1ca8ba7b4576600e2dc` failed in the first Rust MLS test step at `key_package.rs:119`: `RustCrypto` has no `crypto()` method. Fixed by passing `&RustCrypto` directly to `KeyPackageIn::validate`. Source fix commit: `eb1908cd23d7e6b29988147ab71b96cf02de8c2e`. This correction is **not yet CI-verified**; do not treat run 49629742854 as success. The previous successful isolated round-trip run `49626388085` still applies only to its exact earlier code SHA. Stage 10/11 remain incomplete pending a fresh native CI run and AndroidKeyStore callback verification.
+
+
+
+## Current checkpoint — 2026-12-15 (MLS signer callback hardening)
+
+- Stage 10 of 23. The native OpenMLS KeyPackage builder and isolated SQLCipher private-bundle round-trip test are implemented. The previous fully successful CI run `49626388085` validates its exact tested code SHA only; a later Rust validation correction has not yet completed a fresh successful run.
+- Hardened the AndroidKeyStore signing callback in commit `07c36678b4d494e0a97120e9aa1807d4e8c0c783`: before every signature it now verifies that the persisted device UUID is unchanged and that the current scoped AndroidKeyStore public key still matches the expected registered key. The private key remains non-exportable.
+- GitHub Actions run `49638243903` was observed for workflow-comment commit `0f92dde0eb09a2239f57a2f21c43352206819390`; its OpenMLS/SQLCipher test step passed, but the run had not yet reached later steps at the last inspection. New push-triggered run `49638963161` for the callback hardening commit is pending; no success claim until it completes.
+- No live KeyPackage has been generated or published. Do not enable publish/claim until CI and isolated AndroidKeyStore callback tests pass. No APK, no main merge, no Web/PWA/desktop/server/VDS/database/production changes.
