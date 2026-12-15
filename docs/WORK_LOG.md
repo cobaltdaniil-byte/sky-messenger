@@ -3018,3 +3018,10 @@
 - CI run `49624689511` / 159 failed in Rust step 7, before ARM64/JNI or Kotlin checks. Compiler identified three test-path issues: OpenMLS 0.9 builder requires a sized generic signer type (not `dyn Signer`), the TLS Deserialize trait must be imported through OpenMLS's re-export, and the test's direct `tls_codec` crate import was not declared.
 - Corrected the builder function to be generic over `S: Signer` (production still passes AndroidKeyStoreSigner; tests pass a temporary SignatureKeyPair) and changed the Deserialize import to `openmls::prelude::tls_codec::Deserialize`. Fix commit: `e5bb79a16fc87af7b224424c9f7873e1f0c8bb20`.
 - A fresh CI run on the fix commit is required. The failure was exposed by the new isolated test; no user account/device or live VDS action was involved. No APK, no production changes, no merge.
+
+
+### 2026-12-15 — KeyPackage test API correction
+
+- CI run `49625373069` failed at Rust test compilation on one assertion: OpenMLS 0.9 returns a `SignaturePublicKey` wrapper, not a byte slice. The production implementation was not implicated; the test now compares `.signature_key().as_slice()` to the ephemeral signer's public bytes.
+- Fix commit: `5664a144a6f8104c6afc17121c81042396d9fc98`. A fresh CI run is required. Previous test compile corrections remain in place.
+- All testing remains isolated to a temporary SQLCipher database and ephemeral test signer. No live account, AndroidKeyStore identity, VDS publishing, server/database mutation, APK packaging, or merge.
