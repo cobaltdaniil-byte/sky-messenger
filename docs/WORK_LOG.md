@@ -2780,3 +2780,14 @@
 - Для этого SHA GitHub Actions run `49541701721` (`SKY native Android compile check`) создан и на момент записи находится в состоянии `pending`. Предыдущий run `49541431231` ещё выполнял подготовку/проверки Rust; окончательный результат не подтверждён.
 - Никаких изменений Web/PWA, desktop, VDS, API, БД, production или секретов не выполнялось.
 - Следующий шаг: получить результат CI для актуального SHA; затем реализовать и протестировать нативную регистрацию только после проверки серверного OPAQUE registration contract и существующих native OPAQUE методов.
+
+
+### 2026-12-15 — реализация нативной регистрации OPAQUE
+
+- Прочитан контракт регистрации из существующего `src/auth/handlers.ts` и `src/client/auth-api.ts` (только чтение): `POST /api/v1/auth/registration/start`, затем `POST /api/v1/auth/registration/finish`; сервер ожидает OPAQUE registration record, три зашифрованных envelope, recovery public key и `phoneSource`. Успешный finish выдаёт защищённую HttpOnly session cookie.
+- В `SkyEnvelopeCrypto.kt` добавлено создание совместимых с существующим Web-клиентом AES-GCM/HKDF envelopes для password-key, recovery-key и private-profile. Существующий формат чтения не менялся.
+- Создан `SkyNativeRegistrationRepository.kt`: проверка feature flag регистрации, нативный OPAQUE start/finish, генерация 12-словной BIP-39 фразы, локальное получение recovery public key, шифрование приватного профиля (номер телефона передаётся только внутри encrypted envelope), сохранение master key через AndroidKeyStore-backed store и сохранение session cookie.
+- Изменены только Android-файлы `SkyEnvelopeCrypto.kt` и добавлен `SkyNativeRegistrationRepository.kt`. Коммиты: `8e73410245b37d95f1b4a2d3c532bd651ba02459` и `85e1768e543d7151afc5c46aacde47fe67420011`.
+- Новый CI run `49542266464` для SHA `85e1768e543d7151afc5c46aacde47fe67420011` создан, на момент записи `pending`; код пока не считается собранным или проверенным.
+- Регистрационный метод пока не подключён к экрану. Перед пользовательским включением нужно добавить экран регистрации с показом фразы и обязательной проверкой слов 3/5/11; не показывать аккаунт как готовый до завершения этой проверки.
+- VDS не вызывался для регистрации; серверный код только читался. Web/PWA, desktop, сервер, API, БД, VDS, production и secrets не менялись.
