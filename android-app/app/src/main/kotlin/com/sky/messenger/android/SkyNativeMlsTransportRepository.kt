@@ -162,24 +162,35 @@ class SkyNativeMlsTransportRepository(context: Context) {
                 payload.fill(0)
                 throw SkyNativeMlsTransportException("mls_delivery_digest_mismatch")
             }
-            val keyPackageId = nullableString(item, "keyPackageId")
-            if ((type == "welcome") != (keyPackageId != null)) {
+            val delivery = try {
+                val keyPackageId = nullableString(item, "keyPackageId")
+                if ((type == "welcome") != (keyPackageId != null) ||
+                    (keyPackageId != null && !UUID_PATTERN.matches(keyPackageId))) {
+                    throw SkyNativeMlsTransportException("mls_welcome_routing_invalid")
+                }
+                val senderPublicId = requiredString(item, "senderPublicId")
+                if (!PUBLIC_ID_PATTERN.matches(senderPublicId)) {
+                    throw SkyNativeMlsTransportException("invalid_sender_public_id")
+                }
+                SkyNativeMlsDelivery(
+                    deliveryId = requiredUuid(item, "deliveryId"),
+                    clientMessageId = requiredString(item, "clientMessageId").also {
+                        if (!CLIENT_MESSAGE_ID_PATTERN.matches(it)) throw SkyNativeMlsTransportException("invalid_client_message_id")
+                    },
+                    type = type,
+                    senderPublicId = senderPublicId,
+                    keyPackageId = keyPackageId,
+                    digest = expectedDigest,
+                    payload = payload,
+                    createdAt = requiredPositiveLong(item, "createdAt"),
+                    expiresAt = requiredPositiveLong(item, "expiresAt"),
+                )
+            } catch (error: Exception) {
+                // A malformed descriptor must not leave the decoded ciphertext buffer live.
                 payload.fill(0)
-                throw SkyNativeMlsTransportException("mls_welcome_routing_invalid")
+                throw error
             }
-            parsed += SkyNativeMlsDelivery(
-                deliveryId = requiredUuid(item, "deliveryId"),
-                clientMessageId = requiredString(item, "clientMessageId").also {
-                    if (!CLIENT_MESSAGE_ID_PATTERN.matches(it)) throw SkyNativeMlsTransportException("invalid_client_message_id")
-                },
-                type = type,
-                senderPublicId = requiredString(item, "senderPublicId"),
-                keyPackageId = keyPackageId,
-                digest = expectedDigest,
-                payload = payload,
-                createdAt = requiredPositiveLong(item, "createdAt"),
-                expiresAt = requiredPositiveLong(item, "expiresAt"),
-            )
+            parsed += delivery
         }
         val cursor = nullableString(root, "nextCursor")
         if (cursor != null && !CURSOR_PATTERN.matches(cursor)) {
