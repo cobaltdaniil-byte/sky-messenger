@@ -307,6 +307,25 @@ mod tests {
             &public_key,
         ).is_err(), "another account must not accept this KeyPackage identity");
 
+        assert!(validate_device_key_package(
+            &encoded,
+            "123456789",
+            "123e4567-e89b-42d3-a456-426614174001",
+            &fingerprint,
+            &public_key,
+        ).is_err(), "another device must not accept this KeyPackage identity");
+        let mut tampered = encoded.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(validate_device_key_package(
+            &tampered,
+            "123456789",
+            "123e4567-e89b-42d3-a456-426614174000",
+            &fingerprint,
+            &public_key,
+        ).is_err(), "a modified KeyPackage signature must be rejected");
+        tampered.zeroize();
+
         let package_ref = key_package.hash_ref(reopened.crypto())
             .expect("compute KeyPackage hash reference");
         let stored: Option<openmls::prelude::KeyPackageBundle> = reopened.storage()
