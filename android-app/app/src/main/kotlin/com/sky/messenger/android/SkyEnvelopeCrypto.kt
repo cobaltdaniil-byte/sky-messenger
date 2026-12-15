@@ -3,10 +3,20 @@ package com.sky.messenger.android
 import com.google.gson.JsonParser
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.json.JSONObject
+
+data class SkyAccountKeyMaterial(
+    val masterKey: ByteArray,
+    val passwordKeyEnvelope: String,
+    val recoveryKeyEnvelope: String,
+    val privateProfileEnvelope: String,
+    val recoveryPublicKey: String,
+)
 
 /**
  * Byte-compatible reader for the account envelope format created by
@@ -35,6 +45,80 @@ internal object SkyEnvelopeCrypto {
     ): ByteArray {
         require(bip39Seed.size == 64) { "bip39_seed_invalid" }
         return restoreMasterKeyFromSecret(bip39Seed, "recovery-key", serializedEnvelope)
+    }
+
+
+    /**
+     * Creates the same version-1 envelopes as the existing SKY client.
+     * Raw master/recovery/export key bytes remain local and are cleared on exit.
+     */
+    fun createAccountKeyMaterial(
+        opaqueExportKey: String,
+        recoverySeed: ByteArray,
+        privateProfileJson: String,
+        recoveryPublicKey: String,
+    ): SkyAccountKeyMaterial {
+        require(recoverySeed.size == 64) { "bip39_seed_invalid" }
+        require(recoveryPublicKey.matches(Regex("^[A-Za-z0-9_-]{43}$"))) {
+            "recovery_public_key_invalid"
+        }
+        val exportKey = decodeCanonicalBase64Url(opaqueExportKey, "opaque_export_key")
+        require(exportKey.size in 32..128) { "opaque_export_key_invalid" }
+        val profileBytes = privateProfileJson.toByteArray(StandardCharsets.UTF_8)
+        require(profileBytes.isNotEmpty() && profileBytes.size <= 64 * 1024) {
+            "private_profile_invalid"
+        }
+        val masterKey = ByteArray(MASTER_KEY_BYTES).also { SecureRandom().nextBytes(it) }
+        var keepMasterKey = false
+        try {
+            val passwordEnvelope = encryptEnvelope(exportKey, "password-key", masterKey)
+            val recoveryEnvelope = encryptEnvelope(recoverySeed, "recovery-key", masterKey)
+            val privateProfileEnvelope = encryptEnvelope(masterKey, "private-profile", profileBytes)
+            keepMasterKey = true
+            return SkyAccountKeyMaterial(
+                masterKey = masterKey,
+                passwordKeyEnvelope = passwordEnvelope,
+                recoveryKeyEnvelope = recoveryEnvelope,
+                privateProfileEnvelope = privateProfileEnvelope,
+                recoveryPublicKey = recoveryPublicKey,
+            )
+        } finally {
+            exportKey.fill(0)
+            profileBytes.fill(0)
+            if (!keepMasterKey) masterKey.fill(0)
+        }
+    }
+
+    private fun encryptEnvelope(
+        secretMaterial: ByteArray,
+        purpose: String,
+        plaintext: ByteArray,
+    ): String {
+        val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
+        val nonce = ByteArray(NONCE_BYTES).also { SecureRandom().nextBytes(it) }
+        val aad = ("SKY-MESSENGER|ENVELOPE|v1|" + purpose)
+            .toByteArray(StandardCharsets.UTF_8)
+        var key: ByteArray? = null
+        var ciphertext: ByteArray? = null
+        try {
+            key = hkdfSha256(secretMaterial, salt, aad, 32)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, nonce))
+            cipher.updateAAD(aad)
+            ciphertext = cipher.doFinal(plaintext)
+            return JSONObject()
+                .put("version", VERSION)
+                .put("salt", Base64.getUrlEncoder().withoutPadding().encodeToString(salt))
+                .put("nonce", Base64.getUrlEncoder().withoutPadding().encodeToString(nonce))
+                .put("ciphertext", Base64.getUrlEncoder().withoutPadding().encodeToString(ciphertext))
+                .toString()
+        } finally {
+            salt.fill(0)
+            nonce.fill(0)
+            aad.fill(0)
+            key?.fill(0)
+            ciphertext?.fill(0)
+        }
     }
 
     private fun restoreMasterKeyFromSecret(
