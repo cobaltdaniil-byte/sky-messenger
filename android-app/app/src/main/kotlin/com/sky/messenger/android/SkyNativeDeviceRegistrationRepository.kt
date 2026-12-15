@@ -11,6 +11,20 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 
+internal object SkyNativeDeviceProof {
+    fun registrationPayload(accountPublicId: String, deviceId: String, publicKeyBase64Url: String, challenge: String): ByteArray =
+        listOf("SKY-DEVICE-REGISTRATION-v1", accountPublicId, deviceId, publicKeyBase64Url, challenge)
+            .joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+
+    fun requestPayload(
+        accountPublicId: String, deviceId: String, method: String, pathAndQuery: String,
+        timestamp: String, nonce: String, bodyDigest: String, requestBinding: String = "",
+    ): ByteArray = listOf(
+        "SKY-DEVICE-REQUEST-v1", accountPublicId, deviceId, method.uppercase(),
+        pathAndQuery, timestamp, nonce, bodyDigest, requestBinding,
+    ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+}
+
 data class SkyNativeDeviceSession internal constructor(
     val accountPublicId: String,
     val deviceId: String,
@@ -73,13 +87,9 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
                 throw SkyNativeDeviceRegistrationException("invalid_device_challenge")
             }
 
-            val registrationPayload = listOf(
-                "SKY-DEVICE-REGISTRATION-v1",
-                accountPublicId,
-                current.deviceId,
-                publicKeyEncoded,
-                challenge,
-            ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+            val registrationPayload = SkyNativeDeviceProof.registrationPayload(
+                accountPublicId, current.deviceId, publicKeyEncoded, challenge,
+            )
             val signature = try {
                 keyStore.sign(scope, current.handle, registrationPayload)
             } finally {
@@ -136,17 +146,10 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         val digest = MessageDigest.getInstance("SHA-256").digest(body)
         val bodyDigest = encodeBase64Url(digest)
         digest.fill(0)
-        val proof = listOf(
-            "SKY-DEVICE-REQUEST-v1",
-            accountPublicId,
-            identity.deviceId,
-            method.uppercase(),
-            path,
-            timestamp,
-            nonce,
-            bodyDigest,
-            requestBinding,
-        ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+        val proof = SkyNativeDeviceProof.requestPayload(
+            accountPublicId, identity.deviceId, method, path,
+            timestamp, nonce, bodyDigest, requestBinding,
+        )
         val signature = try {
             keyStore.sign(scope, identity.handle, proof)
         } finally {
