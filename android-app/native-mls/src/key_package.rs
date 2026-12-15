@@ -5,7 +5,8 @@ use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage, OpenMlsCr
 use openmls_traits::signatures::Signer;
 use openmls::prelude::tls_codec::Serialize;
 use openmls_traits::OpenMlsProvider;
-use serde::Serialize as SerdeSerialize;
+use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
+use openmls_rust_crypto::RustCrypto;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
@@ -72,6 +73,72 @@ fn valid_fingerprint(value: &str) -> bool {
         && value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
         })
+}
+
+#[derive(SerdeDeserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParsedSkyMlsDeviceCredentialIdentity {
+    version: u8,
+    account_public_id: String,
+    device_id: String,
+    signing_key_fingerprint: String,
+}
+
+/// Validates an untrusted public KeyPackage before publication or group use.
+/// This checks the OpenMLS signature and binds the BasicCredential identity to
+/// the authenticated server metadata and registered Ed25519 public key.
+pub fn validate_device_key_package(
+    encoded: &[u8],
+    expected_account_public_id: &str,
+    expected_device_id: &str,
+    expected_signing_key_fingerprint: &str,
+    expected_signing_public_key: &[u8],
+) -> Result<(), String> {
+    if encoded.is_empty() || encoded.len() > 256 * 1024 {
+        return Err("mls_key_package_size_invalid".to_owned());
+    }
+    if !valid_account_id(expected_account_public_id) || !valid_uuid(expected_device_id) {
+        return Err("mls_key_package_identity_invalid".to_owned());
+    }
+    if !valid_fingerprint(expected_signing_key_fingerprint) || expected_signing_public_key.len() != 32 {
+        return Err("mls_registered_signing_key_invalid".to_owned());
+    }
+    let digest = Sha256::digest(expected_signing_public_key);
+    if encode_base64url_no_pad(&digest) != expected_signing_key_fingerprint {
+        return Err("mls_registered_signing_key_fingerprint_mismatch".to_owned());
+    }
+
+    let mut input = encoded;
+    let key_package_in = openmls::prelude::KeyPackageIn::tls_deserialize(&mut input)
+        .map_err(|_| "mls_key_package_deserialization_failed".to_owned())?;
+    if !input.is_empty() {
+        return Err("mls_key_package_trailing_bytes".to_owned());
+    }
+    let crypto = RustCrypto::default();
+    let key_package = key_package_in
+        .validate(crypto.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+        .map_err(|_| "mls_key_package_signature_invalid".to_owned())?;
+    if key_package.ciphersuite() != crate::sky_ciphersuite() {
+        return Err("mls_key_package_ciphersuite_mismatch".to_owned());
+    }
+
+    let basic_credential = BasicCredential::try_from(
+        key_package.leaf_node().credential().clone(),
+    ).map_err(|_| "mls_key_package_credential_type_invalid".to_owned())?;
+    let identity: ParsedSkyMlsDeviceCredentialIdentity =
+        serde_json::from_slice(basic_credential.identity())
+            .map_err(|_| "mls_key_package_credential_invalid".to_owned())?;
+    if identity.version != 1
+        || identity.account_public_id != expected_account_public_id
+        || identity.device_id != expected_device_id
+        || identity.signing_key_fingerprint != expected_signing_key_fingerprint
+    {
+        return Err("mls_key_package_credential_mismatch".to_owned());
+    }
+    if key_package.leaf_node().signature_key().as_slice() != expected_signing_public_key {
+        return Err("mls_key_package_signing_key_mismatch".to_owned());
+    }
+    Ok(())
 }
 
 /// Generates a real OpenMLS 0x0001 KeyPackage. OpenMLS persists the associated
@@ -224,6 +291,21 @@ mod tests {
             .expect("verify KeyPackage signature and structure");
         assert_eq!(key_package.ciphersuite(), crate::sky_ciphersuite());
         assert_eq!(key_package.leaf_node().signature_key().as_slice(), public_key.as_slice());
+
+        validate_device_key_package(
+            &encoded,
+            "123456789",
+            "123e4567-e89b-42d3-a456-426614174000",
+            &fingerprint,
+            &public_key,
+        ).expect("validate exact device credential and signature");
+        assert!(validate_device_key_package(
+            &encoded,
+            "123456788",
+            "123e4567-e89b-42d3-a456-426614174000",
+            &fingerprint,
+            &public_key,
+        ).is_err(), "another account must not accept this KeyPackage identity");
 
         let package_ref = key_package.hash_ref(reopened.crypto())
             .expect("compute KeyPackage hash reference");
