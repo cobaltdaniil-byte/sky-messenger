@@ -102,13 +102,13 @@ struct RecoverySignInput {
     challenge_nonce: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RecoveryPublicKeyOutput {
     recovery_public_key: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RecoverySignOutput {
     signature: String,
