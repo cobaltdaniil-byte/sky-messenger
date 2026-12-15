@@ -44,3 +44,5 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 - Latest source fix: `9f7fd7aa7a0ca8bae8fcc75cde8ad75893f07b00` (imports the OpenMlsCrypto trait required by the OpenMLS ciphersuite capability check). CI run `49620790710` passed all 12 steps: Rust OpenMLS/SQLCipher tests, OPAQUE Rust + Android ARM64 JNI compile, read-only pinned VDS OPAQUE public-key retrieval, native-only dependency check, envelope compatibility tests, and Kotlin source compilation. No APK was packaged.
 - Stage 10 status: source compilation and current automated tests pass; device-level AndroidKeyStore callback signing and KeyPackage private-bundle persistence still require isolated end-to-end validation. No live KeyPackage has been generated or published. Work log: `b62cde363837e1a71764a0d8aa3ccd7213f44a6c`.
+
+- Additional native hardening: Rust MLS device UUID validation now matches the server's RFC 4122 version/variant checks, with positive and negative tests; source commit `c7551d3416603d355911c01f0200dc5bfa3e8f0b`. A fresh CI run must verify this small follow-up.
