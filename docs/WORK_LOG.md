@@ -3078,3 +3078,7 @@
 - Source commits: `7cdacc26f18388905e54331c7ca6a79af4b13386` and `dd9ce14b159a7c2d468ab30d0e1ce0b7598d8814`; test commit: `8646cb404e08fa37670d9ded5d6d337e6d26a88c`.
 - The new test commit has not yet returned a workflow run from GitHub Actions lookup; therefore the six new tests are committed but not yet CI-verified. Trigger/lookup must be resolved without opening a PR (Cloudflare Preview side effects were previously observed).
 - No live AndroidKeyStore identity or account was accessed; no KeyPackage was generated or published; no APK packaging, VDS/server/database/production, Web/PWA/desktop or main-branch changes.
+
+
+
+- Follow-up CI observation: run `49641770564` was created for the new JVM callback tests (test commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`). At the latest check, checkout/JDK/Android SDK/Rust setup had passed and step 7 (OpenMLS + SQLCipher foundation tests) was still running; later OPAQUE/ARM64, VDS read-only, Gradle and Kotlin test/compile steps had not started. Do not treat this run as passed yet. The earlier signer-hardening run `49638963161` is the completed passing run for the preceding code SHA, not the new test SHA.
