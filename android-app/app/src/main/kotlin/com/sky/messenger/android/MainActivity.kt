@@ -1073,9 +1073,9 @@ class MainActivity : Activity() {
                     mlsStoreLoading = false
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     mlsStoreStatus = if (status.created) {
-                        "Новое хранилище создано. SQLCipher активен, набор шифров MLS: 0x0001."
+                        "Создано зашифрованное хранилище и постоянный ключ подписи MLS Ed25519. Набор шифров: 0x0001."
                     } else {
-                        "Существующее хранилище открыто без сброса. SQLCipher активен, набор шифров MLS: 0x0001."
+                        "Хранилище и прежний ключ подписи MLS восстановлены без сброса. SQLCipher активен, набор шифров: 0x0001."
                     }
                     mlsStoreError = null
                     render()
@@ -1090,6 +1090,12 @@ class MainActivity : Activity() {
                         "storage_marker_missing_or_unreadable", "storage_format_version_unsupported" ->
                             "Файл хранилища существует, но не прошёл проверку. Он сохранён без изменений."
                         "sqlcipher_unavailable" -> "Сборка SQLCipher недоступна на этом устройстве."
+                        "mls_signing_identity_metadata_missing",
+                        "mls_signing_identity_not_initialized",
+                        "mls_signing_identity_private_key_missing",
+                        "mls_signing_identity_public_key_invalid",
+                        "mls_signing_identity_mismatch" ->
+                            "Ключ подписи MLS отсутствует или повреждён. Новый ключ автоматически не создавался; данные сохранены."
                         else -> "Проверка не прошла. Существующий файл и ключи не удалялись."
                     }
                     render()
