@@ -2728,3 +2728,12 @@
 - На момент записи шаг 8 `Test OPAQUE Rust core and compile Android arm64 JNI library` ещё выполняется; остальные шаги ожидают. Весь run пока НЕ считать успешным.
 - Изучен официальный OpenMLS 0.9.0 API для следующего теста: `MlsGroupBuilder::build` сохраняет группу через штатный storage API; `MlsGroup::load` предназначен для восстановления. Следующий кодовый шаг после завершения CI — тест полной persistence roundtrip группы с проверкой epoch exporter secret и ratchet tree, без подключения пользовательских данных.
 - Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
+
+
+## 15 декабря 2026 — OPAQUE JNI и проверки VDS/Android прошли CI
+
+- Продолжение CI run `49524810410` на code HEAD `e09e35fc62355f40ad3957d19c659b9c527063ce`: шаги 8–11 завершились SUCCESS.
+- Подтверждены OPAQUE Rust tests и release-компиляция ARM64 JNI-библиотеки; read-only получение pinned OPAQUE public key с VDS прошло после сверки SSH host fingerprint; проверка Android-модуля подтвердила отсутствие WebView/Capacitor и web assets.
+- Шаг 12 `Run native envelope compatibility unit tests and compile APK` ещё выполняется. Полный CI пока не считать успешным. Это CI-only debug compile validation, не release APK, не артефакт для установки/распространения.
+- Следующее изменение кода — отдельный тест полного OpenMLS `MlsGroup` persistence roundtrip после завершения этого CI: create → persist → drop provider → reopen SQLCipher → `MlsGroup::load` → сравнить ratchet tree и exporter secret. До успеха теста не подключать аккаунтный MLS state.
+- Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
