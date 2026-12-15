@@ -2924,3 +2924,13 @@
 - Corrected the missing-key conversion to `.ok_or_else(...)` in `android-app/native-mls/src/storage.rs`; no behavior change beyond correctly mapping absent signer material to the existing fail-closed error.
 - Fix commit: `58edd6ee866df0284715b966dd84a1de338350b3`. New CI run `49580061345` was queued for this exact commit. Do not mark stage 10 complete until this run and all later checks pass.
 - The prior failed run was not hidden or treated as success. No VDS/server/database/production, Web/PWA/desktop, APK, or main-branch changes.
+
+
+### 2026-12-15 — Stage 10 CI verification and Stage 11 audit
+
+- Branch: `native/android-kotlin-foundation-2026-12-14`.
+- Checked GitHub Actions run `49580061345`, job `152668667138`: **success**. All substantive steps passed, including OpenMLS/SQLCipher tests, OPAQUE Rust + Android ARM64 JNI compilation, read-only pinned public-key retrieval from the VDS, native-only dependency guard, Kotlin unit tests and Android source compilation. No APK was packaged.
+- Stage 10 persistent OpenMLS Ed25519 signer implementation on code commit `58edd6ee866df0284715b966dd84a1de338350b3` is CI-validated. Physical Samsung device validation remains pending.
+- Stage 11 source audit found the native Kotlin VDS KeyPackage repository already implements authenticated publish/list/claim, digest checks and device attestation. What is missing is actual OpenMLS KeyPackage generation and a safe lifecycle binding that generated wire bytes to the persistent signer and the existing publish/claim contract. No KeyPackage was generated or published during this audit.
+- The next implementation must use OpenMLS 0.9 APIs pinned in `android-app/native-mls/Cargo.toml`, persist the generated KeyPackage private state in the existing SQLCipher store, validate the public package before publication, and never publish a placeholder or fake package. It must not issue live network requests during CI.
+- Scope unchanged: only native Android branch; no Web/PWA/desktop changes, no VDS/server/database mutations, no production deployment, no APK packaging, no merge to main.
