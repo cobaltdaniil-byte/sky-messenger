@@ -2596,3 +2596,10 @@
 
 
 - Повторный CI после newline-исправления: run `49515069469`, head commit `2e76f2d272b2508bd6999018edc8ee3d7f23d862`. На момент обновления успешно завершены checkout, JDK 21, Android SDK 37 и alias; Rust toolchain устанавливается. Rust/Gradle шаги ещё не завершились. Следить за run; его Gradle success будет подтверждением только compile/unit tests, не live MLS interop.
+
+
+## 15 декабря 2026 — исправление Gradle compile failure
+
+- CI run `49515069469` завершился failure на Kotlin compile: `SkyNativeDeviceRegistrationRepository.kt:148`, unresolved reference `MAX_SIGNED_PAYLOAD_BYTES`. Все предыдущие этапы этого run прошли: Rust OPAQUE core (3/3 tests), Android arm64 JNI build, read-only проверка VDS OPAQUE pin, отсутствие WebView/Capacitor.
+- Причина: метод `signDevicePayload` использовал лимит размера, но companion object не содержал константу. Добавлена константа `MAX_SIGNED_PAYLOAD_BYTES = 16 * 1024`. Исправление commit `c47c053fbb6f384d3e300697d35fadac22c66764`.
+- APK не устанавливался и не распространялся. Следующий шаг — CI на HEAD `c47c053fbb6f384d3e300697d35fadac22c66764`; только после успешной компиляции продолжать transport tests/OpenMLS.
