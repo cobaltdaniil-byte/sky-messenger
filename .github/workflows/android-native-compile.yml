@@ -71,6 +71,9 @@ jobs:
           mkdir -p android-app/app/src/main/jniLibs/arm64-v8a
           install -m 0644 android-app/native-opaque/target/aarch64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target aarch64-linux-android
+          install -m 0644 android-app/native-mls/target/aarch64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
+          file android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
 
       - name: Load the pinned OPAQUE server public key from the verified VDS (read-only)
         shell: bash
