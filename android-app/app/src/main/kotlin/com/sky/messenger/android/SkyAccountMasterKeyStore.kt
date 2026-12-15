@@ -38,7 +38,7 @@ internal class SkyAccountMasterKeyStore(context: Context) {
 
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias))
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias, allowCreate = !file.isFile))
             cipher.updateAAD(aad)
             val encryptedBytes = cipher.doFinal(masterKey)
             encrypted = encryptedBytes
@@ -97,7 +97,7 @@ internal class SkyAccountMasterKeyStore(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                getOrCreateKey(aliasFor(accountPublicId)),
+                getExistingKey(aliasFor(accountPublicId)),
                 GCMParameterSpec(GCM_TAG_BITS, ivBytes),
             )
             cipher.updateAAD(aad)
@@ -108,7 +108,7 @@ internal class SkyAccountMasterKeyStore(context: Context) {
             }
             return masterKey
         } catch (_: Exception) {
-            clear(accountPublicId)
+            // Preserve ciphertext and Keystore alias for recovery/forensics.
             return null
         } finally {
             record?.fill(0)
@@ -121,19 +121,21 @@ internal class SkyAccountMasterKeyStore(context: Context) {
     @Synchronized
     fun clear(accountPublicId: String) {
         validateAccountId(accountPublicId)
+        // Never delete AndroidKeyStore keys from account cleanup paths.
         fileFor(accountPublicId).delete()
-        runCatching {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            val alias = aliasFor(accountPublicId)
-            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
-        }
     }
 
-    private fun getOrCreateKey(alias: String): SecretKey {
+    private fun getExistingKey(alias: String): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
+            ?: throw IllegalStateException("account_master_key_keystore_key_missing")
+    }
+
+    private fun getOrCreateKey(alias: String, allowCreate: Boolean): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(alias, null) as? SecretKey
         if (existing != null) return existing
+        check(allowCreate) { "account_master_key_keystore_key_missing" }
 
         val generator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
