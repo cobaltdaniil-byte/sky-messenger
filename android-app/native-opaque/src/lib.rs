@@ -16,7 +16,7 @@ use opaque_ke::{
     ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse,
 };
 use serde::{Deserialize, Serialize};
-use sha2::Sha512;
+use sha2::{Sha256, Sha512};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use zeroize::Zeroize;
 
