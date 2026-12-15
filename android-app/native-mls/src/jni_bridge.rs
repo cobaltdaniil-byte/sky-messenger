@@ -1,7 +1,7 @@
 use crate::storage::SkyMlsSqliteProvider;
 use jni::{
-    objects::{JByteArray, JClass, JString},
-    sys::{jboolean, jstring},
+    objects::{JByteArray, JClass, JObject, JString},
+    sys::{jboolean, jbyteArray, jstring},
     JNIEnv,
 };
 use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
@@ -268,4 +268,92 @@ mod tests {
             "native_mls_database_path_invalid"
         );
     }
+}
+
+
+/// Builds a device-bound OpenMLS KeyPackage using the existing AndroidKeyStore
+/// signer callback. Its HPKE private material is persisted by OpenMLS in SQLCipher.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_generateKeyPackage(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    callback: JObject<'_>,
+    account_public_id: JString<'_>,
+    device_id: JString<'_>,
+    signing_key_fingerprint: JString<'_>,
+    signing_public_key: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let account_public_id: String = match env.get_string(&account_public_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_account_public_id_invalid"),
+    };
+    let device_id: String = match env.get_string(&device_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_device_id_invalid"),
+    };
+    let signing_key_fingerprint: String = match env.get_string(&signing_key_fingerprint) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_registered_signing_key_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let mut public_key = match env.convert_byte_array(&signing_public_key) {
+        Ok(value) => value,
+        Err(_) => {
+            key_bytes.zeroize();
+            return fail(&mut env, "mls_registered_signing_key_invalid");
+        }
+    };
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if path.is_empty() || path.len() > 4096 || !Path::new(&path).is_absolute() {
+            return Err("native_mls_database_path_invalid".to_owned());
+        }
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let signer = crate::keystore_signer::AndroidKeyStoreSigner::new(&mut env, callback)?;
+        let generated = crate::key_package::generate_device_key_package(
+            &path,
+            &storage_key,
+            &signer,
+            &account_public_id,
+            &device_id,
+            &signing_key_fingerprint,
+            &public_key,
+        );
+        storage_key.zeroize();
+        generated
+    }));
+    key_bytes.zeroize();
+    public_key.zeroize();
+
+    let mut encoded = match result {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return fail(&mut env, "native_mls_key_package_generation_failed"),
+        Err(_) => return fail(&mut env, "native_mls_internal_error"),
+    };
+    let output = match env.byte_array_from_slice(&encoded) {
+        Ok(value) => value,
+        Err(_) => {
+            encoded.zeroize();
+            return fail(&mut env, "native_mls_key_package_output_failed");
+        }
+    };
+    encoded.zeroize();
+    output.into_raw()
 }
