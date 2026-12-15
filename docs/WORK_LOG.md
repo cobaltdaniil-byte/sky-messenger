@@ -2627,3 +2627,10 @@
 - Запустить CI на новом HEAD и принять результат только после завершения всех Gradle unit tests и assembleDebug. До зелёного CI не начинать подключение MLS engine к UI. Не выполнять live publish/claim на VDS.
 - Текущий статус плана: этап 18/23 остаётся открытым из-за package/signing/data identity gate; этап 19 частично реализован (OPAQUE/device identity/KeyPackage transport groundwork). OpenMLS engine и cross-engine RFC 9420 interoperability ещё не реализованы.
 - Никаких APK для установки не собиралось/не распространялось; приложение, Keystore, аккаунт и пользовательские данные не трогались.
+
+
+## 15 декабря 2026 — ужесточение проверки входящих MLS deliveries
+
+- При ревью `SkyNativeMlsTransportRepository.pollDeliveries` выявлено, что `senderPublicId` принимался без проверки формата account public ID, а `keyPackageId` проверялся только на наличие для Welcome, но не на UUID формат.
+- Добавлена проверка sender public ID по тому же формату, что использует VDS (`1` или 9 цифр), и проверка Welcome KeyPackage ID как UUID. Разбор metadata обёрнут в `try/catch`: при malformed delivery decoded payload buffer очищается до возврата ошибки, включая ошибки deliveryId/clientMessageId/timestamps. Commit `e4bc2fd5ed513e94bff982bea37bd70a8f35084e`.
+- Это только Kotlin Android transport hardening; серверные контракты и Web/PWA не менялись. Проверка CI run `49516647746` ещё выполнялась на предыдущем code commit; новый commit должен получить отдельный workflow run. Проверить оба статуса и не считать build успешным до завершения Gradle.
