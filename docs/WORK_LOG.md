@@ -2737,3 +2737,12 @@
 - Шаг 12 `Run native envelope compatibility unit tests and compile APK` ещё выполняется. Полный CI пока не считать успешным. Это CI-only debug compile validation, не release APK, не артефакт для установки/распространения.
 - Следующее изменение кода — отдельный тест полного OpenMLS `MlsGroup` persistence roundtrip после завершения этого CI: create → persist → drop provider → reopen SQLCipher → `MlsGroup::load` → сравнить ratchet tree и exporter secret. До успеха теста не подключать аккаунтный MLS state.
 - Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
+
+## 15 декабря 2026 — полный Android CI прошёл
+
+- CI run `49524810410` на code HEAD `e09e35fc62355f40ad3957d19c659b9c527063ce` завершился `SUCCESS`; все основные и post-job шаги завершены успешно.
+- Шаг 12 прошёл: native envelope compatibility Kotlin unit tests и контрольная `:app:assembleDebug` компиляция. Это CI validation; APK не устанавливался и не распространялся.
+- Подтверждены OpenMLS/SQLCipher persistence test, OPAQUE Rust tests, ARM64 JNI compilation, read-only проверка pinned OPAQUE public key на VDS и отсутствие WebView/Capacitor/web assets.
+- Перед следующим кодовым изменением повторно прочитаны `AGENTS.md`, `README.md` и текущий журнал. Следующий ограниченный шаг — тест полного восстановления OpenMLS `MlsGroup` после закрытия SQLCipher provider и повторного открытия той же базы.
+- Тест будет использовать только временную тестовую БД и тестовые ключи. Реальные аккаунты, пользовательские группы, Android Keystore, VDS/backend, PostgreSQL, Web/PWA/desktop и production не затрагиваются.
+- Этап 19/23, в работе. APK остаётся этапом 23/23.
