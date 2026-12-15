@@ -3003,3 +3003,11 @@
 - The new test generates a device-shaped credential, deserializes and cryptographically validates the public TLS KeyPackage after reopening the encrypted store, then reads the matching stored `KeyPackageBundle` to assert that OpenMLS's private HPKE material persisted.
 - Code commit: `3c03b18bd5dae2a11bcd7ea93fa867673d81655c`. A fresh CI run must pass before this test is considered verified.
 - No live account/device key was used, no KeyPackage was generated for the user's account or published, and no VDS/server/database or production mutation occurred. Web/PWA/desktop untouched; APK packaging remains stage 23; no merge.
+
+
+### 2026-12-15 — KeyPackage round-trip test committed and CI started
+
+- Clarification to the preceding checkpoint: the first generalized-signer commit `3c03b18bd5dae2a11bcd7ea93fa867673d81655c` enabled test injection but did not yet contain the round-trip test body. The complete isolated test was then added in `c02de099655a12c1a36ead5082b0cdcb239a5c90`.
+- The test now creates only a temporary SQLCipher database and ephemeral OpenMLS test signer; it generates a device-shaped KeyPackage, deserializes and validates its signature, reopens SQLCipher, and reads the corresponding stored KeyPackageBundle to confirm private HPKE material persisted.
+- CI run `49624689511` (run 159) is executing against the complete test commit. The previous run `49624561683` was cancelled when the follow-up test commit arrived before substantive steps began; it is not counted as a pass.
+- No live account/device, AndroidKeyStore alias, VDS endpoint, or production data was used or changed. No KeyPackage was published. No APK packaging or main merge.
