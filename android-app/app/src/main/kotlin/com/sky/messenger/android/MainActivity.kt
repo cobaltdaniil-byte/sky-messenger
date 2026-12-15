@@ -54,7 +54,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        pendingRegistration?.close()
+        if (!authChecking) pendingRegistration?.close()
         pendingRecoveryWords = ""
         worker.shutdownNow()
         super.onDestroy()
@@ -479,7 +479,7 @@ class MainActivity : Activity() {
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (isFinishing || isDestroyed) { pending.close(); return@runOnUiThread }
                     authChecking = false
                     authMessage = error.message ?: "Не удалось завершить регистрацию."
                     render()
