@@ -2646,3 +2646,13 @@
 
 
 - Дополнительная сверка официальной документации OpenMLS 0.9.0 подтвердила, что `Ciphersuite` — `#[repr(u16)]` enum с кодом `0x0001`. Тест crate использует явное enum cast `as u16`, а не несуществующее предположение о `From<Ciphersuite>`. Исправление commit `b54e4d66f844c22b092624f583e00cf1884a5b55`. OpenMLS 0.9.0 также требует Rust 1.91; workflow использует текущий stable toolchain, это будет проверено CI.
+
+
+## 15 декабря 2026 — зелёный CI и проверка API OpenMLS 0.9.0
+
+- Исправлен тест canonical attestation payload: тест теперь ожидает реальные LF-разделители, совпадающие с контрактом VDS и реализацией Kotlin. Commit: `947acb154f4e58882c74cee33d6435d13f15a475`.
+- GitHub Actions run `49519119874`, job `152453626225`, HEAD `947acb154f4e58882c74cee33d6435d13f15a475`: SUCCESS. Успешны все шаги: Android SDK/NDK, Rust toolchain, OpenMLS ciphersuite + SQLCipher dependency foundation, OPAQUE Rust + ARM64 JNI build, read-only VDS public-key pin fetch, no-WebView/Capacitor check, Gradle Kotlin unit tests и Android module compile.
+- Повторно прочитан `AGENTS.md`: действуют приоритетные ограничения владельца — только Kotlin Android на выделенной ветке; Web/PWA/desktop, VDS/backend, PostgreSQL, DNS и production не менять; APK строго этап 23; не удалять и не сбрасывать ключи/данные.
+- Проверены официальные исходники тега OpenMLS `openmls-v0.9.0` (tag commit `3a3e35de3feeca8f6605143c464d5452ae584d43`): `openmls_traits::OpenMlsProvider` в этой версии требует отдельные `CryptoProvider`, `RandProvider`, `StorageProvider`; `SqliteStorageProvider<C, ConnectionRef>` принимает rusqlite Connection и требует `run_migrations()`; Codec реализует `Default`, `to_vec` и `from_slice`; Signer имеет `sign(&[u8])` и `signature_scheme()`. Это уточняет API и не позволяет использовать интерфейсы более новых версий OpenMLS.
+- Следующий небольшой шаг: добавить компилируемый custom provider с JSON codec и SQLite migrations поверх SQLCipher Connection. На этом шаге не открывать пользовательскую базу, не подключать JNI/аккаунтный ключ, не менять UI или VDS. Отдельно проверить шифрование, reopen и wrong-key fail-closed до подключения к реальным MLS данным.
+- Текущий статус: этап 19/23 в работе; этап 18/23 не закрыт из-за проверки package/applicationId/signing certificate/versionCode/in-place update identity. APK не собирался для установки и не устанавливался.
