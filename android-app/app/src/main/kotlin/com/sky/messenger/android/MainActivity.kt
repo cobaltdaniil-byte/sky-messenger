@@ -36,10 +36,8 @@ class MainActivity : Activity() {
     private var pendingRegistration: SkyPendingRegistration? = null
     private var pendingRecoveryWords = ""
     private var loginValue = ""
-    private var secretValue = ""
     private var nameValue = ""
     private var phoneValue = ""
-    private var phraseValue = ""
     private var loginField: android.widget.EditText? = null
     private var secretField: android.widget.EditText? = null
     private var nameField: android.widget.EditText? = null
@@ -308,7 +306,7 @@ class MainActivity : Activity() {
                 it.setText(phoneValue)
             }
             parent.addView(phoneField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
-            secretField = authInput("Придумайте пароль", true).also { it.setText(secretValue) }
+            secretField = authInput("Придумайте пароль", true)
             parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(info("Приватность номера", "Если укажете номер, он будет зашифрован в приватном профиле и не отправится в открытом виде.", "Защита данных"))
             parent.addView(primary("Продолжить регистрацию") { performRegistration() })
@@ -321,18 +319,16 @@ class MainActivity : Activity() {
             secretField = authInput("12 английских слов через пробел", false).apply {
                 minLines = 3
                 gravity = Gravity.TOP
-                setText(phraseValue)
             }
             parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(primary("Восстановить аккаунт") { performRecovery() })
             parent.addView(linkText("Вернуться ко входу") {
                 recoveryMode = false
-                phraseValue = ""
                 authMessage = null
                 render()
             })
         } else {
-            secretField = authInput("Пароль", true).also { it.setText(secretValue) }
+            secretField = authInput("Пароль", true)
             parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(primary("Войти") { performLogin() })
             parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
@@ -404,6 +400,7 @@ class MainActivity : Activity() {
         nameValue = nameField?.text?.toString()?.trim().orEmpty()
         phoneValue = phoneField?.text?.toString()?.trim().orEmpty()
         val password = secretField?.text?.toString()?.toCharArray() ?: charArrayOf()
+        secretField?.text?.clear()
         if (loginValue.isBlank() || nameValue.isBlank() || password.isEmpty()) {
             password.fill('\u0000')
             authMessage = "Заполните логин, имя и пароль."
@@ -470,8 +467,6 @@ class MainActivity : Activity() {
                     pendingRegistration = null
                     pendingRecoveryWords = ""
                     loginValue = ""
-                    secretValue = ""
-                    phraseValue = ""
                     authChecking = false
                     authMessage = null
                     render()
@@ -491,8 +486,8 @@ class MainActivity : Activity() {
     private fun performLogin() {
         val login = loginField?.text?.toString()?.trim().orEmpty()
         loginValue = login
-        secretValue = secretField?.text?.toString().orEmpty()
-        val password = secretValue.toCharArray()
+        val password = secretField?.text?.toString()?.toCharArray() ?: charArrayOf()
+        secretField?.text?.clear()
         if (login.isBlank() || password.isEmpty()) {
             password.fill('\u0000')
             authMessage = "Введите логин и пароль."
@@ -530,8 +525,8 @@ class MainActivity : Activity() {
     private fun performRecovery() {
         val login = loginField?.text?.toString()?.trim().orEmpty()
         loginValue = login
-        phraseValue = secretField?.text?.toString().orEmpty()
-        val phrase = phraseValue
+        val phrase = secretField?.text?.toString().orEmpty()
+        secretField?.text?.clear()
         if (login.isBlank() || phrase.isBlank()) {
             authMessage = "Введите логин и все 12 слов резервной фразы."
             render()
