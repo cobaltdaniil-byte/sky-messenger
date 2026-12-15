@@ -3048,3 +3048,12 @@
 - The previous CI failure remains a failure; the source fix is not yet CI-verified. A new workflow run has not yet been observed for this commit. Do not mark the validation as passed.
 - No APK packaging, live KeyPackage generation/publication, VDS/server/database changes, Web/PWA/desktop changes, production changes, or main merge.
 - Next: locate the native verification workflow and run it against `eb1908cd23d7e6b29988147ab71b96cf02de8c2e`; inspect any compile/test errors before proceeding.
+
+
+## CI trigger investigation — 2026-12-15
+
+- Located the native-only workflow at `.github/workflows/android-native-compile.yml`. It runs on pushes to this branch when `android-app/**` or the workflow file changes, and its final Gradle task is `:app:testDebugUnitTest :app:compileDebugSources` (no APK packaging).
+- The workflow file comment was updated to explicitly document that it must never assemble or publish an APK. Commit: `0f92dde0eb09a2239f57a2f21c43352206819390`.
+- GitHub Actions still did not return a run for the source-fix commit or the workflow-comment commit through the available run lookup. CI remains unverified; no success is claimed.
+- A temporary draft PR #26 was opened to try to trigger checks. The repository's Cloudflare GitHub integration automatically created a **Preview deployment** for commit `59ab98a415b1fd4fd0ef4d7e55f41e24fbafe9c3` (deployment ID `1cc4eb2b-70b2-489d-83a9-0f1021f1931f`, workers.dev preview URL). This was unintended; PR #26 was immediately closed and was never merged. The preview is not production. Its automatic teardown after PR closure has not been verified; do not claim it was removed. No VDS, database, production Worker, or main branch change was made by the workflow itself.
+- No further PRs should be opened for CI triggering because this repository's Cloudflare integration deploys PR previews. Use a push-triggered native workflow or a verified manual workflow-dispatch capability instead.
