@@ -37,6 +37,9 @@ class MainActivity : Activity() {
     private var devicesLoading = false
     private var deviceRegistrationLoading = false
     private var devicesError: String? = null
+    private var mlsStoreLoading = false
+    private var mlsStoreStatus: String? = null
+    private var mlsStoreError: String? = null
     private var loading = false
     private var account: SkyNativeAccount? = null
     private var authChecking = true
@@ -459,6 +462,11 @@ class MainActivity : Activity() {
                 info("PIN-код", "Экран блокировки будет подключён отдельным безопасным этапом.", "Защита")
                 info("Биометрия", "Требуется интеграция Android BiometricPrompt.", "Защита")
                 info("Активные сеансы", "Управление требует подтверждённого API.", "Аккаунт")
+                parent.addView(heading("Локальное MLS-хранилище"))
+                mlsStoreStatus?.let { info("Хранилище готово", it, "SQLCipher · OpenMLS") }
+                mlsStoreError?.let { info("Не удалось открыть хранилище", it, "Проверка") }
+                parent.addView(primary(if (mlsStoreLoading) "Проверяем хранилище…" else "Подготовить защищённое хранилище") { initializeMlsStore() })
+                note(parent, "Создание выполняется только при отсутствии файла. Существующая база никогда не перезаписывается; при ошибке файл сохраняется для диагностики.")
             }
             "Устройства" -> {
                 note(parent, "Устройства привязаны к вашему аккаунту. Ключ подписи хранится в Android Keystore и не покидает телефон.")
@@ -1048,6 +1056,44 @@ class MainActivity : Activity() {
                 serverStatus = if (result.success) "Доступен · HTTP " + result.httpStatus + " · " + result.durationMs + " мс"
                     else "Нет соединения · " + (result.errorCode ?: "ошибка сети")
                 if (tab == Tab.CHATS && settingsPage == null) render()
+            }
+        }
+    }
+
+    private fun initializeMlsStore() {
+        val currentAccount = account ?: return
+        if (mlsStoreLoading) return
+        mlsStoreLoading = true
+        mlsStoreError = null
+        render()
+        worker.execute {
+            try {
+                val status = SkyNativeMlsStoreManager(this).ensureReady(currentAccount.id)
+                runOnUiThread {
+                    mlsStoreLoading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    mlsStoreStatus = if (status.created) {
+                        "Новое хранилище создано. SQLCipher активен, набор шифров MLS: 0x0001."
+                    } else {
+                        "Существующее хранилище открыто без сброса. SQLCipher активен, набор шифров MLS: 0x0001."
+                    }
+                    mlsStoreError = null
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    mlsStoreLoading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    mlsStoreError = when (error.message) {
+                        "native_mls_device_identity_missing" -> "Сначала зарегистрируй это устройство в разделе «Устройства»."
+                        "native_mls_account_master_key_unavailable" -> "Не удалось восстановить ключ аккаунта. Локальные данные не изменялись."
+                        "storage_marker_missing_or_unreadable", "storage_format_version_unsupported" ->
+                            "Файл хранилища существует, но не прошёл проверку. Он сохранён без изменений."
+                        "sqlcipher_unavailable" -> "Сборка SQLCipher недоступна на этом устройстве."
+                        else -> "Проверка не прошла. Существующий файл и ключи не удалялись."
+                    }
+                    render()
+                }
             }
         }
     }
