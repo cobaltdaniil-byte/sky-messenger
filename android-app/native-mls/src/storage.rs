@@ -198,6 +198,8 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
 mod tests {
     use super::*;
     use openmls_traits::crypto::OpenMlsCrypto;
+    use openmls_basic_credential::SignatureKeyPair;
+    use openmls_traits::signatures::Signer;
     use std::fs;
     use std::io::Read;
     use std::path::PathBuf;
@@ -236,6 +238,41 @@ mod tests {
 
         let wrong_key = [0x24; 32];
         assert!(SkyMlsSqliteProvider::open_existing_database(&path, &wrong_key).is_err());
+        fs::remove_file(path).expect("remove only this test's database file");
+    }
+
+    #[test]
+    fn openmls_signature_key_persists_across_sqlcipher_reopen() {
+        let path = unique_test_db_path();
+        let signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("generate OpenMLS test signing key");
+        let public_key = signer.to_public_vec();
+        let signature_scheme = signer.signature_scheme();
+        let message = b"SKY OpenMLS SQLCipher persistence roundtrip";
+        let signature_before = signer.sign(message).expect("sign before persistence");
+
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize encrypted OpenMLS storage");
+        signer
+            .store(provider.storage())
+            .expect("persist OpenMLS signature key pair");
+        drop(provider);
+
+        let reopened = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY)
+            .expect("reopen encrypted OpenMLS storage");
+        let restored = SignatureKeyPair::read(
+            reopened.storage(),
+            &public_key,
+            signature_scheme,
+        )
+        .expect("load persisted OpenMLS signature key pair");
+        let signature_after = restored
+            .sign(message)
+            .expect("sign after persistence restore");
+
+        assert_eq!(restored.to_public_vec(), public_key);
+        assert_eq!(signature_after, signature_before);
+        drop(reopened);
         fs::remove_file(path).expect("remove only this test's database file");
     }
 
