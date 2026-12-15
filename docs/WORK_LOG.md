@@ -2917,3 +2917,10 @@
 - CI run `49579328061` was triggered for code HEAD `5ebc1bc229e4eb246d8fb11329ab01dfe6818aaf`; at log time it was still in progress at the native OpenMLS/SQLCipher test step. Do not mark stage 10 complete until the whole Rust/JNI/Kotlin workflow passes.
 - Safety note: a SQLCipher database created by an earlier stage-9-only build, without the new identity metadata, intentionally fails closed when opened by stage 10; it is not silently assigned a new signing identity. No physical device testing or KeyPackage publication has been performed.
 - No Web/PWA/desktop files, server/VDS/database/production, DNS, secrets, or APK package/release were changed. No merge to main.
+
+### 2026-12-15 — Stage 10 CI failure and immediate correction
+
+- CI run `49579328061` failed in the first Rust test/compile step. The compiler identified one concrete type mismatch: `SignatureKeyPair::read(...)` returns `Option`, while the implementation initially treated it as `Result` and called `.map_err(...)`.
+- Corrected the missing-key conversion to `.ok_or_else(...)` in `android-app/native-mls/src/storage.rs`; no behavior change beyond correctly mapping absent signer material to the existing fail-closed error.
+- Fix commit: `58edd6ee866df0284715b966dd84a1de338350b3`. New CI run `49580061345` was queued for this exact commit. Do not mark stage 10 complete until this run and all later checks pass.
+- The prior failed run was not hidden or treated as success. No VDS/server/database/production, Web/PWA/desktop, APK, or main-branch changes.
