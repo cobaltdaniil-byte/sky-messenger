@@ -3067,3 +3067,14 @@
 - Source commit: `07c36678b4d494e0a97120e9aa1807d4e8c0c783`; callback file blob verified as `5bb723441d968d2bc101a2ede828812c426916fe`.
 - CI run `49638243903` was observed for workflow-comment commit `0f92dde0eb09a2239f57a2f21c43352206819390`; at last inspection OpenMLS/SQLCipher passed, while OPAQUE Rust + ARM64 JNI compilation was still running. A separate push-triggered run for this callback hardening commit must be checked before claiming validation.
 - This is source hardening only. No live user identity was signed with, deleted, rotated, or revoked; no KeyPackage was generated or published; no APK packaging, VDS/server/database/production changes, Web/PWA/desktop changes, or main merge.
+
+
+
+### 2026-12-15 — MLS signer callback CI and isolated JVM coverage
+
+- Push-triggered native workflow run `49638963161` completed successfully for signer-hardening commit `07c36678b4d494e0a97120e9aa1807d4e8c0c783`. All 12 substantive steps passed, including OpenMLS/SQLCipher, OPAQUE Rust + ARM64 JNI build, read-only pinned VDS public-key retrieval, no-WebView/Capacitor guard, and Kotlin source/unit-test compilation. No APK was packaged.
+- Refactored the MLS callback to inject only three narrow operations (read persisted identity, read scoped public key, sign via KeyStore) so deterministic JVM tests can verify its fail-closed behavior without AndroidKeyStore mocks or live device access. Production wiring still delegates to the existing identity store and AndroidKeyStore adapter.
+- Added six JVM tests covering per-signature identity/key revalidation, changed key rejection, changed device rejection, missing identity rejection, empty/oversized payload rejection, and wiping temporary public-key bytes.
+- Source commits: `7cdacc26f18388905e54331c7ca6a79af4b13386` and `dd9ce14b159a7c2d468ab30d0e1ce0b7598d8814`; test commit: `8646cb404e08fa37670d9ded5d6d337e6d26a88c`.
+- The new test commit has not yet returned a workflow run from GitHub Actions lookup; therefore the six new tests are committed but not yet CI-verified. Trigger/lookup must be resolved without opening a PR (Cloudflare Preview side effects were previously observed).
+- No live AndroidKeyStore identity or account was accessed; no KeyPackage was generated or published; no APK packaging, VDS/server/database/production, Web/PWA/desktop or main-branch changes.
