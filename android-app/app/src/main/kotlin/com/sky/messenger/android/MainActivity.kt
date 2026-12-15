@@ -56,6 +56,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingRegistration?.close()
+        pendingRecoveryWords = ""
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -250,6 +252,10 @@ class MainActivity : Activity() {
     private fun authScreen(parent: LinearLayout) {
         val pending = pendingRegistration
         if (pending != null) {
+            if (authChecking) {
+                parent.addView(info("Завершаем регистрацию", "Проверка слов выполнена. Создаём аккаунт и сохраняем защищённую сессию.", "Подождите"))
+                return
+            }
             parent.addView(hero("Сохраните резервную фразу", "Запишите все 12 слов отдельно. Мы попросим подтвердить три слова, прежде чем завершить создание аккаунта.", "🔐"))
             val wordsCard = vCard()
             pendingRecoveryWords.split(" ").forEachIndexed { index, word ->
