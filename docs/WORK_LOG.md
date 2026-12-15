@@ -2603,3 +2603,6 @@
 - CI run `49515069469` завершился failure на Kotlin compile: `SkyNativeDeviceRegistrationRepository.kt:148`, unresolved reference `MAX_SIGNED_PAYLOAD_BYTES`. Все предыдущие этапы этого run прошли: Rust OPAQUE core (3/3 tests), Android arm64 JNI build, read-only проверка VDS OPAQUE pin, отсутствие WebView/Capacitor.
 - Причина: метод `signDevicePayload` использовал лимит размера, но companion object не содержал константу. Добавлена константа `MAX_SIGNED_PAYLOAD_BYTES = 16 * 1024`. Исправление commit `c47c053fbb6f384d3e300697d35fadac22c66764`.
 - APK не устанавливался и не распространялся. Следующий шаг — CI на HEAD `c47c053fbb6f384d3e300697d35fadac22c66764`; только после успешной компиляции продолжать transport tests/OpenMLS.
+
+
+- Дополнительная проверка сохранности сессии выявила небезопасное поведение в `SkySessionStore`: при ошибке расшифровки `read()` автоматически вызывал `clear()`, а тот удалял AndroidKeyStore AES alias. Это могло уничтожить ключ и мешало безопасному восстановлению сессии. Исправлено: read failure теперь возвращает null, сохраняя зашифрованную запись и ключ; явный clear удаляет только файл session token, AndroidKeyStore alias не удаляется. Commit `e9d8fc748de8575035cb09ab6900758574a5c6c2`; повторно прочитанный файл подтверждает отсутствие `deleteEntry` и автоматического `clear()`.
