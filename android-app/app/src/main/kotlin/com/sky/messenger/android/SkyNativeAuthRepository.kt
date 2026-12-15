@@ -20,15 +20,9 @@ data class SkyNativeAccount(
     val verified: Boolean,
 )
 
-/**
- * The export key and encrypted envelopes are held only in this short-lived
- * result so the native envelope layer can open the account master key next.
- * Do not log or persist the export key.
- */
+/** Result of native login after restoring and saving the previous account master key. */
 class SkyNativeLoginResult internal constructor(
     val account: SkyNativeAccount,
-    internal val opaqueExportKey: String,
-    val passwordKeyEnvelope: String,
     val recoveryKeyEnvelope: String,
     val recoveryConfigured: Boolean,
 )
@@ -50,6 +44,7 @@ class SkyNativeAuthRepository(
     private val opaque: SkyOpaqueClient = SkyOpaqueClient.fromBuildConfiguration(),
 ) {
     private val sessionStore = SkySessionStore(context.applicationContext)
+    private val masterKeyStore = SkyAccountMasterKeyStore(context.applicationContext)
 
     fun login(login: String, password: CharArray): SkyNativeLoginResult {
         try {
@@ -88,37 +83,58 @@ class SkyNativeAuthRepository(
                 serverStart.getString("serverStaticPublicKey"),
             )
 
-            val finishReply = request(
-                "POST",
-                "/api/v1/auth/login/finish",
-                JSONObject()
-                    .put("loginId", serverStart.getString("loginId"))
-                    .put("finishLoginRequest", clientFinish.getString("finishLoginRequest")),
-                useStoredSession = false,
-            )
+            var exportKey = clientFinish.exportKeyBytes
+            var masterKey: ByteArray? = null
+            try {
+                val finishReply = request(
+                    "POST",
+                    "/api/v1/auth/login/finish",
+                    JSONObject()
+                        .put("loginId", serverStart.getString("loginId"))
+                        .put("finishLoginRequest", clientFinish.finishLoginRequest),
+                    useStoredSession = false,
+                )
 
-            val cookie = readSessionCookie(finishReply.headers)
-                ?: throw SkyNativeAuthException("session_cookie_missing")
-            sessionStore.save(cookie)
+                val cookie = readSessionCookie(finishReply.headers)
+                    ?: throw SkyNativeAuthException("session_cookie_missing")
+                sessionStore.save(cookie)
 
-            val authenticated = try {
-                request("GET", "/api/v1/auth/me", useStoredSession = true).body
+                val authenticated = request("/api/v1/auth/me", useStoredSession = true).body
+                val account = parseAccount(authenticated.optJSONObject("account"))
+
+                masterKey = try {
+                    SkyEnvelopeCrypto.restoreMasterKeyFromPassword(
+                        exportKey,
+                        finishReply.body.getString("passwordKeyEnvelope"),
+                    )
+                } catch (_: Exception) {
+                    throw SkyNativeAuthException("account_master_key_restore_failed")
+                }
+                masterKeyStore.save(account.id, masterKey)
+
+                return SkyNativeLoginResult(
+                    account = account,
+                    recoveryKeyEnvelope = finishReply.body.getString("recoveryKeyEnvelope"),
+                    recoveryConfigured = finishReply.body.optBoolean("recoveryConfigured", false),
+                )
             } catch (error: Exception) {
                 sessionStore.clear()
                 throw error
+            } finally {
+                exportKey.fill(0)
+                masterKey?.fill(0)
             }
-
-            val account = parseAccount(authenticated.optJSONObject("account"))
-            return SkyNativeLoginResult(
-                account = account,
-                opaqueExportKey = clientFinish.getString("exportKey"),
-                passwordKeyEnvelope = finishReply.body.getString("passwordKeyEnvelope"),
-                recoveryKeyEnvelope = finishReply.body.getString("recoveryKeyEnvelope"),
-                recoveryConfigured = finishReply.body.optBoolean("recoveryConfigured", false),
-            )
         } finally {
             password.fill('\u0000')
         }
+    }
+
+    fun restoreAccountMasterKey(accountPublicId: String): ByteArray? =
+        masterKeyStore.restore(accountPublicId)
+
+    fun clearLocalAccount(accountPublicId: String) {
+        masterKeyStore.clear(accountPublicId)
+        sessionStore.clear()
     }
 
     fun currentAccount(): SkyNativeAccount? {
