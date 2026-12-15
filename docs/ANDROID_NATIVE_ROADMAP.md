@@ -12,8 +12,8 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 4. **Native session login and restore** — use existing OPAQUE login, protected session store, current-account restore. Status: implemented; CI pending.
 5. **Native OPAQUE registration** — existing start/finish API, encrypted profile and key envelopes, 12-word recovery phrase, verification of words 3/5/11 before account creation. Status: implemented; CI pending; no live registration request sent.
 6. **Device identity lifecycle** — register current device using existing Android Keystore identity, verify session persistence, manage device sessions without deleting aliases. Status: native API client + settings UI implemented; CI and Samsung device validation pending.
-7. **Contacts and user search** — load contacts, search by public ID, profile cards and contact requests using existing endpoints. Status: read-only contacts list started; search/actions pending.
-8. **Direct conversation creation** — open existing direct conversations through current API; preserve contact and block rules. Status: pending.
+7. **Contacts and user search** — load contacts, search by public ID, profile cards and contact requests using existing endpoints. Status: implemented in native UI and API client; CI passed on commit `b1073b0aa2703c6b3a4a08c0d78a7daa16c1149b`; real account/device validation pending.
+8. **Direct conversation creation** — open existing direct conversations through current API; preserve contact and block rules. Status: API method exists; conversation-screen navigation and history presentation pending.
 9. **Safe native MLS store initialization** — create only when absent, use SQLCipher and account/device-derived key, never overwrite existing stores. Status: pending.
 10. **OpenMLS signing identity** — integrate device-scoped signing identity and persistent MLS credential handling. Status: pending.
 11. **MLS KeyPackage lifecycle** — generate, publish, fetch, validate and rotate packages using existing endpoints. Status: transport repository exists; native generation pending.
@@ -33,6 +33,6 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 ## Current checkpoint
 
 - Current implementation commits are recorded in \`docs/WORK_LOG.md\`.
-- Last Android code checkpoint: \`72ff234fcf263efed427743dbfc39dfcc9c7d781\`.
+- Latest Android code checkpoint: `b1073b0aa2703c6b3a4a08c0d78a7daa16c1149b` (contacts search/actions). CI run `49558460664` passed all checks without APK packaging.
 - CI run for that code checkpoint: \`49544036027\`; do not mark stages 2–5 validated until it completes successfully.
 - Do not merge to \`main\` or change production without explicit approval.
