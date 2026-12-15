@@ -2700,3 +2700,12 @@
 - Следующий шаг: получить итог CI; при ошибке прочитать полный job log и исправить только фактическую причину. При успехе расширить storage test реальной записью/чтением OpenMLS storage object после reopen. Не подключать аккаунтный ключ или реальные MLS данные до доказанной persistence roundtrip.
 - APK не собирался для установки и не устанавливался. Пользовательские данные, Android Keystore ключи, Web/PWA/desktop, backend/VDS, PostgreSQL, DNS, production и Cloudflare не затрагивались.
 - Этап: 19/23, в работе.
+
+
+## 15 декабря 2026 — промежуточный результат Android CI
+
+- Повторно проверен run `49523549669` на кодовом commit `5c122cac78596cebed0e279180afdecda8612d57`; branch HEAD включает только последующий документационный commit `21b3db50fbce4d43d0d71346c1b901da941941c6` (parent — проверяемый code commit), исходники во время CI не менялись.
+- В job `152469078715` успешно завершены шаги 7–11: OpenMLS/SQLCipher Rust tests, OPAQUE Rust tests + ARM64 JNI build, read-only проверка VDS OPAQUE pin, Gradle setup и no-WebView/Capacitor check.
+- Шаг 12 `Run native envelope compatibility unit tests and compile APK` ещё выполняется. Это внутренний CI assembleDebug, не релиз и не установка на устройство. Полный CI пока НЕ считать успешным.
+- Следующее действие: дождаться результата шага 12; при ошибке получить job log и исправить только доказанную причину. При успехе добавить реальный OpenMLS storage persistence roundtrip test (не только marker/reopen) до подключения пользовательского MLS состояния.
+- Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, production, пользовательские данные и Android Keystore ключи. Release APK не выпускался и не устанавливался. Этап 19/23, в работе.
