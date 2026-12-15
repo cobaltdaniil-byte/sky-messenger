@@ -2896,3 +2896,13 @@
 - Изменены только `android-app` Kotlin/Rust файлы. Никаких изменений сервера, VDS, БД, Web/PWA или desktop.
 - Коммиты: `4d98264da607e24c79fd365a5792511c35f47743` (Rust JNI + preservation test), `2fbe700c751bb571218018ba9bf3f4adba2dee9b` (JNI declaration), `ea61883e92f0f9d983fbf886433e825c65ab5ea0` (store manager), `23ad4286b070940f923855d20382c5dcd76415d4` (settings UI).
 - CI run для нового кода ожидает запуска/завершения. Не объявлять этап 9 проверенным до полного Rust + Kotlin CI.
+
+
+### 2026-12-15 — Stage 9 CI verification and Stage 10 handoff
+
+- Branch: `native/android-kotlin-foundation-2026-12-14`; native MLS implementation checkpoint: `23ad4286b070940f923855d20382c5dcd76415d4`.
+- Checked GitHub Actions run `49563216056`, job `152608391432`: **success**. All 12 substantive steps completed successfully: Android SDK/NDK and Rust setup; OpenMLS ciphersuite + SQLCipher dependency tests; OPAQUE Rust core + Android ARM64 JNI build; read-only retrieval of the pinned OPAQUE public key from the verified VDS; Gradle setup; native-only dependency guard; Kotlin unit tests and Android source compilation. No APK packaging step was run.
+- Confirmed stage 9 implementation remains fail-closed: create-only SQLCipher initialization; existing database path uses inspection only; wrong key or invalid store does not trigger deletion/reset. Physical Samsung device validation is still pending.
+- Updated `docs/ANDROID_NATIVE_ROADMAP.md` to record the exact successful run. Documentation commit: `c391e0f492a7c5adac9f9c1e4ba1c3cf058c34cf`.
+- Stage 10 begins with persistent OpenMLS signing identity. Existing Rust storage tests already demonstrate SignatureKeyPair persistence and MLS group-state reopen, but there is not yet a production JNI/Kotlin identity lifecycle. Next work must connect stable key lookup to the account/device-scoped SQLCipher store, fail closed on missing/corrupt identity metadata, and test that restart never silently regenerates an identity. Do not start KeyPackage publication until this identity lifecycle is complete.
+- Scope unchanged: only native Android branch; no Web/PWA/desktop changes, no VDS/server/database mutations, no production deployment, no APK packaging, no merge.
