@@ -164,6 +164,9 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         val root = getJson("/api/v1/devices", session)
         val items = root.optJSONArray("devices")
             ?: throw SkyNativeDeviceRegistrationException("device_list_response_invalid")
+        // The server may not yet have bound this login session to the local
+        // device. Protect the locally-held identity even in that state.
+        val localDeviceId = identityStore.read(accountPublicId)?.deviceId
         return List(items.length()) { index ->
             val item = items.optJSONObject(index)
                 ?: throw SkyNativeDeviceRegistrationException("device_list_response_invalid")
@@ -184,7 +187,7 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
                 createdAt = createdAt,
                 lastSeenAt = lastSeenAt,
                 revokedAt = revokedAt,
-                isCurrentDevice = item.optBoolean("isCurrentDevice", false),
+                isCurrentDevice = item.optBoolean("isCurrentDevice", false) || id == localDeviceId,
             )
         }
     }
