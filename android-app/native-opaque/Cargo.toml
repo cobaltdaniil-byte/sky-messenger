@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 argon2 = "0.5.3"
 base64 = "0.22.1"
+generic-array = "=0.14.7"
 jni = "0.21.1"
 opaque-ke = { version = "=4.0.0", features = ["argon2"] }
 rand = "0.8.5"
