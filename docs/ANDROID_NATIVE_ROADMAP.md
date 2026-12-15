@@ -48,3 +48,6 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - Additional native hardening: Rust MLS device UUID validation now matches the server's RFC 4122 version/variant checks, with positive and negative tests; source commit `c7551d3416603d355911c01f0200dc5bfa3e8f0b`. A fresh CI run must verify this small follow-up.
 
 - Latest UUID-parity CI run `49622616019` passed all 12 substantive steps. Added isolated KeyPackage signature and private-bundle persistence coverage in code commit `3c03b18bd5dae2a11bcd7ea93fa867673d81655c`; test CI pending. See WORK_LOG for exact boundaries and safety guarantees.
+
+
+- Complete isolated KeyPackage round-trip test is now in code commit `c02de099655a12c1a36ead5082b0cdcb239a5c90` (the preceding `3c03b18` commit only introduced signer injection). CI run `49624689511` / 159 is in progress. The test uses only an ephemeral test signer and temporary SQLCipher database; it validates the public signature and confirms the stored private bundle remains available after reopen. No live account or VDS publish path is involved.
