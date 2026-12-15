@@ -223,7 +223,7 @@ mod tests {
             .validate(reopened.crypto(), ProtocolVersion::Mls10)
             .expect("verify KeyPackage signature and structure");
         assert_eq!(key_package.ciphersuite(), crate::sky_ciphersuite());
-        assert_eq!(key_package.leaf_node().signature_key(), public_key.as_slice());
+        assert_eq!(key_package.leaf_node().signature_key().as_slice(), public_key.as_slice());
 
         let package_ref = key_package.hash_ref(reopened.crypto())
             .expect("compute KeyPackage hash reference");
