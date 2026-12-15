@@ -144,7 +144,7 @@ impl SkyMlsSqliteProvider {
                     &public_key,
                     crate::sky_ciphersuite().signature_algorithm(),
                 )
-                .map_err(|_| "mls_signing_identity_private_key_missing".to_owned())?;
+                .ok_or_else(|| "mls_signing_identity_private_key_missing".to_owned())?;
                 if signer.to_public_vec() != public_key {
                     return Err("mls_signing_identity_mismatch".to_owned());
                 }
