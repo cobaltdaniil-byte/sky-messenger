@@ -1,0 +1,134 @@
+name: Install isolated Codex CLI on SKY VDS
+
+on:
+  push:
+    branches:
+      - ops/vds-codex-agent-2026-12-15
+    paths:
+      - .github/workflows/vds-codex-agent-install.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vds-codex-agent-install
+  cancel-in-progress: false
+
+jobs:
+  install:
+    name: Install Codex CLI for isolated skyagent user
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate SSH settings and install sshpass
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "${VPS_ROOT_PASSWORD:-}" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || {
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          }
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify provider-confirmed SSH host identity
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS SSH host identity verified."
+
+      - name: Install Codex CLI and create isolated workspace
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          if ! id skyagent >/dev/null 2>&1; then
+            useradd --system --create-home --home-dir /opt/sky-agent/home --shell /usr/sbin/nologin skyagent
+          fi
+
+          install -d -o root -g root -m 0755 /opt/sky-agent
+          install -d -o skyagent -g skyagent -m 0700 /opt/sky-agent/home
+          install -d -o skyagent -g skyagent -m 0700 /opt/sky-agent/home/.codex
+          install -d -o skyagent -g skyagent -m 0750 /opt/sky-agent/npm
+          install -d -o skyagent -g skyagent -m 0750 /opt/sky-agent/workspaces
+          install -d -o skyagent -g skyagent -m 0750 /opt/sky-agent/logs
+
+          if ! command -v bwrap >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq bubblewrap
+          fi
+
+          runuser -u skyagent -- env \
+            HOME=/opt/sky-agent/home \
+            npm_config_update_notifier=false \
+            npm install --global --prefix /opt/sky-agent/npm @openai/codex@0.143.0
+
+          CODEX_BIN=/opt/sky-agent/npm/bin/codex
+          test -x "$CODEX_BIN"
+          CODEX_VERSION="$("$CODEX_BIN" --version)"
+
+          cat > /opt/sky-agent/home/.codex/config.toml <<'CONFIG'
+          cli_auth_credentials_store = "file"
+          approval_policy = "on-request"
+          sandbox_mode = "workspace-write"
+
+          [sandbox_workspace_write]
+          network_access = false
+          CONFIG
+          chown skyagent:skyagent /opt/sky-agent/home/.codex/config.toml
+          chmod 0600 /opt/sky-agent/home/.codex/config.toml
+
+          printf 'CODEX_VERSION=%s\n' "$CODEX_VERSION"
+          printf 'SKYAGENT_USER=%s\n' "$(id -un skyagent)"
+          printf 'SKYAGENT_GROUPS=%s\n' "$(id -nG skyagent)"
+          printf 'BWRAP=%s\n' "$(command -v bwrap)"
+          printf 'AGENT_HOME=%s\n' "$(stat -c '%a:%U:%G' /opt/sky-agent/home)"
+          printf 'CODEX_HOME=%s\n' "$(stat -c '%a:%U:%G' /opt/sky-agent/home/.codex)"
+          printf 'AGENT_WORKSPACE=%s\n' "/opt/sky-agent/workspaces"
+          printf 'AGENT_AUTH_PRESENT=%s\n' "$([[ -s /opt/sky-agent/home/.codex/auth.json ]] && echo yes || echo no)"
+          printf 'SKY_SERVICE_STATE=%s\n' "$(systemctl is-active sky-messenger 2>/dev/null || echo unknown)"
+          REMOTE
+
