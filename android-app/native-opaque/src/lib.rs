@@ -264,7 +264,7 @@ fn finish_login(mut input: FinishLoginInput) -> Result<String, String> {
 }
 
 
-fn derive_recovery_signing_key(bip39_seed: &str) -> Result<(SigningKey, Vec<u8>), String> {
+fn derive_recovery_signing_key(bip39_seed: &str) -> Result<SigningKey, String> {
     let mut seed = decode(bip39_seed, "bip39_seed")?;
     if seed.len() != 64 {
         seed.zeroize();
@@ -285,12 +285,12 @@ fn derive_recovery_signing_key(bip39_seed: &str) -> Result<(SigningKey, Vec<u8>)
 
     let signing_key = SigningKey::from_bytes(&signing_seed);
     signing_seed.zeroize();
-    Ok((signing_key, Vec::new()))
+    Ok(signing_key)
 }
 
 fn derive_recovery_public_key(mut input: RecoveryPublicKeyInput) -> Result<String, String> {
     let result = (|| {
-        let (signing_key, _) = derive_recovery_signing_key(&input.bip39_seed)?;
+        let signing_key = derive_recovery_signing_key(&input.bip39_seed)?;
         let public_key = signing_key.verifying_key().to_bytes();
         serde_json::to_string(&RecoveryPublicKeyOutput {
             recovery_public_key: encode(public_key),
@@ -303,7 +303,7 @@ fn derive_recovery_public_key(mut input: RecoveryPublicKeyInput) -> Result<Strin
 
 fn sign_recovery_challenge(mut input: RecoverySignInput) -> Result<String, String> {
     let result = (|| {
-        let (signing_key, _) = derive_recovery_signing_key(&input.bip39_seed)?;
+        let signing_key = derive_recovery_signing_key(&input.bip39_seed)?;
         let mut challenge_id = decode(&input.challenge_id, "challenge_id")?;
         let mut challenge_nonce = decode(&input.challenge_nonce, "challenge_nonce")?;
         if challenge_id.len() != 32 || challenge_nonce.len() != 32 {
@@ -511,6 +511,37 @@ mod tests {
             client_finish.export_key.as_slice(),
             client_login_finish.export_key.as_slice(),
             "OPAQUE export key must be stable across registration and login"
+        );
+    }
+
+
+    #[test]
+    fn recovery_ed25519_matches_existing_browser_key_and_signature_vector() {
+        let bip39_seed = "XrALvdzwaQhIiairkVVWgWX1xFPMuF5wgRqu1vbaX8GaWsQLOJzTcNCGIG3siqbEPa6maQ8grT2NSLLSzp445A";
+        let input: RecoveryPublicKeyInput = serde_json::from_str(&format!(
+            r#"{{"bip39Seed":"{}"}}"#,
+            bip39_seed
+        )).expect("recovery public key input");
+        let public_json = derive_recovery_public_key(input).expect("recovery public key");
+        let public: RecoveryPublicKeyOutput =
+            serde_json::from_str(&public_json).expect("recovery public key output");
+        assert_eq!(
+            public.recovery_public_key,
+            "nTdVv-SNH9ek6CLr_tXlyE1HihRhCG0SK5RaPIgdcm0",
+            "The native recovery public key must match the browser key derivation."
+        );
+
+        let signing_input: RecoverySignInput = serde_json::from_str(
+            r#"{"bip39Seed":"XrALvdzwaQhIiairkVVWgWX1xFPMuF5wgRqu1vbaX8GaWsQLOJzTcNCGIG3siqbEPa6maQ8grT2NSLLSzp445A","challengeId":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","challengeNonce":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}"#,
+        ).expect("recovery signing input");
+        let signature_json =
+            sign_recovery_challenge(signing_input).expect("recovery challenge signature");
+        let signature: RecoverySignOutput =
+            serde_json::from_str(&signature_json).expect("recovery signature output");
+        assert_eq!(
+            signature.signature,
+            "CSzjsLsSUhBTUcW-lf067FsAnmL45JcbGv8aT-OgGDn-vOb1Y0sndbW-vceTtszybWnBkpmFg_X9FzTiZOmEDQ",
+            "The native recovery signature must match the browser's Ed25519 signature."
         );
     }
 
