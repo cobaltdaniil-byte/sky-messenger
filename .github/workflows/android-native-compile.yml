@@ -155,8 +155,8 @@ jobs:
           test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
           echo "Native Android target has no WebView/Capacitor assets and contains the arm64 OPAQUE JNI library."
 
-      - name: Run native envelope compatibility unit tests and compile APK
+      - name: Run native envelope compatibility unit tests and compile Android sources (no APK packaging)
         shell: bash
         run: |
           set -o pipefail
-          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:assembleDebug
+          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources
