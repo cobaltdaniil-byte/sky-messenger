@@ -1072,10 +1072,10 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     mlsStoreLoading = false
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    mlsStoreStatus = if (status.signingIdentityCreated) {
-                        "Создан постоянный ключ подписи MLS Ed25519 в зашифрованном хранилище. Набор шифров: 0x0001."
+                    mlsStoreStatus = if (status.created) {
+                        "Создано новое зашифрованное хранилище MLS SQLCipher. Набор шифров: 0x0001. Ключ подписи устройства будет подключён отдельно."
                     } else {
-                        "Прежний ключ подписи MLS восстановлен без смены идентичности. SQLCipher активен, набор шифров: 0x0001."
+                        "Существующее зашифрованное хранилище MLS проверено без смены идентичности. Набор шифров: 0x0001."
                     }
                     mlsStoreError = null
                     render()
