@@ -1,5 +1,6 @@
 package com.sky.messenger.android
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -8,7 +9,6 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import org.json.JSONObject
 
 data class SkyAccountKeyMaterial(
     val masterKey: ByteArray,
@@ -106,12 +106,12 @@ internal object SkyEnvelopeCrypto {
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, nonce))
             cipher.updateAAD(aad)
             ciphertext = cipher.doFinal(plaintext)
-            return JSONObject()
-                .put("version", VERSION)
-                .put("salt", Base64.getUrlEncoder().withoutPadding().encodeToString(salt))
-                .put("nonce", Base64.getUrlEncoder().withoutPadding().encodeToString(nonce))
-                .put("ciphertext", Base64.getUrlEncoder().withoutPadding().encodeToString(ciphertext))
-                .toString()
+            return JsonObject().apply {
+                addProperty("version", VERSION)
+                addProperty("salt", Base64.getUrlEncoder().withoutPadding().encodeToString(salt))
+                addProperty("nonce", Base64.getUrlEncoder().withoutPadding().encodeToString(nonce))
+                addProperty("ciphertext", Base64.getUrlEncoder().withoutPadding().encodeToString(ciphertext))
+            }.toString()
         } finally {
             salt.fill(0)
             nonce.fill(0)
