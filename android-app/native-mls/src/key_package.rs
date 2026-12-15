@@ -116,7 +116,7 @@ pub fn validate_device_key_package(
     }
     let crypto = RustCrypto::default();
     let key_package = key_package_in
-        .validate(crypto.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+        .validate(&crypto, openmls::prelude::ProtocolVersion::Mls10)
         .map_err(|_| "mls_key_package_signature_invalid".to_owned())?;
     if key_package.ciphersuite() != crate::sky_ciphersuite() {
         return Err("mls_key_package_ciphersuite_mismatch".to_owned());
