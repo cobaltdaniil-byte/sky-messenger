@@ -1,6 +1,6 @@
 package com.sky.messenger.android
 
-import org.json.JSONObject
+import com.google.gson.JsonParser
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import javax.crypto.Cipher
@@ -51,18 +51,29 @@ internal object SkyEnvelopeCrypto {
 
         try {
             val envelope = try {
-                JSONObject(serializedEnvelope)
+                JsonParser.parseString(serializedEnvelope).asJsonObject
             } catch (_: Exception) {
                 throw IllegalArgumentException("account_key_envelope_invalid")
             }
-            if (envelope.optInt("version", -1) != VERSION) {
+            val version = try {
+                envelope.get("version").asInt
+            } catch (_: Exception) {
+                -1
+            }
+            if (version != VERSION) {
                 throw IllegalArgumentException("account_key_envelope_version_unsupported")
             }
 
-            salt = decodeCanonicalBase64Url(envelope.optString("salt"), "envelope_salt")
-            nonce = decodeCanonicalBase64Url(envelope.optString("nonce"), "envelope_nonce")
+            salt = decodeCanonicalBase64Url(
+                envelope.get("salt")?.asString.orEmpty(),
+                "envelope_salt",
+            )
+            nonce = decodeCanonicalBase64Url(
+                envelope.get("nonce")?.asString.orEmpty(),
+                "envelope_nonce",
+            )
             ciphertext = decodeCanonicalBase64Url(
-                envelope.optString("ciphertext"),
+                envelope.get("ciphertext")?.asString.orEmpty(),
                 "envelope_ciphertext",
             )
 
