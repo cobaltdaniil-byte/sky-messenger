@@ -3,7 +3,7 @@ use crate::{
 };
 use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage, OpenMlsCrypto};
 use openmls_traits::signatures::Signer;
-use openmls::prelude::tls_codec::Serialize;
+use openmls::prelude::tls_codec::{Deserialize, Serialize};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 use openmls_rust_crypto::RustCrypto;
