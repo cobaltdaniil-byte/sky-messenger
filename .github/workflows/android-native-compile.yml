@@ -50,6 +50,13 @@ jobs:
           target: aarch64-linux-android
           cache-workspaces: |
             android-app/native-opaque -> target
+            android-app/native-mls -> target
+
+      - name: Test native OpenMLS ciphersuite and SQLCipher dependency foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path android-app/native-mls/Cargo.toml
 
       - name: Test OPAQUE Rust core and compile Android arm64 JNI library
         shell: bash
