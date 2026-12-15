@@ -2513,3 +2513,13 @@
 - Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
 - Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
 - The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
+
+## 15 декабря 2026 — актуализация 23-этапного плана под нативный Android
+
+- По прямому согласованию владельца переработан блок V в `docs/ROADMAP.md`: этапы 18–22 теперь посвящены нативной архитектуре, OPAQUE/защищённому хранению, MLS runtime/доставке, полноценным личным и групповым чатам и полной Android-приёмке.
+- Этап 23 теперь единственный этап финальной APK-сборки и контролируемого выпуска. До его начала финальный APK не собирать и не распространять.
+- Зафиксирована рабочая Web-версия как неприкосновенная контрольная точка: её код, ПК-версию, сервер, VDS, базы, DNS и production не менять. Cloudflare не использовать.
+- Целевая ветка остаётся `native/android-kotlin-foundation-2026-12-14`; никакого merge или переноса кода из ветки со скрытым WebView.
+- Критерии этапов требуют реальной interoperability и физической Android-приёмки; зелёная компиляция сама по себе не закрывает функциональность.
+- Коммит ROADMAP: `134add6d013773a7a5be4f828b0769df1018aa4c`; файл повторно прочитан, подтверждены новый блок V и правило APK только на этапе 23.
+- Следующий рабочий шаг: этап 18 — сверить package/signing/data compatibility установленной рабочей версии с нативным Android foundation и документировать доказательства; не собирать APK и не менять инфраструктуру.
