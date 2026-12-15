@@ -55,7 +55,7 @@ internal class SkyNativeDeviceIdentityStore(context: Context) {
             iv = bytes.copyOfRange(1, 1 + IV_BYTES)
             ciphertext = bytes.copyOfRange(1 + IV_BYTES, bytes.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, keyFor(accountPublicId), GCMParameterSpec(TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, keyFor(accountPublicId, allowCreate = false), GCMParameterSpec(TAG_BITS, iv))
             cipher.updateAAD(aad)
             plaintext = cipher.doFinal(ciphertext)
             val json = JSONObject(String(plaintext, StandardCharsets.UTF_8))
@@ -107,7 +107,7 @@ internal class SkyNativeDeviceIdentityStore(context: Context) {
         var record: ByteArray? = null
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, keyFor(accountPublicId))
+            cipher.init(Cipher.ENCRYPT_MODE, keyFor(accountPublicId, allowCreate = !file.isFile))
             cipher.updateAAD(aad)
             encrypted = cipher.doFinal(plaintext)
             val bytes = ByteArray(1 + cipher.iv.size + encrypted.size)
@@ -132,10 +132,11 @@ internal class SkyNativeDeviceIdentityStore(context: Context) {
         }
     }
 
-    private fun keyFor(accountPublicId: String): SecretKey {
+    private fun keyFor(accountPublicId: String, allowCreate: Boolean): SecretKey {
         val alias = aliasFor(accountPublicId)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        check(allowCreate) { "device_identity_keystore_key_missing" }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
