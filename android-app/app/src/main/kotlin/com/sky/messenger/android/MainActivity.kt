@@ -32,8 +32,19 @@ class MainActivity : Activity() {
     private var authChecking = true
     private var authMessage: String? = null
     private var recoveryMode = false
+    private var registrationMode = false
+    private var pendingRegistration: SkyPendingRegistration? = null
+    private var pendingRecoveryWords = ""
+    private var loginValue = ""
+    private var secretValue = ""
+    private var nameValue = ""
+    private var phoneValue = ""
+    private var phraseValue = ""
     private var loginField: android.widget.EditText? = null
     private var secretField: android.widget.EditText? = null
+    private var nameField: android.widget.EditText? = null
+    private var phoneField: android.widget.EditText? = null
+    private var confirmationFields: List<android.widget.EditText> = emptyList()
     private lateinit var c: Colors
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -237,62 +248,115 @@ class MainActivity : Activity() {
 
 
     private fun authScreen(parent: LinearLayout) {
-        parent.addView(hero("Добро пожаловать в SKY", "Войдите в свой аккаунт. Сессия будет сохранена в защищённом хранилище Android.", "☁"))
+        val pending = pendingRegistration
+        if (pending != null) {
+            parent.addView(hero("Сохраните резервную фразу", "Запишите все 12 слов отдельно. Мы попросим подтвердить три слова, прежде чем завершить создание аккаунта.", "🔐"))
+            val wordsCard = vCard()
+            pendingRecoveryWords.split(" ").forEachIndexed { index, word ->
+                wordsCard.addView(txt((index + 1).toString() + ".  " + word, 15f, c.text, true).apply {
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+            parent.addView(wordsCard)
+            parent.addView(heading("Проверка резервной фразы"))
+            confirmationFields = listOf(2, 4, 10).map { wordNumber ->
+                val field = authInput("Введите слово номер " + (wordNumber + 1), false)
+                parent.addView(field, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
+                field
+            }
+            parent.addView(primary("Подтвердить и создать аккаунт") { confirmRegistrationWords() })
+            parent.addView(linkText("Отменить регистрацию") {
+                pendingRegistration?.let { SkyNativeRegistrationRepository(this).cancel(it) }
+                pendingRegistration = null
+                pendingRecoveryWords = ""
+                registrationMode = false
+                authMessage = null
+                render()
+            })
+            authMessage?.let { parent.addView(info("Проверка", it, "SKY")) }
+            return
+        }
+
+        parent.addView(hero("Добро пожаловать в SKY", "Ваши сообщения и аккаунт защищены. Войдите или создайте аккаунт.", "☁"))
         if (authChecking) {
             parent.addView(info("Проверяем аккаунт", "Проверяем сохранённую защищённую сессию.", "Безопасный вход"))
             return
         }
-        parent.addView(heading(if (recoveryMode) "Восстановление доступа" else "Вход в аккаунт"))
-        val login = android.widget.EditText(this).apply {
-            hint = "Телефон или логин аккаунта"
-            setSingleLine(true)
+
+        val title = when {
+            recoveryMode -> "Восстановление доступа"
+            registrationMode -> "Создание аккаунта"
+            else -> "Вход в аккаунт"
+        }
+        parent.addView(heading(title))
+        loginField = authInput(if (registrationMode) "Логин (3–32 символа)" else "Логин аккаунта", false).also {
+            it.setText(loginValue)
+        }
+        parent.addView(loginField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+
+        if (registrationMode) {
+            nameField = authInput("Ваше имя", false).also { it.setText(nameValue) }
+            parent.addView(nameField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            phoneField = authInput("Номер телефона (необязательно)", false).also {
+                it.inputType = android.text.InputType.TYPE_CLASS_PHONE
+                it.setText(phoneValue)
+            }
+            parent.addView(phoneField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            secretField = authInput("Придумайте пароль", true).also { it.setText(secretValue) }
+            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            parent.addView(info("Приватность номера", "Если укажете номер, он будет зашифрован в приватном профиле и не отправится в открытом виде.", "Защита данных"))
+            parent.addView(primary("Продолжить регистрацию") { performRegistration() })
+            parent.addView(linkText("Уже есть аккаунт? Войти") {
+                registrationMode = false
+                authMessage = null
+                render()
+            })
+        } else if (recoveryMode) {
+            secretField = authInput("12 английских слов через пробел", false).apply {
+                minLines = 3
+                gravity = Gravity.TOP
+                setText(phraseValue)
+            }
+            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            parent.addView(primary("Восстановить аккаунт") { performRecovery() })
+            parent.addView(linkText("Вернуться ко входу") {
+                recoveryMode = false
+                phraseValue = ""
+                authMessage = null
+                render()
+            })
+        } else {
+            secretField = authInput("Пароль", true).also { it.setText(secretValue) }
+            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            parent.addView(primary("Войти") { performLogin() })
+            parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
+                recoveryMode = true
+                phraseValue = ""
+                authMessage = null
+                render()
+            })
+            parent.addView(linkText("Создать новый аккаунт") {
+                registrationMode = true
+                nameValue = ""
+                phoneValue = ""
+                authMessage = null
+                render()
+            })
+        }
+        authMessage?.let { parent.addView(info("Не удалось выполнить действие", it, "Проверка")) }
+    }
+
+    private fun authInput(hintText: String, password: Boolean): android.widget.EditText =
+        android.widget.EditText(this).apply {
+            hint = hintText
+            if (password) inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(!hintText.startsWith("12 "))
             setTextColor(c.text)
             setHintTextColor(c.muted)
             setPadding(dp(15), dp(13), dp(15), dp(13))
             background = rounded(c.card, 14)
-            setTextColor(c.text)
             textSize = 15f
         }
-        parent.addView(login, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
-        loginField = login
-        if (recoveryMode) {
-            val phrase = android.widget.EditText(this).apply {
-                hint = "12 английских слов через пробел"
-                minLines = 3
-                gravity = Gravity.TOP
-                setTextColor(c.text)
-                setHintTextColor(c.muted)
-                setPadding(dp(15), dp(13), dp(15), dp(13))
-                background = rounded(c.card, 14)
-                textSize = 15f
-            }
-            parent.addView(phrase, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
-            secretField = phrase
-            parent.addView(primary("Восстановить аккаунт") { performRecovery() })
-            parent.addView(linkText("Вернуться ко входу") { recoveryMode = false; authMessage = null; render() })
-        } else {
-            val password = android.widget.EditText(this).apply {
-                hint = "Пароль"
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setSingleLine(true)
-                setTextColor(c.text)
-                setHintTextColor(c.muted)
-                setPadding(dp(15), dp(13), dp(15), dp(13))
-                background = rounded(c.card, 14)
-                textSize = 15f
-            }
-            parent.addView(password, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
-            secretField = password
-            parent.addView(primary("Войти") { performLogin() })
-            parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
-                recoveryMode = true
-                authMessage = null
-                render()
-            })
-            parent.addView(info("Новый аккаунт", "Регистрация будет подключена через нативный OPAQUE-поток после проверки полного серверного контракта.", "SKY"))
-        }
-        authMessage?.let { parent.addView(info("Не удалось выполнить действие", it, "Проверка")) }
-    }
 
     private fun linkText(value: String, click: () -> Unit): View =
         txt(value, 13f, c.accent, true).apply {
@@ -328,9 +392,101 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun performRegistration() {
+        loginValue = loginField?.text?.toString()?.trim().orEmpty()
+        nameValue = nameField?.text?.toString()?.trim().orEmpty()
+        phoneValue = phoneField?.text?.toString()?.trim().orEmpty()
+        val password = secretField?.text?.toString()?.toCharArray() ?: charArrayOf()
+        if (loginValue.isBlank() || nameValue.isBlank() || password.isEmpty()) {
+            password.fill('\u0000')
+            authMessage = "Заполните логин, имя и пароль."
+            render()
+            return
+        }
+        authChecking = true
+        authMessage = null
+        render()
+        worker.execute {
+            try {
+                val pending = SkyNativeRegistrationRepository(this).begin(
+                    login = loginValue,
+                    displayName = nameValue,
+                    password = password,
+                    privatePhone = phoneValue.takeIf { it.isNotBlank() },
+                    phoneSource = "manual",
+                )
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        SkyNativeRegistrationRepository(this).cancel(pending)
+                        return@runOnUiThread
+                    }
+                    pendingRegistration = pending
+                    pendingRecoveryWords = pending.recoveryPhrase
+                    authChecking = false
+                    registrationMode = false
+                    authMessage = null
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    authChecking = false
+                    authMessage = error.message ?: "Не удалось начать регистрацию."
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun confirmRegistrationWords() {
+        val pending = pendingRegistration ?: return
+        val words = pendingRecoveryWords.split(" ")
+        val positions = listOf(2, 4, 10)
+        val entered = confirmationFields.map { it.text.toString().trim().lowercase() }
+        val matches = positions.indices.all { index ->
+            entered[index] == words[positions[index]]
+        }
+        if (!matches) {
+            authMessage = "Одно или несколько слов не совпадают. Проверьте номера слов и повторите."
+            render()
+            return
+        }
+        authChecking = true
+        authMessage = null
+        render()
+        worker.execute {
+            try {
+                val createdAccount = SkyNativeRegistrationRepository(this).complete(pending)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    account = createdAccount
+                    pendingRegistration = null
+                    pendingRecoveryWords = ""
+                    loginValue = ""
+                    secretValue = ""
+                    phraseValue = ""
+                    authChecking = false
+                    authMessage = null
+                    render()
+                    loadConversations()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    authChecking = false
+                    authMessage = error.message ?: "Не удалось завершить регистрацию."
+                    render()
+                }
+            }
+        }
+    }
+
     private fun performLogin() {
         val login = loginField?.text?.toString()?.trim().orEmpty()
-        val password = secretField?.text?.toString()?.toCharArray() ?: charArrayOf()
+        loginValue = login
+        secretValue = secretField?.text?.toString().orEmpty()
+        val password = secretValue.toCharArray()
         if (login.isBlank() || password.isEmpty()) {
             password.fill('\u0000')
             authMessage = "Введите логин и пароль."
@@ -348,6 +504,8 @@ class MainActivity : Activity() {
                     account = result.account
                     authChecking = false
                     recoveryMode = false
+                    registrationMode = false
+                    secretValue = ""
                     authMessage = if (result.recoveryConfigured) null else "В аккаунте ещё не настроено восстановление. Не выходите, пока не сохраните резервную фразу."
                     render()
                     loadConversations()
@@ -365,7 +523,9 @@ class MainActivity : Activity() {
 
     private fun performRecovery() {
         val login = loginField?.text?.toString()?.trim().orEmpty()
-        val phrase = secretField?.text?.toString().orEmpty()
+        loginValue = login
+        phraseValue = secretField?.text?.toString().orEmpty()
+        val phrase = phraseValue
         if (login.isBlank() || phrase.isBlank()) {
             authMessage = "Введите логин и все 12 слов резервной фразы."
             render()
@@ -382,6 +542,8 @@ class MainActivity : Activity() {
                     account = result.account
                     authChecking = false
                     recoveryMode = false
+                    registrationMode = false
+                    phraseValue = ""
                     authMessage = null
                     render()
                     loadConversations()
