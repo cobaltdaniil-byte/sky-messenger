@@ -179,4 +179,61 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn generated_key_package_is_signed_and_private_bundle_survives_sqlcipher_reopen() {
+        use openmls::prelude::{KeyPackageIn, ProtocolVersion};
+        use openmls_basic_credential::SignatureKeyPair;
+        use openmls_traits::{OpenMlsProvider, storage::StorageProvider};
+        use tls_codec::Deserialize;
+        use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+
+        static NEXT_DB: AtomicU64 = AtomicU64::new(0);
+        let path: PathBuf = std::env::temp_dir().join(format!(
+            "sky-key-package-roundtrip-{}-{}.db",
+            std::process::id(), NEXT_DB.fetch_add(1, Ordering::Relaxed)
+        ));
+        let storage_key = [0x6d; 32];
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &storage_key)
+            .expect("create isolated SQLCipher test store");
+        drop(provider);
+
+        let signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("create ephemeral test-only signing key");
+        let public_key = signer.to_public_vec();
+        let fingerprint = encode_base64url_no_pad(&Sha256::digest(&public_key));
+        let encoded = generate_device_key_package(
+            path.to_str().expect("UTF-8 temp path"),
+            &storage_key,
+            &signer,
+            "123456789",
+            "123e4567-e89b-42d3-a456-426614174000",
+            &fingerprint,
+            &public_key,
+        ).expect("generate and persist test KeyPackage");
+
+        let mut input = encoded.as_slice();
+        let key_package_in = KeyPackageIn::tls_deserialize(&mut input)
+            .expect("deserialize public TLS KeyPackage");
+        assert!(input.is_empty(), "serialized KeyPackage must have no trailing bytes");
+
+        let reopened = SkyMlsSqliteProvider::open_existing_database(&path, &storage_key)
+            .expect("reopen SQLCipher after KeyPackage generation");
+        let key_package = key_package_in
+            .validate(reopened.crypto(), ProtocolVersion::Mls10)
+            .expect("verify KeyPackage signature and structure");
+        assert_eq!(key_package.ciphersuite(), crate::sky_ciphersuite());
+        assert_eq!(key_package.leaf_node().signature_key(), public_key.as_slice());
+
+        let package_ref = key_package.hash_ref(reopened.crypto())
+            .expect("compute KeyPackage hash reference");
+        let stored: Option<openmls::prelude::KeyPackageBundle> = reopened.storage()
+            .key_package(&package_ref)
+            .expect("load persisted private KeyPackage bundle");
+        assert!(stored.is_some(), "HPKE private bundle must survive SQLCipher reopen");
+        drop(stored);
+        drop(reopened);
+        fs::remove_file(path).expect("remove only isolated test database");
+    }
+
 }
