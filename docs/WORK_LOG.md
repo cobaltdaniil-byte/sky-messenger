@@ -2593,3 +2593,6 @@
 - Исправлены production helper и unit test: payload теперь использует реальные LF-разделители, в точности как серверная строка `SKY-MLS-KEYPACKAGE-ATTESTATION-v1\\n...`. Реализация commit `ded0a7e3980cee402e74bf4e5f312dc0ede0fa2e`; исправленный тест commit `2e76f2d272b2508bd6999018edc8ee3d7f23d862`.
 - CI run `49514699904` запущен на более раннем commit до этой правки, поэтому даже его успех не будет принят как доказательство корректности attestation. Обязателен новый run на текущем HEAD.
 - Никаких запросов к VDS для публикации/claim не выполнялось; данные и production не затрагивались. Следующий шаг — дождаться Gradle результата текущего run, затем проверить новый CI на исправленном HEAD и добавить независимые transport validation tests.
+
+
+- Повторный CI после newline-исправления: run `49515069469`, head commit `2e76f2d272b2508bd6999018edc8ee3d7f23d862`. На момент обновления успешно завершены checkout, JDK 21, Android SDK 37 и alias; Rust toolchain устанавливается. Rust/Gradle шаги ещё не завершились. Следить за run; его Gradle success будет подтверждением только compile/unit tests, не live MLS interop.
