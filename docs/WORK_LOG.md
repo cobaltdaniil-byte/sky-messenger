@@ -2709,3 +2709,13 @@
 - Шаг 12 `Run native envelope compatibility unit tests and compile APK` ещё выполняется. Это внутренний CI assembleDebug, не релиз и не установка на устройство. Полный CI пока НЕ считать успешным.
 - Следующее действие: дождаться результата шага 12; при ошибке получить job log и исправить только доказанную причину. При успехе добавить реальный OpenMLS storage persistence roundtrip test (не только marker/reopen) до подключения пользовательского MLS состояния.
 - Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, production, пользовательские данные и Android Keystore ключи. Release APK не выпускался и не устанавливался. Этап 19/23, в работе.
+
+
+## 15 декабря 2026 — зелёный Android CI и OpenMLS storage roundtrip
+
+- CI run `49523549669`, job `152469078715`, code HEAD `5c122cac78596cebed0e279180afdecda8612d57`: завершился SUCCESS. Все шаги прошли, включая Rust OpenMLS/SQLCipher tests, OPAQUE Rust tests + ARM64 JNI build, read-only VDS OPAQUE public-key pin check, no-WebView/Capacitor check, Gradle unit tests и `:app:assembleDebug`. Debug assemble был только CI compile validation, не release APK, не распространение и не установка.
+- Изучен официальный исходник OpenMLS tag `openmls-v0.9.0`: `SqliteStorageProvider` реализует `StorageProvider`, а `openmls_basic_credential::SignatureKeyPair` предоставляет штатные `store` и `read` методы для персистентного signing keypair. Для теста закреплён dev dependency `openmls_basic_credential = 0.6.0` (commit `890189aa85008798b03eed9850e5c4143bb89a85`).
+- Добавлен тест `openmls_signature_key_persists_across_sqlcipher_reopen`: генерирует тестовую OpenMLS Ed25519 signature keypair, записывает её штатным OpenMLS storage API в новую SQLCipher БД, закрывает provider, открывает файл тем же ключом, читает keypair через OpenMLS API и проверяет совпадение public key и детерминированной подписи. Commit `e09e35fc62355f40ad3957d19c659b9c527063ce`; проверенный diff затрагивает только `android-app/native-mls/src/storage.rs`.
+- Новый CI run `49524810410` создан на code HEAD `e09e35fc62355f40ad3957d19c659b9c527063ce`; на момент записи выполняется. Run `49524781856` для промежуточного dependency-only commit был отменён следующим push и не считается проверкой.
+- Ограничение теста: проверяется реальный OpenMLS persistent storage object (signing keypair), но ещё не полная сериализация и восстановление `MlsGroup` с epoch secrets/tree/ratchets. До отдельного group-state roundtrip теста нельзя подключать пользовательские MLS группы и аккаунтные ключи.
+- Не менялись Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare, Android Keystore и пользовательские данные. APK не устанавливался и не выдавался. Этап 19/23, в работе.
