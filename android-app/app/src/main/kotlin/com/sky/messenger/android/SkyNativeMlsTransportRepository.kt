@@ -87,7 +87,7 @@ class SkyNativeMlsTransportRepository(context: Context) {
             packetType,
             clientMessageId,
             welcome?.recipientPublicId.orEmpty(),
-            welcome?.keyPackageId.orEmpty(),
+            (welcome?.keyPackageId ?: commitExclusion?.keyPackageId).orEmpty(),
             commitExclusion?.recipientPublicId.orEmpty(),
             revocationTargetDeviceId.orEmpty(),
             groupMemberRemovalTargetPublicId.orEmpty(),
