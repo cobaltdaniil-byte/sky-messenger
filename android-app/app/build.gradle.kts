@@ -71,4 +71,5 @@ android {
 
 dependencies {
     // The native application intentionally has no Capacitor or WebView dependency.
+    testImplementation("junit:junit:4.13.2")
 }
