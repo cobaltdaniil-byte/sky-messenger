@@ -79,3 +79,7 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 
 - **Stage 10 update — 2026-12-15:** native CI run `49638963161` passed all 12 substantive steps for the AndroidKeyStore signer callback revalidation change. The callback now rechecks the persisted device UUID and registered public key before each signature. Added six isolated JVM tests in commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`; that newest test commit is not yet CI-verified. Stage 10 remains open until the new tests pass and actual disposable-device AndroidKeyStore signing is exercised. Stage 11 publish/claim remains gated. APK stays at stage 23.
+
+
+
+- **CI gate for callback JVM tests:** run `49641770564` is still in progress. At the latest check, the OpenMLS/SQLCipher test step was running after successful toolchain setup. The six tests are committed but not yet verified by CI. Do not advance Stage 10 or begin Stage 11 publishing until this run completes successfully.
