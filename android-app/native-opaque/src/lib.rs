@@ -345,7 +345,7 @@ mod tests {
         let client_finish = client_start
             .state
             .finish(
-                &mut RandOsRng,
+                &mut rng,
                 password.as_bytes(),
                 registration_start.message,
                 ClientRegistrationFinishParameters::new(no_identifiers(), Some(&ksf)),
@@ -357,12 +357,12 @@ mod tests {
         .expect("registration record");
 
         let client_login = ClientLogin::<SkyCipherSuite>::start(
-            &mut RandOsRng,
+            &mut rng,
             password.as_bytes(),
         )
         .expect("client login start");
         let server_login = ServerLogin::<SkyCipherSuite>::start(
-            &mut RandOsRng,
+            &mut rng,
             &server_setup,
             Some(registration_record),
             CredentialRequest::<SkyCipherSuite>::deserialize(&client_login.message.serialize())
@@ -377,7 +377,7 @@ mod tests {
         let client_login_finish = client_login
             .state
             .finish(
-                &mut RandOsRng,
+                &mut rng,
                 password.as_bytes(),
                 server_login.message,
                 ClientLoginFinishParameters::new(None, no_identifiers(), Some(&ksf)),
@@ -409,7 +409,8 @@ mod tests {
 
     #[test]
     fn server_public_key_uses_the_expected_wire_encoding() {
-        let setup = ServerSetup::<SkyCipherSuite>::new(&mut RandOsRng);
+        let mut rng = RandOsRng;
+        let setup = ServerSetup::<SkyCipherSuite>::new(&mut rng);
         let key = encode(setup.keypair().public().serialize());
         assert!(!key.is_empty());
         assert!(decode(&key, "server_public_key").is_ok());
