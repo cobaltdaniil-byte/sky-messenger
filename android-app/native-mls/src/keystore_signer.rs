@@ -45,15 +45,25 @@ impl Signer for AndroidKeyStoreSigner {
         let input = env
             .byte_array_from_slice(payload)
             .map_err(|_| SignerError::SigningError)?;
-        let output = env
-            .call_method(
-                self.callback.as_obj(),
-                "sign",
-                "([B)[B",
-                &[JValue::Object(&JObject::from(input))],
-            )
-            .and_then(|value| value.l())
-            .map_err(|_| SignerError::SigningError)?;
+        let output = match env.call_method(
+            self.callback.as_obj(),
+            "sign",
+            "([B)[B",
+            &[JValue::Object(&JObject::from(input))],
+        ) {
+            Ok(value) => match value.l() {
+                Ok(output) => output,
+                Err(_) => return Err(SignerError::SigningError),
+            },
+            Err(_) => {
+                // A Kotlin exception must not remain pending on this JNI thread
+                // after OpenMLS converts the callback failure to SignerError.
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                return Err(SignerError::SigningError);
+            }
+        };
         if output.is_null() {
             return Err(SignerError::SigningError);
         }
