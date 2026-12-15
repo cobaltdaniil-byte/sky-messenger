@@ -2523,3 +2523,13 @@
 - Критерии этапов требуют реальной interoperability и физической Android-приёмки; зелёная компиляция сама по себе не закрывает функциональность.
 - Коммит ROADMAP: `134add6d013773a7a5be4f828b0769df1018aa4c`; файл повторно прочитан, подтверждены новый блок V и правило APK только на этапе 23.
 - Следующий рабочий шаг: этап 18 — сверить package/signing/data compatibility установленной рабочей версии с нативным Android foundation и документировать доказательства; не собирать APK и не менять инфраструктуру.
+
+## 15 декабря 2026 — этап 18: проверка native build и границы доказательств
+
+- Проверен GitHub Actions run `49478992558` на native foundation HEAD `5eafd02e02fe70e657bbecb2e93af22dc452ba7b`: итог SUCCESS.
+- Успешные шаги: JDK 21, Android SDK 37/NDK, Rust toolchain, Rust OPAQUE core tests, сборка arm64 JNI, read-only получение pinned OPAQUE server public key с VDS, проверка отсутствия Capacitor/WebView, Android envelope compatibility unit tests и Gradle compile.
+- Этот workflow подтверждает компиляцию нативного foundation и unit checks, но не подтверждает реальную OPAQUE регистрацию/вход, MLS interoperability, работу чатов или возможность обновить установленное приложение без потери данных.
+- Проверены доступные Actions artifacts: release APK артефакты относятся к другим веткам (например, run `49351043275` на `diagnostics/android-deep-logs-2026-12-14`), а native alpha артефакты относятся к старой ветке со скрытым WebView. Они не доказывают package/signing identity текущей установленной пользователем версии для этой нативной ветки.
+- Release list пуст; не найден подтверждённый официальный release APK для native foundation. Не скачивать/не устанавливать сторонний по ветке APK и не менять applicationId/signing.
+- Этап 18 остаётся В РАБОТЕ: требуется установить точную package identity, versionCode, сертификат подписи и формат/расположение данных фактически установленной версии, чтобы гарантировать in-place update. До этого APK не собирать и не устанавливать.
+- Web-версия, сервер, VDS, базы, DNS и production не изменялись. Cloudflare не использовался.
