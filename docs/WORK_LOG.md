@@ -3025,3 +3025,15 @@
 - CI run `49625373069` failed at Rust test compilation on one assertion: OpenMLS 0.9 returns a `SignaturePublicKey` wrapper, not a byte slice. The production implementation was not implicated; the test now compares `.signature_key().as_slice()` to the ephemeral signer's public bytes.
 - Fix commit: `5664a144a6f8104c6afc17121c81042396d9fc98`. A fresh CI run is required. Previous test compile corrections remain in place.
 - All testing remains isolated to a temporary SQLCipher database and ephemeral test signer. No live account, AndroidKeyStore identity, VDS publishing, server/database mutation, APK packaging, or merge.
+
+
+### 2026-12-15 — Isolated OpenMLS KeyPackage round-trip CI passed
+
+- Resumed from branch `native/android-kotlin-foundation-2026-12-14`; verified branch HEAD before this documentation update: `a927c880e483854f73a8680b6ae36fbabe959d22`.
+- Polled GitHub Actions run `49626388085` (job `152835241119`), whose head code commit is `5664a144a6f8104c6afc17121c81042396d9fc98`. Run completed with conclusion **success**; all 12 substantive workflow steps passed.
+- The OpenMLS/SQLCipher test step passed, including `generated_key_package_is_signed_and_private_bundle_survives_sqlcipher_reopen`: a temporary encrypted DB and ephemeral software signer were used; public TLS KeyPackage bytes were deserialized and signature-validated, then the matching private KeyPackageBundle was read after reopening SQLCipher.
+- OPAQUE Rust + Android ARM64 JNI compilation, read-only retrieval of the pinned OPAQUE public key from the verified VDS, native-only no-WebView/Capacitor guard, envelope compatibility tests and Kotlin Android source compilation also passed.
+- The test did not use the user's account, live AndroidKeyStore alias, production data or live KeyPackage publish/claim endpoint. No KeyPackage was generated or published for the user. No APK was packaged.
+- Stage 10 is now CI-verified for source compilation and isolated cryptographic persistence, but remains incomplete until the real AndroidKeyStore callback is exercised on-device. Stage 11 publishing remains gated until that device check and server-contract validation.
+- Scope check: only the native Android branch and its documentation were touched. Web/PWA/desktop, VDS/server/database/production, main branch and release artifacts remain untouched.
+- Next action: prepare a non-destructive on-device signer verification path using a disposable test account/device identity; never delete, rotate or revoke the user's live Keystore alias. After that, verify KeyPackage claim metadata/credential binding before enabling any publish flow.
