@@ -18,4 +18,8 @@ internal object SkyNativeMlsNative {
     /** Creates a brand-new encrypted database and fails without touching an existing path. */
     @JvmStatic
     external fun initializeNewStore(databasePath: String, sqlCipherKey: ByteArray): String
+
+    /** Loads the persistent OpenMLS Ed25519 signer; creation is allowed only on first store initialization. */
+    @JvmStatic
+    external fun ensureSigningIdentity(databasePath: String, sqlCipherKey: ByteArray, allowCreate: Boolean): String
 }
