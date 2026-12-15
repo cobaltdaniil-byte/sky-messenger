@@ -2,7 +2,7 @@ use crate::{
     keystore_signer::AndroidKeyStoreSigner,
     storage::SkyMlsSqliteProvider,
 };
-use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage};
+use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage, OpenMlsCrypto};
 use openmls::prelude::tls_codec::Serialize;
 use openmls_traits::OpenMlsProvider;
 use serde::Serialize as SerdeSerialize;
