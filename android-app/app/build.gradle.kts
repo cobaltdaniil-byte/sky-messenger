@@ -22,13 +22,18 @@ android {
     namespace = "com.sky.messenger.android"
     compileSdk = 37
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.sky.messenger.app"
         minSdk = 33
         targetSdk = 37
         versionCode = 204
         versionName = "2.0.4"
-        manifestPlaceholders["appLabel"] = "SKY MESSENGER"\n        buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\\\"$opaqueServerPublicKey\\\"")
+        manifestPlaceholders["appLabel"] = "SKY MESSENGER"
+        buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
     }
 
     signingConfigs {
