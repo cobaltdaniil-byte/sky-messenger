@@ -11,8 +11,7 @@ use opaque_ke::ksf::Ksf;
 use opaque_ke::rand::rngs::OsRng;
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
-    ClientRegistrationFinishParameters, CredentialFinalization, CredentialRequest,
-    CredentialResponse, Identifiers, RegistrationRequest, RegistrationResponse, ServerLogin,
+    ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse, ServerLogin,
     ServerLoginParameters, ServerRegistration, ServerSetup,
 };
 use rand::rngs::OsRng as RandOsRng;
@@ -29,6 +28,7 @@ impl CipherSuite for SkyCipherSuite {
     type Ksf = SkyKsf;
 }
 
+#[derive(Default)]
 struct SkyKsf {
     argon: Argon2<'static>,
 }
