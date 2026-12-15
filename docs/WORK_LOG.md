@@ -2634,3 +2634,12 @@
 - При ревью `SkyNativeMlsTransportRepository.pollDeliveries` выявлено, что `senderPublicId` принимался без проверки формата account public ID, а `keyPackageId` проверялся только на наличие для Welcome, но не на UUID формат.
 - Добавлена проверка sender public ID по тому же формату, что использует VDS (`1` или 9 цифр), и проверка Welcome KeyPackage ID как UUID. Разбор metadata обёрнут в `try/catch`: при malformed delivery decoded payload buffer очищается до возврата ошибки, включая ошибки deliveryId/clientMessageId/timestamps. Commit `e4bc2fd5ed513e94bff982bea37bd70a8f35084e`.
 - Это только Kotlin Android transport hardening; серверные контракты и Web/PWA не менялись. Проверка CI run `49516647746` ещё выполнялась на предыдущем code commit; новый commit должен получить отдельный workflow run. Проверить оба статуса и не считать build успешным до завершения Gradle.
+
+
+## 15 декабря 2026 — начало нативного OpenMLS engine
+
+- Добавлен отдельный Rust crate `android-app/native-mls` с точно закреплёнными версиями `openmls 0.9.0`, `openmls_traits 0.6.0`, `openmls_rust_crypto 0.6.0`, `openmls_sqlite_storage 0.3.0`, `rusqlite 0.37.0` и feature `bundled-sqlcipher-vendored-openssl`. Пока это foundation зависимости, не готовый MLS runtime и не заявление о wire interop.
+- `src/lib.rs` фиксирует существующий SKY ciphersuite RFC 9420 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` / `0x0001` и добавляет тест на выбор набора.
+- Android CI расширен отдельным `cargo test` для native MLS crate до OPAQUE build. Коммиты: manifest `837858642856b32c55b5777af4f48cb9885028bd`, crate source `37638559e857e76307f8e1f8d131e648ef149170`, workflow `8e9b6abc4b0db6b819a2cdffd3ea3acbdcdd0c9c`.
+- Следующий gate — получить фактический CI результат по OpenMLS + SQLCipher dependency build. После этого реализовать persistent encrypted storage/provider и AndroidKeyStore-backed Signer callback; не подключать UI до двусторонних ts-mls interop tests.
+- Этап 18/23 остаётся открытым (package/signing/data identity); этап 19 частично реализован. APK не устанавливался и не выдавался; Web/PWA, VDS/backend, PostgreSQL и production не изменялись.
