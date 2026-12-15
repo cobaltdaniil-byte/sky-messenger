@@ -48,6 +48,8 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           target: aarch64-linux-android
+          cache-workspaces: |
+            android-app/native-opaque -> target
 
       - name: Test OPAQUE Rust core and compile Android arm64 JNI library
         shell: bash
