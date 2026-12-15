@@ -63,3 +63,6 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - GitHub Actions run `49626388085`, job `152835241119`: **success**, all 12 substantive steps completed. In particular, the isolated OpenMLS KeyPackage round-trip test passed, including signature validation and private HPKE bundle persistence after SQLCipher reopen.
 - Stage 10 is **CI-verified but not device-complete**: actual AndroidKeyStore callback signing on the Samsung device remains outstanding. Stage 11 publish/claim remains gated; no live KeyPackage was generated or published.
 - This run compiled native Android sources only; no APK packaging, no main merge, no Web/PWA/desktop/server/VDS/database/production changes.
+
+
+- **Current validation correction — 2026-12-15:** CI run `49629742854` on commit `ac7139b0825c5a37e94fb1ca8ba7b4576600e2dc` failed in the first Rust MLS test step at `key_package.rs:119`: `RustCrypto` has no `crypto()` method. Fixed by passing `&RustCrypto` directly to `KeyPackageIn::validate`. Source fix commit: `eb1908cd23d7e6b29988147ab71b96cf02de8c2e`. This correction is **not yet CI-verified**; do not treat run 49629742854 as success. The previous successful isolated round-trip run `49626388085` still applies only to its exact earlier code SHA. Stage 10/11 remain incomplete pending a fresh native CI run and AndroidKeyStore callback verification.
