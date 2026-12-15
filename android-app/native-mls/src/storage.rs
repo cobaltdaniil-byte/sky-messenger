@@ -139,6 +139,7 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
 mod tests {
     use super::*;
     use openmls_traits::crypto::OpenMlsCrypto;
+    use rusqlite::OpenFlags;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -163,7 +164,8 @@ mod tests {
     }
 
     fn open_test_db(path: &PathBuf, key: &str) -> Connection {
-        let connection = Connection::open(path).expect("open test-only database");
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .expect("open existing test-only database without CREATE");
         connection
             .execute_batch(&format!("PRAGMA key = \"{key}\";"))
             .expect("apply test-only database key");
@@ -178,10 +180,12 @@ mod tests {
         .expect("initialize encrypted OpenMLS storage");
         assert!(provider.crypto().supports(crate::sky_ciphersuite()).is_ok());
 
-        let result = SkyMlsSqliteProvider::initialize_new_keyed_connection(
-            keyed_memory_connection(),
-        );
-        assert!(result.is_ok());
+        let existing = keyed_memory_connection();
+        existing
+            .execute_batch("CREATE TABLE preexisting_test_table (id INTEGER PRIMARY KEY);")
+            .expect("create test-only preexisting table");
+        let result = SkyMlsSqliteProvider::initialize_new_keyed_connection(existing);
+        assert!(matches!(result, Err(error) if error == "storage_not_empty"));
     }
 
     #[test]
