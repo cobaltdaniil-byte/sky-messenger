@@ -75,3 +75,7 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - Hardened the AndroidKeyStore signing callback in commit `07c36678b4d494e0a97120e9aa1807d4e8c0c783`: before every signature it now verifies that the persisted device UUID is unchanged and that the current scoped AndroidKeyStore public key still matches the expected registered key. The private key remains non-exportable.
 - GitHub Actions run `49638243903` was observed for workflow-comment commit `0f92dde0eb09a2239f57a2f21c43352206819390`; its OpenMLS/SQLCipher test step passed, but the run had not yet reached later steps at the last inspection. New push-triggered run `49638963161` for the callback hardening commit is pending; no success claim until it completes.
 - No live KeyPackage has been generated or published. Do not enable publish/claim until CI and isolated AndroidKeyStore callback tests pass. No APK, no main merge, no Web/PWA/desktop/server/VDS/database/production changes.
+
+
+
+- **Stage 10 update — 2026-12-15:** native CI run `49638963161` passed all 12 substantive steps for the AndroidKeyStore signer callback revalidation change. The callback now rechecks the persisted device UUID and registered public key before each signature. Added six isolated JVM tests in commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`; that newest test commit is not yet CI-verified. Stage 10 remains open until the new tests pass and actual disposable-device AndroidKeyStore signing is exercised. Stage 11 publish/claim remains gated. APK stays at stage 23.
