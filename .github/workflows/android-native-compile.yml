@@ -1,4 +1,5 @@
 name: SKY native Android compile check
+# Native-only validation: compile and test sources; never assemble or publish an APK.
 
 on:
   push:
