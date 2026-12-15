@@ -11,23 +11,17 @@ internal class SkyNativeMlsSigningCallback(
     private val keyStore: SkyDeviceSigningKeyStore,
     expectedRegisteredPublicKey: ByteArray,
 ) {
+    private val expectedDeviceId: String
+    private val expectedPublicKey = expectedRegisteredPublicKey.copyOf()
+
     init {
-        require(expectedRegisteredPublicKey.size == 32) {
+        require(expectedPublicKey.size == 32) {
             "mls_registered_device_public_key_invalid"
         }
         val identity = identityStore.read(accountPublicId)
             ?: throw IllegalStateException("mls_registered_device_identity_missing")
-        val actual = keyStore.publicKey(
-            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
-            identity.handle,
-        )
-        try {
-            check(actual.contentEquals(expectedRegisteredPublicKey)) {
-                "mls_registered_device_public_key_mismatch"
-            }
-        } finally {
-            actual.fill(0)
-        }
+        expectedDeviceId = identity.deviceId
+        verifyCurrentRegisteredKey(identity)
     }
 
     /** Called synchronously by the native OpenMLS Signer adapter. */
@@ -37,11 +31,33 @@ internal class SkyNativeMlsSigningCallback(
         }
         val identity = identityStore.read(accountPublicId)
             ?: throw IllegalStateException("mls_registered_device_identity_missing")
+        check(identity.deviceId == expectedDeviceId) {
+            "mls_registered_device_identity_changed"
+        }
+
+        // Re-resolve the AndroidKeyStore public key immediately before every
+        // signature. This prevents a stale callback from signing with a key
+        // that no longer matches the registered device credential.
+        verifyCurrentRegisteredKey(identity)
         return keyStore.sign(
             NativeDeviceKeyScope(accountPublicId, identity.deviceId),
             identity.handle,
             payload,
         )
+    }
+
+    private fun verifyCurrentRegisteredKey(identity: StoredNativeDeviceIdentity) {
+        val actual = keyStore.publicKey(
+            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
+            identity.handle,
+        )
+        try {
+            check(actual.contentEquals(expectedPublicKey)) {
+                "mls_registered_device_public_key_mismatch"
+            }
+        } finally {
+            actual.fill(0)
+        }
     }
 
     private companion object {
