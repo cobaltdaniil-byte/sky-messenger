@@ -3037,3 +3037,14 @@
 - Stage 10 is now CI-verified for source compilation and isolated cryptographic persistence, but remains incomplete until the real AndroidKeyStore callback is exercised on-device. Stage 11 publishing remains gated until that device check and server-contract validation.
 - Scope check: only the native Android branch and its documentation were touched. Web/PWA/desktop, VDS/server/database/production, main branch and release artifacts remain untouched.
 - Next action: prepare a non-destructive on-device signer verification path using a disposable test account/device identity; never delete, rotate or revoke the user's live Keystore alias. After that, verify KeyPackage claim metadata/credential binding before enabling any publish flow.
+
+
+## Native Android continuation — 2026-12-15 (OpenMLS KeyPackage validation)
+
+- Active native branch: `native/android-kotlin-foundation-2026-12-14`.
+- Inspected failed GitHub Actions run `49629742854`, job `152847287288`. The first Rust MLS test step failed to compile at `android-app/native-mls/src/key_package.rs:119`: `RustCrypto` has no `crypto()` method. All later workflow steps were skipped. This is a source/API mismatch, not a VDS or Android SDK failure.
+- Corrected only that call from `validate(crypto.crypto(), ...)` to `validate(&crypto, ...)`, passing the OpenMLS `RustCrypto` implementation directly to `KeyPackageIn::validate`.
+- Source fix committed as `eb1908cd23d7e6b29988147ab71b96cf02de8c2e`; changed file: `android-app/native-mls/src/key_package.rs` only.
+- The previous CI failure remains a failure; the source fix is not yet CI-verified. A new workflow run has not yet been observed for this commit. Do not mark the validation as passed.
+- No APK packaging, live KeyPackage generation/publication, VDS/server/database changes, Web/PWA/desktop changes, production changes, or main merge.
+- Next: locate the native verification workflow and run it against `eb1908cd23d7e6b29988147ab71b96cf02de8c2e`; inspect any compile/test errors before proceeding.
