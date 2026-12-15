@@ -19,6 +19,9 @@ hkdf = "0.12.4"
 sha2 = "0.10.9"
 zeroize = "1.8.1"
 
+[dev-dependencies]
+openmls_basic_credential = { version = "=0.6.0" }
+
 [profile.release]
 opt-level = "s"
 lto = true
