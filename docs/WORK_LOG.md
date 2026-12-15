@@ -2575,3 +2575,13 @@
 - Gradle Kotlin unit tests упали ровно на `SkyNativeDeviceProofTest.requestProofPayloadPreservesEmptyBindingForNonDeliveryRoutes`, строка 65: тест ожидал 14 символов LF, хотя канонический payload содержит 9 полей и при пустом последнем поле — 8 разделителей LF. Реализация `requestPayload` оставляет завершающий LF корректно; ошибка была в счётчике теста, не в proof-коде.
 - Исправлено только ожидание теста: 14 → 8. Commit: `3a106a0603a33d1a0efda602e2d797de624c60d0`. Повторное чтение файла подтвердило строку `assert(text.count { it.code == 10 } == 8)`, а GitHub branch API подтвердил этот commit как HEAD.
 - Следующее: дождаться CI, запущенного этим commit; при успехе продолжить нативный KeyPackage publish/claim по существующим VDS контрактам. Не менять сервер, Web/PWA, БД или production. APK не устанавливать.
+
+
+## 15 декабря 2026 — этап 19: нативный KeyPackage transport
+
+- По действующему `src/mls/transport.ts` сверены точные контракты: публикация `POST /api/v1/mls/key-packages` с raw octet-stream, заголовками `X-SKY-Device-ID`, `X-SKY-Package-ID`, `X-SKY-Attestation`; подпись Ed25519 над `SKY-MLS-KEYPACKAGE-ATTESTATION-v1\\n{accountPublicId}\\n{deviceId}\\n{packageId}\\n{digest}`. Список — session-authenticated GET с limit 1..20; claim — POST с device request proof и пустым телом; ответ содержит base64url payload, digest и signing-key metadata.
+- В `SkyNativeDeviceRegistrationRepository.kt` добавлены canonical attestation payload builder и безопасный метод подписи payload существующим device-scoped AndroidKeyStore key; private key не экспортируется. Commit: `235b0c31b81718462b982ff6c068ed2ff577620a`.
+- Добавлен unit test канонической сериализации attestation и проверки malformed digest: `94b26df60c11abc1ddc6f21bab8d6d355138a840`.
+- Добавлен `SkyNativeMlsKeyPackageRepository.kt`: publish/list/claim по действующим VDS routes, без изменения backend. Реализованы session cookie, device signature attestation, device-signed claim, base64url canonical checks, payload SHA-256 verification и проверка соответствия signing public key fingerprint. Коммит реализации: `7ee1825022162516edd7465382cca14f19bc5a44`; сразу исправлено лишнее временное digest-копирование/неочищаемый буфер и удалён unused import: `206a0623678414b6f63edc0465aa16de81ac50a0`.
+- CI для последнего кода запущен: run `49514699904`, на момент записи queued. Kotlin compile/unit test результата пока нет. Следующий шаг — дождаться CI, исправить только подтверждённые ошибки, затем покрыть transport parsing/validation tests. MLS RFC 9420 engine ещё не подключён; APK не устанавливался и не выдавался.
+- Изменялись только native Android Kotlin/test и docs в выбранной ветке. Web/PWA, VDS, backend routes/schema, PostgreSQL, DNS, production и Cloudflare не затрагивались.
