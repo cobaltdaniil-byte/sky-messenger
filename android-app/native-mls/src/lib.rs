@@ -1,5 +1,7 @@
 use openmls::prelude::Ciphersuite;
 
+pub mod storage;
+
 /// SKY's existing TypeScript MLS client uses RFC 9420 ciphersuite 0x0001.
 /// Keep this constant as the single native ciphersuite selection.
 pub const SKY_CIPHERSUITE: Ciphersuite =
