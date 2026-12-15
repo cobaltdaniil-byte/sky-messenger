@@ -2994,3 +2994,12 @@
 - Tightened Rust device UUID validation to match the server's RFC 4122 UUID contract: version nibble 1–8 and RFC variant 8/9/a/b, while retaining case-insensitive hex parsing.
 - Added positive and negative unit cases for canonical, uppercase, invalid-version, invalid-variant, and malformed UUIDs. This prevents native generation from accepting identities the server will reject.
 - Commit: `c7551d3416603d355911c01f0200dc5bfa3e8f0b`. CI is triggered for this native-only change; no live account/device state was used.
+
+
+### 2026-12-15 — Native UUID parity CI passed; isolated KeyPackage round-trip test added
+
+- CI run `49622616019` completed successfully (job `152821745005`). All 12 substantive checks passed: OpenMLS/SQLCipher Rust tests, OPAQUE Rust + Android ARM64 JNI compilation, read-only retrieval of the pinned OPAQUE public key from the VDS, native-only dependency guard, envelope compatibility tests, and Kotlin Android source compilation. No APK was packaged.
+- Added an isolated Rust test path for KeyPackage generation by generalizing the builder to accept the OpenMLS `Signer` trait object. Production JNI still supplies the existing AndroidKeyStore-backed signer; the test uses only an ephemeral software test key and a temporary SQLCipher database.
+- The new test generates a device-shaped credential, deserializes and cryptographically validates the public TLS KeyPackage after reopening the encrypted store, then reads the matching stored `KeyPackageBundle` to assert that OpenMLS's private HPKE material persisted.
+- Code commit: `3c03b18bd5dae2a11bcd7ea93fa867673d81655c`. A fresh CI run must pass before this test is considered verified.
+- No live account/device key was used, no KeyPackage was generated for the user's account or published, and no VDS/server/database or production mutation occurred. Web/PWA/desktop untouched; APK packaging remains stage 23; no merge.
