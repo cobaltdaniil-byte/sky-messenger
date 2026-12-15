@@ -45,6 +45,8 @@ class SkyNativeMlsKeyPackageRepository(context: Context) {
     private val app = context.applicationContext
     private val sessionStore = SkySessionStore(app)
     private val deviceRegistration = SkyNativeDeviceRegistrationRepository(app)
+    private val identityStore = SkyNativeDeviceIdentityStore(app)
+    private val signingKeyStore = SkyDeviceSigningKeyStore()
 
     fun publish(
         accountPublicId: String,
@@ -60,6 +62,28 @@ class SkyNativeMlsKeyPackageRepository(context: Context) {
             deviceRegistration.ensureRegistered(accountPublicId)
         } catch (error: SkyNativeDeviceRegistrationException) {
             throw SkyNativeMlsKeyPackageException(error.code, error.httpStatus)
+        }
+        val identity = identityStore.read(accountPublicId)
+            ?: throw SkyNativeMlsKeyPackageException("registered_device_identity_missing")
+        if (identity.deviceId != device.deviceId) {
+            throw SkyNativeMlsKeyPackageException("registered_device_identity_mismatch")
+        }
+        val signingPublicKey = signingKeyStore.publicKey(
+            NativeDeviceKeyScope(accountPublicId, identity.deviceId),
+            identity.handle,
+        )
+        try {
+            if (!SkyNativeMlsNative.validateKeyPackage(
+                    publicKeyPackage,
+                    accountPublicId,
+                    device.deviceId,
+                    device.signingKeyFingerprint,
+                    signingPublicKey,
+                )) {
+                throw SkyNativeMlsKeyPackageException("key_package_credential_or_signature_invalid")
+            }
+        } finally {
+            signingPublicKey.fill(0)
         }
         val digestBytes = sha256(publicKeyPackage)
         val digest = encodeBase64Url(digestBytes)
@@ -159,6 +183,21 @@ class SkyNativeMlsKeyPackageRepository(context: Context) {
         if (!constantTimeAsciiEquals(actualDigest, expectedDigest)) {
             payload.fill(0)
             throw SkyNativeMlsKeyPackageException("key_package_digest_mismatch")
+        }
+        val signingPublicKey = decodeBase64Url(descriptor.signingPublicKey, 32)
+        try {
+            if (!SkyNativeMlsNative.validateKeyPackage(
+                    payload,
+                    descriptor.ownerPublicId,
+                    descriptor.deviceId,
+                    descriptor.signingKeyFingerprint,
+                    signingPublicKey,
+                )) {
+                payload.fill(0)
+                throw SkyNativeMlsKeyPackageException("key_package_credential_or_signature_invalid")
+            }
+        } finally {
+            signingPublicKey.fill(0)
         }
         return SkyNativeMlsClaimedKeyPackage(descriptor, payload)
     }
