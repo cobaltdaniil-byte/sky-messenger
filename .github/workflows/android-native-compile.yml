@@ -20,7 +20,7 @@ jobs:
   compile:
     name: Compile native Kotlin Android application
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,7 +31,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK 37
+      - name: Set up Android SDK 37 and NDK
         uses: android-actions/setup-android@v4
         with:
           packages: "platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
@@ -43,6 +43,25 @@ jobs:
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: aarch64-linux-android
+
+      - name: Test OPAQUE Rust core and compile Android arm64 JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path android-app/native-opaque/Cargo.toml
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOLCHAIN/aarch64-linux-android33-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android33-clang"
+          cargo build --manifest-path android-app/native-opaque/Cargo.toml --release --target aarch64-linux-android
+          mkdir -p android-app/app/src/main/jniLibs/arm64-v8a
+          install -m 0644 android-app/native-opaque/target/aarch64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          file android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -62,7 +81,8 @@ jobs:
             echo "::error::The native Android target must not package web assets."
             exit 1
           fi
-          echo "Native Android target contains no Capacitor bridge, WebView entry point, or bundled web assets."
+          test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          echo "Native Android target has no WebView/Capacitor assets and contains the arm64 OPAQUE JNI library."
 
       - name: Compile native Android application
         run: gradle --no-daemon -p android-app :app:assembleDebug
