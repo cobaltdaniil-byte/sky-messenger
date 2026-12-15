@@ -1,8 +1,9 @@
+use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
 use serde::{de::DeserializeOwned, Serialize};
-use rusqlite::OpenFlags;
+use rusqlite::{OpenFlags, OptionalExtension};
 use std::fmt::Write as FmtWrite;
 use std::fs::OpenOptions;
 use std::path::Path;
@@ -86,6 +87,93 @@ impl SkyMlsSqliteProvider {
             .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
         Self::apply_key(&connection, key)?;
         Self::open_keyed_connection(connection)
+    }
+
+    /// Load the account/device signing identity from the encrypted OpenMLS store.
+    /// Creation is an explicit one-time operation; callers must pass false on
+    /// subsequent opens so missing metadata can never trigger silent key rotation.
+    pub fn ensure_signing_identity(
+        path: impl AsRef<Path>,
+        key: &[u8; 32],
+        allow_create: bool,
+    ) -> Result<(SignatureKeyPair, Vec<u8>, bool), String> {
+        let provider = Self::open_existing_database(&path, key)?;
+        let metadata = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|_| "mls_identity_metadata_open_failed".to_owned())?;
+        Self::apply_key(&metadata, key)?;
+        Self::validate_sqlcipher(&metadata)?;
+
+        let table_exists: i64 = metadata
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sky_mls_signing_identity'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| "mls_identity_metadata_unreadable".to_owned())?;
+        if table_exists == 0 {
+            if !allow_create {
+                return Err("mls_signing_identity_metadata_missing".to_owned());
+            }
+            metadata
+                .execute_batch(
+                    "CREATE TABLE sky_mls_signing_identity (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        format_version INTEGER NOT NULL,
+                        public_key BLOB NOT NULL
+                    );",
+                )
+                .map_err(|_| "mls_signing_identity_metadata_create_failed".to_owned())?;
+        }
+
+        let stored_public_key = metadata
+            .query_row(
+                "SELECT public_key FROM sky_mls_signing_identity WHERE id = 1 AND format_version = 1",
+                [],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()
+            .map_err(|_| "mls_signing_identity_metadata_unreadable".to_owned())?;
+
+        match stored_public_key {
+            Some(public_key) => {
+                if public_key.len() != 32 {
+                    return Err("mls_signing_identity_public_key_invalid".to_owned());
+                }
+                let signer = SignatureKeyPair::read(
+                    provider.storage(),
+                    &public_key,
+                    crate::sky_ciphersuite().signature_algorithm(),
+                )
+                .map_err(|_| "mls_signing_identity_private_key_missing".to_owned())?;
+                if signer.to_public_vec() != public_key {
+                    return Err("mls_signing_identity_mismatch".to_owned());
+                }
+                Ok((signer, public_key, false))
+            }
+            None => {
+                if !allow_create {
+                    return Err("mls_signing_identity_not_initialized".to_owned());
+                }
+                let signer = SignatureKeyPair::new(
+                    crate::sky_ciphersuite().signature_algorithm(),
+                )
+                .map_err(|_| "mls_signing_identity_generation_failed".to_owned())?;
+                let public_key = signer.to_public_vec();
+                if public_key.len() != 32 {
+                    return Err("mls_signing_identity_public_key_invalid".to_owned());
+                }
+                signer
+                    .store(provider.storage())
+                    .map_err(|_| "mls_signing_identity_persist_failed".to_owned())?;
+                metadata
+                    .execute(
+                        "INSERT INTO sky_mls_signing_identity (id, format_version, public_key) VALUES (1, 1, ?1)",
+                        [&public_key],
+                    )
+                    .map_err(|_| "mls_signing_identity_metadata_persist_failed".to_owned())?;
+                Ok((signer, public_key, true))
+            }
+        }
     }
 
     fn validate_sqlcipher(connection: &Connection) -> Result<(), String> {
