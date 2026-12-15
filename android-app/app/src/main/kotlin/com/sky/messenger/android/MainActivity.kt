@@ -293,21 +293,25 @@ class MainActivity : Activity() {
             else -> "Вход в аккаунт"
         }
         parent.addView(heading(title))
-        loginField = authInput(if (registrationMode) "Логин (3–32 символа)" else "Логин аккаунта", false).also {
+        val loginInput = authInput(if (registrationMode) "Логин (3–32 символа)" else "Логин аккаунта", false).also {
             it.setText(loginValue)
         }
-        parent.addView(loginField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+        loginField = loginInput
+        parent.addView(loginInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
 
         if (registrationMode) {
-            nameField = authInput("Ваше имя", false).also { it.setText(nameValue) }
-            parent.addView(nameField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
-            phoneField = authInput("Номер телефона (необязательно)", false).also {
+            val nameInput = authInput("Ваше имя", false).also { it.setText(nameValue) }
+            nameField = nameInput
+            parent.addView(nameInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            val phoneInput = authInput("Номер телефона (необязательно)", false).also {
                 it.inputType = android.text.InputType.TYPE_CLASS_PHONE
                 it.setText(phoneValue)
             }
-            parent.addView(phoneField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
-            secretField = authInput("Придумайте пароль", true)
-            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            phoneField = phoneInput
+            parent.addView(phoneInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            val passwordInput = authInput("Придумайте пароль", true)
+            secretField = passwordInput
+            parent.addView(passwordInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(info("Приватность номера", "Если укажете номер, он будет зашифрован в приватном профиле и не отправится в открытом виде.", "Защита данных"))
             parent.addView(primary("Продолжить регистрацию") { performRegistration() })
             parent.addView(linkText("Уже есть аккаунт? Войти") {
@@ -316,11 +320,12 @@ class MainActivity : Activity() {
                 render()
             })
         } else if (recoveryMode) {
-            secretField = authInput("12 английских слов через пробел", false).apply {
+            val recoveryInput = authInput("12 английских слов через пробел", false).apply {
                 minLines = 3
                 gravity = Gravity.TOP
             }
-            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            secretField = recoveryInput
+            parent.addView(recoveryInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(primary("Восстановить аккаунт") { performRecovery() })
             parent.addView(linkText("Вернуться ко входу") {
                 recoveryMode = false
@@ -328,8 +333,9 @@ class MainActivity : Activity() {
                 render()
             })
         } else {
-            secretField = authInput("Пароль", true)
-            parent.addView(secretField, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
+            val passwordInput = authInput("Пароль", true)
+            secretField = passwordInput
+            parent.addView(passwordInput, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(9) })
             parent.addView(primary("Войти") { performLogin() })
             parent.addView(linkText("Забыли пароль? Восстановить по 12 словам") {
                 recoveryMode = true
