@@ -11,8 +11,6 @@ internal data class SkyNativeMlsStoreStatus(
     val created: Boolean,
     val ciphersuite: Int,
     val storage: String,
-    val signingIdentityCreated: Boolean,
-    val signingPublicKeyHex: String,
 )
 
 /**
@@ -82,30 +80,11 @@ internal class SkyNativeMlsStoreManager(context: Context) {
                 throw IllegalStateException("native_mls_store_parameters_invalid")
             }
             val storeCreated = json.optBoolean("created", false)
-            val signingResponse = JSONObject(
-                SkyNativeMlsNative.ensureSigningIdentity(
-                    database.absolutePath,
-                    storageKey,
-                    allowCreate = storeCreated,
-                ),
-            )
-            if (!signingResponse.optBoolean("ok", false)) {
-                throw IllegalStateException(
-                    signingResponse.optString("error", "native_mls_signing_identity_unavailable"),
-                )
-            }
-            val publicKeyHex = signingResponse.optString("publicKeyHex")
-            if (signingResponse.optString("algorithm") != "Ed25519" ||
-                !Regex("^[0-9a-f]{64}$").matches(publicKeyHex)) {
-                throw IllegalStateException("native_mls_signing_identity_response_invalid")
-            }
             return SkyNativeMlsStoreStatus(
                 databasePath = database.absolutePath,
                 created = storeCreated,
                 ciphersuite = ciphersuite,
                 storage = storage,
-                signingIdentityCreated = signingResponse.optBoolean("created", false),
-                signingPublicKeyHex = publicKeyHex,
             )
         } finally {
             masterKey?.fill(0)
