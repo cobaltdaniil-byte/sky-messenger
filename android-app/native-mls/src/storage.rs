@@ -277,6 +277,63 @@ mod tests {
     }
 
     #[test]
+    fn openmls_group_state_persists_across_sqlcipher_reopen() {
+        use openmls::prelude::{
+            BasicCredential, CredentialWithKey, MlsGroup, MlsGroupCreateConfig,
+        };
+
+        let path = unique_test_db_path();
+        let signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("generate OpenMLS group signing key");
+        let public_key = signer.to_public_vec();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize encrypted OpenMLS group storage");
+        signer
+            .store(provider.storage())
+            .expect("persist OpenMLS group signing key");
+
+        let credential = BasicCredential::new(b"SKY MLS persistence test".to_vec());
+        let credential_with_key = CredentialWithKey {
+            credential: credential.into(),
+            signature_key: public_key.clone().into(),
+        };
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(crate::sky_ciphersuite())
+            .use_ratchet_tree_extension(true)
+            .build();
+        let group = MlsGroup::new(&provider, &signer, &config, credential_with_key)
+            .expect("create and persist OpenMLS group");
+
+        let group_id = group.group_id().clone();
+        let epoch_before = group.epoch();
+        let tree_before = group.export_ratchet_tree();
+        let exporter_before = group
+            .export_secret(provider.crypto(), "SKY persistence test", b"group-state", 32)
+            .expect("export test-only group secret before reopen");
+
+        drop(group);
+        drop(provider);
+
+        let reopened = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY)
+            .expect("reopen encrypted OpenMLS group storage");
+        let restored = MlsGroup::load(reopened.storage(), &group_id)
+            .expect("load persisted OpenMLS group")
+            .expect("persisted OpenMLS group must exist");
+        let exporter_after = restored
+            .export_secret(reopened.crypto(), "SKY persistence test", b"group-state", 32)
+            .expect("export test-only group secret after restore");
+
+        assert_eq!(restored.group_id(), &group_id);
+        assert_eq!(restored.epoch(), epoch_before);
+        assert_eq!(restored.export_ratchet_tree(), tree_before);
+        assert_eq!(exporter_after, exporter_before);
+
+        drop(restored);
+        drop(reopened);
+        fs::remove_file(path).expect("remove only this test's database file");
+    }
+
+    #[test]
     fn existing_open_does_not_create_missing_database() {
         let path = unique_test_db_path();
         let result = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY);
