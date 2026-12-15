@@ -1,5 +1,7 @@
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use ed25519_dalek::{Signer, SigningKey};
+use hkdf::Hkdf;
 use jni::{
     objects::{JClass, JString},
     sys::jstring,
@@ -84,6 +86,32 @@ fn no_identifiers() -> Identifiers<'static> {
 #[derive(Deserialize)]
 struct StartInput {
     password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryPublicKeyInput {
+    bip39_seed: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverySignInput {
+    bip39_seed: String,
+    challenge_id: String,
+    challenge_nonce: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryPublicKeyOutput {
+    recovery_public_key: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverySignOutput {
+    signature: String,
 }
 
 #[derive(Serialize)]
@@ -235,6 +263,73 @@ fn finish_login(mut input: FinishLoginInput) -> Result<String, String> {
     result
 }
 
+
+fn derive_recovery_signing_key(bip39_seed: &str) -> Result<(SigningKey, Vec<u8>), String> {
+    let mut seed = decode(bip39_seed, "bip39_seed")?;
+    if seed.len() != 64 {
+        seed.zeroize();
+        return Err("recovery_seed_length_invalid".into());
+    }
+
+    const SALT: &[u8] = b"SKY-MESSENGER|RECOVERY-AUTH|HKDF-SALT|v1";
+    const INFO: &[u8] = b"SKY-MESSENGER|RECOVERY-AUTH|ED25519-SEED|v1";
+
+    let hkdf = Hkdf::<Sha256>::new(Some(SALT), &seed);
+    let mut signing_seed = [0u8; 32];
+    seed.zeroize();
+
+    if hkdf.expand(INFO, &mut signing_seed).is_err() {
+        signing_seed.zeroize();
+        return Err("recovery_hkdf_failed".into());
+    }
+
+    let signing_key = SigningKey::from_bytes(&signing_seed);
+    signing_seed.zeroize();
+    Ok((signing_key, Vec::new()))
+}
+
+fn derive_recovery_public_key(mut input: RecoveryPublicKeyInput) -> Result<String, String> {
+    let result = (|| {
+        let (signing_key, _) = derive_recovery_signing_key(&input.bip39_seed)?;
+        let public_key = signing_key.verifying_key().to_bytes();
+        serde_json::to_string(&RecoveryPublicKeyOutput {
+            recovery_public_key: encode(public_key),
+        })
+        .map_err(|_| "recovery_result_serialization_failed".to_string())
+    })();
+    input.bip39_seed.zeroize();
+    result
+}
+
+fn sign_recovery_challenge(mut input: RecoverySignInput) -> Result<String, String> {
+    let result = (|| {
+        let (signing_key, _) = derive_recovery_signing_key(&input.bip39_seed)?;
+        let mut challenge_id = decode(&input.challenge_id, "challenge_id")?;
+        let mut challenge_nonce = decode(&input.challenge_nonce, "challenge_nonce")?;
+        if challenge_id.len() != 32 || challenge_nonce.len() != 32 {
+            challenge_id.zeroize();
+            challenge_nonce.zeroize();
+            return Err("recovery_challenge_invalid".into());
+        }
+
+        let message = format!(
+            "SKY-MESSENGER|RECOVERY-AUTH|v1|{}|{}",
+            input.challenge_id,
+            input.challenge_nonce,
+        );
+        let signature = signing_key.sign(message.as_bytes()).to_bytes();
+        challenge_id.zeroize();
+        challenge_nonce.zeroize();
+
+        serde_json::to_string(&RecoverySignOutput {
+            signature: encode(signature),
+        })
+        .map_err(|_| "recovery_result_serialization_failed".to_string())
+    })();
+    input.bip39_seed.zeroize();
+    result
+}
+
 fn dispatch(operation: &str, payload: &str) -> Result<String, String> {
     match operation {
         "startRegistration" => {
@@ -256,6 +351,16 @@ fn dispatch(operation: &str, payload: &str) -> Result<String, String> {
             let input: FinishLoginInput = serde_json::from_str(payload)
                 .map_err(|_| "opaque_request_invalid".to_string())?;
             finish_login(input)
+        }
+        "deriveRecoveryPublicKey" => {
+            let input: RecoveryPublicKeyInput = serde_json::from_str(payload)
+                .map_err(|_| "recovery_request_invalid".to_string())?;
+            derive_recovery_public_key(input)
+        }
+        "signRecoveryChallenge" => {
+            let input: RecoverySignInput = serde_json::from_str(payload)
+                .map_err(|_| "recovery_request_invalid".to_string())?;
+            sign_recovery_challenge(input)
         }
         _ => Err("opaque_operation_unsupported".into()),
     }
