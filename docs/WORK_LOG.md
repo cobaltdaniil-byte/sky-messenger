@@ -2746,3 +2746,13 @@
 - Перед следующим кодовым изменением повторно прочитаны `AGENTS.md`, `README.md` и текущий журнал. Следующий ограниченный шаг — тест полного восстановления OpenMLS `MlsGroup` после закрытия SQLCipher provider и повторного открытия той же базы.
 - Тест будет использовать только временную тестовую БД и тестовые ключи. Реальные аккаунты, пользовательские группы, Android Keystore, VDS/backend, PostgreSQL, Web/PWA/desktop и production не затрагиваются.
 - Этап 19/23, в работе. APK остаётся этапом 23/23.
+
+## 15 декабря 2026 — добавлен полный OpenMLS group-state persistence test
+
+- После успешного CI run `49524810410` добавлен отдельный тест `openmls_group_state_persists_across_sqlcipher_reopen` в `android-app/native-mls/src/storage.rs`.
+- Тест создаёт только временную SQLCipher БД и тестовую OpenMLS-группу с текущим SKY ciphersuite; сохраняет group ID, epoch, ratchet tree и тестовый exporter secret; закрывает группу/provider; повторно открывает ту же БД и восстанавливает группу штатным `MlsGroup::load`.
+- Проверяются group ID, epoch, полное равенство ratchet tree и совпадение exporter secret до/после восстановления. Это тест настоящего сериализованного состояния OpenMLS, а не только отдельного signing key.
+- Кодовый commit: `646e4d8bb614b6039773cac9b29cf3787df60aba`; проверенный diff затрагивает только `android-app/native-mls/src/storage.rs`. Branch HEAD проверен и совпадает с этим SHA.
+- CI run `49532598309` создан на этом commit и пока ожидает запуска. Не считать тест успешным до полного результата CI.
+- Тест не использует аккаунтные ключи, реальные MLS-группы или пользовательскую базу. Web/PWA/desktop, VDS/backend, PostgreSQL, DNS, production, Cloudflare и Android Keystore не менялись. APK не устанавливался.
+- Этап 19/23, в работе; APK строго этап 23/23.
