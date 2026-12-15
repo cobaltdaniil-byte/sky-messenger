@@ -34,7 +34,7 @@ jobs:
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-37.0 build-tools;37.0.0"
+          packages: "platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
 
