@@ -7,7 +7,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -154,11 +153,10 @@ class SkyNativeMlsKeyPackageRepository(context: Context) {
         if (descriptor.packageId != packageId) throw SkyNativeMlsKeyPackageException("key_package_id_mismatch")
         val encodedPayload = requiredString(item, "payload")
         val payload = decodeBase64Url(encodedPayload, MAX_PAYLOAD_BYTES)
-        val payloadDigest = encodeBase64Url(sha256(payload).also { /* digest bytes cleared below */ })
         val expectedDigest = descriptor.digest
         val actualDigestBytes = sha256(payload)
         val actualDigest = try { encodeBase64Url(actualDigestBytes) } finally { actualDigestBytes.fill(0) }
-        if (payloadDigest != expectedDigest || actualDigest != expectedDigest) {
+        if (!constantTimeAsciiEquals(actualDigest, expectedDigest)) {
             payload.fill(0)
             throw SkyNativeMlsKeyPackageException("key_package_digest_mismatch")
         }
