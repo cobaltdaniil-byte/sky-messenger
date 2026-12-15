@@ -357,3 +357,52 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_generat
     encoded.zeroize();
     output.into_raw()
 }
+
+
+/// Validates an untrusted KeyPackage's OpenMLS signature and exact SKY device credential.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_validateKeyPackage(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    encoded: JByteArray<'_>,
+    account_public_id: JString<'_>,
+    device_id: JString<'_>,
+    signing_key_fingerprint: JString<'_>,
+    signing_public_key: JByteArray<'_>,
+) -> jboolean {
+    let mut payload = match env.convert_byte_array(&encoded) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let account_public_id: String = match env.get_string(&account_public_id) {
+        Ok(value) => value.into(),
+        Err(_) => { payload.zeroize(); return 0; }
+    };
+    let device_id: String = match env.get_string(&device_id) {
+        Ok(value) => value.into(),
+        Err(_) => { payload.zeroize(); return 0; }
+    };
+    let signing_key_fingerprint: String = match env.get_string(&signing_key_fingerprint) {
+        Ok(value) => value.into(),
+        Err(_) => { payload.zeroize(); return 0; }
+    };
+    let mut public_key = match env.convert_byte_array(&signing_public_key) {
+        Ok(value) => value,
+        Err(_) => { payload.zeroize(); return 0; }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        crate::key_package::validate_device_key_package(
+            &payload,
+            &account_public_id,
+            &device_id,
+            &signing_key_fingerprint,
+            &public_key,
+        )
+    }));
+    payload.zeroize();
+    public_key.zeroize();
+    match result {
+        Ok(Ok(())) => 1,
+        _ => 0,
+    }
+}
