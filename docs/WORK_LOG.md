@@ -2585,3 +2585,11 @@
 - Добавлен `SkyNativeMlsKeyPackageRepository.kt`: publish/list/claim по действующим VDS routes, без изменения backend. Реализованы session cookie, device signature attestation, device-signed claim, base64url canonical checks, payload SHA-256 verification и проверка соответствия signing public key fingerprint. Коммит реализации: `7ee1825022162516edd7465382cca14f19bc5a44`; сразу исправлено лишнее временное digest-копирование/неочищаемый буфер и удалён unused import: `206a0623678414b6f63edc0465aa16de81ac50a0`.
 - CI для последнего кода запущен: run `49514699904`, на момент записи queued. Kotlin compile/unit test результата пока нет. Следующий шаг — дождаться CI, исправить только подтверждённые ошибки, затем покрыть transport parsing/validation tests. MLS RFC 9420 engine ещё не подключён; APK не устанавливался и не выдавался.
 - Изменялись только native Android Kotlin/test и docs в выбранной ветке. Web/PWA, VDS, backend routes/schema, PostgreSQL, DNS, production и Cloudflare не затрагивались.
+
+
+## 15 декабря 2026 — исправление канонического MLS KeyPackage attestation
+
+- Повторная сверка Kotlin-кода с `verifyKeyPackageAttestation` в существующем `src/mls/transport.ts` выявила важную ошибку сериализации: вместо LF байта код формировал два символа backslash+n. Ранее добавленный unit test повторял ту же ошибку, поэтому не обнаруживал несовместимость.
+- Исправлены production helper и unit test: payload теперь использует реальные LF-разделители, в точности как серверная строка `SKY-MLS-KEYPACKAGE-ATTESTATION-v1\\n...`. Реализация commit `ded0a7e3980cee402e74bf4e5f312dc0ede0fa2e`; исправленный тест commit `2e76f2d272b2508bd6999018edc8ee3d7f23d862`.
+- CI run `49514699904` запущен на более раннем commit до этой правки, поэтому даже его успех не будет принят как доказательство корректности attestation. Обязателен новый run на текущем HEAD.
+- Никаких запросов к VDS для публикации/claim не выполнялось; данные и production не затрагивались. Следующий шаг — дождаться Gradle результата текущего run, затем проверить новый CI на исправленном HEAD и добавить независимые transport validation tests.
