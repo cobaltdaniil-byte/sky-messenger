@@ -38,7 +38,7 @@ internal class SkySessionStore(context: Context) {
 
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(allowCreate = !sessionFile.isFile))
             cipher.updateAAD(aad)
             val ciphertextBytes = cipher.doFinal(plaintext)
             ciphertext = ciphertextBytes
@@ -97,7 +97,7 @@ internal class SkySessionStore(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                getOrCreateKey(),
+                getExistingKey(),
                 GCMParameterSpec(GCM_TAG_BITS, ivBytes),
             )
             cipher.updateAAD(aad)
@@ -126,10 +126,17 @@ internal class SkySessionStore(context: Context) {
         sessionFile.delete()
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(keyAlias, null) as? SecretKey
+            ?: throw IllegalStateException("session_keystore_key_missing")
+    }
+
+    private fun getOrCreateKey(allowCreate: Boolean): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(keyAlias, null) as? SecretKey
         if (existing != null) return existing
+        check(allowCreate) { "session_keystore_key_missing" }
 
         val generator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
