@@ -13,14 +13,14 @@ class SkyRecoverySigning(
     fun derivePublicKey(recoveryPhrase: String): String {
         val seed = phrases.deriveSeed(recoveryPhrase)
         return try {
-            invoke(
+            val publicKey = invoke(
                 "deriveRecoveryPublicKey",
                 JSONObject().put("bip39Seed", encodeBase64Url(seed)),
-            ).getString("recoveryPublicKey").also {
-                require(decodeCanonical(it, 32).also { bytes -> bytes.fill(0) }.size == 43) {
-                    "recovery_public_key_invalid"
-                }
-            }
+            ).getString("recoveryPublicKey")
+            val publicKeyBytes = decodeCanonical(publicKey, 32)
+            publicKeyBytes.fill(0)
+            require(publicKey.length == 43) { "recovery_public_key_invalid" }
+            publicKey
         } finally {
             seed.fill(0)
         }
