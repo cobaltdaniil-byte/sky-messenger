@@ -2956,3 +2956,13 @@
 - CI run 49605658137 is queued/in progress for the native code changes. Do not treat the adapter as compile-verified until the complete workflow succeeds.
 - This is the adapter foundation only: JNI invocation from the KeyPackage builder, replacement of the old standalone SQLCipher signer lifecycle, credential identity construction, KeyPackage generation/storage, and signature verification are still pending. No KeyPackage has been generated or published; no live API requests were made.
 - Scope unchanged: only native Android branch; no Web/PWA/desktop/server/VDS/database/production changes, no APK packaging, no device key export/deletion/rotation, and no merge to main.
+
+
+### 2026-12-15 — Stop using the incompatible standalone MLS signer in app bootstrap
+
+- Audit confirmed SkyNativeMlsStoreManager called ensureSigningIdentity(), which generated/restored an independent Rust Ed25519 key. That key cannot satisfy the server's registered-device credential contract.
+- Removed that signer creation/read operation from the app's normal MLS SQLCipher bootstrap. The manager now only creates or inspects the encrypted storage and reports its real status.
+- Updated the Android settings status text so it no longer claims an MLS signing identity is ready merely because the database exists. It explicitly distinguishes storage readiness from the not-yet-integrated device signer.
+- Commits: 0556010cbcadc155e725ba8e99d727246d4505f0 (remove wrong signer from bootstrap), 161840f32e23a7eb96bd17d85aad0ae6e2551dde (correct UI status).
+- The legacy native ensureSigningIdentity JNI/Rust implementation remains in source but is no longer called by the app bootstrap; it must be retired or safely replaced as the adapter is wired into KeyPackage generation.
+- No KeyPackages generated or published; no live API requests; no existing local identity/key/database modified. Native-only scope remains in force.
