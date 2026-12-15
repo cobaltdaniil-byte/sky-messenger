@@ -1,7 +1,7 @@
 use crate::storage::SkyMlsSqliteProvider;
 use jni::{
     objects::{JByteArray, JClass, JString},
-    sys::jstring,
+    sys::{jboolean, jstring},
     JNIEnv,
 };
 use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
@@ -128,6 +128,66 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_initial
         }
     };
     let result = catch_unwind(AssertUnwindSafe(|| initialize_new_store(&path, &mut key_bytes)));
+    key_bytes.zeroize();
+    let response = match result {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => error_response(&error),
+        Err(_) => error_response("native_mls_internal_error"),
+    };
+    env.new_string(response).map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Load the persisted Ed25519 OpenMLS signer, creating it only when the
+/// Kotlin account/device store explicitly authorizes first-time creation.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_ensureSigningIdentity(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    allow_create: jboolean,
+) -> jstring {
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => {
+            return env.new_string(error_response("native_mls_database_path_invalid"))
+                .map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => {
+            return env.new_string(error_response("native_mls_storage_key_invalid"))
+                .map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if path.is_empty() || path.len() > 4096 || !Path::new(&path).is_absolute() {
+            return Err("native_mls_database_path_invalid".to_owned());
+        }
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut key = [0u8; STORAGE_KEY_BYTES];
+        key.copy_from_slice(&key_bytes);
+        let identity = SkyMlsSqliteProvider::ensure_signing_identity(
+            &path, &key, allow_create != 0,
+        );
+        key.zeroize();
+        identity.map(|(signer, mut public_key, created)| {
+            drop(signer);
+            let mut encoded = String::with_capacity(public_key.len() * 2);
+            for byte in &public_key {
+                use std::fmt::Write as _;
+                let _ = write!(&mut encoded, "{byte:02x}");
+            }
+            public_key.zeroize();
+            format!(
+                r#"{{"ok":true,"created":{},"algorithm":"Ed25519","publicKeyHex":"{}"}}"#,
+                created, encoded
+            )
+        })
+    }));
     key_bytes.zeroize();
     let response = match result {
         Ok(Ok(value)) => value,
