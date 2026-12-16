@@ -95,3 +95,16 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 - Stage 10 remains **not device-complete**: signing through a real AndroidKeyStore key on a disposable Android device/emulator has not yet been exercised. Do not use or mutate the user's live identity/aliases for this test.
 - Stage 11 publish/list/claim remains gated. The native KeyPackage and repository code are present, but no live KeyPackage has been generated or published; publishing to a live account requires explicit user approval after isolated validation.
 - No APK was packaged. No PR was opened, no merge/deployment occurred, and no Web/PWA/desktop/server/VDS/database/production changes were made.
+
+## Priority correction — functional chat is the immediate target (2026-12-16)
+
+The user-facing deliverable is a working native Android conversation, not a long sequence of infrastructure-only checkpoints. Stages 12–14 (MLS group lifecycle, application-message encryption/decryption, and conversation history/receipts) are now the active implementation priority. Stage 10's disposable AndroidKeyStore device check remains required, but must not block isolated MLS group/message engine work. Stage 11 live KeyPackage publication remains gated; no live account KeyPackage may be published without explicit approval.
+
+### First verified implementation increment
+
+- Added an isolated two-member OpenMLS application-message round-trip test in `android-app/native-mls/src/storage.rs`.
+- Test-only Alice and Bob each use a separate temporary SQLCipher database and ephemeral software signer. It creates a group, adds Bob through a Welcome, encrypts an application message with Alice, processes/decrypts it with Bob, and compares the recovered bytes. It removes only the two temporary test databases.
+- Source commit: `645942d8b28140fb20a5a16359450e68ac23b86f`.
+- CI run `49734645625` was observed for this exact commit and is currently in progress. Do not mark the test passed until the run completes successfully.
+- This is an engine-level test only; it does not yet wire Android UI send/receive, JNI group lifecycle, or live VDS delivery. No live identity, KeyPackage publication, APK, server/VDS/database/production, Web/PWA/desktop, PR, or main-branch change.
+- Next: use the test result to build the native group lifecycle and application-message JNI boundary, then connect it to the existing authenticated MLS delivery transport and the native conversation screen. Keep the existing Web messenger untouched.
