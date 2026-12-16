@@ -98,13 +98,22 @@ class SkyNativeMlsSigningCallbackTest {
 
     @Test
     fun wipesTemporaryPublicKeyBytesAfterComparison() {
-        val temporary = registeredKey.copyOf()
+        val temporaryReads = mutableListOf<ByteArray>()
         val callback = SkyNativeMlsSigningCallback(
-            "123456789", { first }, { temporary },
-            { _, _ -> byteArrayOf(1) }, registeredKey,
+            "123456789",
+            { first },
+            {
+                registeredKey.copyOf().also(temporaryReads::add)
+            },
+            { _, _ -> byteArrayOf(1) },
+            registeredKey,
         )
-        assertTrue(temporary.all { it == 0.toByte() })
+        assertEquals(1, temporaryReads.size)
+        assertTrue(temporaryReads.all { bytes -> bytes.all { it == 0.toByte() } })
+
         assertArrayEquals(byteArrayOf(1), callback.sign(byteArrayOf(9)))
+        assertEquals(2, temporaryReads.size)
+        assertTrue(temporaryReads.all { bytes -> bytes.all { it == 0.toByte() } })
     }
 
     private fun identity(id: String) = StoredNativeDeviceIdentity(
