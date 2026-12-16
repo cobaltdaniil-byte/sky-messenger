@@ -3082,3 +3082,11 @@
 
 
 - Follow-up CI observation: run `49641770564` was created for the new JVM callback tests (test commit `8646cb404e08fa37670d9ded5d6d337e6d26a88c`). At the latest check, checkout/JDK/Android SDK/Rust setup and step 7 (OpenMLS + SQLCipher foundation tests) had passed; step 8 (OPAQUE Rust core + ARM64 JNI build) was running. VDS read-only, Gradle and Kotlin test/compile steps had not started. Do not treat this run as passed yet. The earlier signer-hardening run `49638963161` is the completed passing run for the preceding code SHA, not the new test SHA.
+
+
+### 2026-12-16 — callback JVM test correction
+
+- CI run `49641770564` completed with failure at the final Gradle test step. The failure was isolated to `wipesTemporaryPublicKeyBytesAfterComparison`: the test returned the same mutable byte array for constructor validation and the later signing validation. The production callback correctly zeroed the first buffer, so the test accidentally supplied an already-zeroed buffer on the second read.
+- Corrected the test to return a fresh public-key byte buffer for each read and assert that each buffer is zeroed after its comparison. Production callback code and AndroidKeyStore behavior were not weakened or changed.
+- Test fix commit: `9af16823c691e32e383057c12afaa4d3b1f84554`; updated test blob: `bfe97af1e732ad64725333b8904b93b1017e0f2d`.
+- New push-triggered CI run `49730116812` is queued/in progress for exactly this commit. No pass claim until all steps finish. No live identity, KeyPackage publishing, APK packaging, VDS/server/database/production, Web/PWA/desktop or main-branch changes.
