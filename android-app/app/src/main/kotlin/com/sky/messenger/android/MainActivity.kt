@@ -196,7 +196,7 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     conversationLoadError = when {
                         (error as? SkyNativeMlsTransportException)?.code == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
-                        (error as? SkyNativeMlsKeyPackageException)?.code == "mls_control_packet_processing_not_available" -> "Получено обновление состава группы. Его обработчик ещё подключается."
+                        (error as? SkyNativeMlsTransportException)?.code == "mls_control_packet_processing_not_available" -> "Получено обновление состава группы. Его обработчик ещё подключается."
                         (error as? SkyNativeMlsKeyPackageException)?.code == "mls_conversation_not_initialized" -> "Защищённая группа ещё не создана. Отправь первое сообщение, чтобы начать настройку."
                         error.message == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
                         else -> "Не удалось получить или проверить MLS-сообщения."
