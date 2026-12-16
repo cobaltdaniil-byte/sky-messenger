@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.Toast
 import java.util.concurrent.Executors
 
@@ -30,7 +32,8 @@ class MainActivity : Activity() {
     private var serverStatus = "Проверяем соединение…"
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var selectedConversation: SkyNativeConversation? = null
-    private var conversationMessages: List<SkyNativeStoredMessage> = emptyList()
+    private var decryptedMlsMessages: List<SkyNativeDecryptedMlsMessage> = emptyList()
+    private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
     private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
@@ -76,7 +79,7 @@ class MainActivity : Activity() {
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
         if (settingsPage != null) { settingsPage = null; render() }
-        else if (selectedConversation != null) { selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render() }
+        else if (selectedConversation != null) { selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render() }
         else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
         else super.onBackPressed()
     }
@@ -124,7 +127,7 @@ class MainActivity : Activity() {
         title.addView(txt(pageTitle, 25f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (settingsPage != null) row.addView(headerAction("‹") { settingsPage = null; render() })
-        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render() })
+        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render() })
         else if (tab != Tab.SETTINGS) {
             row.addView(headerAction("⌕") { Toast.makeText(this, "Поиск подключим к каталогу SKY", Toast.LENGTH_SHORT).show() })
             row.addView(headerAction("+") { Toast.makeText(this, "Создание чата подключим к существующему API", Toast.LENGTH_SHORT).show() })
@@ -142,7 +145,7 @@ class MainActivity : Activity() {
                 setPadding(dp(3), dp(6), dp(3), dp(5))
                 background = rounded(if (selected) c.soft else Color.TRANSPARENT, 15)
                 setOnClickListener {
-                    tab = item.first; settingsPage = null; selectedConversation = null; conversationMessages = emptyList(); conversationLoadError = null; render()
+                    tab = item.first; settingsPage = null; selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render()
                     if (tab == Tab.CONTACTS) loadContacts()
                     if (tab == Tab.CHATS) loadConversations()
                 }
@@ -172,28 +175,74 @@ class MainActivity : Activity() {
     private fun openConversation(conversation: SkyNativeConversation) {
         if (loading) return
         selectedConversation = conversation
-        conversationMessages = emptyList()
+        decryptedMlsMessages = emptyList()
+        messageDraft = ""
         conversationLoadError = null
         loading = true
         render()
         worker.execute {
             try {
-                val result = SkyNativeMessagingRepository(this).messages(conversation.id, limit = 50)
+                val accountPublicId = account?.id ?: throw IllegalStateException("session_missing")
+                val result = SkyNativeMlsConversationRepository(this).receive(accountPublicId, conversation)
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    conversationMessages = result
+                    decryptedMlsMessages = result
                     render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    conversationLoadError = when ((error as? SkyNativeMessagingException)?.code) {
-                        "session_missing", "not_authenticated" -> "Сессия истекла. Войди в аккаунт снова."
-                        "conversation_not_found" -> "У тебя больше нет доступа к этой переписке."
-                        "network_unavailable" -> "Нет соединения с сервером."
-                        else -> "Не удалось загрузить зашифрованную историю."
+                    conversationLoadError = when {
+                        (error as? SkyNativeMlsTransportException)?.code == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
+                        (error as? SkyNativeMlsKeyPackageException)?.code == "mls_control_packet_processing_not_available" -> "Получено обновление состава группы. Его обработчик ещё подключается."
+                        (error as? SkyNativeMlsKeyPackageException)?.code == "mls_conversation_not_initialized" -> "Защищённая группа ещё не создана. Отправь первое сообщение, чтобы начать настройку."
+                        error.message == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
+                        else -> "Не удалось получить или проверить MLS-сообщения."
+                    }
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun sendMlsMessage(conversation: SkyNativeConversation, rawText: String) {
+        if (loading) return
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val accountPublicId = account?.id ?: run {
+            conversationLoadError = "Сессия истекла. Войди в аккаунт снова."
+            render()
+            return
+        }
+        loading = true
+        conversationLoadError = null
+        render()
+        worker.execute {
+            try {
+                val repository = SkyNativeMlsConversationRepository(this)
+                if (conversation.kind == "direct") {
+                    repository.establishDirectGroup(accountPublicId, conversation)
+                }
+                val sent = repository.sendText(accountPublicId, conversation, text)
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    messageDraft = ""
+                    decryptedMlsMessages = decryptedMlsMessages + SkyNativeDecryptedMlsMessage(
+                        sent.clientMessageId, accountPublicId, text, sent.delivery.createdAt,
+                    )
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    conversationLoadError = when ((error as? SkyNativeMlsKeyPackageException)?.code) {
+                        "mls_recipient_key_package_unavailable" -> "У собеседника пока нет доступного MLS-ключа для создания защищённой переписки."
+                        "mls_conversation_not_initialized" -> "Защищённая группа не создана. Проверь доступность ключа собеседника."
+                        else -> "Сообщение не отправлено. Защищённый канал не подтвердил доставку."
                     }
                     render()
                 }
@@ -205,25 +254,46 @@ class MainActivity : Activity() {
         val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка SKY"
         val subtitle = if (conversation.kind == "group") "Группа · ${conversation.memberCount} участников" else "Личная переписка · SKY"
         parent.addView(info(name, subtitle, "ЗАЩИЩЁННЫЙ ДИАЛОГ"))
-        parent.addView(info("Сквозное шифрование", "История загружается с сервера в виде зашифрованных конвертов. Текст сообщений не показывается до завершения нативной MLS-расшифровки.", "MLS / E2E"))
-        if (loading) parent.addView(emptyState("Загружаем историю", "Получаем зашифрованные сообщения…"))
-        conversationLoadError?.let { parent.addView(info("Ошибка загрузки", it, "Сеть")) }
-        if (!loading && conversationLoadError == null && conversationMessages.isEmpty()) {
-            parent.addView(emptyState("Пока нет сообщений", "Когда собеседник отправит сообщение, оно появится здесь после подключения нативной MLS-расшифровки."))
+        parent.addView(info("Сквозное шифрование", "Сообщения шифруются и проверяются нативным MLS на устройстве. Сервер получает только зашифрованные пакеты.", "MLS / E2E"))
+        if (loading) parent.addView(emptyState("Обработка MLS", "Проверяем ключи или доставляем зашифрованное сообщение…"))
+        conversationLoadError?.let { parent.addView(info("Статус переписки", it, "MLS")) }
+        if (!loading && conversationLoadError == null && decryptedMlsMessages.isEmpty()) {
+            parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение. Для личной переписки потребуется опубликованный ключ собеседника."))
         }
-        conversationMessages.forEach { message ->
+        decryptedMlsMessages.forEach { message ->
+            val own = message.senderPublicId == account?.id
             val card = vCard().apply {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = rounded(if (message.senderIsSelf) c.soft else c.card, 17)
+                background = rounded(if (own) c.soft else c.card, 17)
             }
-            card.addView(txt(if (message.senderIsSelf) "Вы · зашифровано" else "Собеседник · зашифровано", 12f, c.accent, true))
-            card.addView(txt("Содержимое скрыто до проверки MLS-ключей на этом устройстве.", 12f, c.muted, false).apply { setPadding(0, dp(5), 0, dp(5)) })
-            card.addView(txt("ID: " + message.id.take(8) + "…", 10f, c.muted, false))
-            card.addView(txt("Доставлено: ${message.deliveredCount} · Прочитано: ${message.readCount}", 10f, c.muted, false))
+            card.addView(txt(if (own) "Вы" else "@" + message.senderPublicId, 12f, c.accent, true))
+            card.addView(txt(message.text, 15f, c.text, false).apply { setPadding(0, dp(5), 0, dp(5)) })
             parent.addView(card)
         }
-        parent.addView(info("Отправка временно закрыта", "Не отправляю обычный текст вместо MLS-шифротекста. Поле отправки появится после подключения и проверки нативного MLS-шифрования.", "БЕЗОПАСНОСТЬ"))
-        parent.addView(primary("Обновить историю") { openConversation(conversation) })
+        val composer = EditText(this).apply {
+            hint = "Сообщение"
+            setText(messageDraft)
+            setTextColor(c.text)
+            setHintTextColor(c.muted)
+            textSize = 15f
+            minLines = 1
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(c.card, 14)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    messageDraft = s?.toString().orEmpty()
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        parent.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+        parent.addView(primary(if (loading) "Отправка…" else "Отправить") {
+            if (!loading) sendMlsMessage(conversation, composer.text.toString())
+        })
+        parent.addView(primary("Обновить сообщения") { openConversation(conversation) })
     }
 
     private fun contactList(parent: LinearLayout) {
