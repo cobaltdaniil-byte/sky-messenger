@@ -252,6 +252,41 @@ internal class SkyNativeMlsStoreManager(context: Context) {
             SkyNativeMlsNative.loadConversationGroupMapping(store.databasePath, storageKey, conversationId)
         }
 
+    /** Persists only plaintext that has already passed MLS authentication or server acceptance. */
+    @Synchronized
+    fun saveConversationMessage(
+        accountPublicId: String,
+        conversationId: String,
+        clientMessageId: String,
+        senderPublicId: String,
+        createdAt: Long,
+        plaintext: ByteArray,
+    ) {
+        require(plaintext.isNotEmpty() && plaintext.size <= 64 * 1024) {
+            "mls_history_message_invalid"
+        }
+        withStorageKey(accountPublicId) { store, storageKey ->
+            check(SkyNativeMlsNative.saveConversationMessage(
+                store.databasePath, storageKey, conversationId, clientMessageId,
+                senderPublicId, createdAt, plaintext,
+            )) { "mls_history_message_save_failed" }
+        }
+    }
+
+    /** Returns a bounded, ordered history page decoded from the SQLCipher store. */
+    @Synchronized
+    fun loadConversationMessages(
+        accountPublicId: String,
+        conversationId: String,
+        limit: Long = 500,
+    ): List<SkyNativeMlsStoredHistoryMessage> =
+        withStorageKey(accountPublicId) { store, storageKey ->
+            val frame = SkyNativeMlsNative.loadConversationMessages(
+                store.databasePath, storageKey, conversationId, limit,
+            )
+            SkyNativeMlsHistoryFrame.decodeAndErase(frame)
+        }
+
     private fun <T> withStorageKey(
         accountPublicId: String,
         action: (SkyNativeMlsStoreStatus, ByteArray) -> T,
