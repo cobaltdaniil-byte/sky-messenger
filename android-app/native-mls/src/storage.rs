@@ -345,12 +345,16 @@ pub(crate) fn find_mls_welcome_delivery_on_connection(
     conversation_id: &str,
     delivery_id: &str,
 ) -> Result<Option<(String, Vec<u8>, i64)>, String> {
-    let found = connection.query_row(
+    let found: Option<(String, Vec<u8>, i64)> = connection.query_row(
         "SELECT message_digest, group_id, acknowledged
          FROM sky_mls_welcome_deliveries
          WHERE conversation_id = ?1 AND delivery_id = ?2",
         params![conversation_id, delivery_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Vec<u8>>(1)?,
+            row.get::<_, i64>(2)?,
+        )),
     ).optional().map_err(|_| "mls_welcome_delivery_read_failed".to_owned())?;
     if let Some((digest, group_id, acknowledged)) = found.as_ref() {
         if !crate::key_package::valid_fingerprint(digest) || !(0..=1).contains(acknowledged) {
@@ -391,7 +395,7 @@ pub(crate) fn insert_pending_mls_welcome_ack_on_connection(
     ).map_err(|_| "mls_welcome_delivery_stage_failed".to_owned())?;
     let stored = find_mls_welcome_delivery_on_connection(connection, conversation_id, delivery_id)?
         .ok_or_else(|| "mls_welcome_delivery_record_missing".to_owned())?;
-    if stored.0 != message_digest || stored.1 != group_id {
+    if stored.0 != message_digest || stored.1.as_slice() != group_id {
         return Err("mls_welcome_delivery_conflict".to_owned());
     }
     Ok(stored.2 == 1)
@@ -501,7 +505,7 @@ pub fn mark_pending_mls_welcome_acknowledged(
     }
 }
 
-/// Persist the conversation-to-MLS-group binding inside the same SQLCipher file./// Persist the conversation-to-MLS-group binding inside the same SQLCipher file.
+/// Persist the conversation-to-MLS-group binding inside the same SQLCipher file.
 /// Existing mappings are immutable: a different group ID is never silently substituted.
 pub fn save_conversation_group_mapping(
     path: &str,

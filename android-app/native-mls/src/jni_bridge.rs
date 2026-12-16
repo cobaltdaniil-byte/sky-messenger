@@ -1189,7 +1189,7 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_markPen
     }
 }
 
-/// Process an incoming application message and durably stage its credential validation row./// Process an incoming application message and durably stage its credential validation row.
+/// Process an incoming application message and durably stage its credential validation row.
 #[no_mangle]
 pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_processApplicationMessageIntoPendingValidation(
     mut env: JNIEnv<'_>,

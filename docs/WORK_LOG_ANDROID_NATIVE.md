@@ -94,3 +94,11 @@
 - Added JNI entry points and Kotlin store-manager wrappers; wired both receive-start retry and live Welcome processing to use the durable path. The old split join-then-save mapping flow is no longer used for inbound Welcome.
 - New CI is required for this source increment. The previous run already passed Rust/OpenMLS, OPAQUE, ARM64 and x86_64 JNI builds, VDS read-only pin fetch, no-WebView guard and Kotlin compilation; the disposable AndroidKeyStore emulator test was running when this code increment was started.
 - No live KeyPackage publish, server/VDS/API/database/production, Web/PWA/desktop, user identity or AndroidKeyStore alias changes, main merge, or release APK.
+
+
+## CI correction — Welcome delivery storage row types — 16 December 2026
+
+- CI run `49779782510` failed at Rust compilation in `find_mls_welcome_delivery_on_connection`: rusqlite could not infer the owned tuple field types, producing cascading unsized `[u8]` diagnostics.
+- The query closure now explicitly reads `String`, `Vec<u8>` and `i64`, with the result typed as `Option<(String, Vec<u8>, i64)>`. Serialized GroupId comparison now uses `.as_slice()`.
+- Cleaned duplicated adjacent documentation comments introduced by the previous insertion.
+- This is a narrow compile correction; no transport, backend or user data changes. A fresh CI run must pass before the Welcome recovery code is considered verified.

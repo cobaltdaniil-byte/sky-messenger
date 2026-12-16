@@ -254,7 +254,7 @@ pub fn join_group_from_welcome_and_stage_ack(
     })
 }
 
-/// Encrypts UTF-8 application bytes using a persisted MLS group./// Encrypts UTF-8 application bytes using a persisted MLS group.
+/// Encrypts UTF-8 application bytes using a persisted MLS group.
 pub fn encrypt_application_message<S: Signer>(
     path: &str,
     storage_key: &[u8; 32],
