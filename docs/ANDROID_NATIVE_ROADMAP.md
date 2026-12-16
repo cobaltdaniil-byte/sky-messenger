@@ -83,3 +83,6 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 
 - **CI gate for callback JVM tests:** run `49641770564` is still in progress. At the latest check, OpenMLS/SQLCipher tests had passed and OPAQUE Rust + ARM64 JNI compilation was running after successful toolchain setup. The six tests are committed but not yet verified by CI. Do not advance Stage 10 or begin Stage 11 publishing until this run completes successfully.
+
+
+- **2026-12-16 callback test correction:** CI run `49641770564` failed only in `wipesTemporaryPublicKeyBytesAfterComparison`. The test reused the same mutable public-key byte array for two callback reads; production correctly wiped it after the first comparison, so the second read returned zeros. Fixed the test to provide a fresh buffer per read and assert both buffers are wiped. Test fix commit: `9af16823c691e32e383057c12afaa4d3b1f84554`. New CI run `49730116812` is queued/in progress for this exact SHA. Stage 10 remains open until the complete run passes and disposable-device AndroidKeyStore signing is verified. Stage 11 publish/claim remains gated; APK remains stage 23.
