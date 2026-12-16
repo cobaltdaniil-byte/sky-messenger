@@ -152,7 +152,12 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                             } finally {
                                 groupId.fill(0)
                             }
-                            transport.acknowledgeDelivery(accountPublicId, conversation.id, delivery.deliveryId)
+                            val ack = transport.acknowledgeDelivery(
+                                accountPublicId, conversation.id, delivery.deliveryId,
+                            )
+                            if (!ack.optBoolean("ok", false)) {
+                                throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
+                            }
                         }
                         "application" -> {
                             if (!receiveApplicationDelivery(accountPublicId, conversation, delivery)) {
