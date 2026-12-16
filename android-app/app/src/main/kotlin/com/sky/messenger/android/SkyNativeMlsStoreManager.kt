@@ -170,6 +170,145 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         }
     }
 
+    /**
+     * Creates a new local MLS group with one claimed remote device.
+     * The returned SKYMLS1 frame contains group ID, Commit and recipient-only Welcome.
+     * The caller must route the Welcome only to the claimed package owner.
+     */
+    @Synchronized
+    fun createGroupAndAddMember(
+        accountPublicId: String,
+        recipient: SkyNativeMlsClaimedKeyPackage,
+    ): ByteArray = withRegisteredSigner(accountPublicId) { store, identity, publicKey, fingerprint, storageKey, callback ->
+        SkyNativeMlsNative.createGroupAndAddMember(
+            store.databasePath,
+            storageKey,
+            callback,
+            accountPublicId,
+            identity.deviceId,
+            fingerprint,
+            publicKey,
+            recipient.descriptor.ownerPublicId,
+            recipient.descriptor.deviceId,
+            recipient.descriptor.signingKeyFingerprint,
+            Base64.decode(recipient.descriptor.signingPublicKey, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+            recipient.payload,
+        )
+    }
+
+    /** Joins an incoming recipient-only Welcome and persists the new group state. */
+    @Synchronized
+    fun joinGroupFromWelcome(accountPublicId: String, welcome: ByteArray): ByteArray =
+        withStorageKey(accountPublicId) { store, storageKey ->
+            SkyNativeMlsNative.joinGroupFromWelcome(store.databasePath, storageKey, welcome)
+        }
+
+    /** Encrypts one UTF-8 message using the account/device's persisted MLS group. */
+    @Synchronized
+    fun encryptApplicationMessage(
+        accountPublicId: String,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): ByteArray = withRegisteredSigner(accountPublicId) { store, _, _, _, storageKey, callback ->
+        SkyNativeMlsNative.encryptApplicationMessage(
+            store.databasePath, storageKey, callback, groupId, plaintext,
+        )
+    }
+
+    /** Decrypts one incoming MLS application message. Caller must erase returned plaintext. */
+    @Synchronized
+    fun decryptApplicationMessage(
+        accountPublicId: String,
+        groupId: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray = withStorageKey(accountPublicId) { store, storageKey ->
+        SkyNativeMlsNative.decryptApplicationMessage(
+            store.databasePath, storageKey, groupId, ciphertext,
+        )
+    }
+
+    private fun <T> withStorageKey(
+        accountPublicId: String,
+        action: (SkyNativeMlsStoreStatus, ByteArray) -> T,
+    ): T {
+        val store = ensureReady(accountPublicId)
+        val identity = identities.read(accountPublicId)
+            ?: throw IllegalStateException("native_mls_device_identity_missing")
+        var masterKey: ByteArray? = null
+        var storageKey: ByteArray? = null
+        try {
+            masterKey = auth.restoreAccountMasterKey(accountPublicId)
+                ?: throw IllegalStateException("native_mls_account_master_key_unavailable")
+            storageKey = SkyNativeMlsStorageKey.derive(masterKey, accountPublicId, identity.deviceId)
+            return action(store, storageKey)
+        } finally {
+            masterKey?.fill(0)
+            storageKey?.fill(0)
+        }
+    }
+
+    private fun <T> withRegisteredSigner(
+        accountPublicId: String,
+        action: (
+            SkyNativeMlsStoreStatus,
+            StoredNativeDeviceIdentity,
+            ByteArray,
+            String,
+            ByteArray,
+            SkyNativeMlsSigningCallback,
+        ) -> T,
+    ): T {
+        val store = ensureReady(accountPublicId)
+        val session = deviceRegistration.ensureRegistered(accountPublicId)
+        val identity = identities.read(accountPublicId)
+            ?: throw IllegalStateException("native_mls_device_identity_missing")
+        check(identity.deviceId == session.deviceId) {
+            "native_mls_registered_device_identity_mismatch"
+        }
+        val publicKey = deviceKeys.publicKey(
+            NativeDeviceKeyScope(accountPublicId, identity.deviceId), identity.handle,
+        )
+        var masterKey: ByteArray? = null
+        var storageKey: ByteArray? = null
+        try {
+            val fingerprintBytes = MessageDigest.getInstance("SHA-256").digest(publicKey)
+            val fingerprint = try {
+                Base64.encodeToString(
+                    fingerprintBytes,
+                    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+                )
+            } finally {
+                fingerprintBytes.fill(0)
+            }
+            check(fingerprint == session.signingKeyFingerprint) {
+                "native_mls_registered_signing_key_mismatch"
+            }
+            masterKey = auth.restoreAccountMasterKey(accountPublicId)
+                ?: throw IllegalStateException("native_mls_account_master_key_unavailable")
+            storageKey = SkyNativeMlsStorageKey.derive(masterKey, accountPublicId, identity.deviceId)
+            val callback = SkyNativeMlsSigningCallback(
+                accountPublicId = accountPublicId,
+                readIdentity = { identities.read(accountPublicId) },
+                readPublicKey = { current ->
+                    deviceKeys.publicKey(
+                        NativeDeviceKeyScope(accountPublicId, current.deviceId), current.handle,
+                    )
+                },
+                signWithKeyStore = { current, payload ->
+                    deviceKeys.sign(
+                        NativeDeviceKeyScope(accountPublicId, current.deviceId), current.handle, payload,
+                    )
+                },
+                expectedRegisteredPublicKey = publicKey,
+            )
+            return action(store, identity, publicKey, fingerprint, storageKey, callback)
+        } finally {
+            publicKey.fill(0)
+            masterKey?.fill(0)
+            storageKey?.fill(0)
+        }
+    }
+
     private companion object {
         val ACCOUNT_ID_PATTERN = Regex("^(?:1|[0-9]{9})$")
     }
