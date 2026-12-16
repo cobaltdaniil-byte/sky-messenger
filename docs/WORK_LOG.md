@@ -3110,3 +3110,10 @@
 - This test does not yet implement production JNI group creation/join/send/receive or connect the Android composer to transport. It is an isolated engine validation step, not a finished chat.
 - No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK packaged; no PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
 - Next implementation: after CI result, build native OpenMLS group lifecycle and application-message JNI operations using the existing AndroidKeyStore signer callback and SQLCipher provider, then wire those operations into the existing authenticated MLS delivery transport and native conversation screen.
+
+## 2026-12-16 — MLS application-message negative security checks
+
+- Extended the isolated two-member OpenMLS application-message test with two negative checks: the same authenticated application message cannot be processed twice (replay rejection), and a one-bit-modified serialized message cannot be authenticated/decrypted.
+- Source commit: `8f0a1e2cd13ddd1c2540be1a4d14bdd2c479a1f8`.
+- Parent round-trip CI run `49734645625` was still running when this test extension was committed; the extension itself is awaiting a push-triggered CI result.
+- These are isolated engine tests only. No live account, AndroidKeyStore alias, VDS delivery, live KeyPackage publication, APK, production/server/database, Web/PWA/desktop, PR, or main-branch change.
