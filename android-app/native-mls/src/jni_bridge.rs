@@ -406,3 +406,316 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_validat
         _ => 0,
     }
 }
+
+fn pack_group_bootstrap(
+    mut group_id: Vec<u8>,
+    mut commit: Vec<u8>,
+    mut welcome: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    if group_id.is_empty() || commit.is_empty() || welcome.is_empty() ||
+        group_id.len() > 256 || commit.len() > 256 * 1024 || welcome.len() > 256 * 1024 {
+        group_id.zeroize();
+        commit.zeroize();
+        welcome.zeroize();
+        return Err("mls_group_bootstrap_payload_invalid".to_owned());
+    }
+    let mut output = Vec::with_capacity(19 + group_id.len() + commit.len() + welcome.len());
+    output.extend_from_slice(b"SKYMLS1");
+    for length in [group_id.len(), commit.len(), welcome.len()] {
+        output.extend_from_slice(&(length as u32).to_be_bytes());
+    }
+    output.append(&mut group_id);
+    output.append(&mut commit);
+    output.append(&mut welcome);
+    Ok(output)
+}
+
+/// Creates a group and adds one remote member. Returns a length-prefixed
+/// SKYMLS1 frame: group ID, Commit, and recipient-only Welcome.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_createGroupAndAddMember(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    callback: JObject<'_>,
+    account_public_id: JString<'_>,
+    device_id: JString<'_>,
+    signing_key_fingerprint: JString<'_>,
+    signing_public_key: JByteArray<'_>,
+    recipient_account_public_id: JString<'_>,
+    recipient_device_id: JString<'_>,
+    recipient_signing_key_fingerprint: JString<'_>,
+    recipient_signing_public_key: JByteArray<'_>,
+    recipient_key_package: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let account_public_id: String = match env.get_string(&account_public_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_account_public_id_invalid"),
+    };
+    let device_id: String = match env.get_string(&device_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_device_id_invalid"),
+    };
+    let signing_key_fingerprint: String = match env.get_string(&signing_key_fingerprint) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_registered_signing_key_invalid"),
+    };
+    let recipient_account_public_id: String = match env.get_string(&recipient_account_public_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_recipient_account_public_id_invalid"),
+    };
+    let recipient_device_id: String = match env.get_string(&recipient_device_id) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_recipient_device_id_invalid"),
+    };
+    let recipient_signing_key_fingerprint: String = match env.get_string(&recipient_signing_key_fingerprint) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "mls_recipient_signing_key_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let mut signing_public = match env.convert_byte_array(&signing_public_key) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_registered_signing_key_invalid"); }
+    };
+    let mut recipient_public = match env.convert_byte_array(&recipient_signing_public_key) {
+        Ok(value) => value,
+        Err(_) => {
+            key_bytes.zeroize();
+            signing_public.zeroize();
+            return fail(&mut env, "mls_recipient_signing_key_invalid");
+        }
+    };
+    let mut package = match env.convert_byte_array(&recipient_key_package) {
+        Ok(value) => value,
+        Err(_) => {
+            key_bytes.zeroize();
+            signing_public.zeroize();
+            recipient_public.zeroize();
+            return fail(&mut env, "mls_key_package_invalid");
+        }
+    };
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let signer = crate::keystore_signer::AndroidKeyStoreSigner::new(&mut env, callback)?;
+        let result = crate::group::create_group_and_add_member(
+            &path,
+            &storage_key,
+            &signer,
+            &account_public_id,
+            &device_id,
+            &signing_key_fingerprint,
+            &signing_public,
+            &recipient_account_public_id,
+            &recipient_device_id,
+            &recipient_signing_key_fingerprint,
+            &recipient_public,
+            &package,
+        ).and_then(|(group_id, commit, welcome)| pack_group_bootstrap(group_id, commit, welcome));
+        storage_key.zeroize();
+        result
+    }));
+    key_bytes.zeroize();
+    signing_public.zeroize();
+    recipient_public.zeroize();
+    package.zeroize();
+
+    let mut encoded = match result {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => return fail(&mut env, &error),
+        Err(_) => return fail(&mut env, "native_mls_internal_error"),
+    };
+    let output = match env.byte_array_from_slice(&encoded) {
+        Ok(value) => value,
+        Err(_) => {
+            encoded.zeroize();
+            return fail(&mut env, "mls_group_bootstrap_output_failed");
+        }
+    };
+    encoded.zeroize();
+    output.into_raw()
+}
+
+/// Joins a group from an authenticated recipient-only Welcome and returns its serialized GroupId.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_joinGroupFromWelcome(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    welcome: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let mut welcome_bytes = match env.convert_byte_array(&welcome) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_welcome_invalid"); }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let joined = crate::group::join_group_from_welcome(&path, &storage_key, &welcome_bytes);
+        storage_key.zeroize();
+        joined
+    }));
+    key_bytes.zeroize();
+    welcome_bytes.zeroize();
+    let mut encoded = match result {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => return fail(&mut env, &error),
+        Err(_) => return fail(&mut env, "native_mls_internal_error"),
+    };
+    let output = match env.byte_array_from_slice(&encoded) {
+        Ok(value) => value,
+        Err(_) => { encoded.zeroize(); return fail(&mut env, "mls_group_id_output_failed"); }
+    };
+    encoded.zeroize();
+    output.into_raw()
+}
+
+/// Encrypts one application message using the account/device-scoped MLS group.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_encryptApplicationMessage(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    callback: JObject<'_>,
+    group_id: JByteArray<'_>,
+    plaintext: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let group_id_bytes = match env.convert_byte_array(&group_id) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_group_id_invalid"); }
+    };
+    let mut plaintext_bytes = match env.convert_byte_array(&plaintext) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_application_plaintext_invalid"); }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let signer = crate::keystore_signer::AndroidKeyStoreSigner::new(&mut env, callback)?;
+        let encrypted = crate::group::encrypt_application_message(
+            &path, &storage_key, &group_id_bytes, &signer, &plaintext_bytes,
+        );
+        storage_key.zeroize();
+        encrypted
+    }));
+    key_bytes.zeroize();
+    plaintext_bytes.zeroize();
+    match result {
+        Ok(Ok(mut encoded)) => {
+            let output = match env.byte_array_from_slice(&encoded) {
+                Ok(value) => value,
+                Err(_) => { encoded.zeroize(); return fail(&mut env, "mls_application_ciphertext_output_failed"); }
+            };
+            encoded.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(error)) => fail(&mut env, &error),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
+
+/// Authenticates and decrypts one application message; caller must erase returned plaintext.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decryptApplicationMessage(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    group_id: JByteArray<'_>,
+    ciphertext: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let group_id_bytes = match env.convert_byte_array(&group_id) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_group_id_invalid"); }
+    };
+    let mut ciphertext_bytes = match env.convert_byte_array(&ciphertext) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_application_ciphertext_invalid"); }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let decrypted = crate::group::decrypt_application_message(
+            &path, &storage_key, &group_id_bytes, &ciphertext_bytes,
+        );
+        storage_key.zeroize();
+        decrypted
+    }));
+    key_bytes.zeroize();
+    ciphertext_bytes.zeroize();
+    match result {
+        Ok(Ok(mut plaintext)) => {
+            let output = match env.byte_array_from_slice(&plaintext) {
+                Ok(value) => value,
+                Err(_) => { plaintext.zeroize(); return fail(&mut env, "mls_application_plaintext_output_failed"); }
+            };
+            plaintext.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(error)) => fail(&mut env, &error),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
