@@ -94,6 +94,11 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 clientMessageId = clientMessageId,
                 payload = ciphertext,
             )
+            // Persist only after the existing transport confirms acceptance.
+            stores.saveConversationMessage(
+                accountPublicId, conversation.id, clientMessageId, accountPublicId,
+                System.currentTimeMillis(), plaintext,
+            )
             return SkyNativeMlsOutgoingMessage(clientMessageId, delivery)
         } finally {
             plaintext.fill(0)
@@ -141,6 +146,11 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                                     .decode(ByteBuffer.wrap(plaintext))
                                     .toString()
+                                // Persist the authenticated plaintext before acknowledging its delivery.
+                                stores.saveConversationMessage(
+                                    accountPublicId, conversation.id, delivery.clientMessageId,
+                                    delivery.senderPublicId, delivery.createdAt, plaintext,
+                                )
                                 decoded += SkyNativeDecryptedMlsMessage(
                                     delivery.clientMessageId,
                                     delivery.senderPublicId,
@@ -159,7 +169,9 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 }
             }
             page.nextCursor?.let { preferences.edit().putString(cursorKey, it).apply() }
-            return decoded
+            // Reload from SQLCipher so the same screen path restores old history
+            // after process death; the cursor is only a transport optimization.
+            return stores.loadConversationMessages(accountPublicId, conversation.id, 500)
         } catch (error: Exception) {
             decoded.clear()
             throw error
