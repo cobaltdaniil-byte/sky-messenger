@@ -118,3 +118,11 @@ The user-facing deliverable is a working native Android conversation, not a long
 - Important constraints: this first direct-chat path requires an already-published recipient KeyPackage. Publishing the current device's live KeyPackage remains disabled and requires explicit user approval. Incoming proposal/Commit processing and multi-member group changes remain unfinished. Encrypted local chat-history persistence/restore is the next functional block.
 - Stage 10 device-specific AndroidKeyStore test remains open but does not block isolated MLS work. Stage 11 live publish remains gated. APK packaging is still final Stage 23.
 - No Web/PWA/desktop, server/VDS/database/production, main branch, live account, live AndroidKeyStore alias, PR, deployment or APK changes.
+
+
+### Follow-up compile correction — 2026-12-16
+
+- Fixed the missing `OpenMlsCrypto` trait import and removed unused imports in `group.rs` after CI identified the compile error.
+- Fix commit: `57dfa14ef04a5027a4e35df3fa532f4b9206af52`.
+- CI run `49743918830`: OpenMLS/SQLCipher test step passed; OPAQUE Rust tests and ARM64 JNI compilation are in progress. VDS read-only and Kotlin source compilation remain pending. No APK packaging.
+- The next functional increment remains SQLCipher-backed local message history and restore, followed by safe MLS control-message processing. Do not publish a live KeyPackage or modify production/server state.
