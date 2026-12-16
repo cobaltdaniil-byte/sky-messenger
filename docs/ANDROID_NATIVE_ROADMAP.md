@@ -126,3 +126,18 @@ The user-facing deliverable is a working native Android conversation, not a long
 - Fix commit: `57dfa14ef04a5027a4e35df3fa532f4b9206af52`.
 - CI run `49743918830`: OpenMLS/SQLCipher test step passed; OPAQUE Rust tests and ARM64 JNI compilation are in progress. VDS read-only and Kotlin source compilation remain pending. No APK packaging.
 - The next functional increment remains SQLCipher-backed local message history and restore, followed by safe MLS control-message processing. Do not publish a live KeyPackage or modify production/server state.
+
+
+### 2026-12-16 progress — local history implementation
+
+- [x] Add SQLCipher-backed native conversation-message table with bounded message size and history page.
+- [x] Idempotent insert and conflicting client-message-ID detection.
+- [x] JNI save/load bridge with bounded SKYH1 framing and temporary-buffer zeroization.
+- [x] Kotlin manager and strict history-frame decoder.
+- [x] Save outgoing text only after transport acceptance.
+- [x] Save incoming text only after successful MLS decryption and before acknowledgement.
+- [x] Restore up to 500 chronological messages from SQLCipher when opening a conversation.
+- [ ] Run native CI against the new history commits and fix any failures.
+- [ ] Add end-to-end app-level restart/history tests on Android.
+- [ ] Continue with incoming MLS Proposal/Commit processing; unsupported control packets remain unacknowledged.
+- Note: the passing CI run `49743918830` is for the earlier exact head `57dfa14...`, not the later history commits. Do not treat it as validation of this block. APK packaging remains Stage 23.
