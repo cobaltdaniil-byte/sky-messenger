@@ -78,6 +78,23 @@ internal object SkyNativeMlsNative {
         ciphertext: ByteArray,
     ): ByteArray
 
+    /** Saves an immutable conversation-to-MLS-group binding inside SQLCipher. */
+    @JvmStatic
+    external fun saveConversationGroupMapping(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        conversationId: String,
+        groupId: ByteArray,
+    ): Boolean
+
+    /** Returns the serialized MLS GroupId, or null when no binding exists. */
+    @JvmStatic
+    external fun loadConversationGroupMapping(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        conversationId: String,
+    ): ByteArray?
+
     /** Verifies an untrusted KeyPackage's OpenMLS signature and SKY device credential. */
     @JvmStatic
     external fun validateKeyPackage(
