@@ -107,6 +107,12 @@ internal object SkyNativeMlsNative {
         databasePath: String, sqlCipherKey: ByteArray, conversationId: String, deliveryId: String,
     ): ByteArray
 
+    /** Lists delivery IDs already validated locally but not yet deleted after ACK. */
+    @JvmStatic
+    external fun loadPendingMlsValidationAckIds(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+    ): ByteArray
+
     @JvmStatic
     external fun markPendingMlsValidationValidated(
         databasePath: String, sqlCipherKey: ByteArray, conversationId: String,

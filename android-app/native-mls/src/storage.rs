@@ -703,6 +703,36 @@ pub fn find_pending_mls_validation(
     Ok(found)
 }
 
+/// List locally validated deliveries which still need a server ACK.
+/// These rows survive a crash after a successful ACK but before local cleanup.
+pub fn list_pending_mls_validation_ack_ids(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) || limit == 0 || limit > 50 {
+        return Err("mls_pending_validation_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let mut statement = connection.prepare(
+        "SELECT delivery_id FROM sky_mls_pending_validation
+         WHERE conversation_id = ?1 AND state = 1
+         ORDER BY created_at ASC, delivery_id ASC LIMIT ?2"
+    ).map_err(|_| "mls_pending_validation_ack_query_prepare_failed".to_owned())?;
+    let rows = statement.query_map(params![conversation_id, limit as i64], |row| row.get::<_, String>(0))
+        .map_err(|_| "mls_pending_validation_ack_query_failed".to_owned())?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let id = row.map_err(|_| "mls_pending_validation_ack_row_invalid".to_owned())?;
+        if !crate::key_package::valid_uuid(&id) {
+            return Err("mls_pending_validation_ack_row_invalid".to_owned());
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
 /// Promote a pending message into visible history. The history insert and state
 /// transition are committed together, making retries idempotent.
 pub fn mark_pending_mls_validation_validated(
@@ -1097,6 +1127,12 @@ mod tests {
         ).expect("load awaiting-ack row");
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].state, 1);
+        assert_eq!(
+            list_pending_mls_validation_ack_ids(
+                path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, 10,
+            ).expect("load ACK retry IDs"),
+            vec![record.delivery_id.clone()],
+        );
         let history = load_conversation_messages(
             path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, 10,
         ).expect("load visible history");

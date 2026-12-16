@@ -285,6 +285,17 @@ internal class SkyNativeMlsStoreManager(context: Context) {
     }
 
     @Synchronized
+    fun loadPendingMlsValidationAckIds(
+        accountPublicId: String,
+        conversationId: String,
+    ): List<String> = withStorageKey(accountPublicId) { store, storageKey ->
+        val frame = SkyNativeMlsNative.loadPendingMlsValidationAckIds(
+            store.databasePath, storageKey, conversationId,
+        )
+        SkyNativeMlsPendingAckIdsFrame.decodeAndErase(frame)
+    }
+
+    @Synchronized
     fun markPendingMlsValidationValidated(
         accountPublicId: String,
         conversationId: String,
