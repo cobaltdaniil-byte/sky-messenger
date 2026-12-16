@@ -583,7 +583,7 @@ mod tests {
 
         // A failed pending-inbox insert must roll back OpenMLS' ratchet update.
         let pending_text = b"Atomic MLS receive and SQLCipher validation inbox";
-        let pending_ciphertext = encrypt_application_message(
+        let mut pending_ciphertext = encrypt_application_message(
             alice_path.to_str().unwrap(), &TEST_KEY, &group_id, &alice_signer, pending_text,
         ).expect("encrypt atomic inbox test message");
         let pending_delivery_id = "523e4567-e89b-42d3-a456-426614174000";
