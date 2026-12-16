@@ -272,6 +272,57 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         }
     }
 
+    @Synchronized
+    fun loadPendingMlsValidation(
+        accountPublicId: String,
+        conversationId: String,
+        deliveryId: String,
+    ): SkyNativeMlsPendingValidation? = withStorageKey(accountPublicId) { store, storageKey ->
+        val frame = SkyNativeMlsNative.loadPendingMlsValidation(
+            store.databasePath, storageKey, conversationId, deliveryId,
+        )
+        SkyNativeMlsPendingValidationFrame.decodeAndErase(frame, conversationId)
+    }
+
+    @Synchronized
+    fun markPendingMlsValidationValidated(
+        accountPublicId: String,
+        conversationId: String,
+        deliveryId: String,
+        messageDigest: String,
+        senderPublicId: String,
+    ) = withStorageKey(accountPublicId) { store, storageKey ->
+        check(SkyNativeMlsNative.markPendingMlsValidationValidated(
+            store.databasePath, storageKey, conversationId, deliveryId,
+            messageDigest, senderPublicId,
+        )) { "mls_pending_validation_promotion_failed" }
+    }
+
+    @Synchronized
+    fun rejectPendingMlsValidation(
+        accountPublicId: String,
+        conversationId: String,
+        deliveryId: String,
+        messageDigest: String,
+        failureCode: String,
+    ) = withStorageKey(accountPublicId) { store, storageKey ->
+        check(SkyNativeMlsNative.rejectPendingMlsValidation(
+            store.databasePath, storageKey, conversationId, deliveryId,
+            messageDigest, failureCode,
+        )) { "mls_pending_validation_rejection_failed" }
+    }
+
+    @Synchronized
+    fun deletePendingMlsValidationAfterAck(
+        accountPublicId: String,
+        conversationId: String,
+        deliveryId: String,
+    ) = withStorageKey(accountPublicId) { store, storageKey ->
+        check(SkyNativeMlsNative.deletePendingMlsValidationAfterAck(
+            store.databasePath, storageKey, conversationId, deliveryId,
+        )) { "mls_pending_validation_delete_failed" }
+    }
+
     /** Saves the local immutable conversation-to-MLS-group binding. */
     @Synchronized
     fun saveConversationGroupMapping(accountPublicId: String, conversationId: String, groupId: ByteArray) {

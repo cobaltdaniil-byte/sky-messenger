@@ -411,6 +411,14 @@ pub struct SkyPendingMlsValidation {
     pub failure_code: Option<String>,
 }
 
+impl Drop for SkyPendingMlsValidation {
+    fn drop(&mut self) {
+        self.credential_identity.zeroize();
+        self.signature_public_key.zeroize();
+        self.plaintext.zeroize();
+    }
+}
+
 #[derive(SerdeDeserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SkyPendingCredentialIdentity {
@@ -655,6 +663,44 @@ pub fn load_pending_mls_validations(
         result.push(item);
     }
     Ok(result)
+}
+
+/// Find one pending inbox record by its server delivery ID. The returned
+/// credential/plaintext buffers are zeroized automatically when the record drops.
+pub fn find_pending_mls_validation(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    delivery_id: &str,
+) -> Result<Option<SkyPendingMlsValidation>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) ||
+        !crate::key_package::valid_uuid(delivery_id) {
+        return Err("mls_pending_validation_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let found = connection.query_row(
+        "SELECT delivery_id, client_message_id, message_digest, credential_identity,
+                signature_public_key, created_at, plaintext, state, failure_code
+         FROM sky_mls_pending_validation
+         WHERE conversation_id = ?1 AND delivery_id = ?2",
+        params![conversation_id, delivery_id],
+        |row| Ok(SkyPendingMlsValidation {
+            conversation_id: conversation_id.to_owned(),
+            delivery_id: row.get(0)?,
+            client_message_id: row.get(1)?,
+            message_digest: row.get(2)?,
+            credential_identity: row.get(3)?,
+            signature_public_key: row.get(4)?,
+            created_at: row.get(5)?,
+            plaintext: row.get(6)?,
+            state: row.get(7)?,
+            failure_code: row.get(8)?,
+        }),
+    ).optional().map_err(|_| "mls_pending_validation_read_failed".to_owned())?;
+    if let Some(item) = found.as_ref() {
+        validate_pending_mls_validation(item)?;
+    }
+    Ok(found)
 }
 
 /// Promote a pending message into visible history. The history insert and state
@@ -1000,6 +1046,19 @@ mod tests {
             path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, 10,
         ).expect("reload pending validation");
         assert_eq!(loaded, vec![record.clone()]);
+
+        assert_eq!(
+            find_pending_mls_validation(
+                path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, &record.delivery_id,
+            ).expect("find the exact pending delivery"),
+            Some(record.clone()),
+        );
+        assert!(
+            find_pending_mls_validation(
+                path.to_str().unwrap(), &TEST_KEY, &record.conversation_id,
+                "823e4567-e89b-42d3-a456-426614174000",
+            ).expect("missing delivery is an empty result").is_none()
+        );
 
         record.plaintext = b"changed content under same delivery ID".to_vec();
         let connection = open_history_connection(path.to_str().unwrap(), &TEST_KEY)

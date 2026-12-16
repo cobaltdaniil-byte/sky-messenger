@@ -101,6 +101,29 @@ internal object SkyNativeMlsNative {
         ciphertext: ByteArray,
     ): Boolean
 
+    /** Loads one exact pending delivery frame, or an empty array when absent. */
+    @JvmStatic
+    external fun loadPendingMlsValidation(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String, deliveryId: String,
+    ): ByteArray
+
+    @JvmStatic
+    external fun markPendingMlsValidationValidated(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+        deliveryId: String, messageDigest: String, senderPublicId: String,
+    ): Boolean
+
+    @JvmStatic
+    external fun rejectPendingMlsValidation(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+        deliveryId: String, messageDigest: String, failureCode: String,
+    ): Boolean
+
+    @JvmStatic
+    external fun deletePendingMlsValidationAfterAck(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String, deliveryId: String,
+    ): Boolean
+
     /** Saves an immutable conversation-to-MLS-group binding inside SQLCipher. */
     @JvmStatic
     external fun saveConversationGroupMapping(
