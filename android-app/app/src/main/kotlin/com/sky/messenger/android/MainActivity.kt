@@ -197,6 +197,10 @@ class MainActivity : Activity() {
                     conversationLoadError = when {
                         (error as? SkyNativeMlsTransportException)?.code == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
                         (error as? SkyNativeMlsTransportException)?.code == "mls_control_packet_processing_not_available" -> "Получено обновление состава группы. Его обработчик ещё подключается."
+                        (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_credential_rejected" ||
+                            (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_delivery_sender_mismatch" -> "Сообщение скрыто: устройство отправителя не подтверждено."
+                        (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_credential_validation_unavailable" ||
+                            (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_credential_validation_failed" -> "Не удалось проверить устройство отправителя. Сообщение сохранено для повторной проверки."
                         (error as? SkyNativeMlsKeyPackageException)?.code == "mls_conversation_not_initialized" -> "Защищённая группа ещё не создана. Отправь первое сообщение, чтобы начать настройку."
                         error.message == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
                         else -> "Не удалось получить или проверить MLS-сообщения."
