@@ -34,6 +34,50 @@ internal object SkyNativeMlsNative {
         signingKeyFingerprint: String,
         signingPublicKey: ByteArray,
     ): ByteArray
+    /** Creates an MLS group and returns the SKYMLS1 length-prefixed group/commit/welcome frame. */
+    @JvmStatic
+    external fun createGroupAndAddMember(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        signerCallback: Any,
+        accountPublicId: String,
+        deviceId: String,
+        signingKeyFingerprint: String,
+        signingPublicKey: ByteArray,
+        recipientAccountPublicId: String,
+        recipientDeviceId: String,
+        recipientSigningKeyFingerprint: String,
+        recipientSigningPublicKey: ByteArray,
+        recipientKeyPackage: ByteArray,
+    ): ByteArray
+
+    /** Joins a local SQLCipher store from a recipient-only MLS Welcome. */
+    @JvmStatic
+    external fun joinGroupFromWelcome(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        welcome: ByteArray,
+    ): ByteArray
+
+    /** Encrypts application plaintext with the persisted MLS group and AndroidKeyStore signer. */
+    @JvmStatic
+    external fun encryptApplicationMessage(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        signerCallback: Any,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): ByteArray
+
+    /** Authenticates/decrypts one MLS application message. Caller must erase plaintext. */
+    @JvmStatic
+    external fun decryptApplicationMessage(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        groupId: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray
+
     /** Verifies an untrusted KeyPackage's OpenMLS signature and SKY device credential. */
     @JvmStatic
     external fun validateKeyPackage(
