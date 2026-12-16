@@ -1,4 +1,5 @@
 use openmls_basic_credential::SignatureKeyPair;
+use openmls::prelude::tls_codec::Deserialize;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
@@ -751,4 +752,41 @@ mod tests {
         );
         fs::remove_file(path).expect("remove only this test's sentinel file");
     }
+    #[test]
+    fn conversation_group_mapping_is_persisted_and_never_silently_replaced() {
+        let path = test_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize isolated mapping database");
+        drop(provider);
+        let group = openmls::prelude::GroupId::from_slice(b"sky-test-group");
+        let group_bytes = group.tls_serialize_detached().expect("serialize test GroupId");
+        let conversation = "123e4567-e89b-42d3-a456-426614174000";
+        assert_eq!(
+            load_conversation_group_mapping(path.to_str().unwrap(), &TEST_KEY, conversation)
+                .expect("load missing mapping"),
+            None,
+        );
+        save_conversation_group_mapping(path.to_str().unwrap(), &TEST_KEY, conversation, &group_bytes)
+            .expect("save mapping");
+        assert_eq!(
+            load_conversation_group_mapping(path.to_str().unwrap(), &TEST_KEY, conversation)
+                .expect("reload mapping"),
+            Some(group_bytes.clone()),
+        );
+        let other_group = openmls::prelude::GroupId::from_slice(b"other-group")
+            .tls_serialize_detached().expect("serialize other GroupId");
+        assert_eq!(
+            save_conversation_group_mapping(path.to_str().unwrap(), &TEST_KEY, conversation, &other_group)
+                .unwrap_err(),
+            "mls_conversation_group_mapping_conflict",
+        );
+        assert_eq!(
+            load_conversation_group_mapping(path.to_str().unwrap(), &TEST_KEY, conversation)
+                .expect("mapping remains unchanged"),
+            Some(group_bytes),
+        );
+        fs::remove_file(path).expect("remove only isolated mapping database");
+    }
+
+
 }
