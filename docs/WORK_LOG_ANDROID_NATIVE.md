@@ -74,3 +74,13 @@
 - Run завершился ошибкой только на подготовке Android emulator: `avdmanager` не распознал переданное action значение `Pixel_2` (`No device found matching --device Pixel_2`). Эмулятор не был создан; instrumentation test не запускался. Это ошибка идентификатора CI AVD profile, а не провал OpenMLS/AndroidKeyStore теста.
 - В workflow исправлен идентификатор профиля на регистрозависимый `pixel_2`. Следующий push запускает повторную проверку; Stage 10 остаётся открытым до успешного выполнения самого instrumentation test и отдельной проверки на Galaxy S24 FE с временным тестовым scope.
 - Не собирались пользовательский/release APK, не использовались live identity и существующие AndroidKeyStore aliases, не выполнялись публикации KeyPackage. Web/PWA/desktop, VDS/server/API/database/production и `main` не изменялись.
+
+
+## Повторный CI после исправления Android emulator profile — 16 декабря 2026
+
+- Branch code/documentation head at run start: `884fdb58316c5c8fc7d70cc26e79cb8290089375`.
+- Run: `49777736000`, job: `153352652699`.
+- На момент текущей записи успешно завершились: Android SDK/NDK и Rust toolchain setup; OpenMLS/SQLCipher dependency tests; OPAQUE Rust tests; Android ARM64 JNI compilation.
+- Выполняется сборка x86_64 JNI-библиотек для disposable emulator. Сам инструментальный AndroidKeyStore test пока не запускался.
+- Не делать вывод о закрытии Stage 10 до успешного результата instrumentation test и последующей отдельной проверки на Galaxy S24 FE с новым временным test scope.
+- Текущий коммит обновляет только документацию. Рабочий Android-код, Web/PWA/desktop, VDS/server/API/database/production, live account/identity/aliases и `main` не затронуты. Release APK не собирался.
