@@ -1,11 +1,9 @@
 package com.sky.messenger.android
 
-import android.security.keystore.KeyStoreException
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +32,7 @@ class SkyNativeMlsAndroidKeyStoreIntegrationTest {
         val database = File(context.cacheDir, "sky-stage10-${UUID.randomUUID()}.db")
         val storageKey = ByteArray(32).also(SecureRandom()::nextBytes)
         var generated: NativeDeviceKeyPairResult? = null
+        var registeredPublicKey: ByteArray? = null
         var encodedKeyPackage: ByteArray? = null
         var tamperedKeyPackage: ByteArray? = null
         var fingerprintBytes: ByteArray? = null
@@ -43,7 +42,7 @@ class SkyNativeMlsAndroidKeyStoreIntegrationTest {
             // A randomly scoped key is created only for this test invocation.
             generated = adapter.generate(scope)
             val identity = StoredNativeDeviceIdentity(scope.deviceId, generated.handle)
-            val registeredPublicKey = generated.publicKey.copyOf()
+            registeredPublicKey = generated.publicKey.copyOf()
             fingerprintBytes = MessageDigest.getInstance("SHA-256").digest(registeredPublicKey)
             val fingerprint = Base64.encodeToString(
                 fingerprintBytes,
@@ -113,6 +112,7 @@ class SkyNativeMlsAndroidKeyStoreIntegrationTest {
             encodedKeyPackage?.fill(0)
             tamperedKeyPackage?.fill(0)
             fingerprintBytes?.fill(0)
+            registeredPublicKey?.fill(0)
             storageKey.fill(0)
             generated?.publicKey?.fill(0)
 
