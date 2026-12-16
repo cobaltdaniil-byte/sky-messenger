@@ -59,6 +59,13 @@ internal object SkyNativeMlsNative {
         welcome: ByteArray,
     ): ByteArray
 
+    /** Joins Welcome and atomically stages its server ACK in SQLCipher. */
+    @JvmStatic
+    external fun joinGroupFromWelcomeAndStageAck(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+        deliveryId: String, messageDigest: String, welcome: ByteArray,
+    ): ByteArray
+
     /** Encrypts application plaintext with the persisted MLS group and AndroidKeyStore signer. */
     @JvmStatic
     external fun encryptApplicationMessage(
@@ -112,6 +119,25 @@ internal object SkyNativeMlsNative {
     external fun loadPendingMlsValidationAckIds(
         databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
     ): ByteArray
+
+    /** Lists Welcome deliveries whose server ACK still needs retry. */
+    @JvmStatic
+    external fun loadPendingMlsWelcomeAckIds(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+    ): ByteArray
+
+    /** Reads the SHA-256 digest for one exact pending Welcome ACK ID. */
+    @JvmStatic
+    external fun loadPendingMlsWelcomeAckDigest(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String, deliveryId: String,
+    ): ByteArray
+
+    /** Marks a Welcome ACK complete while retaining a replay marker. */
+    @JvmStatic
+    external fun markPendingMlsWelcomeAckAcknowledged(
+        databasePath: String, sqlCipherKey: ByteArray,
+        conversationId: String, deliveryId: String, messageDigest: String,
+    ): Boolean
 
     @JvmStatic
     external fun markPendingMlsValidationValidated(

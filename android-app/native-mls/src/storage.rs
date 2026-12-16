@@ -285,7 +285,223 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
 }
 
 
-/// Persist the conversation-to-MLS-group binding inside the same SQLCipher file.
+
+fn validate_serialized_group_id(group_id: &[u8]) -> Result<(), String> {
+    if group_id.is_empty() || group_id.len() > 256 {
+        return Err("mls_group_id_invalid".to_owned());
+    }
+    let mut input = group_id;
+    let _parsed = openmls::prelude::GroupId::tls_deserialize(&mut input)
+        .map_err(|_| "mls_group_id_invalid".to_owned())?;
+    if !input.is_empty() {
+        return Err("mls_group_id_trailing_bytes".to_owned());
+    }
+    Ok(())
+}
+
+pub(crate) fn save_conversation_group_mapping_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+    group_id: &[u8],
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id) {
+        return Err("mls_conversation_id_invalid".to_owned());
+    }
+    validate_serialized_group_id(group_id)?;
+    connection.execute(
+        "INSERT INTO sky_mls_conversation_groups (conversation_id, group_id)
+         VALUES (?1, ?2) ON CONFLICT(conversation_id) DO NOTHING",
+        params![conversation_id, group_id],
+    ).map_err(|_| "mls_conversation_group_mapping_save_failed".to_owned())?;
+    let stored: Vec<u8> = connection.query_row(
+        "SELECT group_id FROM sky_mls_conversation_groups WHERE conversation_id = ?1",
+        [conversation_id], |row| row.get(0),
+    ).map_err(|_| "mls_conversation_group_mapping_read_failed".to_owned())?;
+    if stored != group_id {
+        return Err("mls_conversation_group_mapping_conflict".to_owned());
+    }
+    Ok(())
+}
+
+pub(crate) fn load_conversation_group_mapping_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) {
+        return Err("mls_conversation_id_invalid".to_owned());
+    }
+    let stored = connection.query_row(
+        "SELECT group_id FROM sky_mls_conversation_groups WHERE conversation_id = ?1",
+        [conversation_id], |row| row.get::<_, Vec<u8>>(0),
+    ).optional().map_err(|_| "mls_conversation_group_mapping_read_failed".to_owned())?;
+    if let Some(bytes) = stored.as_ref() {
+        validate_serialized_group_id(bytes)?;
+    }
+    Ok(stored)
+}
+
+pub(crate) fn find_mls_welcome_delivery_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+    delivery_id: &str,
+) -> Result<Option<(String, Vec<u8>, i64)>, String> {
+    let found = connection.query_row(
+        "SELECT message_digest, group_id, acknowledged
+         FROM sky_mls_welcome_deliveries
+         WHERE conversation_id = ?1 AND delivery_id = ?2",
+        params![conversation_id, delivery_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional().map_err(|_| "mls_welcome_delivery_read_failed".to_owned())?;
+    if let Some((digest, group_id, acknowledged)) = found.as_ref() {
+        if !crate::key_package::valid_fingerprint(digest) || !(0..=1).contains(acknowledged) {
+            return Err("mls_welcome_delivery_record_invalid".to_owned());
+        }
+        validate_serialized_group_id(group_id)?;
+    }
+    Ok(found)
+}
+
+pub(crate) fn insert_pending_mls_welcome_ack_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+    delivery_id: &str,
+    message_digest: &str,
+    group_id: &[u8],
+) -> Result<bool, String> {
+    if !crate::key_package::valid_uuid(conversation_id) ||
+        !crate::key_package::valid_uuid(delivery_id) ||
+        !crate::key_package::valid_fingerprint(message_digest) {
+        return Err("mls_welcome_delivery_input_invalid".to_owned());
+    }
+    validate_serialized_group_id(group_id)?;
+    let pending: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sky_mls_welcome_deliveries
+         WHERE conversation_id = ?1 AND acknowledged = 0",
+        [conversation_id], |row| row.get(0),
+    ).map_err(|_| "mls_welcome_delivery_count_failed".to_owned())?;
+    if pending >= 500 {
+        return Err("mls_welcome_ack_queue_full".to_owned());
+    }
+    connection.execute(
+        "INSERT INTO sky_mls_welcome_deliveries
+         (conversation_id, delivery_id, message_digest, group_id, acknowledged)
+         VALUES (?1, ?2, ?3, ?4, 0)
+         ON CONFLICT(conversation_id, delivery_id) DO NOTHING",
+        params![conversation_id, delivery_id, message_digest, group_id],
+    ).map_err(|_| "mls_welcome_delivery_stage_failed".to_owned())?;
+    let stored = find_mls_welcome_delivery_on_connection(connection, conversation_id, delivery_id)?
+        .ok_or_else(|| "mls_welcome_delivery_record_missing".to_owned())?;
+    if stored.0 != message_digest || stored.1 != group_id {
+        return Err("mls_welcome_delivery_conflict".to_owned());
+    }
+    Ok(stored.2 == 1)
+}
+
+pub fn list_pending_mls_welcome_ack_ids(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) || limit == 0 || limit > 50 {
+        return Err("mls_welcome_ack_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let mut statement = connection.prepare(
+        "SELECT delivery_id FROM sky_mls_welcome_deliveries
+         WHERE conversation_id = ?1 AND acknowledged = 0
+         ORDER BY created_at ASC, delivery_id ASC LIMIT ?2"
+    ).map_err(|_| "mls_welcome_ack_query_prepare_failed".to_owned())?;
+    let rows = statement.query_map(params![conversation_id, limit as i64], |row| row.get::<_, String>(0))
+        .map_err(|_| "mls_welcome_ack_query_failed".to_owned())?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let id = row.map_err(|_| "mls_welcome_ack_row_invalid".to_owned())?;
+        if !crate::key_package::valid_uuid(&id) {
+            return Err("mls_welcome_ack_row_invalid".to_owned());
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+pub fn load_pending_mls_welcome_ack_digest(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    delivery_id: &str,
+) -> Result<Vec<u8>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) ||
+        !crate::key_package::valid_uuid(delivery_id) {
+        return Err("mls_welcome_ack_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let digest: String = connection.query_row(
+        "SELECT message_digest FROM sky_mls_welcome_deliveries
+         WHERE conversation_id = ?1 AND delivery_id = ?2 AND acknowledged = 0",
+        params![conversation_id, delivery_id],
+        |row| row.get(0),
+    ).optional().map_err(|_| "mls_welcome_digest_read_failed".to_owned())?
+      .ok_or_else(|| "mls_welcome_ack_record_missing".to_owned())?;
+    if !crate::key_package::valid_fingerprint(&digest) {
+        return Err("mls_welcome_digest_invalid".to_owned());
+    }
+    Ok(digest.into_bytes())
+}
+
+pub fn mark_pending_mls_welcome_acknowledged(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    delivery_id: &str,
+    message_digest: &str,
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id) ||
+        !crate::key_package::valid_uuid(delivery_id) ||
+        !crate::key_package::valid_fingerprint(message_digest) {
+        return Err("mls_welcome_ack_transition_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    connection.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|_| "mls_welcome_ack_transaction_begin_failed".to_owned())?;
+    let result = (|| {
+        let changed = connection.execute(
+            "UPDATE sky_mls_welcome_deliveries SET acknowledged = 1
+             WHERE conversation_id = ?1 AND delivery_id = ?2 AND message_digest = ?3",
+            params![conversation_id, delivery_id, message_digest],
+        ).map_err(|_| "mls_welcome_ack_transition_failed".to_owned())?;
+        if changed == 1 {
+            return Ok(());
+        }
+        let current: Option<(String, i64)> = connection.query_row(
+            "SELECT message_digest, acknowledged FROM sky_mls_welcome_deliveries
+             WHERE conversation_id = ?1 AND delivery_id = ?2",
+            params![conversation_id, delivery_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(|_| "mls_welcome_ack_transition_read_failed".to_owned())?;
+        match current {
+            Some((digest, 1)) if digest == message_digest => Ok(()),
+            Some(_) => Err("mls_welcome_ack_transition_conflict".to_owned()),
+            None => Err("mls_welcome_delivery_record_missing".to_owned()),
+        }
+    })();
+    match result {
+        Ok(()) => {
+            if connection.execute_batch("COMMIT").is_err() {
+                let _ = connection.execute_batch("ROLLBACK");
+                Err("mls_welcome_ack_transaction_commit_failed".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+/// Persist the conversation-to-MLS-group binding inside the same SQLCipher file./// Persist the conversation-to-MLS-group binding inside the same SQLCipher file.
 /// Existing mappings are immutable: a different group ID is never silently substituted.
 pub fn save_conversation_group_mapping(
     path: &str,
@@ -316,26 +532,8 @@ pub fn save_conversation_group_mapping(
     if version != SKY_STORAGE_FORMAT_VERSION {
         return Err("storage_format_version_unsupported".to_owned());
     }
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS sky_mls_conversation_groups (
-            conversation_id TEXT PRIMARY KEY NOT NULL,
-            group_id BLOB NOT NULL,
-            created_at INTEGER NOT NULL DEFAULT (unixepoch())
-        );",
-    ).map_err(|_| "mls_conversation_group_schema_failed".to_owned())?;
-    connection.execute(
-        "INSERT INTO sky_mls_conversation_groups (conversation_id, group_id)
-         VALUES (?1, ?2) ON CONFLICT(conversation_id) DO NOTHING",
-        params![conversation_id, group_id],
-    ).map_err(|_| "mls_conversation_group_mapping_save_failed".to_owned())?;
-    let stored: Vec<u8> = connection.query_row(
-        "SELECT group_id FROM sky_mls_conversation_groups WHERE conversation_id = ?1",
-        [conversation_id], |row| row.get(0),
-    ).map_err(|_| "mls_conversation_group_mapping_read_failed".to_owned())?;
-    if stored != group_id {
-        return Err("mls_conversation_group_mapping_conflict".to_owned());
-    }
-    Ok(())
+    ensure_history_schema(&connection)?;
+    save_conversation_group_mapping_on_connection(&connection, conversation_id, group_id)
 }
 
 /// Reads a conversation's immutable MLS group binding from the encrypted store.
@@ -481,6 +679,25 @@ const HISTORY_SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS sky_mls_pending_validation_order
         ON sky_mls_pending_validation(conversation_id, state, created_at, delivery_id);
+
+    CREATE TABLE IF NOT EXISTS sky_mls_conversation_groups (
+        conversation_id TEXT PRIMARY KEY NOT NULL,
+        group_id BLOB NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+
+    -- Keep acknowledged Welcome delivery IDs as durable replay markers.
+    CREATE TABLE IF NOT EXISTS sky_mls_welcome_deliveries (
+        conversation_id TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        message_digest TEXT NOT NULL,
+        group_id BLOB NOT NULL,
+        acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        PRIMARY KEY (conversation_id, delivery_id)
+    );
+    CREATE INDEX IF NOT EXISTS sky_mls_welcome_deliveries_pending
+        ON sky_mls_welcome_deliveries(conversation_id, acknowledged, created_at, delivery_id);
 ";
 
 fn ensure_history_schema(connection: &Connection) -> Result<(), String> {

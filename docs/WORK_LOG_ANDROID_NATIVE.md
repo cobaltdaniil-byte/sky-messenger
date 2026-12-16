@@ -84,3 +84,13 @@
 - Выполняется сборка x86_64 JNI-библиотек для disposable emulator. Сам инструментальный AndroidKeyStore test пока не запускался.
 - Не делать вывод о закрытии Stage 10 до успешного результата instrumentation test и последующей отдельной проверки на Galaxy S24 FE с новым временным test scope.
 - Текущий коммит обновляет только документацию. Рабочий Android-код, Web/PWA/desktop, VDS/server/API/database/production, live account/identity/aliases и `main` не затронуты. Release APK не собирался.
+
+
+## Functional increment — atomic Welcome join and ACK recovery — 16 Dec 2026
+
+- Added \`join_group_from_welcome_and_stage_ack\` using the existing SQLCipher transaction provider. OpenMLS joined-group persistence, immutable conversation/group mapping and the Welcome delivery ACK marker are committed or rolled back together.
+- Added durable \`sky_mls_welcome_deliveries\` state with digest, group ID and acknowledged flag. Pending ACKs recover after process restart. Acknowledged rows are retained as replay markers so a repeated poll page cannot try to join the same group twice.
+- Added Rust storage helpers and test coverage for initial join, durable mapping, ACK retry, acknowledged replay and subsequent application-message decrypt.
+- Added JNI entry points and Kotlin store-manager wrappers; wired both receive-start retry and live Welcome processing to use the durable path. The old split join-then-save mapping flow is no longer used for inbound Welcome.
+- New CI is required for this source increment. The previous run already passed Rust/OpenMLS, OPAQUE, ARM64 and x86_64 JNI builds, VDS read-only pin fetch, no-WebView guard and Kotlin compilation; the disposable AndroidKeyStore emulator test was running when this code increment was started.
+- No live KeyPackage publish, server/VDS/API/database/production, Web/PWA/desktop, user identity or AndroidKeyStore alias changes, main merge, or release APK.

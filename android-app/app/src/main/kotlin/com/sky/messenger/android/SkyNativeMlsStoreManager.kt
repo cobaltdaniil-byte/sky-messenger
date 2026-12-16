@@ -204,12 +204,46 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         }
     }
 
-    /** Joins an incoming recipient-only Welcome and persists the new group state. */
+    /** Atomically joins a Welcome, binds its conversation, and stages its server ACK. */
     @Synchronized
-    fun joinGroupFromWelcome(accountPublicId: String, welcome: ByteArray): ByteArray =
+    fun joinGroupFromWelcomeAndStageAck(
+        accountPublicId: String, conversationId: String, deliveryId: String,
+        messageDigest: String, welcome: ByteArray,
+    ): ByteArray = withStorageKey(accountPublicId) { store, storageKey ->
+        SkyNativeMlsNative.joinGroupFromWelcomeAndStageAck(
+            store.databasePath, storageKey, conversationId, deliveryId, messageDigest, welcome,
+        )
+    }
+
+    /** Loads Welcome ACKs which must be retried after process/network interruption. */
+    @Synchronized
+    fun loadPendingMlsWelcomeAckIds(accountPublicId: String, conversationId: String): List<String> =
         withStorageKey(accountPublicId) { store, storageKey ->
-            SkyNativeMlsNative.joinGroupFromWelcome(store.databasePath, storageKey, welcome)
+            val frame = SkyNativeMlsNative.loadPendingMlsWelcomeAckIds(
+                store.databasePath, storageKey, conversationId,
+            )
+            SkyNativeMlsPendingAckIdsFrame.decodeAndErase(frame)
         }
+
+    /** Reads the stored digest for the exact Welcome delivery awaiting ACK. */
+    @Synchronized
+    fun loadPendingMlsWelcomeAckDigest(
+        accountPublicId: String, conversationId: String, deliveryId: String,
+    ): ByteArray = withStorageKey(accountPublicId) { store, storageKey ->
+        SkyNativeMlsNative.loadPendingMlsWelcomeAckDigest(
+            store.databasePath, storageKey, conversationId, deliveryId,
+        )
+    }
+
+    /** Mark a Welcome delivery complete only after the VDS confirms its ACK. */
+    @Synchronized
+    fun markPendingMlsWelcomeAckAcknowledged(
+        accountPublicId: String, conversationId: String, deliveryId: String, messageDigest: String,
+    ) = withStorageKey(accountPublicId) { store, storageKey ->
+        check(SkyNativeMlsNative.markPendingMlsWelcomeAckAcknowledged(
+            store.databasePath, storageKey, conversationId, deliveryId, messageDigest,
+        )) { "mls_welcome_ack_transition_failed" }
+    }
 
     /** Encrypts one UTF-8 message using the account/device's persisted MLS group. */
     @Synchronized

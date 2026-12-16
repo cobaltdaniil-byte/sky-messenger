@@ -1,7 +1,9 @@
 use crate::{
     key_package::{encode_base64url_no_pad, valid_account_id, valid_fingerprint, valid_uuid, validate_device_key_package},
     storage::{
-        insert_pending_mls_validation_on_connection, with_transactional_provider,
+        find_mls_welcome_delivery_on_connection, insert_pending_mls_validation_on_connection,
+        insert_pending_mls_welcome_ack_on_connection, load_conversation_group_mapping_on_connection,
+        save_conversation_group_mapping_on_connection, with_transactional_provider,
         SkyMlsSqliteProvider, SkyPendingMlsValidation,
     },
 };
@@ -180,7 +182,79 @@ pub fn join_group_from_welcome(
         .map_err(|_| "mls_group_id_serialization_failed".to_owned())
 }
 
-/// Encrypts UTF-8 application bytes using a persisted MLS group.
+
+/// Atomically join a Welcome, bind its conversation, and stage the server ACK.
+/// The acknowledged delivery marker is retained so a replayed page is idempotent.
+pub fn join_group_from_welcome_and_stage_ack(
+    path: &str,
+    storage_key: &[u8; 32],
+    conversation_id: &str,
+    delivery_id: &str,
+    message_digest: &str,
+    welcome_bytes: &[u8],
+) -> Result<Vec<u8>, String> {
+    if !valid_uuid(conversation_id) || !valid_uuid(delivery_id) ||
+        !crate::key_package::valid_fingerprint(message_digest) {
+        return Err("mls_welcome_delivery_input_invalid".to_owned());
+    }
+    if welcome_bytes.is_empty() || welcome_bytes.len() > 256 * 1024 {
+        return Err("mls_welcome_size_invalid".to_owned());
+    }
+    let actual_digest = encode_base64url_no_pad(&Sha256::digest(welcome_bytes));
+    if actual_digest != message_digest {
+        return Err("mls_welcome_digest_mismatch".to_owned());
+    }
+
+    with_transactional_provider(path, storage_key, |provider, connection| {
+        if let Some((stored_digest, stored_group_id, _acknowledged)) =
+            find_mls_welcome_delivery_on_connection(connection, conversation_id, delivery_id)?
+        {
+            if stored_digest != message_digest {
+                return Err("mls_welcome_delivery_conflict".to_owned());
+            }
+            let mapping = load_conversation_group_mapping_on_connection(connection, conversation_id)?;
+            if mapping.as_deref() != Some(stored_group_id.as_slice()) {
+                return Err("mls_welcome_group_mapping_conflict".to_owned());
+            }
+            let parsed_group_id = parse_group_id(&stored_group_id)?;
+            let _group = MlsGroup::load(provider.storage(), &parsed_group_id)
+                .map_err(|_| "mls_welcome_group_state_read_failed".to_owned())?
+                .ok_or_else(|| "mls_welcome_group_state_missing".to_owned())?;
+            return Ok(stored_group_id);
+        }
+        if load_conversation_group_mapping_on_connection(connection, conversation_id)?.is_some() {
+            return Err("mls_welcome_delivery_untracked_conflict".to_owned());
+        }
+
+        let mut input = welcome_bytes;
+        let message = MlsMessageIn::tls_deserialize(&mut input)
+            .map_err(|_| "mls_welcome_deserialization_failed".to_owned())?;
+        if !input.is_empty() {
+            return Err("mls_welcome_trailing_bytes".to_owned());
+        }
+        let welcome = match message.extract() {
+            MlsMessageBodyIn::Welcome(value) => value,
+            _ => return Err("mls_welcome_message_type_invalid".to_owned()),
+        };
+        let staged = StagedWelcome::new_from_welcome(
+            provider,
+            &MlsGroupJoinConfig::default(),
+            welcome,
+            None,
+        ).map_err(|_| "mls_welcome_join_failed".to_owned())?;
+        let group = staged.into_group(provider)
+            .map_err(|_| "mls_welcome_group_persist_failed".to_owned())?;
+        let group_id = group.group_id().tls_serialize_detached()
+            .map_err(|_| "mls_group_id_serialization_failed".to_owned())?;
+        save_conversation_group_mapping_on_connection(connection, conversation_id, &group_id)?;
+        insert_pending_mls_welcome_ack_on_connection(
+            connection, conversation_id, delivery_id, message_digest, &group_id,
+        )?;
+        Ok(group_id)
+    })
+}
+
+/// Encrypts UTF-8 application bytes using a persisted MLS group./// Encrypts UTF-8 application bytes using a persisted MLS group.
 pub fn encrypt_application_message<S: Signer>(
     path: &str,
     storage_key: &[u8; 32],
@@ -527,10 +601,50 @@ mod tests {
             "123456788", "123e4567-e89b-42d3-a456-426614174001",
             &bob_fingerprint, &bob_public, &bob_package,
         ).expect("create Alice group and add authenticated Bob");
-        let bob_group_id = join_group_from_welcome(
-            bob_path.to_str().unwrap(), &TEST_KEY, &welcome,
-        ).expect("join Bob from Welcome");
+        let conversation_id = "723e4567-e89b-42d3-a456-426614174000";
+        let welcome_delivery_id = "823e4567-e89b-42d3-a456-426614174000";
+        let welcome_digest = encode_base64url_no_pad(&Sha256::digest(&welcome));
+        let bob_group_id = join_group_from_welcome_and_stage_ack(
+            bob_path.to_str().unwrap(), &TEST_KEY, conversation_id,
+            welcome_delivery_id, &welcome_digest, &welcome,
+        ).expect("join Bob and atomically stage Welcome ACK");
         assert_eq!(bob_group_id, group_id, "both clients must join the same MLS group");
+        assert_eq!(
+            crate::storage::load_conversation_group_mapping(
+                bob_path.to_str().unwrap(), &TEST_KEY, conversation_id,
+            ).expect("load durable Welcome group binding").as_deref(),
+            Some(group_id.as_slice()),
+        );
+        assert_eq!(
+            crate::storage::list_pending_mls_welcome_ack_ids(
+                bob_path.to_str().unwrap(), &TEST_KEY, conversation_id, 50,
+            ).expect("load pending Welcome ACK"),
+            vec![welcome_delivery_id.to_owned()],
+        );
+        let retried_group_id = join_group_from_welcome_and_stage_ack(
+            bob_path.to_str().unwrap(), &TEST_KEY, conversation_id,
+            welcome_delivery_id, &welcome_digest, &welcome,
+        ).expect("retry Welcome join idempotently");
+        assert_eq!(retried_group_id, bob_group_id);
+        crate::storage::mark_pending_mls_welcome_acknowledged(
+            bob_path.to_str().unwrap(), &TEST_KEY, conversation_id,
+            welcome_delivery_id, &welcome_digest,
+        ).expect("mark Welcome ACK after server confirmation");
+        assert!(
+            crate::storage::list_pending_mls_welcome_ack_ids(
+                bob_path.to_str().unwrap(), &TEST_KEY, conversation_id, 50,
+            ).expect("query after Welcome ACK").is_empty(),
+        );
+        let replayed_group_id = join_group_from_welcome_and_stage_ack(
+            bob_path.to_str().unwrap(), &TEST_KEY, conversation_id,
+            welcome_delivery_id, &welcome_digest, &welcome,
+        ).expect("replayed Welcome after ACK");
+        assert_eq!(replayed_group_id, bob_group_id);
+        assert!(
+            crate::storage::list_pending_mls_welcome_ack_ids(
+                bob_path.to_str().unwrap(), &TEST_KEY, conversation_id, 50,
+            ).expect("no pending ACK after replay").is_empty(),
+        );
 
         let plaintext = b"SKY native Kotlin bridge is next";
         let ciphertext = encrypt_application_message(

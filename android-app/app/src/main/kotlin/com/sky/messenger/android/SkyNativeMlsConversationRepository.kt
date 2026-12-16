@@ -125,6 +125,31 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
         val cursorKey = accountPublicId + ":" + conversation.id
         var quarantinedCount = 0
 
+        // Recover joined Welcomes first. Group state, mapping and the pending
+        // ACK marker were committed together; acknowledged markers are retained
+        // to make replayed poll pages idempotent.
+        while (true) {
+            val welcomeAckIds = stores.loadPendingMlsWelcomeAckIds(accountPublicId, conversation.id)
+            if (welcomeAckIds.isEmpty()) break
+            for (deliveryId in welcomeAckIds) {
+                val ack = transport.acknowledgeDelivery(accountPublicId, conversation.id, deliveryId)
+                if (!ack.optBoolean("ok", false)) {
+                    throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
+                }
+                val digestBytes = stores.loadPendingMlsWelcomeAckDigest(
+                    accountPublicId, conversation.id, deliveryId,
+                )
+                val digest = try {
+                    String(digestBytes, Charsets.US_ASCII)
+                } finally {
+                    digestBytes.fill(0)
+                }
+                stores.markPendingMlsWelcomeAckAcknowledged(
+                    accountPublicId, conversation.id, deliveryId, digest,
+                )
+            }
+        }
+
         // Recover rows where the server ACK may have succeeded but the app
         // died before deleting the local state=1 row.
         while (true) {
@@ -146,17 +171,22 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 try {
                     when (delivery.type) {
                         "welcome" -> {
-                            val groupId = stores.joinGroupFromWelcome(accountPublicId, delivery.payload)
+                            val groupId = stores.joinGroupFromWelcomeAndStageAck(
+                                accountPublicId, conversation.id, delivery.deliveryId,
+                                delivery.digest, delivery.payload,
+                            )
                             try {
-                                stores.saveConversationGroupMapping(accountPublicId, conversation.id, groupId)
+                                val ack = transport.acknowledgeDelivery(
+                                    accountPublicId, conversation.id, delivery.deliveryId,
+                                )
+                                if (!ack.optBoolean("ok", false)) {
+                                    throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
+                                }
+                                stores.markPendingMlsWelcomeAckAcknowledged(
+                                    accountPublicId, conversation.id, delivery.deliveryId, delivery.digest,
+                                )
                             } finally {
                                 groupId.fill(0)
-                            }
-                            val ack = transport.acknowledgeDelivery(
-                                accountPublicId, conversation.id, delivery.deliveryId,
-                            )
-                            if (!ack.optBoolean("ok", false)) {
-                                throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
                             }
                         }
                         "application" -> {
