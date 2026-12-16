@@ -3117,3 +3117,11 @@
 - Source commit: `8f0a1e2cd13ddd1c2540be1a4d14bdd2c479a1f8`.
 - Parent round-trip CI run `49734645625` was still running when this test extension was committed; the extension itself is awaiting a push-triggered CI result.
 - These are isolated engine tests only. No live account, AndroidKeyStore alias, VDS delivery, live KeyPackage publication, APK, production/server/database, Web/PWA/desktop, PR, or main-branch change.
+
+## 2026-12-16 — MLS group persistence across app restart
+
+- Extended the isolated two-member MLS test to capture the common group ID, close both OpenMLS providers, reopen both SQLCipher databases, and reload Alice's and Bob's MlsGroup state using MlsGroup::load before the application-message exchange.
+- This validates that the group state needed for future conversation send/receive survives a process/database reopen, not just an in-memory test.
+- Source commit: `731e1b255bf16297b5f7a00eaf74890220fd54e0`.
+- CI run `49735201564` is running for this exact source commit. The previous run `49735118439` was cancelled by the workflow's cancel-in-progress behavior after a newer source push; it is not a pass/fail result for the later code.
+- No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK, PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
