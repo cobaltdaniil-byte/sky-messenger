@@ -9,7 +9,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const STORAGE_KEY_BYTES: usize = 32;
 
@@ -719,6 +719,78 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_encrypt
     }
 }
 
+
+/// Encrypt and durably stage an outgoing message with the same ratchet transaction.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_encryptApplicationMessageAndStageOutbox(
+    mut env: JNIEnv<'_>, _class: JClass<'_>, path: JString<'_>, key: JByteArray<'_>,
+    callback: JObject<'_>, conversation_id: JString<'_>, client_message_id: JString<'_>,
+    sender_public_id: JString<'_>, created_at: jlong, group_id: JByteArray<'_>,
+    plaintext: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let conversation_id: String = match env.get_string(&conversation_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_conversation_id_invalid"),
+    };
+    let client_message_id: String = match env.get_string(&client_message_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_client_message_id_invalid"),
+    };
+    let sender_public_id: String = match env.get_string(&sender_public_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_sender_public_id_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(v) => v, Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let mut group_id_bytes = match env.convert_byte_array(&group_id) {
+        Ok(v) => v,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_group_id_invalid"); },
+    };
+    let mut plaintext_bytes = match env.convert_byte_array(&plaintext) {
+        Ok(v) => v,
+        Err(_) => {
+            key_bytes.zeroize();
+            group_id_bytes.zeroize();
+            return fail(&mut env, "mls_application_plaintext_invalid");
+        },
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = Zeroizing::new([0u8; STORAGE_KEY_BYTES]);
+        storage_key.copy_from_slice(&key_bytes);
+        let signer = crate::keystore_signer::AndroidKeyStoreSigner::new(&mut env, callback)?;
+        crate::group::encrypt_application_message_and_stage_outbox(
+            &path, &storage_key, &conversation_id, &client_message_id,
+            &sender_public_id, created_at as i64, &group_id_bytes, &signer, &plaintext_bytes,
+        )
+    }));
+    key_bytes.zeroize();
+    group_id_bytes.zeroize();
+    plaintext_bytes.zeroize();
+    match result {
+        Ok(Ok(mut encoded)) => {
+            let output = match env.byte_array_from_slice(&encoded) {
+                Ok(v) => v,
+                Err(_) => {
+                    encoded.zeroize();
+                    return fail(&mut env, "mls_outgoing_ciphertext_output_failed");
+                }
+            };
+            encoded.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(code)) => fail(&mut env, &code),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
+
 /// Authenticates and decrypts one application message; caller must erase returned plaintext.
 #[no_mangle]
 pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decryptApplicationMessage(
@@ -792,6 +864,122 @@ fn append_u32_bytes(frame: &mut Vec<u8>, value: &[u8]) -> Result<(), String> {
     frame.extend_from_slice(&len.to_be_bytes());
     frame.extend_from_slice(value);
     Ok(())
+}
+
+
+fn encode_pending_mls_outgoing_frame(
+    mut items: Vec<crate::storage::SkyPendingMlsOutgoingMessage>,
+) -> Result<Vec<u8>, String> {
+    if items.len() > 50 {
+        return Err("mls_outgoing_outbox_limit_invalid".to_owned());
+    }
+    let mut frame = Vec::new();
+    frame.extend_from_slice(b"SKYO1");
+    frame.extend_from_slice(&(items.len() as u32).to_be_bytes());
+    for item in items.iter_mut() {
+        if item.ciphertext.is_empty() || item.ciphertext.len() > 256 * 1024 {
+            return Err("mls_outgoing_outbox_record_invalid".to_owned());
+        }
+        // Expose only the retry identity and opaque ciphertext to Kotlin.
+        // Plaintext stays inside SQLCipher and is loaded only during promotion.
+        append_u32_bytes(&mut frame, item.client_message_id.as_bytes())?;
+        append_u32_bytes(&mut frame, &item.ciphertext)?;
+        item.group_id.zeroize();
+        item.ciphertext.zeroize();
+        item.plaintext.zeroize();
+    }
+    Ok(frame)
+}
+
+/// Load the oldest pending outgoing ciphertexts from SQLCipher.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_loadPendingMlsOutgoingMessages(
+    mut env: JNIEnv<'_>, _class: JClass<'_>, path: JString<'_>, key: JByteArray<'_>,
+    conversation_id: JString<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let conversation_id: String = match env.get_string(&conversation_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_conversation_id_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(v) => v, Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let pending = crate::storage::load_pending_mls_outgoing(
+            &path, &storage_key, &conversation_id, 50,
+        );
+        storage_key.zeroize();
+        encode_pending_mls_outgoing_frame(pending?)
+    }));
+    key_bytes.zeroize();
+    match result {
+        Ok(Ok(mut frame)) => {
+            let output = match env.byte_array_from_slice(&frame) {
+                Ok(v) => v,
+                Err(_) => {
+                    frame.zeroize();
+                    return fail(&mut env, "mls_outgoing_outbox_frame_output_failed");
+                }
+            };
+            frame.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(code)) => fail(&mut env, &code),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
+
+/// Complete an outgoing row only after the existing VDS transport accepts it.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_completePendingMlsOutgoingMessage(
+    mut env: JNIEnv<'_>, _class: JClass<'_>, path: JString<'_>, key: JByteArray<'_>,
+    conversation_id: JString<'_>, client_message_id: JString<'_>,
+) -> jboolean {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        0
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let conversation_id: String = match env.get_string(&conversation_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_conversation_id_invalid"),
+    };
+    let client_message_id: String = match env.get_string(&client_message_id) {
+        Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_client_message_id_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(v) => v, Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let completed = crate::storage::complete_pending_mls_outgoing(
+            &path, &storage_key, &conversation_id, &client_message_id,
+        );
+        storage_key.zeroize();
+        completed
+    }));
+    key_bytes.zeroize();
+    match result {
+        Ok(Ok(())) => 1,
+        Ok(Err(code)) => fail(&mut env, &code),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
 }
 
 fn encode_pending_validation_frame(

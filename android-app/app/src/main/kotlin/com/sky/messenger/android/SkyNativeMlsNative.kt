@@ -76,6 +76,37 @@ internal object SkyNativeMlsNative {
         plaintext: ByteArray,
     ): ByteArray
 
+    /** Encrypts and atomically stages a send with the MLS ratchet update. */
+    @JvmStatic
+    external fun encryptApplicationMessageAndStageOutbox(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        signerCallback: Any,
+        conversationId: String,
+        clientMessageId: String,
+        senderPublicId: String,
+        createdAt: Long,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): ByteArray
+
+    /** Loads the oldest staged outgoing messages as one strict SKYO1 frame. */
+    @JvmStatic
+    external fun loadPendingMlsOutgoingMessages(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        conversationId: String,
+    ): ByteArray
+
+    /** Promotes a server-accepted outbox item to local history and removes its queue row. */
+    @JvmStatic
+    external fun completePendingMlsOutgoingMessage(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        conversationId: String,
+        clientMessageId: String,
+    ): Boolean
+
     /** Authenticates/decrypts one MLS application message. Caller must erase plaintext. */
     @JvmStatic
     external fun decryptApplicationMessage(

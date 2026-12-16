@@ -85,14 +85,23 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
         text: String,
     ): SkyNativeMlsOutgoingMessage {
         require(text.isNotBlank()) { "mls_message_empty" }
+        // Never advance the sender ratchet for a new message while an older
+        // ciphertext is still awaiting idempotent transport acceptance.
+        flushPendingOutgoing(accountPublicId, conversation.id)
+
+        val clientMessageId = UUID.randomUUID().toString()
+        val createdAt = System.currentTimeMillis()
         val plaintext = text.toByteArray(Charsets.UTF_8)
         var groupId: ByteArray? = null
         var ciphertext: ByteArray? = null
         try {
             groupId = stores.loadConversationGroupMapping(accountPublicId, conversation.id)
                 ?: throw SkyNativeMlsKeyPackageException("mls_conversation_not_initialized")
-            ciphertext = stores.encryptApplicationMessage(accountPublicId, groupId, plaintext)
-            val clientMessageId = UUID.randomUUID().toString()
+            // Ratchet advancement and outbox persistence are one SQLCipher transaction.
+            ciphertext = stores.encryptApplicationMessageAndStageOutbox(
+                accountPublicId, conversation.id, clientMessageId, accountPublicId,
+                createdAt, groupId, plaintext,
+            )
             val delivery = transport.sendDelivery(
                 accountPublicId = accountPublicId,
                 conversationId = conversation.id,
@@ -100,10 +109,10 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 clientMessageId = clientMessageId,
                 payload = ciphertext,
             )
-            // Persist only after the existing transport confirms acceptance.
-            stores.saveConversationMessage(
-                accountPublicId, conversation.id, clientMessageId, accountPublicId,
-                System.currentTimeMillis(), plaintext,
+            // The completion transaction moves plaintext into local history and
+            // removes the queue row only after the server's acceptance response.
+            stores.completePendingMlsOutgoingMessage(
+                accountPublicId, conversation.id, clientMessageId,
             )
             return SkyNativeMlsOutgoingMessage(clientMessageId, delivery)
         } finally {
@@ -124,6 +133,10 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
     ): SkyNativeMlsReceiveResult {
         val cursorKey = accountPublicId + ":" + conversation.id
         var quarantinedCount = 0
+
+        // Resume persisted ciphertexts before polling more deliveries or
+        // encrypting later messages; each retry reuses its original ID and bytes.
+        flushPendingOutgoing(accountPublicId, conversation.id)
 
         // Recover joined Welcomes first. Group state, mapping and the pending
         // ACK marker were committed together; acknowledged markers are retained
@@ -216,6 +229,40 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
             stores.loadConversationMessages(accountPublicId, conversation.id, 500),
             quarantinedCount,
         )
+    }
+
+
+    /**
+     * Retries durable sender outbox entries in ratchet order. A failure leaves
+     * the current and later rows intact; previously accepted rows are completed
+     * atomically into history. No plaintext is sent over the transport.
+     */
+    private fun flushPendingOutgoing(accountPublicId: String, conversationId: String) {
+        while (true) {
+            val pending = stores.loadPendingMlsOutgoingMessages(accountPublicId, conversationId)
+            if (pending.isEmpty()) return
+            try {
+                for (item in pending) {
+                    try {
+                        transport.sendDelivery(
+                            accountPublicId = accountPublicId,
+                            conversationId = conversationId,
+                            packetType = "application",
+                            clientMessageId = item.clientMessageId,
+                            payload = item.ciphertext,
+                        )
+                        stores.completePendingMlsOutgoingMessage(
+                            accountPublicId, conversationId, item.clientMessageId,
+                        )
+                    } finally {
+                        item.erase()
+                    }
+                }
+            } finally {
+                // erase() is deliberately idempotent for rows already processed.
+                pending.forEach { it.erase() }
+            }
+        }
     }
 
     private fun receiveApplicationDelivery(

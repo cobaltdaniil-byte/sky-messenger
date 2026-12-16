@@ -596,6 +596,25 @@ pub struct SkyStoredMessage {
     pub plaintext: Vec<u8>,
 }
 
+/// An outgoing application message staged atomically with the sender's MLS ratchet.
+/// Ciphertext is retried verbatim under the same idempotency key until accepted.
+pub struct SkyPendingMlsOutgoingMessage {
+    pub client_message_id: String,
+    pub sender_public_id: String,
+    pub created_at: i64,
+    pub group_id: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    pub plaintext: Vec<u8>,
+}
+
+impl Drop for SkyPendingMlsOutgoingMessage {
+    fn drop(&mut self) {
+        self.group_id.zeroize();
+        self.ciphertext.zeroize();
+        self.plaintext.zeroize();
+    }
+}
+
 /// A message whose MLS ratchet was advanced atomically with this SQLCipher row,
 /// but whose sender credential has not yet been accepted by the device registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -667,6 +686,19 @@ const HISTORY_SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS sky_mls_conversation_messages_order
         ON sky_mls_conversation_messages(conversation_id, created_at, client_message_id);
+
+    CREATE TABLE IF NOT EXISTS sky_mls_outgoing_outbox (
+        conversation_id TEXT NOT NULL,
+        client_message_id TEXT NOT NULL,
+        sender_public_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        group_id BLOB NOT NULL,
+        ciphertext BLOB NOT NULL,
+        plaintext BLOB NOT NULL,
+        PRIMARY KEY (conversation_id, client_message_id)
+    );
+    CREATE INDEX IF NOT EXISTS sky_mls_outgoing_outbox_order
+        ON sky_mls_outgoing_outbox(conversation_id, created_at, client_message_id);
 
     CREATE TABLE IF NOT EXISTS sky_mls_pending_validation (
         conversation_id TEXT NOT NULL,
@@ -1117,6 +1149,210 @@ pub fn delete_pending_mls_validation_after_ack(
         |row| row.get(0),
     ).optional().map_err(|_| "mls_pending_validation_delete_read_failed".to_owned())?;
     if exists.is_none() { Ok(()) } else { Err("mls_pending_validation_not_acknowledgeable".to_owned()) }
+}
+
+
+fn validate_pending_mls_outgoing(
+    item: &SkyPendingMlsOutgoingMessage,
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(&item.client_message_id)
+        || !crate::key_package::valid_account_id(&item.sender_public_id)
+        || item.created_at < 0
+        || item.group_id.is_empty()
+        || item.group_id.len() > 256
+        || item.ciphertext.is_empty()
+        || item.ciphertext.len() > 256 * 1024
+        || item.plaintext.is_empty()
+        || item.plaintext.len() > 64 * 1024
+    {
+        return Err("mls_outgoing_outbox_record_invalid".to_owned());
+    }
+    validate_serialized_group_id(&item.group_id)
+}
+
+pub(crate) fn find_pending_mls_outgoing_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+    client_message_id: &str,
+) -> Result<Option<SkyPendingMlsOutgoingMessage>, String> {
+    if !crate::key_package::valid_uuid(conversation_id)
+        || !crate::key_package::valid_uuid(client_message_id)
+    {
+        return Err("mls_outgoing_outbox_query_invalid".to_owned());
+    }
+    let found = connection.query_row(
+        "SELECT client_message_id, sender_public_id, created_at, group_id, ciphertext, plaintext
+         FROM sky_mls_outgoing_outbox
+         WHERE conversation_id = ?1 AND client_message_id = ?2",
+        params![conversation_id, client_message_id],
+        |row| Ok(SkyPendingMlsOutgoingMessage {
+            client_message_id: row.get(0)?,
+            sender_public_id: row.get(1)?,
+            created_at: row.get(2)?,
+            group_id: row.get(3)?,
+            ciphertext: row.get(4)?,
+            plaintext: row.get(5)?,
+        }),
+    ).optional().map_err(|_| "mls_outgoing_outbox_read_failed".to_owned())?;
+    if let Some(item) = found.as_ref() {
+        validate_pending_mls_outgoing(item)?;
+    }
+    Ok(found)
+}
+
+pub(crate) fn insert_pending_mls_outgoing_on_connection(
+    connection: &Connection,
+    conversation_id: &str,
+    item: &SkyPendingMlsOutgoingMessage,
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id) {
+        return Err("mls_conversation_id_invalid".to_owned());
+    }
+    validate_pending_mls_outgoing(item)?;
+    let outstanding: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sky_mls_outgoing_outbox WHERE conversation_id = ?1",
+        [conversation_id],
+        |row| row.get(0),
+    ).map_err(|_| "mls_outgoing_outbox_count_failed".to_owned())?;
+    if outstanding >= 500 {
+        return Err("mls_outgoing_outbox_full".to_owned());
+    }
+    connection.execute(
+        "INSERT INTO sky_mls_outgoing_outbox
+         (conversation_id, client_message_id, sender_public_id, created_at, group_id, ciphertext, plaintext)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(conversation_id, client_message_id) DO NOTHING",
+        params![
+            conversation_id, item.client_message_id, item.sender_public_id, item.created_at,
+            item.group_id, item.ciphertext, item.plaintext
+        ],
+    ).map_err(|_| "mls_outgoing_outbox_stage_failed".to_owned())?;
+    let stored = find_pending_mls_outgoing_on_connection(
+        connection, conversation_id, &item.client_message_id,
+    )?.ok_or_else(|| "mls_outgoing_outbox_record_missing".to_owned())?;
+    if stored.sender_public_id != item.sender_public_id
+        || stored.created_at != item.created_at
+        || stored.group_id != item.group_id
+        || stored.ciphertext != item.ciphertext
+        || stored.plaintext != item.plaintext
+    {
+        return Err("mls_outgoing_outbox_id_conflict".to_owned());
+    }
+    Ok(())
+}
+
+/// Load a bounded oldest-first batch of ciphertexts awaiting server acceptance.
+pub fn load_pending_mls_outgoing(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    limit: usize,
+) -> Result<Vec<SkyPendingMlsOutgoingMessage>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) || limit == 0 || limit > 50 {
+        return Err("mls_outgoing_outbox_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let mut statement = connection.prepare(
+        "SELECT client_message_id, sender_public_id, created_at, group_id, ciphertext, plaintext
+         FROM sky_mls_outgoing_outbox
+         WHERE conversation_id = ?1
+         ORDER BY created_at ASC, client_message_id ASC LIMIT ?2"
+    ).map_err(|_| "mls_outgoing_outbox_query_prepare_failed".to_owned())?;
+    let rows = statement.query_map(params![conversation_id, limit as i64], |row| {
+        Ok(SkyPendingMlsOutgoingMessage {
+            client_message_id: row.get(0)?,
+            sender_public_id: row.get(1)?,
+            created_at: row.get(2)?,
+            group_id: row.get(3)?,
+            ciphertext: row.get(4)?,
+            plaintext: row.get(5)?,
+        })
+    }).map_err(|_| "mls_outgoing_outbox_query_failed".to_owned())?;
+    let mut items = Vec::new();
+    for row in rows {
+        let item = row.map_err(|_| "mls_outgoing_outbox_row_invalid".to_owned())?;
+        validate_pending_mls_outgoing(&item)?;
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// Atomically makes an accepted outgoing message visible in history and removes
+/// its outbox row. A retry after a committed transaction is idempotent.
+pub fn complete_pending_mls_outgoing(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    client_message_id: &str,
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id)
+        || !crate::key_package::valid_uuid(client_message_id)
+    {
+        return Err("mls_outgoing_outbox_transition_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    connection.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|_| "mls_outgoing_outbox_transaction_begin_failed".to_owned())?;
+    let result = (|| {
+        if let Some(mut pending) = find_pending_mls_outgoing_on_connection(
+            &connection, conversation_id, client_message_id,
+        )? {
+            let mut message = SkyStoredMessage {
+                client_message_id: pending.client_message_id.clone(),
+                sender_public_id: pending.sender_public_id.clone(),
+                created_at: pending.created_at,
+                plaintext: pending.plaintext.clone(),
+            };
+            let saved = save_conversation_message_on_connection(&connection, conversation_id, &message);
+            message.plaintext.zeroize();
+            saved?;
+            let deleted = connection.execute(
+                "DELETE FROM sky_mls_outgoing_outbox
+                 WHERE conversation_id = ?1 AND client_message_id = ?2",
+                params![conversation_id, client_message_id],
+            ).map_err(|_| "mls_outgoing_outbox_delete_failed".to_owned())?;
+            if deleted != 1 {
+                return Err("mls_outgoing_outbox_transition_conflict".to_owned());
+            }
+            pending.plaintext.zeroize();
+            pending.ciphertext.zeroize();
+            pending.group_id.zeroize();
+            Ok(())
+        } else {
+            let stored: Option<(String, i64, Vec<u8>)> = connection.query_row(
+                "SELECT sender_public_id, created_at, plaintext
+                 FROM sky_mls_conversation_messages
+                 WHERE conversation_id = ?1 AND client_message_id = ?2",
+                params![conversation_id, client_message_id],
+                |row| Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                )),
+            ).optional().map_err(|_| "mls_outgoing_history_read_failed".to_owned())?;
+            match stored {
+                Some((_sender, _created_at, mut plaintext)) => {
+                    plaintext.zeroize();
+                    Ok(())
+                }
+                None => Err("mls_outgoing_outbox_record_missing".to_owned()),
+            }
+        }
+    })();
+    match result {
+        Ok(()) => {
+            if connection.execute_batch("COMMIT").is_err() {
+                let _ = connection.execute_batch("ROLLBACK");
+                Err("mls_outgoing_outbox_transaction_commit_failed".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
 }
 
 fn open_history_connection(path: &str, key: &[u8; 32]) -> Result<Connection, String> {

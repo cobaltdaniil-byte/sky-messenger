@@ -1,10 +1,11 @@
 use crate::{
     key_package::{encode_base64url_no_pad, valid_account_id, valid_fingerprint, valid_uuid, validate_device_key_package},
     storage::{
-        find_mls_welcome_delivery_on_connection, insert_pending_mls_validation_on_connection,
+        find_mls_welcome_delivery_on_connection, find_pending_mls_outgoing_on_connection,
+        insert_pending_mls_outgoing_on_connection, insert_pending_mls_validation_on_connection,
         insert_pending_mls_welcome_ack_on_connection, load_conversation_group_mapping_on_connection,
         save_conversation_group_mapping_on_connection, with_transactional_provider,
-        SkyMlsSqliteProvider, SkyPendingMlsValidation,
+        SkyMlsSqliteProvider, SkyPendingMlsOutgoingMessage, SkyPendingMlsValidation,
     },
 };
 use openmls::prelude::{
@@ -279,6 +280,98 @@ pub fn encrypt_application_message<S: Signer>(
         return Err("mls_application_ciphertext_size_invalid".to_owned());
     }
     Ok(encoded)
+}
+
+
+/// Encrypt one outgoing message and stage its ciphertext/plaintext in SQLCipher
+/// in the same transaction as the OpenMLS sender-ratchet update. Repeating the
+/// same client ID returns the exact staged ciphertext without advancing again.
+pub fn encrypt_application_message_and_stage_outbox<S: Signer>(
+    path: &str,
+    storage_key: &[u8; 32],
+    conversation_id: &str,
+    client_message_id: &str,
+    sender_public_id: &str,
+    created_at: i64,
+    group_id_bytes: &[u8],
+    signer: &S,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if !valid_uuid(conversation_id)
+        || !valid_uuid(client_message_id)
+        || !valid_account_id(sender_public_id)
+        || created_at < 0
+        || plaintext.is_empty()
+        || plaintext.len() > 64 * 1024
+    {
+        return Err("mls_outgoing_message_invalid".to_owned());
+    }
+    let parsed_group_id = parse_group_id(group_id_bytes)?;
+    with_transactional_provider(path, storage_key, |provider, connection| {
+        if let Some(existing) = find_pending_mls_outgoing_on_connection(
+            connection, conversation_id, client_message_id,
+        )? {
+            if existing.sender_public_id != sender_public_id
+                || existing.created_at != created_at
+                || existing.group_id.as_slice() != group_id_bytes
+                || existing.plaintext.as_slice() != plaintext
+            {
+                return Err("mls_outgoing_outbox_id_conflict".to_owned());
+            }
+            return Ok(existing.ciphertext.clone());
+        }
+        // Keep only one unaccepted sender-ratchet step per conversation. This
+        // prevents parallel UI sends from staging a later MLS epoch before an
+        // earlier ciphertext has been accepted by transport.
+        let pending_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM sky_mls_outgoing_outbox WHERE conversation_id = ?1",
+            [conversation_id],
+            |row| row.get(0),
+        ).map_err(|_| "mls_outgoing_outbox_count_failed".to_owned())?;
+        if pending_count != 0 {
+            return Err("mls_outgoing_message_pending".to_owned());
+        }
+        let already_completed: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM sky_mls_conversation_messages
+             WHERE conversation_id = ?1 AND client_message_id = ?2",
+            rusqlite::params![conversation_id, client_message_id],
+            |row| row.get(0),
+        ).map_err(|_| "mls_outgoing_history_lookup_failed".to_owned())?;
+        if already_completed != 0 {
+            return Err("mls_outgoing_message_id_already_completed".to_owned());
+        }
+        let mapping = load_conversation_group_mapping_on_connection(connection, conversation_id)?
+            .ok_or_else(|| "mls_conversation_not_initialized".to_owned())?;
+        if mapping.as_slice() != group_id_bytes {
+            return Err("mls_conversation_group_mapping_conflict".to_owned());
+        }
+        let mut group = MlsGroup::load(provider.storage(), &parsed_group_id)
+            .map_err(|_| "mls_group_load_failed".to_owned())?
+            .ok_or_else(|| "mls_group_not_found".to_owned())?;
+        let message = group.create_message(provider, signer, plaintext)
+            .map_err(|_| "mls_application_encrypt_failed".to_owned())?;
+        let mut ciphertext = message.tls_serialize_detached()
+            .map_err(|_| "mls_application_serialization_failed".to_owned())?;
+        if ciphertext.is_empty() || ciphertext.len() > 256 * 1024 {
+            ciphertext.zeroize();
+            return Err("mls_application_ciphertext_size_invalid".to_owned());
+        }
+        let pending = SkyPendingMlsOutgoingMessage {
+            client_message_id: client_message_id.to_owned(),
+            sender_public_id: sender_public_id.to_owned(),
+            created_at,
+            group_id: group_id_bytes.to_vec(),
+            ciphertext: ciphertext.clone(),
+            plaintext: plaintext.to_vec(),
+        };
+        if let Err(error) = insert_pending_mls_outgoing_on_connection(
+            connection, conversation_id, &pending,
+        ) {
+            ciphertext.zeroize();
+            return Err(error);
+        }
+        Ok(ciphertext)
+    })
 }
 
 /// Authenticates and decrypts one MLS application message. Replays and
@@ -782,6 +875,80 @@ mod tests {
         assert_eq!(visible[0].client_message_id, pending_client_message_id);
         assert_eq!(visible[0].sender_public_id, "123456789");
         assert_eq!(visible[0].plaintext, pending_text);
+
+        // Outgoing encryption and its retry record must commit atomically.
+        let outbox_conversation = "923e4567-e89b-42d3-a456-426614174000";
+        let outbox_message_id = "a23e4567-e89b-42d3-a456-426614174000";
+        let outbox_created_at = 1_800_000_000_321;
+        let outbox_plaintext = b"Crash-safe outgoing MLS message";
+        crate::storage::save_conversation_group_mapping(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, &group_id,
+        ).expect("bind Alice's outgoing conversation to the existing MLS group");
+        let mut outbox_ciphertext = encrypt_application_message_and_stage_outbox(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation,
+            outbox_message_id, "123456789", outbox_created_at,
+            &group_id, &alice_signer, outbox_plaintext,
+        ).expect("encrypt and durably stage outgoing MLS message");
+        let mut retried_outbox_ciphertext = encrypt_application_message_and_stage_outbox(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation,
+            outbox_message_id, "123456789", outbox_created_at,
+            &group_id, &alice_signer, outbox_plaintext,
+        ).expect("retry must reuse the exact staged ciphertext");
+        assert_eq!(retried_outbox_ciphertext, outbox_ciphertext);
+        assert_eq!(
+            encrypt_application_message_and_stage_outbox(
+                alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation,
+                "b23e4567-e89b-42d3-a456-426614174000", "123456789",
+                outbox_created_at + 1, &group_id, &alice_signer, b"later message",
+            ).unwrap_err(),
+            "mls_outgoing_message_pending",
+            "a later message must not advance the sender ratchet before the older one is accepted",
+        );
+        let queued = crate::storage::load_pending_mls_outgoing(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, 50,
+        ).expect("load durable outgoing outbox");
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].client_message_id, outbox_message_id);
+        assert_eq!(queued[0].sender_public_id, "123456789");
+        assert_eq!(queued[0].created_at, outbox_created_at);
+        assert_eq!(queued[0].ciphertext, outbox_ciphertext);
+        assert_eq!(queued[0].plaintext, outbox_plaintext);
+        let mut outbox_recovered = decrypt_application_message(
+            bob_path.to_str().unwrap(), &TEST_KEY, &bob_group_id, &outbox_ciphertext,
+        ).expect("recipient decrypts the staged ciphertext");
+        assert_eq!(outbox_recovered, outbox_plaintext);
+        crate::storage::complete_pending_mls_outgoing(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, outbox_message_id,
+        ).expect("promote accepted outgoing message into history");
+        crate::storage::complete_pending_mls_outgoing(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, outbox_message_id,
+        ).expect("completion retry is idempotent");
+        assert!(crate::storage::load_pending_mls_outgoing(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, 50,
+        ).expect("outbox empty after completion").is_empty());
+        let mut outbox_history = crate::storage::load_conversation_messages(
+            alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation, 50,
+        ).expect("load locally accepted outgoing history");
+        assert_eq!(outbox_history.len(), 1);
+        assert_eq!(outbox_history[0].client_message_id, outbox_message_id);
+        assert_eq!(outbox_history[0].sender_public_id, "123456789");
+        assert_eq!(outbox_history[0].created_at, outbox_created_at);
+        assert_eq!(outbox_history[0].plaintext, outbox_plaintext);
+        assert_eq!(
+            encrypt_application_message_and_stage_outbox(
+                alice_path.to_str().unwrap(), &TEST_KEY, outbox_conversation,
+                outbox_message_id, "123456789", outbox_created_at,
+                &group_id, &alice_signer, outbox_plaintext,
+            ).unwrap_err(),
+            "mls_outgoing_message_id_already_completed",
+            "a completed client message ID must never encrypt a second MLS packet",
+        );
+        drop(queued);
+        outbox_ciphertext.zeroize();
+        retried_outbox_ciphertext.zeroize();
+        outbox_recovered.zeroize();
+        outbox_history.iter_mut().for_each(|message| message.plaintext.zeroize());
+
         pending_ciphertext.zeroize();
         fs::remove_file(alice_path).expect("remove isolated Alice test store");
         fs::remove_file(bob_path).expect("remove isolated Bob test store");

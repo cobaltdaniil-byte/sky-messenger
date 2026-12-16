@@ -257,6 +257,47 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         )
     }
 
+    /** Encrypts and stages ciphertext/plaintext atomically with the MLS sender ratchet. */
+    @Synchronized
+    fun encryptApplicationMessageAndStageOutbox(
+        accountPublicId: String,
+        conversationId: String,
+        clientMessageId: String,
+        senderPublicId: String,
+        createdAt: Long,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): ByteArray = withRegisteredSigner(accountPublicId) { store, _, _, _, storageKey, callback ->
+        SkyNativeMlsNative.encryptApplicationMessageAndStageOutbox(
+            store.databasePath, storageKey, callback, conversationId, clientMessageId,
+            senderPublicId, createdAt, groupId, plaintext,
+        )
+    }
+
+    /** Returns the oldest staged ciphertexts; each returned byte buffer must be erased. */
+    @Synchronized
+    fun loadPendingMlsOutgoingMessages(
+        accountPublicId: String,
+        conversationId: String,
+    ): List<SkyNativeMlsPendingOutgoingMessage> = withStorageKey(accountPublicId) { store, storageKey ->
+        val frame = SkyNativeMlsNative.loadPendingMlsOutgoingMessages(
+            store.databasePath, storageKey, conversationId,
+        )
+        SkyNativeMlsOutgoingQueueFrame.decodeAndErase(frame)
+    }
+
+    /** Completes a staged send only after the VDS confirms acceptance. */
+    @Synchronized
+    fun completePendingMlsOutgoingMessage(
+        accountPublicId: String,
+        conversationId: String,
+        clientMessageId: String,
+    ) = withStorageKey(accountPublicId) { store, storageKey ->
+        check(SkyNativeMlsNative.completePendingMlsOutgoingMessage(
+            store.databasePath, storageKey, conversationId, clientMessageId,
+        )) { "mls_outgoing_outbox_completion_failed" }
+    }
+
     /** Decrypts one incoming MLS application message. Caller must erase returned plaintext. */
     @Synchronized
     fun decryptApplicationMessage(
