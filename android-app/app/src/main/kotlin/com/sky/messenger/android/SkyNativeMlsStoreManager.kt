@@ -180,20 +180,28 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         accountPublicId: String,
         recipient: SkyNativeMlsClaimedKeyPackage,
     ): ByteArray = withRegisteredSigner(accountPublicId) { store, identity, publicKey, fingerprint, storageKey, callback ->
-        SkyNativeMlsNative.createGroupAndAddMember(
-            store.databasePath,
-            storageKey,
-            callback,
-            accountPublicId,
-            identity.deviceId,
-            fingerprint,
-            publicKey,
-            recipient.descriptor.ownerPublicId,
-            recipient.descriptor.deviceId,
-            recipient.descriptor.signingKeyFingerprint,
-            Base64.decode(recipient.descriptor.signingPublicKey, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
-            recipient.payload,
+        val recipientPublicKey = Base64.decode(
+            recipient.descriptor.signingPublicKey,
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
         )
+        try {
+            SkyNativeMlsNative.createGroupAndAddMember(
+                store.databasePath,
+                storageKey,
+                callback,
+                accountPublicId,
+                identity.deviceId,
+                fingerprint,
+                publicKey,
+                recipient.descriptor.ownerPublicId,
+                recipient.descriptor.deviceId,
+                recipient.descriptor.signingKeyFingerprint,
+                recipientPublicKey,
+                recipient.payload,
+            )
+        } finally {
+            recipientPublicKey.fill(0)
+        }
     }
 
     /** Joins an incoming recipient-only Welcome and persists the new group state. */
@@ -226,6 +234,23 @@ internal class SkyNativeMlsStoreManager(context: Context) {
             store.databasePath, storageKey, groupId, ciphertext,
         )
     }
+
+    /** Saves the local immutable conversation-to-MLS-group binding. */
+    @Synchronized
+    fun saveConversationGroupMapping(accountPublicId: String, conversationId: String, groupId: ByteArray) {
+        withStorageKey(accountPublicId) { store, storageKey ->
+            check(SkyNativeMlsNative.saveConversationGroupMapping(
+                store.databasePath, storageKey, conversationId, groupId,
+            )) { "mls_conversation_group_mapping_save_failed" }
+        }
+    }
+
+    /** Loads the local MLS group ID for a conversation, if it has been joined or created. */
+    @Synchronized
+    fun loadConversationGroupMapping(accountPublicId: String, conversationId: String): ByteArray? =
+        withStorageKey(accountPublicId) { store, storageKey ->
+            SkyNativeMlsNative.loadConversationGroupMapping(store.databasePath, storageKey, conversationId)
+        }
 
     private fun <T> withStorageKey(
         accountPublicId: String,
