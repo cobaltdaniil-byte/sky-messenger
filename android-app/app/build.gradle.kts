@@ -34,6 +34,7 @@ android {
         versionName = "2.0.4"
         manifestPlaceholders["appLabel"] = "SKY MESSENGER"
         buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -73,4 +74,7 @@ dependencies {
     // The native application intentionally has no Capacitor or WebView dependency.
     implementation("com.google.code.gson:gson:2.15.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
