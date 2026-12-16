@@ -3,7 +3,7 @@ use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
 use serde::{de::DeserializeOwned, Serialize};
-use rusqlite::{OpenFlags, OptionalExtension};
+use rusqlite::{params, OpenFlags, OptionalExtension};
 use std::fmt::Write as FmtWrite;
 use std::fs::OpenOptions;
 use std::path::Path;
@@ -280,6 +280,105 @@ impl OpenMlsProvider for SkyMlsSqliteProvider {
     fn rand(&self) -> &Self::RandProvider {
         &self.crypto
     }
+}
+
+
+/// Persist the conversation-to-MLS-group binding inside the same SQLCipher file.
+/// Existing mappings are immutable: a different group ID is never silently substituted.
+pub fn save_conversation_group_mapping(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+    group_id: &[u8],
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id) {
+        return Err("mls_conversation_id_invalid".to_owned());
+    }
+    if group_id.is_empty() || group_id.len() > 256 {
+        return Err("mls_group_id_invalid".to_owned());
+    }
+    let mut group_input = group_id;
+    let _parsed_group = openmls::prelude::GroupId::tls_deserialize(&mut group_input)
+        .map_err(|_| "mls_group_id_invalid".to_owned())?;
+    if !group_input.is_empty() {
+        return Err("mls_group_id_trailing_bytes".to_owned());
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
+    SkyMlsSqliteProvider::apply_key(&connection, key)?;
+    SkyMlsSqliteProvider::validate_sqlcipher(&connection)?;
+    let version: i64 = connection.query_row(
+        "SELECT format_version FROM sky_mls_storage_meta WHERE id = 1",
+        [], |row| row.get(0),
+    ).map_err(|_| "storage_marker_missing_or_unreadable".to_owned())?;
+    if version != SKY_STORAGE_FORMAT_VERSION {
+        return Err("storage_format_version_unsupported".to_owned());
+    }
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sky_mls_conversation_groups (
+            conversation_id TEXT PRIMARY KEY NOT NULL,
+            group_id BLOB NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        );",
+    ).map_err(|_| "mls_conversation_group_schema_failed".to_owned())?;
+    connection.execute(
+        "INSERT INTO sky_mls_conversation_groups (conversation_id, group_id)
+         VALUES (?1, ?2) ON CONFLICT(conversation_id) DO NOTHING",
+        params![conversation_id, group_id],
+    ).map_err(|_| "mls_conversation_group_mapping_save_failed".to_owned())?;
+    let stored: Vec<u8> = connection.query_row(
+        "SELECT group_id FROM sky_mls_conversation_groups WHERE conversation_id = ?1",
+        [conversation_id], |row| row.get(0),
+    ).map_err(|_| "mls_conversation_group_mapping_read_failed".to_owned())?;
+    if stored != group_id {
+        return Err("mls_conversation_group_mapping_conflict".to_owned());
+    }
+    Ok(())
+}
+
+/// Reads a conversation's immutable MLS group binding from the encrypted store.
+pub fn load_conversation_group_mapping(
+    path: &str,
+    key: &[u8; 32],
+    conversation_id: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) {
+        return Err("mls_conversation_id_invalid".to_owned());
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
+    SkyMlsSqliteProvider::apply_key(&connection, key)?;
+    SkyMlsSqliteProvider::validate_sqlcipher(&connection)?;
+    let version: i64 = connection.query_row(
+        "SELECT format_version FROM sky_mls_storage_meta WHERE id = 1",
+        [], |row| row.get(0),
+    ).map_err(|_| "storage_marker_missing_or_unreadable".to_owned())?;
+    if version != SKY_STORAGE_FORMAT_VERSION {
+        return Err("storage_format_version_unsupported".to_owned());
+    }
+    let table_exists: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sky_mls_conversation_groups'",
+        [], |row| row.get(0),
+    ).map_err(|_| "mls_conversation_group_schema_unreadable".to_owned())?;
+    if table_exists == 0 {
+        return Ok(None);
+    }
+    let stored = connection.query_row(
+        "SELECT group_id FROM sky_mls_conversation_groups WHERE conversation_id = ?1",
+        [conversation_id], |row| row.get::<_, Vec<u8>>(0),
+    ).optional().map_err(|_| "mls_conversation_group_mapping_read_failed".to_owned())?;
+    if let Some(bytes) = stored.as_ref() {
+        if bytes.is_empty() || bytes.len() > 256 {
+            return Err("mls_group_id_invalid".to_owned());
+        }
+        let mut input = bytes.as_slice();
+        let _parsed = openmls::prelude::GroupId::tls_deserialize(&mut input)
+            .map_err(|_| "mls_group_id_invalid".to_owned())?;
+        if !input.is_empty() {
+            return Err("mls_group_id_trailing_bytes".to_owned());
+        }
+    }
+    Ok(stored)
 }
 
 #[cfg(test)]
