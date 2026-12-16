@@ -1,7 +1,7 @@
 use crate::storage::SkyMlsSqliteProvider;
 use jni::{
     objects::{JByteArray, JClass, JObject, JString},
-    sys::{jboolean, jbyteArray, jstring},
+    sys::{jboolean, jbyteArray, jlong, jstring},
     JNIEnv,
 };
 use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
@@ -713,6 +713,93 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decrypt
                 Err(_) => { plaintext.zeroize(); return fail(&mut env, "mls_application_plaintext_output_failed"); }
             };
             plaintext.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(error)) => fail(&mut env, &error),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
+
+
+/// Stores one authenticated plaintext message inside the encrypted local history.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_saveConversationMessage(
+    mut env: JNIEnv<'_>, _class: JClass<'_>, path: JString<'_>, key: JByteArray<'_>,
+    conversation_id: JString<'_>, client_message_id: JString<'_>, sender_public_id: JString<'_>,
+    created_at: jlong, plaintext: JByteArray<'_>,
+) -> jboolean {
+    let path: String = match env.get_string(&path) { Ok(v) => v.into(), Err(_) => return 0 };
+    let conversation_id: String = match env.get_string(&conversation_id) { Ok(v) => v.into(), Err(_) => return 0 };
+    let client_message_id: String = match env.get_string(&client_message_id) { Ok(v) => v.into(), Err(_) => return 0 };
+    let sender_public_id: String = match env.get_string(&sender_public_id) { Ok(v) => v.into(), Err(_) => return 0 };
+    let mut key_bytes = match env.convert_byte_array(&key) { Ok(v) => v, Err(_) => return 0 };
+    let mut plaintext_bytes = match env.convert_byte_array(&plaintext) {
+        Ok(v) => v, Err(_) => { key_bytes.zeroize(); return 0; }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES { return Err("native_mls_storage_key_length_invalid".to_owned()); }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let message = crate::storage::SkyStoredMessage {
+            client_message_id, sender_public_id, created_at: created_at as i64,
+            plaintext: plaintext_bytes.clone(),
+        };
+        let saved = crate::storage::save_conversation_message(
+            &path, &storage_key, &conversation_id, &message,
+        );
+        storage_key.zeroize();
+        saved
+    }));
+    key_bytes.zeroize();
+    plaintext_bytes.zeroize();
+    match result { Ok(Ok(())) => 1, _ => 0 }
+}
+
+/// Returns a bounded SKYH1 binary frame of locally stored messages.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_loadConversationMessages(
+    mut env: JNIEnv<'_>, _class: JClass<'_>, path: JString<'_>, key: JByteArray<'_>,
+    conversation_id: JString<'_>, limit: jlong,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) { Ok(v) => v.into(), Err(_) => return fail(&mut env, "native_mls_database_path_invalid") };
+    let conversation_id: String = match env.get_string(&conversation_id) { Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_conversation_id_invalid") };
+    let mut key_bytes = match env.convert_byte_array(&key) { Ok(v) => v, Err(_) => return fail(&mut env, "native_mls_storage_key_invalid") };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES { return Err("native_mls_storage_key_length_invalid".to_owned()); }
+        if limit <= 0 || limit > 500 { return Err("mls_history_query_invalid".to_owned()); }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let loaded = crate::storage::load_conversation_messages(
+            &path, &storage_key, &conversation_id, limit as usize,
+        );
+        storage_key.zeroize();
+        loaded.map(|mut messages| {
+            let mut frame = b"SKYH1".to_vec();
+            frame.extend_from_slice(&(messages.len() as u32).to_be_bytes());
+            for message in &mut messages {
+                for value in [message.client_message_id.as_bytes(), message.sender_public_id.as_bytes()] {
+                    frame.extend_from_slice(&(value.len() as u32).to_be_bytes());
+                    frame.extend_from_slice(value);
+                }
+                frame.extend_from_slice(&message.created_at.to_be_bytes());
+                frame.extend_from_slice(&(message.plaintext.len() as u32).to_be_bytes());
+                frame.extend_from_slice(&message.plaintext);
+                message.plaintext.zeroize();
+            }
+            frame
+        })
+    }));
+    key_bytes.zeroize();
+    match result {
+        Ok(Ok(mut bytes)) => {
+            let output = match env.byte_array_from_slice(&bytes) {
+                Ok(value) => value, Err(_) => { bytes.zeroize(); return fail(&mut env, "mls_history_output_failed"); }
+            };
+            bytes.zeroize();
             output.into_raw()
         }
         Ok(Err(error)) => fail(&mut env, &error),
