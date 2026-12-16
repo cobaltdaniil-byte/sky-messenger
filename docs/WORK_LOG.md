@@ -3100,3 +3100,13 @@
 - Stage 10 is still open pending a real AndroidKeyStore signing test on a disposable device/emulator. Do not touch the user's live aliases, account identity, or local MLS store.
 - Stage 11 publish/list/claim remains gated. No live KeyPackage generated/published. No server/VDS/database/production, Web/PWA/desktop, PR, merge, or APK changes.
 - Next safe task: inspect the native test/device harness and available emulator CI capability; if unavailable, record the device-validation blocker and continue with isolated, non-live KeyPackage lifecycle tests. Any live publish requires explicit approval.
+
+## 2026-12-16 — Functional native chat priority and isolated MLS message round-trip
+
+- User clarified the immediate required outcome: a functional Android conversation, at minimum sending and receiving messages. Reprioritized implementation toward stages 12–14 (MLS group lifecycle, application-message encryption/decryption, history/receipts). Stage 10 device-only validation remains necessary but will not block isolated MLS engine work. Stage 11 live KeyPackage publishing remains gated.
+- Source commit `645942d8b28140fb20a5a16359450e68ac23b86f` adds a two-member OpenMLS application-message round-trip test to `android-app/native-mls/src/storage.rs`.
+- Test design: separate temporary SQLCipher databases for Alice and Bob; ephemeral software signers only; create Alice group; add Bob using an OpenMLS KeyPackage and Welcome; encrypt an application message with Alice; process and decrypt with Bob; compare exact plaintext bytes. Only temporary test DBs are removed.
+- Push CI run `49734645625` for source commit `645942d8b28140fb20a5a16359450e68ac23b86f` is in progress at the time of this log. Do not claim pass until complete.
+- This test does not yet implement production JNI group creation/join/send/receive or connect the Android composer to transport. It is an isolated engine validation step, not a finished chat.
+- No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK packaged; no PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
+- Next implementation: after CI result, build native OpenMLS group lifecycle and application-message JNI operations using the existing AndroidKeyStore signer callback and SQLCipher provider, then wire those operations into the existing authenticated MLS delivery transport and native conversation screen.
