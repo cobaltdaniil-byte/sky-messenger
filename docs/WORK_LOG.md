@@ -3158,3 +3158,15 @@
 - Native MLS conversation repository now persists outgoing messages only after transport acceptance, persists incoming plaintext only after MLS authentication and before delivery acknowledgement, and reloads history from SQLCipher when opening the conversation. The delivery cursor remains only a transport optimization.
 - Commits: `300ca2974a789517b8d5be8e11d5e7c5928aa148`, `72e1a76b9481fee2705c414b50a3a43988fcecfa`, `f50d4f2f2742477b416371ed02a297b55413a3f8`, `46a2903b90e61363cf4c644f51c10bffd1810c88`, `22cded4a9a46c4e9daa57b0f12cc54f5ea4aa398`, `b453b08278e2c7695fc311f6145785b1d99b67c0`, `e37215cd24d976b029213eaf16b094a382d09e72`.
 - Prior CI run `49743918830` passed all 12 checks, including Kotlin source compilation, for its exact earlier head `57dfa14ef04a5027a4e35df3fa532f4b9206af52`. The history changes above were committed afterward; no CI result for these newer commits has been confirmed yet. No APK was built.
+
+
+## 2026-12-16 — Native history Kotlin compile correction
+
+- Fresh native workflow run `49745242455` tested code commit `e37215cd24d976b029213eaf16b094a382d09e72`. OpenMLS/SQLCipher, OPAQUE Rust + ARM64 JNI compilation, read-only verified VDS OPAQUE pin retrieval, and the no-WebView/Capacitor guard all passed.
+- The final Gradle Kotlin compilation failed with one compiler error: `SkyNativeMlsStoreManager.kt:282:13 Unresolved reference 'SkyNativeMlsStoredHistoryMessage'`.
+- Inspected the manager and frame decoder: `SkyNativeMlsHistoryFrame.decodeAndErase()` already returns `List<SkyNativeDecryptedMlsMessage>`; the manager's declared return type was a stale/nonexistent symbol.
+- Corrected only `android-app/app/src/main/kotlin/com/sky/messenger/android/SkyNativeMlsStoreManager.kt` to return `List<SkyNativeDecryptedMlsMessage>`. Source commit: `e92c40f7220dcaecb819bb0182a71c5ee0c40421`; the commit changes exactly that one Kotlin file.
+- Confirmed the fix was read back from GitHub (blob `e1a8a2e6e0122e570aeccb0079d8e56dcfd6a23b`) and no longer contains the stale type.
+- New push-triggered native CI run `49746180947` is active for exact fix commit `e92c40f7220dcaecb819bb0182a71c5ee0c40421`. Do not mark the Kotlin compile/history block verified until the run completes successfully.
+- No APK packaging, live KeyPackage generation/publication, live AndroidKeyStore alias/account mutation, PR, merge, deployment, Web/PWA/desktop, server/VDS/database/production or `main` changes.
+- Next: verify run `49746180947`; if successful, add Kotlin unit tests for the strict SQLCipher history-frame decoder and continue with MLS control-message policy. Incoming Proposal/Commit remain unacknowledged until their authorization and state-transition rules are implemented and tested.
