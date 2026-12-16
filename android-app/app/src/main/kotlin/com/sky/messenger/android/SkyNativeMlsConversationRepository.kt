@@ -5,6 +5,11 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 
+internal data class SkyNativeMlsOutgoingMessage(
+    val clientMessageId: String,
+    val delivery: SkyNativeMlsSendResult,
+)
+
 internal data class SkyNativeDecryptedMlsMessage(
     val clientMessageId: String,
     val senderPublicId: String,
@@ -72,7 +77,7 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
         accountPublicId: String,
         conversation: SkyNativeConversation,
         text: String,
-    ): SkyNativeMlsSendResult {
+    ): SkyNativeMlsOutgoingMessage {
         require(text.isNotBlank()) { "mls_message_empty" }
         val plaintext = text.toByteArray(Charsets.UTF_8)
         var groupId: ByteArray? = null
@@ -81,13 +86,15 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
             groupId = stores.loadConversationGroupMapping(accountPublicId, conversation.id)
                 ?: throw SkyNativeMlsKeyPackageException("mls_conversation_not_initialized")
             ciphertext = stores.encryptApplicationMessage(accountPublicId, groupId, plaintext)
-            return transport.sendDelivery(
+            val clientMessageId = UUID.randomUUID().toString()
+            val delivery = transport.sendDelivery(
                 accountPublicId = accountPublicId,
                 conversationId = conversation.id,
                 packetType = "application",
-                clientMessageId = UUID.randomUUID().toString(),
+                clientMessageId = clientMessageId,
                 payload = ciphertext,
             )
+            return SkyNativeMlsOutgoingMessage(clientMessageId, delivery)
         } finally {
             plaintext.fill(0)
             groupId?.fill(0)
