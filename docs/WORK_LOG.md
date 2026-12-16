@@ -3125,3 +3125,15 @@
 - Source commit: `731e1b255bf16297b5f7a00eaf74890220fd54e0`.
 - CI run `49735201564` is running for this exact source commit. The previous run `49735118439` was cancelled by the workflow's cancel-in-progress behavior after a newer source push; it is not a pass/fail result for the later code.
 - No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK, PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
+
+## 2026-12-16 — Native MLS group engine, JNI, transport and composer wiring
+
+- Added `android-app/native-mls/src/group.rs` with native OpenMLS operations to create a group and add a validated recipient KeyPackage, join from a Welcome, encrypt application messages, and authenticate/decrypt incoming application messages. Signing is delegated to the existing AndroidKeyStore callback; group and HPKE state remains in the existing SQLCipher store.
+- Added immutable conversation-ID to MLS GroupId mapping inside the same SQLCipher database. Existing mappings cannot be silently replaced. Added an isolated persistence/conflict test.
+- Exposed group lifecycle and application-message operations through JNI and declared the matching Kotlin native methods. `SkyNativeMlsStoreManager` now provides account/device-scoped wrappers and reuses the registered device signer callback. Added a bounded `SKYMLS1` frame parser for group ID, Commit and Welcome.
+- Added an isolated Rust integration test for KeyPackage validation, group creation, Welcome join, application-message encryption/decryption, and replay rejection.
+- Added `SkyNativeMlsConversationRepository`: it claims an already-published recipient KeyPackage, creates a direct MLS group, routes the Welcome only to that recipient through the existing authenticated delivery API, encrypts outgoing application messages before transport, and processes/acks incoming Welcome/application deliveries. It does not publish this device's KeyPackage.
+- Connected the native conversation screen to MLS delivery receive, native encryption and send. The screen now renders plaintext only after successful native MLS decryption; no plaintext fallback or legacy-envelope display was added.
+- Source checkpoint containing these changes: `924d7debb6447a4f03ebd24ada5abfb6c081cf28`. The latest push-triggered CI run `49736711470` is in progress; no pass claim until it completes.
+- Known remaining work: encrypted local conversation history/restore after app restart; handling incoming MLS proposals/commits and group membership changes; disposable-device AndroidKeyStore end-to-end validation; explicit approval before any live KeyPackage publication. The current conversation path depends on the recipient already having a published KeyPackage. APK packaging remains Stage 23.
+- No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no server/VDS/database/production, Web/PWA/desktop, PR, merge, deployment, or APK changes.
