@@ -388,6 +388,7 @@ mod tests {
     use openmls_traits::crypto::OpenMlsCrypto;
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_traits::signatures::Signer;
+    use openmls::prelude::tls_codec::Serialize;
     use std::fs;
     use std::io::Read;
     use std::path::PathBuf;
@@ -754,7 +755,7 @@ mod tests {
     }
     #[test]
     fn conversation_group_mapping_is_persisted_and_never_silently_replaced() {
-        let path = test_path();
+        let path = unique_test_db_path();
         let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
             .expect("initialize isolated mapping database");
         drop(provider);
