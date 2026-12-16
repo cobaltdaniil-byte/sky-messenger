@@ -3137,3 +3137,12 @@
 - Source checkpoint containing these changes: `924d7debb6447a4f03ebd24ada5abfb6c081cf28`. The latest push-triggered CI run `49736711470` is in progress; no pass claim until it completes.
 - Known remaining work: encrypted local conversation history/restore after app restart; handling incoming MLS proposals/commits and group membership changes; disposable-device AndroidKeyStore end-to-end validation; explicit approval before any live KeyPackage publication. The current conversation path depends on the recipient already having a published KeyPackage. APK packaging remains Stage 23.
 - No live account or AndroidKeyStore alias touched; no live KeyPackage generated/published; no server/VDS/database/production, Web/PWA/desktop, PR, merge, deployment, or APK changes.
+
+
+## 2026-12-16 — OpenMLS group-engine compile correction
+
+- CI run `49736711470` exposed a compile error in `android-app/native-mls/src/group.rs`: the `OpenMlsCrypto` trait was not imported for the ciphersuite capability call, and two test-only imports were unused.
+- Corrected the import list and removed the unused imports. No MLS behavior or account/identity state was changed.
+- Fix commit: `57dfa14ef04a5027a4e35df3fa532f4b9206af52`.
+- Replacement CI run `49743918830` is running for this exact commit. OpenMLS/SQLCipher test step completed successfully; OPAQUE + ARM64 JNI compilation is currently in progress. VDS read-only and Kotlin compile steps have not yet run.
+- No live identity/AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK, PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
