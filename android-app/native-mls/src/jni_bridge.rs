@@ -721,6 +721,74 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decrypt
 }
 
 
+
+/// Decrypts an MLS application message and returns the SKYA1 sender frame.
+/// Not used by the live receive path until a durable validation retry queue exists.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decryptApplicationMessageWithSenderFrame(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    group_id: JByteArray<'_>,
+    ciphertext: JByteArray<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return fail(&mut env, "native_mls_database_path_invalid"),
+    };
+    let mut key_bytes = match env.convert_byte_array(&key) {
+        Ok(value) => value,
+        Err(_) => return fail(&mut env, "native_mls_storage_key_invalid"),
+    };
+    let mut group_id_bytes = match env.convert_byte_array(&group_id) {
+        Ok(value) => value,
+        Err(_) => { key_bytes.zeroize(); return fail(&mut env, "mls_group_id_invalid"); }
+    };
+    let mut ciphertext_bytes = match env.convert_byte_array(&ciphertext) {
+        Ok(value) => value,
+        Err(_) => {
+            key_bytes.zeroize();
+            group_id_bytes.zeroize();
+            return fail(&mut env, "mls_application_ciphertext_invalid");
+        }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES {
+            return Err("native_mls_storage_key_length_invalid".to_owned());
+        }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let decrypted = crate::group::decrypt_application_message_with_sender_frame(
+            &path, &storage_key, &group_id_bytes, &ciphertext_bytes,
+        );
+        storage_key.zeroize();
+        decrypted
+    }));
+    key_bytes.zeroize();
+    group_id_bytes.zeroize();
+    ciphertext_bytes.zeroize();
+    match result {
+        Ok(Ok(mut frame)) => {
+            let output = match env.byte_array_from_slice(&frame) {
+                Ok(value) => value,
+                Err(_) => {
+                    frame.zeroize();
+                    return fail(&mut env, "mls_authenticated_sender_frame_output_failed");
+                }
+            };
+            frame.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(error)) => fail(&mut env, &error),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
+
 /// Stores one authenticated plaintext message inside the encrypted local history.
 #[no_mangle]
 pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_saveConversationMessage(

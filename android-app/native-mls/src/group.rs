@@ -3,16 +3,26 @@ use crate::{
     storage::SkyMlsSqliteProvider,
 };
 use openmls::prelude::{
-    BasicCredential, CredentialWithKey, GroupId, KeyPackageIn, MlsGroup, MlsGroupCreateConfig,
+    BasicCredential, CredentialType, CredentialWithKey, GroupId, KeyPackageIn, MlsGroup, MlsGroupCreateConfig,
     MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, OpenMlsCrypto, ProcessedMessageContent,
-    ProtocolVersion, StagedWelcome,
+    ProtocolVersion, Sender, StagedWelcome,
 };
 use openmls::prelude::tls_codec::{Deserialize, Serialize};
 use openmls_traits::signatures::Signer;
 use openmls_traits::OpenMlsProvider;
+use serde::Deserialize as SerdeDeserialize;
 use serde::Serialize as SerdeSerialize;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
+
+#[derive(SerdeDeserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SkyDeviceCredentialOwned {
+    version: u8,
+    account_public_id: String,
+    device_id: String,
+    signing_key_fingerprint: String,
+}
 
 #[derive(SerdeSerialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,6 +242,116 @@ pub fn decrypt_application_message(
     }
 }
 
+
+
+/// Decrypts one current-epoch application message and returns a SKY-authenticated
+/// sender frame. This is deliberately not wired into the live receive/ack path:
+/// callers must durably stage the returned frame before remote registry
+/// validation so a transient network failure cannot require replaying an
+/// already-consumed MLS ratchet message.
+pub fn decrypt_application_message_with_sender_frame(
+    path: &str,
+    storage_key: &[u8; 32],
+    group_id_bytes: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if ciphertext.is_empty() || ciphertext.len() > 256 * 1024 {
+        return Err("mls_application_ciphertext_size_invalid".to_owned());
+    }
+    let provider = open_provider(path, storage_key)?;
+    let group_id = parse_group_id(group_id_bytes)?;
+    let mut group = MlsGroup::load(provider.storage(), &group_id)
+        .map_err(|_| "mls_group_load_failed".to_owned())?
+        .ok_or_else(|| "mls_group_not_found".to_owned())?;
+    let mut input = ciphertext;
+    let message = MlsMessageIn::tls_deserialize(&mut input)
+        .map_err(|_| "mls_application_deserialization_failed".to_owned())?;
+    if !input.is_empty() {
+        return Err("mls_application_trailing_bytes".to_owned());
+    }
+    let protocol_message = message.try_into_protocol_message()
+        .map_err(|_| "mls_application_protocol_message_invalid".to_owned())?;
+    let processed = group.process_message(&provider, protocol_message)
+        .map_err(|_| "mls_application_authentication_failed".to_owned())?;
+
+    // This first extraction path deliberately supports only the current epoch.
+    // Historical-epoch metadata must be obtained from that epoch's own tree;
+    // looking up a leaf in the current tree could attribute an old sender to a
+    // different member after a credential update or remove/re-add cycle.
+    if processed.epoch() != group.epoch() {
+        return Err("mls_sender_credential_historical_epoch_unsupported".to_owned());
+    }
+    let sender_index = match processed.sender() {
+        Sender::Member(index) => *index,
+        _ => return Err("mls_sender_type_not_supported".to_owned()),
+    };
+    let member = group.member_at(sender_index)
+        .ok_or_else(|| "mls_sender_member_not_found".to_owned())?;
+    if member.index != sender_index || &member.credential != processed.credential() {
+        return Err("mls_sender_credential_member_mismatch".to_owned());
+    }
+    if member.credential.credential_type() != CredentialType::Basic {
+        return Err("mls_sender_credential_type_unsupported".to_owned());
+    }
+
+    let mut credential_identity = member.credential.serialized_content().to_vec();
+    let mut signature_public_key = member.signature_key;
+    if credential_identity.is_empty() || credential_identity.len() > 6 * 1024 ||
+        signature_public_key.len() != 32 {
+        credential_identity.zeroize();
+        signature_public_key.zeroize();
+        return Err("mls_sender_credential_size_invalid".to_owned());
+    }
+    let identity: SkyDeviceCredentialOwned = match serde_json::from_slice(&credential_identity) {
+        Ok(value) => value,
+        Err(_) => {
+            credential_identity.zeroize();
+            signature_public_key.zeroize();
+            return Err("mls_sender_credential_identity_invalid".to_owned());
+        }
+    };
+    let fingerprint = encode_base64url_no_pad(&Sha256::digest(&signature_public_key));
+    if identity.version != 1 ||
+        !valid_account_id(&identity.account_public_id) ||
+        !valid_uuid(&identity.device_id) ||
+        !valid_fingerprint(&identity.signing_key_fingerprint) ||
+        identity.signing_key_fingerprint != fingerprint {
+        credential_identity.zeroize();
+        signature_public_key.zeroize();
+        return Err("mls_sender_credential_identity_mismatch".to_owned());
+    }
+
+    let mut plaintext = match processed.into_content() {
+        ProcessedMessageContent::ApplicationMessage(application) => application.into_bytes(),
+        _ => {
+            credential_identity.zeroize();
+            signature_public_key.zeroize();
+            return Err("mls_application_message_type_invalid".to_owned());
+        }
+    };
+    if plaintext.is_empty() || plaintext.len() > 64 * 1024 {
+        credential_identity.zeroize();
+        signature_public_key.zeroize();
+        plaintext.zeroize();
+        return Err("mls_application_plaintext_size_invalid".to_owned());
+    }
+
+    // SKYA1 = magic(5) | identity length(u32 BE) | BasicCredential identity |
+    // Ed25519 public key(32) | plaintext length(u32 BE) | plaintext.
+    let mut frame = Vec::with_capacity(5 + 4 + credential_identity.len() + 32 + 4 + plaintext.len());
+    frame.extend_from_slice(b"SKYA1");
+    frame.extend_from_slice(&(credential_identity.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&credential_identity);
+    frame.extend_from_slice(&signature_public_key);
+    frame.extend_from_slice(&(plaintext.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&plaintext);
+
+    credential_identity.zeroize();
+    signature_public_key.zeroize();
+    plaintext.zeroize();
+    Ok(frame)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,6 +422,38 @@ mod tests {
             ).is_err(),
             "a replayed application message must be rejected"
         );
+
+        let credential_frame_plaintext = b"Authenticated SKY sender metadata";
+        let credential_frame_ciphertext = encrypt_application_message(
+            alice_path.to_str().unwrap(), &TEST_KEY, &group_id, &alice_signer,
+            credential_frame_plaintext,
+        ).expect("encrypt sender-metadata test message");
+        let mut sender_frame = decrypt_application_message_with_sender_frame(
+            bob_path.to_str().unwrap(), &TEST_KEY, &bob_group_id,
+            &credential_frame_ciphertext,
+        ).expect("decrypt and extract authenticated current-epoch sender");
+
+        assert_eq!(&sender_frame[..5], b"SKYA1");
+        let identity_len = u32::from_be_bytes(sender_frame[5..9].try_into().unwrap()) as usize;
+        assert!(identity_len > 0 && identity_len <= 6 * 1024);
+        let identity_start = 9;
+        let identity_end = identity_start + identity_len;
+        let key_end = identity_end + 32;
+        let length_end = key_end + 4;
+        assert!(sender_frame.len() >= length_end);
+        let expected_identity = serde_json::to_vec(&SkyDeviceCredential {
+            version: 1,
+            account_public_id: "123456789",
+            device_id: "123e4567-e89b-42d3-a456-426614174000",
+            signing_key_fingerprint: &alice_fingerprint,
+        }).expect("encode expected Alice device credential");
+        assert_eq!(&sender_frame[identity_start..identity_end], expected_identity.as_slice());
+        assert_eq!(&sender_frame[identity_end..key_end], alice_public.as_slice());
+        let plaintext_len = u32::from_be_bytes(sender_frame[key_end..length_end].try_into().unwrap()) as usize;
+        assert_eq!(plaintext_len, credential_frame_plaintext.len());
+        assert_eq!(length_end + plaintext_len, sender_frame.len());
+        assert_eq!(&sender_frame[length_end..], credential_frame_plaintext);
+        sender_frame.zeroize();
 
         fs::remove_file(alice_path).expect("remove isolated Alice test store");
         fs::remove_file(bob_path).expect("remove isolated Bob test store");

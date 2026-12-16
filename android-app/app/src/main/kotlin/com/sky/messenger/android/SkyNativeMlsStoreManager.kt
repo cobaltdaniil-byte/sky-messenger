@@ -235,6 +235,17 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         )
     }
 
+    /** Extracts an authenticated sender frame without changing live conversation handling. */
+    fun decryptApplicationMessageWithSenderFrame(
+        accountPublicId: String,
+        groupId: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray = withStorageKey(accountPublicId) { store, storageKey ->
+        SkyNativeMlsNative.decryptApplicationMessageWithSenderFrame(
+            store.databasePath, storageKey, groupId, ciphertext,
+        )
+    }
+
     /** Saves the local immutable conversation-to-MLS-group binding. */
     @Synchronized
     fun saveConversationGroupMapping(accountPublicId: String, conversationId: String, groupId: ByteArray) {

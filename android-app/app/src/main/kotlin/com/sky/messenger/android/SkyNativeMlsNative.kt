@@ -78,6 +78,15 @@ internal object SkyNativeMlsNative {
         ciphertext: ByteArray,
     ): ByteArray
 
+    /** Extracts authenticated current-epoch MLS sender credential metadata (SKYA1); not used in live receive yet. */
+    @JvmStatic
+    external fun decryptApplicationMessageWithSenderFrame(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        groupId: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray
+
     /** Saves an immutable conversation-to-MLS-group binding inside SQLCipher. */
     @JvmStatic
     external fun saveConversationGroupMapping(
