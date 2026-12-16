@@ -462,6 +462,126 @@ mod tests {
     }
 
     #[test]
+    fn openmls_application_message_roundtrips_between_two_isolated_members() {
+        use openmls::prelude::{
+            BasicCredential, CredentialWithKey, KeyPackage, MlsGroup, MlsGroupCreateConfig,
+            MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, ProcessedMessageContent,
+            StagedWelcome,
+        };
+        use openmls::prelude::tls_codec::{Deserialize, Serialize};
+
+        let alice_path = unique_test_db_path();
+        let bob_path = unique_test_db_path();
+        let alice_provider = SkyMlsSqliteProvider::initialize_new_database(&alice_path, &TEST_KEY)
+            .expect("initialize isolated Alice SQLCipher store");
+        let bob_provider = SkyMlsSqliteProvider::initialize_new_database(&bob_path, &TEST_KEY)
+            .expect("initialize isolated Bob SQLCipher store");
+
+        let alice_signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("create ephemeral Alice test signer");
+        let bob_signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("create ephemeral Bob test signer");
+        let alice_public = alice_signer.to_public_vec();
+        let bob_public = bob_signer.to_public_vec();
+
+        let bob_credential = BasicCredential::new(b"SKY isolated Bob".to_vec());
+        let bob_credential_with_key = CredentialWithKey {
+            credential: bob_credential.into(),
+            signature_key: bob_public.into(),
+        };
+        let bob_key_package = KeyPackage::builder()
+            .build(
+                crate::sky_ciphersuite(),
+                &bob_provider,
+                &bob_signer,
+                bob_credential_with_key,
+            )
+            .expect("build Bob's isolated test KeyPackage");
+
+        let alice_credential = BasicCredential::new(b"SKY isolated Alice".to_vec());
+        let alice_credential_with_key = CredentialWithKey {
+            credential: alice_credential.into(),
+            signature_key: alice_public.into(),
+        };
+        let group_config = MlsGroupCreateConfig::builder()
+            .ciphersuite(crate::sky_ciphersuite())
+            .use_ratchet_tree_extension(true)
+            .build();
+        let mut alice_group = MlsGroup::new(
+            &alice_provider,
+            &alice_signer,
+            &group_config,
+            alice_credential_with_key,
+        )
+        .expect("create isolated Alice MLS group");
+
+        let (_commit, welcome_out, _group_info) = alice_group
+            .add_members(
+                &alice_provider,
+                &alice_signer,
+                std::slice::from_ref(bob_key_package.key_package()),
+            )
+            .expect("add isolated Bob to test group");
+        alice_group
+            .merge_pending_commit(&alice_provider)
+            .expect("merge Alice's test membership commit");
+
+        let welcome_bytes = welcome_out
+            .tls_serialize_detached()
+            .expect("serialize isolated Welcome");
+        let mut welcome_input = welcome_bytes.as_slice();
+        let welcome_message = MlsMessageIn::tls_deserialize(&mut welcome_input)
+            .expect("deserialize isolated Welcome");
+        assert!(welcome_input.is_empty(), "Welcome must have no trailing bytes");
+        let welcome = match welcome_message.extract() {
+            MlsMessageBodyIn::Welcome(welcome) => welcome,
+            _ => panic!("expected an MLS Welcome"),
+        };
+        let staged = StagedWelcome::new_from_welcome(
+            &bob_provider,
+            &MlsGroupJoinConfig::default(),
+            welcome,
+            None,
+        )
+        .expect("stage isolated Bob Welcome");
+        let mut bob_group = staged
+            .into_group(&bob_provider)
+            .expect("join isolated Bob to MLS group");
+
+        let plaintext = b"SKY native MLS application-message roundtrip";
+        let encrypted = alice_group
+            .create_message(&alice_provider, &alice_signer, plaintext)
+            .expect("encrypt isolated MLS application message");
+        let encrypted_bytes = encrypted
+            .tls_serialize_detached()
+            .expect("serialize encrypted MLS application message");
+        assert_ne!(encrypted_bytes, plaintext);
+
+        let mut message_input = encrypted_bytes.as_slice();
+        let message = MlsMessageIn::tls_deserialize(&mut message_input)
+            .expect("deserialize encrypted MLS application message");
+        assert!(message_input.is_empty(), "application message must have no trailing bytes");
+        let protocol_message = message
+            .try_into_protocol_message()
+            .expect("extract MLS protocol message");
+        let processed = bob_group
+            .process_message(&bob_provider, protocol_message)
+            .expect("authenticate and decrypt MLS application message");
+        let recovered = match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(application) => application.into_bytes(),
+            _ => panic!("expected an MLS application message"),
+        };
+        assert_eq!(recovered, plaintext);
+
+        drop(bob_group);
+        drop(alice_group);
+        drop(alice_provider);
+        drop(bob_provider);
+        fs::remove_file(alice_path).expect("remove only isolated Alice test database");
+        fs::remove_file(bob_path).expect("remove only isolated Bob test database");
+    }
+
+    #[test]
     fn existing_open_does_not_create_missing_database() {
         let path = unique_test_db_path();
         let result = SkyMlsSqliteProvider::open_existing_database(&path, &TEST_KEY);
