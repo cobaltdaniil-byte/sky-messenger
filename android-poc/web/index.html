@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>SKY Keystore Bridge POC 54</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <p class="eyebrow">SKY MESSENGER · ANDROID POC</p>
+        <h1>Native device identity</h1>
+        <p class="lede">A local WebView test of the Capacitor bridge to Android Keystore.</p>
+        <p class="build-mark">DIAGNOSTIC BUILD 54 · FULL ERROR REPORTING</p>
+      </header>
+      <section class="actions" aria-label="Keystore actions">
+        <button id="generate" type="button" data-action="generate">1. Generate test identity</button>
+        <button id="restore" type="button" data-action="restore">2. Restore saved identity and sign</button>
+        <button id="delete" type="button" class="danger" data-action="delete">3. Delete test identity</button>
+      </section>
+      <section class="result" aria-live="polite">
+        <div class="result-heading">
+          <h2>Result / diagnostics</h2>
+          <span id="status" class="status">READY · POC 54</span>
+        </div>
+        <pre id="output">Build ID: SKY-ANDROID-POC-54
+Loading diagnostic bootstrap…</pre>
+        <div class="result-actions">
+          <button id="copy-diagnostics" type="button" class="secondary">Copy full diagnostics</button>
+        </div>
+      </section>
+      <p class="note">
+        Test-only storage: localStorage contains only the opaque native handle and public key.
+        No private-key bytes, KeyStore aliases, signatures or account/device identifiers are included in diagnostic output.
+        No software-key fallback exists.
+      </p>
+    </main>
+    <script src="./diagnostics.js"></script>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

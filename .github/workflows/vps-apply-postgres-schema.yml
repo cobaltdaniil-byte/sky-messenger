@@ -1,0 +1,387 @@
+name: Apply PostgreSQL schema to VDS
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - "server/**"
+      - "src/**"
+      - "public/**"
+      - "scripts/deploy-vds-app.sh"
+      - "scripts/test-turn-public.mjs"
+      - "scripts/diagnose-vds-group-list.mjs"
+      - "scripts/provision-vds-auth.mjs"
+      - "migrations/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/vps-apply-postgres-schema.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-postgres-schema
+  cancel-in-progress: false
+
+jobs:
+  apply-schema:
+    name: Apply verified schema to local-only VDS PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate SSH settings
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "$VPS_ROOT_PASSWORD" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          fi
+          if [[ ! "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Invalid VPS hostname."
+            exit 1
+          fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || (( VPS_SSH_PORT < 1 || VPS_SSH_PORT > 65535 )); then
+            echo "::error::Invalid VPS SSH port."
+            exit 1
+          fi
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          # This job only needs sshpass. Disable the optional Microsoft apt
+          # feed on the ephemeral runner if it returns 403; it is unrelated
+          # to the Ubuntu packages used for this deployment.
+          for source in /etc/apt/sources.list.d/* /etc/apt/sources.list; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -q "packages.microsoft.com" "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the provider-confirmed SSH host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS SSH host identity verified."
+
+      - name: Install Node.js 22 and prepare the isolated migration checkout
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" "GITHUB_SHA='$GITHUB_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+            echo "[vds] Installing supported Node.js 22 runtime..."
+            apt-get update -qq
+            apt-get install -y -qq ca-certificates curl gnupg
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key |
+              gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+            chmod 0644 /etc/apt/keyrings/nodesource.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+              > /etc/apt/sources.list.d/nodesource.list
+            apt-get update -qq
+            apt-get install -y -qq nodejs
+          fi
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1); console.log("[vds] Node.js " + process.versions.node)'
+          npm --version
+
+          APP_DIR=/opt/sky-messenger/vds-migration
+          install -d -o skyapp -g skyapp -m 0750 "$APP_DIR"
+          if [[ ! -d "$APP_DIR/.git" ]]; then
+            rmdir "$APP_DIR" 2>/dev/null || true
+            sudo -u skyapp -H git clone --no-checkout https://github.com/cobaltdaniil-byte/sky-messenger.git "$APP_DIR"
+          fi
+          sudo -u skyapp -H git -C "$APP_DIR" fetch --depth=1 origin "$GITHUB_SHA"
+          sudo -u skyapp -H git -C "$APP_DIR" checkout --force --detach "$GITHUB_SHA"
+          sudo -u skyapp -H git -C "$APP_DIR" reset --hard "$GITHUB_SHA"
+          chown -R skyapp:skyapp "$APP_DIR"
+          sudo -u skyapp -H node --check "$APP_DIR/scripts/diagnose-vds-group-list.mjs"
+          echo "[vds] Group/contacts SQL diagnostic syntax verified."
+          echo "[vds] Migration checkout pinned to $GITHUB_SHA"
+          REMOTE
+
+      - name: Apply and verify PostgreSQL schema without changing user data
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          APP_DIR=/opt/sky-messenger/vds-migration
+          DB_ENV=/etc/sky-messenger/database.env
+          test -s "$DB_ENV"
+          test "$(stat -c '%a' "$DB_ENV")" = "640"
+          test "$(stat -c '%U:%G' "$DB_ENV")" = "root:skyapp"
+
+          set -a
+          . "$DB_ENV"
+          set +a
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "[vds] DATABASE_URL is missing in the protected database environment file."
+            exit 1
+          fi
+          case "$DATABASE_URL" in
+            postgresql://sky_messenger:*@127.0.0.1:5432/sky_messenger) ;;
+            *)
+              echo "[vds] Database URL does not match the local SKY PostgreSQL target; refusing."
+              exit 1
+              ;;
+          esac
+
+          # Take a protected, verifiable full database snapshot before any DDL.
+          # The dump is written by root through the postgres-owned pg_dump process;
+          # its path and digest are logged, never the contents or credentials.
+          command -v pg_dump >/dev/null 2>&1 || {
+            echo "[vds] pg_dump is unavailable; refusing to run schema migrations without a backup."
+            exit 1
+          }
+          command -v pg_restore >/dev/null 2>&1 || {
+            echo "[vds] pg_restore is unavailable; refusing to run schema migrations without a backup verifier."
+            exit 1
+          }
+          BACKUP_DIR=/var/backups/sky-messenger
+          install -d -o root -g root -m 0700 "$BACKUP_DIR"
+          BACKUP_SHA="$(git -c safe.directory="$APP_DIR" -C "$APP_DIR" rev-parse --short HEAD)"
+          BACKUP_FILE="$BACKUP_DIR/pre-migration-$(date -u +%Y%m%dT%H%M%SZ)-$BACKUP_SHA.dump"
+          umask 077
+          runuser -u postgres -- pg_dump --format=custom --no-owner --no-acl --dbname=sky_messenger > "$BACKUP_FILE"
+          test -s "$BACKUP_FILE"
+          chown root:root "$BACKUP_FILE"
+          chmod 0600 "$BACKUP_FILE"
+          pg_restore --list "$BACKUP_FILE" >/dev/null
+          BACKUP_BYTES="$(stat -c '%s' "$BACKUP_FILE")"
+          BACKUP_SHA256="$(sha256sum "$BACKUP_FILE" | awk '{print $1}')"
+          echo "[vds] Verified protected PostgreSQL backup: $BACKUP_FILE"
+          echo "[vds] BACKUP_BYTES=$BACKUP_BYTES BACKUP_SHA256=$BACKUP_SHA256"
+          
+          cd "$APP_DIR"
+          sudo -u skyapp -H npm install --omit=dev --ignore-scripts --no-audit --no-fund
+          sudo -u skyapp -H bash -lc '
+            set -a
+            . /etc/sky-messenger/database.env
+            set +a
+            cd /opt/sky-messenger/vds-migration
+            npm run db:migrate:postgres
+            npm run db:migrate:postgres
+          '
+
+          sudo -u postgres psql -d sky_messenger -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'MIGRATIONS=' || count(*) FROM sky_schema_migrations;
+          SELECT 'SECURITY_TRIGGERS=' || count(*) FROM pg_trigger WHERE NOT tgisinternal;
+          SELECT 'ACCOUNTS=' || count(*) FROM accounts;
+          SELECT 'DB_ROLE=' || current_user;
+          SQL
+          REMOTE
+
+          echo "VDS PostgreSQL schema was applied and verified. Existing application data was not imported or overwritten."
+
+      # FCM configuration can be reapplied by running this deployment after repository secrets are added.
+      - name: Configure FCM credentials on VDS when owner secrets are available
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          FCM_SERVICE_ACCOUNT_EMAIL: ${{ secrets.FCM_SERVICE_ACCOUNT_EMAIL }}
+          FCM_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.FCM_SERVICE_ACCOUNT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${FCM_PROJECT_ID:-}" || -z "${FCM_SERVICE_ACCOUNT_EMAIL:-}" ||
+                -z "${FCM_SERVICE_ACCOUNT_PRIVATE_KEY:-}" ]]; then
+            echo "FCM credentials are not present in repository Actions secrets; preserving any existing VPS push.env and continuing without background push."
+            exit 0
+          fi
+          [[ "${FCM_PROJECT_ID}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || {
+            echo "::error::FCM_PROJECT_ID format is invalid."
+            exit 1
+          }
+          [[ "${FCM_SERVICE_ACCOUNT_EMAIL}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]] || {
+            echo "::error::FCM_SERVICE_ACCOUNT_EMAIL format is invalid."
+            exit 1
+          }
+          PRIVATE_KEY_FILE="$RUNNER_TEMP/fcm-service-account.pem"
+          # GitHub secrets are sometimes pasted from raw JSON, where PEM line
+          # breaks are escaped as literal \\n. Decode those safely before OpenSSL.
+          python3 - "$PRIVATE_KEY_FILE" <<'PY'
+          import json
+          import os
+          import sys
+
+          value = os.environ["FCM_SERVICE_ACCOUNT_PRIVATE_KEY"].strip()
+          if value.startswith('"') and value.endswith('"'):
+              try:
+                  value = json.loads(value)
+              except json.JSONDecodeError:
+                  pass
+          value = value.replace("\\r\\n", "\\n").replace("\\n", "\n")
+          value = value.replace("\\r", "\n").replace("\r\\n", "\n").replace("\r", "\n")
+          value = value.strip() + "\n"
+          if not value.startswith("-----BEGIN PRIVATE KEY-----\n"):
+              raise SystemExit("FCM private key must be an unencrypted PKCS#8 PEM (BEGIN PRIVATE KEY).")
+          if not value.rstrip().endswith("-----END PRIVATE KEY-----"):
+              raise SystemExit("FCM private key PEM footer is missing or malformed.")
+          with open(sys.argv[1], "w", encoding="ascii", newline="\n") as output:
+              output.write(value)
+          PY
+          chmod 600 "$PRIVATE_KEY_FILE"
+          openssl pkey -in "$PRIVATE_KEY_FILE" -noout >/dev/null
+          echo "FCM private key PEM format validated."
+          PRIVATE_KEY_B64="$(base64 -w0 "$PRIVATE_KEY_FILE")"
+          umask 077
+          printf 'FCM_PROJECT_ID=%s\nFCM_SERVICE_ACCOUNT_EMAIL=%s\nFCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64=%s\n' \
+            "$FCM_PROJECT_ID" "$FCM_SERVICE_ACCOUNT_EMAIL" "$PRIVATE_KEY_B64" \
+            > "$RUNNER_TEMP/sky-push-settings.env"
+          chmod 600 "$RUNNER_TEMP/sky-push-settings.env"
+          unset PRIVATE_KEY_B64 FCM_SERVICE_ACCOUNT_PRIVATE_KEY
+
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          SSH_OPTS=(
+            -p "$VPS_SSH_PORT"
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$KEY_FILE"
+            -o PreferredAuthentications=password
+            -o PubkeyAuthentication=no
+            -o PasswordAuthentication=yes
+            -o ConnectTimeout=10
+            -o LogLevel=ERROR
+          )
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KEY_FILE" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            "$RUNNER_TEMP/sky-push-settings.env" root@"$VPS_HOST":/root/sky-push-settings.env
+          sshpass -e ssh "${SSH_OPTS[@]}" root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          INCOMING=/root/sky-push-settings.env
+          PUSH_ENV=/etc/sky-messenger/push.env
+          test -s "$INCOMING"
+          chown root:root "$INCOMING"
+          chmod 0600 "$INCOMING"
+          set -a
+          . "$INCOMING"
+          set +a
+          [[ "${FCM_PROJECT_ID:-}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "${FCM_SERVICE_ACCOUNT_EMAIL:-}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]]
+          [[ "${FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64:-}" =~ ^[A-Za-z0-9+/]+=*$ ]]
+          # Preserve the existing encryption key; generate it only once.
+          existing_key=""
+          if [[ -f "$PUSH_ENV" ]]; then
+            [[ "$(stat -c '%a' "$PUSH_ENV")" == "640" ]] || {
+              echo "[vds] Existing push.env has unexpected permissions; refusing to overwrite."
+              exit 1
+            }
+            existing_key="$(sed -n 's/^PUSH_TOKEN_ENCRYPTION_KEY=//p' "$PUSH_ENV" | head -n 1)"
+          fi
+          if [[ -z "$existing_key" ]]; then
+            existing_key="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+          fi
+          [[ "$existing_key" =~ ^[A-Za-z0-9_-]{43}$ ]]
+          FINAL_TMP="$PUSH_ENV.tmp.$"
+          umask 077
+          printf 'FCM_PROJECT_ID=%s\nFCM_SERVICE_ACCOUNT_EMAIL=%s\nFCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64=%s\nPUSH_TOKEN_ENCRYPTION_KEY=%s\n' \
+            "$FCM_PROJECT_ID" "$FCM_SERVICE_ACCOUNT_EMAIL" \
+            "$FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64" "$existing_key" > "$FINAL_TMP"
+          chown root:skyapp "$FINAL_TMP"
+          chmod 0640 "$FINAL_TMP"
+          mv -f "$FINAL_TMP" "$PUSH_ENV"
+          rm -f "$INCOMING"
+          unset FCM_SERVICE_ACCOUNT_PRIVATE_KEY_B64 existing_key
+          echo "VDS FCM environment installed; no key values are printed."
+          stat -c 'VDS_FCM_ENV_PERMISSIONS=%a:%U:%G' "$PUSH_ENV"
+          REMOTE
+
+      - name: Build and launch the latest SKY Messenger on VDS
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'cd /opt/sky-messenger/vds-migration && bash scripts/deploy-vds-app.sh'
+
+      - name: Checkout TURN reachability probe
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22 for TURN probe
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify the public TURN relay from outside the VDS
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/test-turn-public.mjs 194.147.114.241

@@ -1,0 +1,14 @@
+{
+  "name": "sky-android-keystore-capacitor-poc",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Isolated Capacitor WebView and AndroidKeyStore bridge proof of concept",
+  "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/core": "9.1.1",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build:web-types": "tsc --project tsconfig.web.json"
+  }
+}

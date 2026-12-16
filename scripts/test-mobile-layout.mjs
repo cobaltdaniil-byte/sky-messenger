@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const assetsDir = join(process.cwd(), "dist", "assets");
+const cssFiles = readdirSync(assetsDir).filter((file) => file.endsWith(".css"));
+assert.equal(cssFiles.length, 1, "expected exactly one built application stylesheet");
+const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
+const stylesSource = readFileSync(join(process.cwd(), "src/client/styles.css"), "utf8");
+const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
+const serviceWorkerSource = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
+const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8");
+assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
+assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
+assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
+assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
+assert.ok(appSource.includes('id="main-search-toggle"') &&
+  appSource.includes('setMainSearchOpen(!messengerTopbar?.classList.contains("search-open"))'),
+  "chat search must open and close from the magnifier beside the SKY logo");
+assert.ok(stylesSource.includes(".messenger-topbar:not(.search-open) > .messenger-search") &&
+  stylesSource.includes(".messenger-topbar.search-open > .messenger-search"),
+  "chat search field must stay hidden until the magnifier is pressed");
+assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
+assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
+assert.ok(serviceWorkerSource.includes("sky-static-v20"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
+assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
+  "stable public assets must be revalidated while hashed build assets may remain immutable");
+assert.ok(serverSource.includes('".svg": "image/svg+xml"'),
+  "VDS must serve the vector dove with the correct SVG MIME type");
+assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
+  stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
+  "send control must keep the compact reference-matched circular size");
+assert.ok(stylesSource.includes(':root[data-theme="dark"] #mls-message-send.install-button.mls-send-button'),
+  "dark theme must give the send control its glass-blue treatment");
+assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"') &&
+  appSource.includes('(avatarWrap ?? button).append(badge)'),
+  "unread count must be attached to the avatar, not appended after the SKY ID");
+assert.ok(stylesSource.includes(".conversation-button .conversation-avatar-wrap > .unread-count"),
+  "unread count must overlay the avatar without affecting the identity row");
+const settingsNav = appSource.match(/<button class="bottom-nav-item" type="button" data-main-nav="profile"[\s\S]*?<\/button>/)?.[0] ?? "";
+assert.ok(settingsNav.includes('fill-rule="evenodd"') && settingsNav.includes('fill="currentColor"'),
+  "settings must use the full-size recognizable gear glyph");
+assert.ok(stylesSource.includes(".messenger-app:has(#main-view-calls:not([hidden])) .messenger-search") &&
+  stylesSource.includes(".messenger-app:has(#main-view-profile:not([hidden])) .messenger-search") &&
+  stylesSource.includes(".messenger-app:has(#main-view-contacts:not([hidden])) .messenger-search"),
+  "global search must be hidden in calls, settings and contacts");
+assert.ok(stylesSource.includes("min-height: 24px;") &&
+  stylesSource.includes("padding-top: 2px !important;") &&
+  stylesSource.includes("padding-bottom: 2px !important;"),
+  "category tabs must be reduced vertically without changing their font-size");
+assert.match(appSource, /meta\[name="theme-color"\]/, "browser status bar color must follow the selected theme");
+assert.match(appSource, /meta\[name="color-scheme"\]/, "browser chrome color scheme must follow the selected theme");
+assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status bar must follow the selected theme");
+assert.ok(stylesSource.includes("#mls-message-form #mls-message-input {") &&
+  stylesSource.includes("resize: none !important;"),
+  "message composer must not expose the native textarea resize grip");
+const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
+assert.match(doveSvg, /<path[^>]+d="/, "the SKY dove must be drawn as scalable SVG vector paths");
+assert.doesNotMatch(doveSvg, /<image|data:image\/|base64,/, "the SKY dove must not contain a small embedded bitmap");
+assert.match(doveSvg, /viewBox="0 0 100 100"/, "the vector dove must have a scalable viewBox");
+assert.ok(readFileSync(join(process.cwd(), "dist", "sky-send-dove-v16.svg"), "utf8").includes("<path"),
+  "Vite must copy the complete vector dove to the production build");
+for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v16.svg"]) {
+  assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
+    `missing theme asset: ${asset}`);
+}
+
+const fixture = `<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><base href="https://sky.local/"></head>
+<body>
+<div id="app">
+  <main class="page-shell">
+    <article class="auth-card">
+      <section id="account-panel">
+        <div class="messenger-app">
+          <header class="messenger-topbar">
+            <div class="messenger-brand"><span class="messenger-brand-mark">S</span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
+            <label class="messenger-search" id="main-search-field"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
+            <div class="messenger-account-chip"><span class="messenger-account-avatar">S</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
+          </header>
+          <div class="messenger-main-area">
+            <section class="main-view" id="main-view-chats" data-main-view="chats">
+              <div class="chat-workspace">
+                <aside class="chat-sidebar" id="chat-sidebar">
+                  <section class="stories-panel" id="stories-panel"></section>
+                  <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
+                  <div class="main-view-heading"><h2>Чаты</h2></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
+                </aside>
+                <div class="chat-empty-panel"></div>
+                <section class="conversation-preview" id="conversation-preview" hidden>
+                  <header class="conversation-header">
+                    <button class="chat-back-button" type="button">Назад</button>
+                    <button class="conversation-avatar" type="button">A</button>
+                    <div class="conversation-heading-copy">
+                      <h3 id="conversation-title">Контакт</h3>
+                      <p id="conversation-subtitle">SKY ID 123456789</p>
+                    </div>
+                    <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
+                  </header>
+                  <main id="message-history"></main>
+                  <section id="group-members-panel" hidden></section>
+                  <section id="mls-setup-panel" hidden></section>
+                  <form id="mls-message-form">
+                    <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
+                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
+                    <p id="mls-message-status"></p>
+                  </form>
+                </section>
+              </div>
+            </section>
+            <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
+              <div class="main-view-heading"><div><h2>Контакты</h2><p>Находи людей</p></div></div>
+              <form class="contact-add-form">
+                <label>Добавить контакт по SKY ID</label>
+                <div class="contact-add-row"><input id="contact-sky-id"><button class="install-button" type="button">Найти</button></div>
+              </form>
+              <div id="contact-list" class="messenger-list contact-list"><p>Список контактов</p></div>
+              <section class="user-report-panel"><h3>Пожаловаться на пользователя</h3><p>Тестовый блок</p></section>
+            </section>
+            <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
+              <div class="feature-placeholder"><h2>Звонки и конференции</h2><p>Тестовый блок</p></div>
+            </section>
+            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
+              <div class="profile-heading"><h2>Настройки</h2></div>
+              <section class="settings-identity-panel"><h3>Мой аккаунт</h3></section>
+              <section class="settings-privacy-panel"><h3>Конфиденциальность</h3></section>
+              <section class="settings-session-panel"><h3>Сеанс на этом устройстве</h3></section>
+            </section>
+          </div>
+          <nav class="messenger-bottom-nav">
+            <div class="rail-brand"><strong>SKY</strong></div>
+            <button class="bottom-nav-item">Чаты</button>
+            <button class="bottom-nav-item">Контакты</button>
+            <button class="bottom-nav-item">Звонки</button>
+            <button class="bottom-nav-item">Настройки</button>
+          </nav>
+        </div>
+      </section>
+    </article>
+  </main>
+</div>
+</body></html>`;
+
+const widths = [320, 360, 375, 390, 412, 430, 760];
+const modes = ["chats", "open-chat", "contacts", "calls", "profile"];
+const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+
+try {
+  for (const width of widths) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const doveAsset = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
+    await page.route("https://sky.local/sky-send-dove-v16.svg", (route) =>
+      route.fulfill({ status: 200, contentType: "image/svg+xml", body: doveAsset }),
+    );
+    await page.setContent(fixture, { waitUntil: "domcontentloaded" });
+    await page.locator(".mls-send-dove").evaluate(async (image) => {
+      await image.decode();
+      if (!(image instanceof HTMLImageElement) || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+        throw new Error("The official SKY dove did not decode as a complete image.");
+      }
+    });
+    await page.addStyleTag({ content: css });
+
+    for (const mode of modes) {
+      await page.evaluate((activeMode) => {
+        const app = document.querySelector(".messenger-app");
+        const topbar = document.querySelector(".messenger-topbar");
+        const chatSidebar = document.querySelector("#chat-sidebar");
+        const preview = document.querySelector("#conversation-preview");
+        const panels = [...document.querySelectorAll("[data-main-view]")];
+        const pageName = activeMode === "open-chat" ? "chats" : activeMode;
+        const activePanel = panels.find((panel) => panel.dataset.mainView === pageName);
+        for (const panel of panels) panel.hidden = panel !== activePanel;
+        if (pageName === "chats") chatSidebar.prepend(topbar);
+        else activePanel.prepend(topbar);
+        app.classList.toggle("has-open-conversation", activeMode === "open-chat");
+        preview.hidden = activeMode !== "open-chat";
+      }, mode);
+
+      const report = await page.evaluate((activeMode) => {
+        const width = window.innerWidth;
+        const name = activeMode === "open-chat" ? "chats" : activeMode;
+        const active = document.querySelector("#main-view-" + name);
+        const measured = (element) => {
+          if (!element) return null;
+          const rect = element.getBoundingClientRect();
+          return { left: Math.round(rect.left * 10) / 10, right: Math.round(rect.right * 10) / 10, width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 };
+        };
+        const selectors = [
+          "#app", ".page-shell", ".auth-card", "#account-panel", ".messenger-app",
+          ".messenger-main-area", "#main-view-" + name,
+        ];
+        if (activeMode === "chats") selectors.push(".chat-workspace", ".chat-sidebar", ".messenger-bottom-nav", ".conversation-list-avatar", ".conversation-copy");
+        if (activeMode === "open-chat") selectors.push("#conversation-preview", "#message-history", "#mls-message-form", ".conversation-avatar", ".conversation-heading-copy", "#conversation-title", "#conversation-subtitle");
+        if (activeMode === "contacts") selectors.push(".contact-add-form", "#contact-list", ".user-report-panel");
+        if (activeMode === "calls") selectors.push(".feature-placeholder");
+        if (activeMode === "profile") selectors.push(".settings-identity-panel", ".settings-privacy-panel", ".settings-session-panel");
+        const boxes = Object.fromEntries(selectors.map((selector) => [selector, measured(document.querySelector(selector))]));
+        const styleSnapshot = (element) => {
+          if (!element) return null;
+          const style = getComputedStyle(element);
+          return {
+            display: style.display,
+            position: style.position,
+            width: style.width,
+            maxWidth: style.maxWidth,
+            minWidth: style.minWidth,
+            flex: style.flex,
+            flexBasis: style.flexBasis,
+            flexDirection: style.flexDirection,
+            gridTemplateColumns: style.gridTemplateColumns,
+            gridColumn: style.gridColumn,
+            order: style.order,
+            boxSizing: style.boxSizing,
+          };
+        };
+        const mainAreaChildren = [...document.querySelector(".messenger-main-area").children];
+        const hiddenPanelLeaks = mainAreaChildren
+          .filter((element) => element.hidden)
+          .filter((element) => getComputedStyle(element).display !== "none" || measured(element)?.width !== 0)
+          .map((element) => ({ id: element.id, box: measured(element), style: styleSnapshot(element) }));
+        const layoutDebug = {
+          app: styleSnapshot(document.querySelector(".messenger-app")),
+          mainArea: styleSnapshot(document.querySelector(".messenger-main-area")),
+          mainAreaChildren: mainAreaChildren.map((element) => ({
+            id: element.id,
+            hidden: element.hidden,
+            box: measured(element),
+            style: styleSnapshot(element),
+          })),
+          mainView: styleSnapshot(active),
+          chatWorkspace: styleSnapshot(document.querySelector(".chat-workspace")),
+        };
+        const offenders = [...active.querySelectorAll("*")].filter((element) => {
+          if (element.hidden) return false;
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          if (style.display === "none" || style.visibility === "hidden" || rect.width === 0 || rect.height === 0) return false;
+          return rect.left < -1 || rect.right > width + 1;
+        }).slice(0, 10).map((element) => ({
+          selector: element.id ? "#" + element.id : element.className || element.tagName.toLowerCase(),
+          box: measured(element),
+        }));
+        return {
+          viewport: width,
+          documentWidth: document.documentElement.scrollWidth,
+          appWidth: measured(document.querySelector(".messenger-app")),
+          activeWidth: measured(active),
+          overlay: activeMode === "open-chat" ? measured(document.querySelector("#conversation-preview")) : null,
+          composerResize: getComputedStyle(document.querySelector("#mls-message-input")).resize,
+          listAvatarDisplay: getComputedStyle(document.querySelector(".conversation-list-avatar")).display,
+          listAvatarWidth: measured(document.querySelector(".conversation-list-avatar"))?.width ?? 0,
+          headerAvatarDisplay: getComputedStyle(document.querySelector(".conversation-avatar")).display,
+          headerSubtitleAlign: getComputedStyle(document.querySelector("#conversation-subtitle")).textAlign,
+          listCopyDisplay: getComputedStyle(document.querySelector(".conversation-copy")).display,
+          listNameFontSize: getComputedStyle(document.querySelector(".conversation-copy > strong")).fontSize,
+          listMetaAlign: getComputedStyle(document.querySelector(".conversation-copy > .item-meta")).textAlign,
+          searchDisplay: getComputedStyle(document.querySelector(".messenger-search")).display,
+          searchToggleDisplay: getComputedStyle(document.querySelector("#main-search-toggle")).display,
+          topbarDisplay: getComputedStyle(document.querySelector(".messenger-topbar")).display,
+          categoryTabsHeight: measured(document.querySelector(".chat-category-tabs"))?.height ?? 0,
+          categoryButtonFontSize: getComputedStyle(document.querySelector(".chat-category")).fontSize,
+          unreadBadgePlacement: (() => {
+            const avatar = document.querySelector(".conversation-list-avatar");
+            const badge = document.querySelector(".conversation-avatar-wrap > .unread-count");
+            if (!avatar || !badge) return null;
+            const avatarRect = avatar.getBoundingClientRect();
+            const badgeRect = badge.getBoundingClientRect();
+            return {
+              right: Math.round((badgeRect.right - avatarRect.right) * 10) / 10,
+              bottom: Math.round((badgeRect.bottom - avatarRect.bottom) * 10) / 10,
+            };
+          })(),
+          headerTitleWidth: measured(document.querySelector("#conversation-title"))?.width ?? 0,
+          headerCopyWidth: measured(document.querySelector(".conversation-heading-copy"))?.width ?? 0,
+          boxes,
+          layoutDebug,
+          hiddenPanelLeaks,
+          offenders,
+        };
+      }, mode);
+
+      assert.equal(report.viewport, width, "browser viewport must match the phone width");
+      assert.ok(report.documentWidth <= width + 1, `horizontal document overflow in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.ok(report.appWidth && Math.abs(report.appWidth.width - width) <= 1, `app shell does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.ok(report.activeWidth && Math.abs(report.activeWidth.width - width) <= 1, `active view does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
+      assert.equal(report.hiddenPanelLeaks.length, 0,
+        `a hidden section still occupies mobile layout space in ${mode} at ${width}px: ${JSON.stringify(report.hiddenPanelLeaks)}`);
+      if (mode === "chats") {
+        assert.notEqual(report.listAvatarDisplay, "none",
+          `chat list avatar is hidden at ${width}px`);
+        assert.ok(report.listAvatarWidth >= 40,
+          `chat list avatar is too small at ${width}px: ${report.listAvatarWidth}`);
+        assert.equal(report.listCopyDisplay, "flex",
+          `chat list identity row must use a horizontal flex layout at ${width}px`);
+        assert.ok(Number.parseFloat(report.listNameFontSize) >= 16,
+          `chat list display name must be enlarged at ${width}px: ${report.listNameFontSize}`);
+        assert.equal(report.listMetaAlign, "right",
+          `chat list SKY ID must be aligned right at ${width}px`);
+        assert.ok(report.unreadBadgePlacement &&
+          Math.abs(report.unreadBadgePlacement.right) <= 8 &&
+          Math.abs(report.unreadBadgePlacement.bottom) <= 8,
+          `unread badge must overlay the avatar at ${width}px: ${JSON.stringify(report.unreadBadgePlacement)}`);
+        assert.ok(report.categoryTabsHeight > 0 && report.categoryTabsHeight <= 29,
+          `category bar must be compact at ${width}px: ${report.categoryTabsHeight}`);
+        assert.ok(Number.parseFloat(report.categoryButtonFontSize) >= 12,
+          `category text must remain readable and keep its existing size at ${width}px: ${report.categoryButtonFontSize}`);
+        assert.equal(report.searchDisplay, "none",
+          `chat search field must stay visually collapsed until the magnifier is tapped at ${width}px`);
+        assert.notEqual(report.searchToggleDisplay, "none",
+          `chat search magnifier must stay visible beside the SKY logo at ${width}px`);
+        const expandedSearch = await page.evaluate(() => {
+          const topbar = document.querySelector(".messenger-topbar");
+          topbar?.classList.add("search-open");
+          const result = getComputedStyle(document.querySelector(".messenger-search")).display;
+          topbar?.classList.remove("search-open");
+          return result;
+        });
+        assert.equal(expandedSearch, "flex",
+          `search field must appear after the magnifier is pressed at ${width}px`);
+      }
+      if (["contacts", "calls", "profile", "open-chat"].includes(mode)) {
+        assert.equal(report.searchDisplay, "none",
+          `global chat/contact search must be hidden in ${mode} at ${width}px`);
+      }
+      if (["contacts", "calls", "profile"].includes(mode)) {
+        assert.equal(report.searchToggleDisplay, "none",
+          `the chat-only magnifier must be hidden in ${mode} at ${width}px`);
+      }
+      if (mode === "open-chat") {
+        assert.equal(report.topbarDisplay, "none",
+          `the entire topbar, including the magnifier, must be hidden while a conversation is open at ${width}px`);
+      }
+      if (mode === "open-chat") {
+        assert.ok(report.overlay && report.overlay.left >= -1 && Math.abs(report.overlay.width - width) <= 1,
+          `opened conversation is not full-width at ${width}px: ${JSON.stringify(report)}`);
+        assert.equal(report.composerResize, "none",
+          `message composer still exposes a resize handle at ${width}px: ${report.composerResize}`);
+        assert.notEqual(report.headerAvatarDisplay, "none",
+          `conversation header avatar is hidden at ${width}px`);
+        assert.equal(report.headerSubtitleAlign, "left",
+          `personal-chat SKY ID should stay under the name on the left at ${width}px`);
+        assert.ok(report.headerTitleWidth >= report.headerCopyWidth - 1,
+          `contact name should span the heading width at ${width}px: ${JSON.stringify(report)}`);
+      }
+      assert.equal(report.offenders.length, 0,
+        `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
+      for (const theme of ["light", "dark"]) {
+        const themeReport = await page.evaluate((selectedTheme) => {
+          document.documentElement.dataset.theme = selectedTheme;
+          const history = document.querySelector("#message-history");
+          const send = document.querySelector(".mls-send-button");
+          return {
+            background: getComputedStyle(history).backgroundImage,
+            sendBackground: getComputedStyle(send).backgroundImage,
+            dove: send.querySelector("img")?.getAttribute("src"),
+            sendSize: Math.round(send.getBoundingClientRect().width),
+          };
+        }, theme);
+        assert.ok(themeReport.background.includes(theme === "dark" ? "chat-bg-dark.svg" : "chat-bg-light.svg"),
+          `${theme} chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
+        assert.ok(themeReport.sendBackground.includes("gradient"),
+          `${theme} official send button has no themed surface at ${width}px`);
+        assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
+        if (mode === "open-chat") {
+          assert.ok(themeReport.sendSize >= 44,
+            `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);
+        }
+      }
+      console.log(`PASS mobile ${mode} layout and both themes at ${width}px`);
+    }
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
