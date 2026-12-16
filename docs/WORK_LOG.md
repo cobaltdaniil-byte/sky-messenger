@@ -3195,3 +3195,12 @@
 - This is a standalone client, not yet wired into inbound message processing. Do not claim MLS sender validation is active for chat messages until credential material is safely extracted from the native group state and retry/ratchet handling is designed. In particular, a transient registry outage after decrypt must not strand a delivery or advance a ratchet without a durable retry record.
 - No server/VDS/API contract changes, no live request, no KeyPackage publication, no live account/device/Keystore mutation, no APK, no PR/merge/deployment, no Web/PWA/desktop/production/main changes.
 - Next: verify CI `49748448767`; then implement a tested native sender-credential extraction frame and a durable pending-validation/retry decision before connecting the validator to acknowledgements. For Proposal/Commit, preserve OpenMLS's two-phase rule: inspect/authorize proposals, persist approved pending proposals, inspect staged commits, then merge only after application policy passes.
+
+
+### Credential validator request-size correction — 2026-12-16
+
+- Matched the native payload serializer to the server handler's `MAX_REQUEST_BYTES = 32 * 1024` limit. The earlier helper enforced the 6 KiB per-identity limit but could still build a multi-credential JSON body larger than the server's request ceiling.
+- Added a fifth JVM test proving oversized aggregate JSON payloads are rejected before network submission.
+- Fix commit: `370912d434f2750e1cf56784f51449757d6c7268`. Source and test blobs were read back from GitHub after commit; the source now enforces the 32 KiB aggregate limit and the test suite contains five cases.
+- New push-triggered CI run `49748950118` is queued for the exact fix commit. Run `49748448767` was for the previous test-only head and must not be used to certify the aggregate-size correction.
+- No live VDS call was made; no user device nonce was consumed. The validator remains unconnected to inbound chat processing pending sender-metadata extraction and durable retry/ratchet handling.
