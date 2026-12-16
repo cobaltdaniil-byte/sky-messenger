@@ -5,6 +5,7 @@ import java.util.Base64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SkyNativeMlsCredentialValidationPayloadTest {
@@ -37,7 +38,7 @@ class SkyNativeMlsCredentialValidationPayloadTest {
 
         val firstIdentity = Base64.getUrlEncoder().withoutPadding().encodeToString(first.identity)
         val secondIdentity = Base64.getUrlEncoder().withoutPadding().encodeToString(second.identity)
-        assertEquals(1, payload.indexOf(firstIdentity) < payload.indexOf(secondIdentity))
+        assertTrue(payload.indexOf(firstIdentity) < payload.indexOf(secondIdentity))
     }
 
     @Test
