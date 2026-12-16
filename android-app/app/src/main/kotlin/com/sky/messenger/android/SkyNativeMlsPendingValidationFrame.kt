@@ -63,6 +63,9 @@ internal object SkyNativeMlsPendingValidationFrame {
             val state = input.get().toInt() and 0xff
             require(state in 0..2) { "mls_pending_validation_state_invalid" }
             val failureCode = readText16(input, 64, allowEmpty = true).ifEmpty { null }
+            require(failureCode == null || failurePattern.matches(failureCode)) {
+                "mls_pending_validation_failure_code_invalid"
+            }
             require((state == 2) == (failureCode != null)) {
                 "mls_pending_validation_failure_state_invalid"
             }

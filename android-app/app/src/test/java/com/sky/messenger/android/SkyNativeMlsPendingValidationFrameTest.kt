@@ -65,6 +65,22 @@ class SkyNativeMlsPendingValidationFrameTest {
     }
 
     @Test
+    fun rejectsNonCanonicalFailureCodesAndErasesInputFrame() {
+        val frame = encode(
+            "523e4567-e89b-42d3-a456-426614174000",
+            "623e4567-e89b-42d3-a456-426614174000",
+            "A".repeat(43), 1_800_000_000_000L, 2, "credential rejected",
+            "{}".toByteArray(), ByteArray(32), byteArrayOf(1),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            SkyNativeMlsPendingValidationFrame.decodeAndErase(
+                frame, "723e4567-e89b-42d3-a456-426614174000",
+            )
+        }
+        assertErased(frame)
+    }
+
+    @Test
     fun rejectsInvalidUtf8TruncatedTrailingAndInconsistentStateFrames() {
         val badUtf8 = encode(
             "523e4567-e89b-42d3-a456-426614174000",
