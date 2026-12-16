@@ -4,8 +4,8 @@ use crate::{
 };
 use openmls::prelude::{
     BasicCredential, CredentialWithKey, GroupId, KeyPackageIn, MlsGroup, MlsGroupCreateConfig,
-    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, ProcessedMessageContent, ProtocolVersion,
-    StagedWelcome,
+    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, OpenMlsCrypto, ProcessedMessageContent,
+    ProtocolVersion, StagedWelcome,
 };
 use openmls::prelude::tls_codec::{Deserialize, Serialize};
 use openmls_traits::signatures::Signer;
@@ -236,7 +236,6 @@ pub fn decrypt_application_message(
 mod tests {
     use super::*;
     use openmls_basic_credential::SignatureKeyPair;
-    use openmls::prelude::{CredentialWithKey, KeyPackage};
     use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 
     static NEXT_GROUP_TEST_DB: AtomicU64 = AtomicU64::new(0);
