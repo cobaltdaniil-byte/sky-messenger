@@ -102,3 +102,10 @@
 - The query closure now explicitly reads `String`, `Vec<u8>` and `i64`, with the result typed as `Option<(String, Vec<u8>, i64)>`. Serialized GroupId comparison now uses `.as_slice()`.
 - Cleaned duplicated adjacent documentation comments introduced by the previous insertion.
 - This is a narrow compile correction; no transport, backend or user data changes. A fresh CI run must pass before the Welcome recovery code is considered verified.
+
+
+## JNI compile correction — 16 декабря 2026
+
+- CI run 49780385950 на коммите dcf08688f2ff2549fcabaf8a88e2809bba8c72d3 завершился ошибкой на этапе Rust/OpenMLS: при вставке нового JNI-обработчика в jni_bridge.rs рядом с #[no_mangle] продублировалась часть объявления markPendingMlsValidationValidated. Rust остановился на синтаксической ошибке; последующие шаги CI были пропущены.
+- Исправление сохранено отдельным коммитом cc8aed4d639c379a87a8ca51a689c79bd1a9531d: оставлен один атрибут #[no_mangle] и одно корректное объявление JNI-функции. Это исправление компиляции; Welcome recovery ещё не считать проверенным до нового успешного CI.
+- Ни Web/PWA/desktop, VDS/server/API/database/production, main, пользовательская identity/AndroidKeyStore aliases, ни release APK не затронуты.
