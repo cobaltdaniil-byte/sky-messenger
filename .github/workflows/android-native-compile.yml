@@ -1,5 +1,6 @@
 name: SKY native Android compile check
-# Native-only validation: compile and test sources; never assemble or publish an APK.
+# Native-only validation. The emulator test installs a disposable debug test APK
+# on a throwaway CI emulator; it never publishes or delivers a product APK.
 
 on:
   push:
@@ -19,9 +20,9 @@ concurrency:
 
 jobs:
   compile:
-    name: Compile native Kotlin Android application
+    name: Compile and validate native Android application
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,7 +49,7 @@ jobs:
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          target: aarch64-linux-android
+          target: aarch64-linux-android,x86_64-linux-android
           cache-workspaces: |
             android-app/native-opaque -> target
             android-app/native-mls -> target
@@ -59,7 +60,7 @@ jobs:
           set -euo pipefail
           cargo test --manifest-path android-app/native-mls/Cargo.toml
 
-      - name: Test OPAQUE Rust core and compile Android arm64 JNI library
+      - name: Test OPAQUE Rust core and compile Android arm64 JNI libraries
         shell: bash
         run: |
           set -euo pipefail
@@ -82,6 +83,28 @@ jobs:
           cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target aarch64-linux-android
           install -m 0644 android-app/native-mls/target/aarch64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
+
+      - name: Build x86_64 JNI libraries for the disposable Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          X86_LINKER="$TOOLCHAIN/x86_64-linux-android33-clang"
+          test -x "$X86_LINKER"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$X86_LINKER"
+          export CC="$X86_LINKER"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export CC_x86_64_linux_android="$CC"
+          export AR_x86_64_linux_android="$AR"
+          export RANLIB_x86_64_linux_android="$RANLIB"
+          cargo build --manifest-path android-app/native-opaque/Cargo.toml --release --target x86_64-linux-android
+          cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target x86_64-linux-android
+          mkdir -p android-app/app/src/main/jniLibs/x86_64
+          install -m 0644 android-app/native-opaque/target/x86_64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/x86_64/libsky_opaque.so
+          install -m 0644 android-app/native-mls/target/x86_64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/x86_64/libsky_native_mls.so
+          file android-app/app/src/main/jniLibs/x86_64/*.so
 
       - name: Load the pinned OPAQUE server public key from the verified VDS (read-only)
         shell: bash
@@ -154,10 +177,22 @@ jobs:
             exit 1
           fi
           test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
-          echo "Native Android target has no WebView/Capacitor assets and contains the arm64 OPAQUE JNI library."
+          test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
+          echo "Native Android target has no WebView/Capacitor assets and contains the arm64 JNI libraries."
 
-      - name: Run native envelope compatibility unit tests and compile Android sources (no APK packaging)
+      - name: Run native envelope compatibility unit tests and compile Android sources
         shell: bash
         run: |
           set -o pipefail
           gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources
+
+      - name: Run OpenMLS AndroidKeyStore integration test on a disposable emulator
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: Pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: gradle --no-daemon --stacktrace -p android-app :app:connectedDebugAndroidTest
