@@ -544,7 +544,7 @@ mod tests {
             None,
         )
         .expect("stage isolated Bob Welcome");
-        let mut bob_group = staged
+        let bob_group = staged
             .into_group(&bob_provider)
             .expect("join isolated Bob to MLS group");
 
