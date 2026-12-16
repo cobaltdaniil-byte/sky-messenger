@@ -1,0 +1,163 @@
+name: SKY native Android compile check
+# Native-only validation: compile and test sources; never assemble or publish an APK.
+
+on:
+  push:
+    branches:
+      - native/android-kotlin-foundation-2026-12-14
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-native-compile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-native-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile native Kotlin Android application
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK 37 and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Add Android SDK 37 platform directory alias for Gradle
+        run: |
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: aarch64-linux-android
+          cache-workspaces: |
+            android-app/native-opaque -> target
+            android-app/native-mls -> target
+
+      - name: Test native OpenMLS ciphersuite and SQLCipher dependency foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path android-app/native-mls/Cargo.toml
+
+      - name: Test OPAQUE Rust core and compile Android arm64 JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path android-app/native-opaque/Cargo.toml
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOLCHAIN/aarch64-linux-android33-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android33-clang"
+          cargo build --manifest-path android-app/native-opaque/Cargo.toml --release --target aarch64-linux-android
+          mkdir -p android-app/app/src/main/jniLibs/arm64-v8a
+          install -m 0644 android-app/native-opaque/target/aarch64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          file android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          # openssl-src (used by SQLCipher's vendored OpenSSL feature) does not
+          # infer the NDK's API-suffixed compiler name from Cargo's linker setting.
+          export CC="$TOOLCHAIN/aarch64-linux-android33-clang"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export CC_aarch64_linux_android="$CC"
+          export AR_aarch64_linux_android="$AR"
+          cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target aarch64-linux-android
+          install -m 0644 android-app/native-mls/target/aarch64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
+          file android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
+
+      - name: Load the pinned OPAQUE server public key from the verified VDS (read-only)
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing to build an APK with an unverified OPAQUE pin."
+            exit 1
+          }
+
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          PIN_B64="$(sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KEY_FILE" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" \
+            'awk -F= '\''$1 == "OPAQUE_SERVER_PUBLIC_KEY_B64" { print substr($0, index($0, "=") + 1) }'\'' /etc/sky-messenger/auth.env')"
+          [[ -n "$PIN_B64" && "$PIN_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || {
+            echo "::error::The protected VDS OPAQUE public-key pin is missing or malformed."
+            exit 1
+          }
+          PIN="$(printf '%s' "$PIN_B64" | base64 --decode)"
+          [[ -n "$PIN" && "$PIN" =~ ^[A-Za-z0-9_-]+$ ]] || {
+            echo "::error::The decoded VDS OPAQUE public-key pin is empty or malformed."
+            exit 1
+          }
+          echo "::add-mask::$PIN"
+          printf 'VITE_OPAQUE_SERVER_PUBLIC_KEY=%s\n' "$PIN" >> "$GITHUB_ENV"
+          unset PIN PIN_B64 SSHPASS VPS_ROOT_PASSWORD
+          echo "Verified OPAQUE public-key pin loaded read-only from VDS."
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.8.2"
+          cache-provider: basic
+
+      - name: Verify the Android module does not depend on Capacitor or WebView
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -RniE 'com\.getcapacitor|BridgeActivity|android\.webkit\.WebView|capacitor-android' android-app/app/src/main android-app/app/build.gradle.kts android-app/settings.gradle.kts; then
+            echo "::error::Capacitor or WebView dependency found in the native Android target."
+            exit 1
+          fi
+          if find android-app/app/src/main/assets -type f 2>/dev/null | grep -q .; then
+            echo "::error::The native Android target must not package web assets."
+            exit 1
+          fi
+          test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
+          echo "Native Android target has no WebView/Capacitor assets and contains the arm64 OPAQUE JNI library."
+
+      - name: Run native envelope compatibility unit tests and compile Android sources (no APK packaging)
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources

@@ -1,0 +1,148 @@
+name: Test live VDS registration start
+
+on:
+  push:
+    branches:
+      - feature/vds-node-migration
+    paths:
+      - ".github/workflows/test-vds-registration-start.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sky-vds-registration-start-test
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Verify live OPAQUE registration start without creating an account
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout and install Node.js
+        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install OPAQUE client dependency
+        run: npm install --ignore-scripts
+
+      - name: Call the real registration endpoint with a disposable OPAQUE request
+        id: registration
+        shell: bash
+        env:
+          DIAGNOSTIC_LOGIN: "skydiag${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
+          import * as opaqueModule from "@serenity-kit/opaque";
+          import { createHash, randomBytes } from "node:crypto";
+
+          const opaque = opaqueModule;
+          await opaque.ready;
+          const password = randomBytes(32).toString("base64url") + "A!";
+          const start = opaque.client.startRegistration({
+            password,
+            keyStretching: "memory-constrained",
+          });
+          const response = await fetch("https://msg.cobaltinc.ru/api/v1/auth/registration/start", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Origin": "https://msg.cobaltinc.ru",
+            },
+            body: JSON.stringify({
+              login: process.env.DIAGNOSTIC_LOGIN,
+              displayName: "SKY Diagnostic",
+              registrationRequest: start.registrationRequest,
+            }),
+          });
+          const body = await response.json();
+          if (!response.ok) {
+            throw new Error("Live registration start returned HTTP " + response.status +
+              " (" + (body.error ?? "unknown_error") + "): " + (body.message ?? "no message"));
+          }
+          if (typeof body.registrationTicket !== "string" ||
+              !/^[A-Za-z0-9_-]{43}$/.test(body.registrationTicket) ||
+              typeof body.registrationResponse !== "string" ||
+              typeof body.serverStaticPublicKey !== "string" ||
+              body.firstAccountSetup !== false) {
+            throw new Error("Live registration start returned an invalid response shape.");
+          }
+          const ticketHash = createHash("sha256")
+            .update(body.registrationTicket, "utf8")
+            .digest("base64url");
+          console.log("ticket_hash=" + ticketHash);
+          console.log("result=LIVE_REGISTRATION_START_OK");
+          NODE
+
+      - name: Validate SSH settings and install sshpass for challenge cleanup
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify VDS SSH host key
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS host key mismatch."; exit 1; }
+
+      - name: Delete only the disposable registration challenge
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+          TICKET_HASH: ${{ steps.registration.outputs.ticket_hash }}
+        run: |
+          set -euo pipefail
+          [[ "$TICKET_HASH" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "::error::Invalid disposable ticket hash."; exit 1; }
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" "TICKET_HASH='$TICKET_HASH' bash -s" <<'REMOTE'
+          set -euo pipefail
+          runuser -u postgres -- psql -d sky_messenger -v ON_ERROR_STOP=1 -v ticket_hash="$TICKET_HASH" -At <<'SQL'
+          DELETE FROM registration_challenges WHERE ticket_hash = :'ticket_hash';
+          SELECT 'DISPOSABLE_CHALLENGE_REMAINING=' || count(*) FROM registration_challenges WHERE ticket_hash = :'ticket_hash';
+          SQL
+          REMOTE
+
+      - name: Confirm no diagnostic account was created
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" "runuser -u postgres -- psql -d sky_messenger -Atc \"SELECT 'ACCOUNTS=' || count(*) FROM accounts;\""
