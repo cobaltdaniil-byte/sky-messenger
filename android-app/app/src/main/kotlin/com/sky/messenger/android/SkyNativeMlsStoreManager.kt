@@ -279,7 +279,7 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         accountPublicId: String,
         conversationId: String,
         limit: Long = 500,
-    ): List<SkyNativeMlsStoredHistoryMessage> =
+    ): List<SkyNativeDecryptedMlsMessage> =
         withStorageKey(accountPublicId) { store, storageKey ->
             val frame = SkyNativeMlsNative.loadConversationMessages(
                 store.databasePath, storageKey, conversationId, limit,
