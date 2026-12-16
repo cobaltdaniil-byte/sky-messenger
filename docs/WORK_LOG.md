@@ -3182,3 +3182,16 @@
 - Proposal / Commit packets remain intentionally unacknowledged. Do not mark MLS control-message handling complete or add a blind acknowledgement path; OpenMLS processing needs application-policy inspection and sender credential validation before state merge/ack.
 - No live KeyPackage publish, no live identity/alias/account mutation, no APK packaging, no PR/merge/deployment, and no Web/PWA/desktop/server/VDS/database/production/main changes.
 - Next: verify run `49747159705`. If successful, continue the control-message design by checking the exact OpenMLS 0.9 processing APIs and the existing authentication/authorization contract; keep unsupported packets unacknowledged until both cryptographic and application policy checks are implemented.
+
+
+## 2026-12-16 — Signed native MLS credential-validation client
+
+- Added `SkyNativeMlsCredentialValidationRepository.kt` with the exact native JSON contract for the existing `POST /api/v1/mls/credentials/validate-batch` endpoint. Requests are signed with `SkyNativeDeviceRegistrationRepository.signedRequestHeaders()`, which binds method, exact path and SHA-256 body digest to the registered non-exportable AndroidKeyStore signing key.
+- Added bounded/canonical base64url credential payload encoding: batch size 1–32, BasicCredential identity at most 6 KiB, Ed25519 public key exactly 32 bytes. No private MLS key, account secret, or Keystore private material is sent.
+- Added four JVM payload tests: exact wire JSON, stable multi-credential ordering, invalid batch sizes, and invalid identity/public-key lengths. Corrected the order assertion in commit `ddeb2a750e8133b3f305c23a6bb2e9aca50e0978`.
+- Implementation commit: `b0771855bd197dc4a59cb1543df4a454f00e747b`; test correction commit: `ddeb2a750e8133b3f305c23a6bb2e9aca50e0978`. Both files were read back from GitHub after commit.
+- Native CI `49748448767` is active for exact code/test head `ddeb2a750e8133b3f305c23a6bb2e9aca50e0978`; do not mark the new client/tests verified until the run completes successfully.
+- The validator is intentionally not invoked against the live VDS yet. A signed request consumes a device nonce; development should validate the payload and build in CI without spending a live nonce from the user's account.
+- This is a standalone client, not yet wired into inbound message processing. Do not claim MLS sender validation is active for chat messages until credential material is safely extracted from the native group state and retry/ratchet handling is designed. In particular, a transient registry outage after decrypt must not strand a delivery or advance a ratchet without a durable retry record.
+- No server/VDS/API contract changes, no live request, no KeyPackage publication, no live account/device/Keystore mutation, no APK, no PR/merge/deployment, no Web/PWA/desktop/production/main changes.
+- Next: verify CI `49748448767`; then implement a tested native sender-credential extraction frame and a durable pending-validation/retry decision before connecting the validator to acknowledgements. For Proposal/Commit, preserve OpenMLS's two-phase rule: inspect/authorize proposals, persist approved pending proposals, inspect staged commits, then merge only after application policy passes.
