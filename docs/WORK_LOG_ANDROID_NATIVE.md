@@ -65,3 +65,12 @@
 - Code commits: `6a7af476b4e8b999700a2b700d676361e1ea97b9`, `71944d186e2d61cd46d3f8983b24f8955ac17239`, `d0b91573359326767ab1557850599ae1c5395bef`, `b929f4d97f9b89d527d470cba6ecbf54587a280e`.
 - CI run `49775915054` tests exact source HEAD `b929f4d97f9b89d527d470cba6ecbf54587a280e`. At checkpoint it was in progress in Android SDK/NDK setup; no result is claimed yet.
 - Stage 10 remains open until the instrumentation test passes. A separate Galaxy S24 FE smoke test using only a new test scope remains required; do not touch the existing user identity/alias. Stage 11 publish/claim remains gated. APK remains stage 23.
+
+
+## Исправление disposable Android emulator CI — 16 декабря 2026
+
+- CI run `49775915054` проверял кодовый коммит `b929f4d97f9b89d527d470cba6ecbf54587a280e`.
+- OpenMLS/SQLCipher Rust tests, OPAQUE Rust tests, ARM64 и x86_64 JNI-сборки, read-only проверка VDS pinned public key, native-only guard, Kotlin unit-тесты и Android source compilation завершились успешно.
+- Run завершился ошибкой только на подготовке Android emulator: `avdmanager` не распознал переданное action значение `Pixel_2` (`No device found matching --device Pixel_2`). Эмулятор не был создан; instrumentation test не запускался. Это ошибка идентификатора CI AVD profile, а не провал OpenMLS/AndroidKeyStore теста.
+- В workflow исправлен идентификатор профиля на регистрозависимый `pixel_2`. Следующий push запускает повторную проверку; Stage 10 остаётся открытым до успешного выполнения самого instrumentation test и отдельной проверки на Galaxy S24 FE с временным тестовым scope.
+- Не собирались пользовательский/release APK, не использовались live identity и существующие AndroidKeyStore aliases, не выполнялись публикации KeyPackage. Web/PWA/desktop, VDS/server/API/database/production и `main` не изменялись.
