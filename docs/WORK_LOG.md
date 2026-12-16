@@ -3146,3 +3146,15 @@
 - Fix commit: `57dfa14ef04a5027a4e35df3fa532f4b9206af52`.
 - Replacement CI run `49743918830` is running for this exact commit. OpenMLS/SQLCipher test step completed successfully; OPAQUE + ARM64 JNI compilation is currently in progress. VDS read-only and Kotlin compile steps have not yet run.
 - No live identity/AndroidKeyStore alias touched; no live KeyPackage generated/published; no APK, PR, merge, deployment, Web/PWA/desktop/server/VDS/database/production changes.
+
+
+## 2026-12-16 — Stage 12–14: encrypted local conversation history
+
+- Added an additive SQLCipher table for native MLS conversation messages, keyed by conversation and client message ID.
+- Added idempotent persistence with conflict detection; message bodies are bounded to 64 KiB and history reads are capped at 500 rows in stable chronological order.
+- Added isolated Rust tests for encrypted-store persistence, duplicate retry, conflicting ID rejection, invalid payload limits, and wrong-key failure.
+- Exposed save/load through JNI using a strict bounded SKYH1 binary frame; temporary plaintext buffers are zeroized after native persistence/serialization.
+- Added Kotlin store-manager integration and strict frame decoder.
+- Native MLS conversation repository now persists outgoing messages only after transport acceptance, persists incoming plaintext only after MLS authentication and before delivery acknowledgement, and reloads history from SQLCipher when opening the conversation. The delivery cursor remains only a transport optimization.
+- Commits: `300ca2974a789517b8d5be8e11d5e7c5928aa148`, `72e1a76b9481fee2705c414b50a3a43988fcecfa`, `f50d4f2f2742477b416371ed02a297b55413a3f8`, `46a2903b90e61363cf4c644f51c10bffd1810c88`, `22cded4a9a46c4e9daa57b0f12cc54f5ea4aa398`, `b453b08278e2c7695fc311f6145785b1d99b67c0`, `e37215cd24d976b029213eaf16b094a382d09e72`.
+- Prior CI run `49743918830` passed all 12 checks, including Kotlin source compilation, for its exact earlier head `57dfa14ef04a5027a4e35df3fa532f4b9206af52`. The history changes above were committed afterward; no CI result for these newer commits has been confirmed yet. No APK was built.
