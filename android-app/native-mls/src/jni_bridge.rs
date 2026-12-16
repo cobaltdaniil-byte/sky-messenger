@@ -719,3 +719,77 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_decrypt
         Err(_) => fail(&mut env, "native_mls_internal_error"),
     }
 }
+
+/// Stores a conversation-to-group binding in the existing SQLCipher database.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_saveConversationGroupMapping(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    conversation_id: JString<'_>,
+    group_id: JByteArray<'_>,
+) -> jboolean {
+    let path: String = match env.get_string(&path) { Ok(v) => v.into(), Err(_) => return 0 };
+    let conversation_id: String = match env.get_string(&conversation_id) { Ok(v) => v.into(), Err(_) => return 0 };
+    let mut key_bytes = match env.convert_byte_array(&key) { Ok(v) => v, Err(_) => return 0 };
+    let mut group_bytes = match env.convert_byte_array(&group_id) {
+        Ok(v) => v,
+        Err(_) => { key_bytes.zeroize(); return 0; }
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES { return Err("native_mls_storage_key_length_invalid".to_owned()); }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let saved = crate::storage::save_conversation_group_mapping(
+            &path, &storage_key, &conversation_id, &group_bytes,
+        );
+        storage_key.zeroize();
+        saved
+    }));
+    key_bytes.zeroize();
+    group_bytes.zeroize();
+    match result { Ok(Ok(())) => 1, _ => 0 }
+}
+
+/// Returns null when no local mapping exists; errors are thrown without exposing input data.
+#[no_mangle]
+pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_loadConversationGroupMapping(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    key: JByteArray<'_>,
+    conversation_id: JString<'_>,
+) -> jbyteArray {
+    let fail = |env: &mut JNIEnv<'_>, code: &str| {
+        let _ = env.throw_new("java/lang/IllegalStateException", code);
+        std::ptr::null_mut()
+    };
+    let path: String = match env.get_string(&path) { Ok(v) => v.into(), Err(_) => return fail(&mut env, "native_mls_database_path_invalid") };
+    let conversation_id: String = match env.get_string(&conversation_id) { Ok(v) => v.into(), Err(_) => return fail(&mut env, "mls_conversation_id_invalid") };
+    let mut key_bytes = match env.convert_byte_array(&key) { Ok(v) => v, Err(_) => return fail(&mut env, "native_mls_storage_key_invalid") };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if key_bytes.len() != STORAGE_KEY_BYTES { return Err("native_mls_storage_key_length_invalid".to_owned()); }
+        let mut storage_key = [0u8; STORAGE_KEY_BYTES];
+        storage_key.copy_from_slice(&key_bytes);
+        let loaded = crate::storage::load_conversation_group_mapping(
+            &path, &storage_key, &conversation_id,
+        );
+        storage_key.zeroize();
+        loaded
+    }));
+    key_bytes.zeroize();
+    match result {
+        Ok(Ok(None)) => std::ptr::null_mut(),
+        Ok(Ok(Some(mut bytes))) => {
+            let output = match env.byte_array_from_slice(&bytes) {
+                Ok(value) => value,
+                Err(_) => { bytes.zeroize(); return fail(&mut env, "mls_group_id_output_failed"); }
+            };
+            bytes.zeroize();
+            output.into_raw()
+        }
+        Ok(Err(error)) => fail(&mut env, &error),
+        Err(_) => fail(&mut env, "native_mls_internal_error"),
+    }
+}
