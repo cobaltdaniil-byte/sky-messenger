@@ -86,3 +86,12 @@ The final signed APK is stage 23. Intermediate CI debug compilation is only a va
 
 
 - **2026-12-16 callback test correction:** CI run `49641770564` failed only in `wipesTemporaryPublicKeyBytesAfterComparison`. The test reused the same mutable public-key byte array for two callback reads; production correctly wiped it after the first comparison, so the second read returned zeros. Fixed the test to provide a fresh buffer per read and assert both buffers are wiped. Test fix commit: `9af16823c691e32e383057c12afaa4d3b1f84554`. New CI run `49730116812` is queued/in progress for this exact SHA. Stage 10 remains open until the complete run passes and disposable-device AndroidKeyStore signing is verified. Stage 11 publish/claim remains gated; APK remains stage 23.
+
+## Latest verified checkpoint — 2026-12-16 (callback JVM tests)
+
+- Code/test commit: `9af16823c691e32e383057c12afaa4d3b1f84554`.
+- GitHub Actions run `49730116812`, job `153193969573`: **success**; all 12 substantive steps completed, including OpenMLS/SQLCipher tests, OPAQUE Rust + ARM64 JNI build, read-only retrieval of the pinned VDS public key, native-only dependency guard, JVM unit tests and Android source compilation.
+- The six signer-callback JVM tests now pass, including identity/key revalidation, rejection of changed or missing identity/key, early payload rejection, and wiping temporary public-key buffers.
+- Stage 10 remains **not device-complete**: signing through a real AndroidKeyStore key on a disposable Android device/emulator has not yet been exercised. Do not use or mutate the user's live identity/aliases for this test.
+- Stage 11 publish/list/claim remains gated. The native KeyPackage and repository code are present, but no live KeyPackage has been generated or published; publishing to a live account requires explicit user approval after isolated validation.
+- No APK was packaged. No PR was opened, no merge/deployment occurred, and no Web/PWA/desktop/server/VDS/database/production changes were made.
