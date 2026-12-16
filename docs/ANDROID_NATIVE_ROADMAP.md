@@ -108,3 +108,13 @@ The user-facing deliverable is a working native Android conversation, not a long
 - CI run `49734645625` was observed for this exact commit and is currently in progress. Do not mark the test passed until the run completes successfully.
 - This is an engine-level test only; it does not yet wire Android UI send/receive, JNI group lifecycle, or live VDS delivery. No live identity, KeyPackage publication, APK, server/VDS/database/production, Web/PWA/desktop, PR, or main-branch change.
 - Next: use the test result to build the native group lifecycle and application-message JNI boundary, then connect it to the existing authenticated MLS delivery transport and the native conversation screen. Keep the existing Web messenger untouched.
+
+## Current checkpoint — 2026-12-16 (native MLS chat path implementation)
+
+- Active priority remains a working native Android conversation. The code now contains an OpenMLS group engine (`group.rs`) for create/add-member, Welcome join, application-message encryption and authenticated decryption, all using the existing SQLCipher store and AndroidKeyStore signing callback.
+- JNI and Kotlin wrappers are in place for group lifecycle and application messages. Conversation-to-GroupId bindings are stored immutably in the account/device SQLCipher database.
+- A native conversation repository now connects claimed recipient KeyPackages and the existing authenticated MLS delivery transport. The native conversation UI has an actual text composer and displays only successfully decrypted MLS messages; sending encrypts before transport. No plaintext fallback.
+- Source checkpoint: `924d7debb6447a4f03ebd24ada5abfb6c081cf28`; GitHub Actions run `49736711470` is still running at this checkpoint. Treat the result as pending until complete.
+- Important constraints: this first direct-chat path requires an already-published recipient KeyPackage. Publishing the current device's live KeyPackage remains disabled and requires explicit user approval. Incoming proposal/Commit processing and multi-member group changes remain unfinished. Encrypted local chat-history persistence/restore is the next functional block.
+- Stage 10 device-specific AndroidKeyStore test remains open but does not block isolated MLS work. Stage 11 live publish remains gated. APK packaging is still final Stage 23.
+- No Web/PWA/desktop, server/VDS/database/production, main branch, live account, live AndroidKeyStore alias, PR, deployment or APK changes.
