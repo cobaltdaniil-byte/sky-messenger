@@ -24,6 +24,7 @@ internal data class SkyNativeMlsCredentialWithKey(
 internal object SkyNativeMlsCredentialValidationPayload {
     private const val MAX_BATCH_SIZE = 32
     private const val MAX_IDENTITY_BYTES = 6 * 1024
+    private const val MAX_REQUEST_BYTES = 32 * 1024
     private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
 
     fun encode(credentials: List<SkyNativeMlsCredentialWithKey>): ByteArray {
@@ -37,7 +38,9 @@ internal object SkyNativeMlsCredentialValidationPayload {
             val signaturePublicKey = urlEncoder.encodeToString(item.signaturePublicKey)
             """{"credential":{"credentialType":1,"identity":"$identity"},"signaturePublicKey":"$signaturePublicKey"}"""
         }
-        return """{"credentials":[$entries]}""".toByteArray(StandardCharsets.UTF_8)
+        val payload = """{"credentials":[$entries]}""".toByteArray(StandardCharsets.UTF_8)
+        require(payload.size <= MAX_REQUEST_BYTES) { "mls_credential_validation_request_too_large" }
+        return payload
     }
 }
 

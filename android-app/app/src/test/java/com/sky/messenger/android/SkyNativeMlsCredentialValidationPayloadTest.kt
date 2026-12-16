@@ -41,6 +41,16 @@ class SkyNativeMlsCredentialValidationPayloadTest {
         assertTrue(payload.indexOf(firstIdentity) < payload.indexOf(secondIdentity))
     }
 
+
+    @Test
+    fun rejectsPayloadsAboveTheServers32KiBRequestLimit() {
+        val oversizedIdentity = ByteArray(6 * 1024) { 0x41 }
+        val item = SkyNativeMlsCredentialWithKey(oversizedIdentity, ByteArray(32))
+        assertThrows(IllegalArgumentException::class.java) {
+            SkyNativeMlsCredentialValidationPayload.encode(List(5) { item })
+        }
+    }
+
     @Test
     fun rejectsEmptyOrOversizedCredentialBatches() {
         assertThrows(IllegalArgumentException::class.java) {
