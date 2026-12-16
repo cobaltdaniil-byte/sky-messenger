@@ -740,13 +740,14 @@ pub extern "system" fn Java_com_sky_messenger_android_SkyNativeMlsNative_saveCon
         if key_bytes.len() != STORAGE_KEY_BYTES { return Err("native_mls_storage_key_length_invalid".to_owned()); }
         let mut storage_key = [0u8; STORAGE_KEY_BYTES];
         storage_key.copy_from_slice(&key_bytes);
-        let message = crate::storage::SkyStoredMessage {
+        let mut message = crate::storage::SkyStoredMessage {
             client_message_id, sender_public_id, created_at: created_at as i64,
-            plaintext: plaintext_bytes.clone(),
+            plaintext: std::mem::take(&mut plaintext_bytes),
         };
         let saved = crate::storage::save_conversation_message(
             &path, &storage_key, &conversation_id, &message,
         );
+        message.plaintext.zeroize();
         storage_key.zeroize();
         saved
     }));
