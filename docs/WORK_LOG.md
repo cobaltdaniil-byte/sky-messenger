@@ -3204,3 +3204,16 @@
 - Fix commit: `370912d434f2750e1cf56784f51449757d6c7268`. Source and test blobs were read back from GitHub after commit; the source now enforces the 32 KiB aggregate limit and the test suite contains five cases.
 - New push-triggered CI run `49748950118` is queued for the exact fix commit. Run `49748448767` was for the previous test-only head and must not be used to certify the aggregate-size correction.
 - No live VDS call was made; no user device nonce was consumed. The validator remains unconnected to inbound chat processing pending sender-metadata extraction and durable retry/ratchet handling.
+
+
+## 2026-12-16 — Native authenticated sender credential frame
+
+- Native credential validation client aggregate-size correction passed CI run `49748950118` for exact code head `370912d434f2750e1cf56784f51449757d6c7268`. All native MLS/SQLCipher and OPAQUE checks, both ARM64 JNI builds, read-only verified VDS OPAQUE pin retrieval, native-only dependency guard, and Gradle tests/source compilation completed successfully.
+- Added a test-only/standalone native extraction path in `group.rs` to decrypt a current-epoch MLS application message and return an SKYA1 frame containing the exact SKY BasicCredential identity, its 32-byte Ed25519 signature public key, and authenticated plaintext.
+- Before returning the frame, the extractor checks current epoch, member sender type, leaf/member index, credential equality with OpenMLS' processed credential, BasicCredential type, identity schema and bounds, device/account/fingerprint shape, and SHA-256 fingerprint equality against the public signing key.
+- Added JNI and Kotlin StoreManager declarations plus a strict Kotlin SKYA1 frame decoder that zeroizes its input and temporary/owned buffers. This is intentionally not called from the live receive/ack path.
+- Added isolated Rust round-trip assertions to the existing two-member Alice/Bob OpenMLS test and four JVM frame decoder tests (valid decode/zeroization, malformed UTF-8, truncated/trailing data, oversized identity/empty plaintext).
+- Code commit: `62700f9912fac3c4968a105eefef422b016da56e`; exact six file blobs were read back from GitHub after branch update. CI run `49750269759` is active for this exact head; do not mark the extractor verified until it completes successfully.
+- Current limitation: sender extraction supports only current-epoch Member application messages. Historical epochs and external senders are rejected. The helper is deliberately unintegrated because `process_message` consumes MLS ratchet state; connecting a network validation request directly afterward could strand the message on transient VDS failure. A durable local pending-validation/retry design must precede integration/ack.
+- No live VDS credential validation request, no live device nonce consumed, no live KeyPackage publish, no current identity/Keystore mutation, no APK, no PR/merge/deployment, no Web/PWA/desktop/server/VDS/database/production/main changes.
+- Next: verify CI `49750269759`; if successful, design a durable SQLCipher validation-pending record keyed to delivery ID/digest and the extracted SKYA1 frame, with idempotent retry/ack rules. Only then connect credential validation to incoming application messages. Proposal/Commit still require a separately authorized two-phase path and remain unacknowledged.
