@@ -19,7 +19,7 @@ struct SkyMlsDeviceCredentialIdentity<'a> {
     signing_key_fingerprint: &'a str,
 }
 
-fn encode_base64url_no_pad(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64url_no_pad(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] =
         b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut output = String::with_capacity((bytes.len() * 4 + 2) / 3);
@@ -51,11 +51,11 @@ fn encode_base64url_no_pad(bytes: &[u8]) -> String {
     output
 }
 
-fn valid_account_id(value: &str) -> bool {
+pub(crate) fn valid_account_id(value: &str) -> bool {
     value == "1" || (value.len() == 9 && value.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn valid_uuid(value: &str) -> bool {
+pub(crate) fn valid_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
@@ -68,7 +68,7 @@ fn valid_uuid(value: &str) -> bool {
         })
 }
 
-fn valid_fingerprint(value: &str) -> bool {
+pub(crate) fn valid_fingerprint(value: &str) -> bool {
     value.len() == 43
         && value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
