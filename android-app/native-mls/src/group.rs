@@ -231,3 +231,80 @@ pub fn decrypt_application_message(
         _ => Err("mls_application_message_type_invalid".to_owned()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openmls_basic_credential::SignatureKeyPair;
+    use openmls::prelude::{CredentialWithKey, KeyPackage};
+    use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+
+    static NEXT_GROUP_TEST_DB: AtomicU64 = AtomicU64::new(0);
+    const TEST_KEY: [u8; 32] = [0x4b; 32];
+
+    fn test_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "sky-mls-group-{label}-{}-{}.db",
+            std::process::id(),
+            NEXT_GROUP_TEST_DB.fetch_add(1, Ordering::Relaxed),
+        ))
+    }
+
+    #[test]
+    fn native_group_bootstrap_welcome_and_application_message_roundtrip() {
+        let alice_path = test_path("alice");
+        let bob_path = test_path("bob");
+        let alice_store = SkyMlsSqliteProvider::initialize_new_database(&alice_path, &TEST_KEY)
+            .expect("initialize isolated Alice store");
+        let bob_store = SkyMlsSqliteProvider::initialize_new_database(&bob_path, &TEST_KEY)
+            .expect("initialize isolated Bob store");
+        drop(alice_store);
+        drop(bob_store);
+
+        let alice_signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("create isolated Alice signer");
+        let alice_public = alice_signer.to_public_vec();
+        let alice_fingerprint = encode_base64url_no_pad(&Sha256::digest(&alice_public));
+        let bob_signer = SignatureKeyPair::new(crate::sky_ciphersuite().signature_algorithm())
+            .expect("create isolated Bob signer");
+        let bob_public = bob_signer.to_public_vec();
+        let bob_fingerprint = encode_base64url_no_pad(&Sha256::digest(&bob_public));
+
+        let bob_package = crate::key_package::generate_device_key_package(
+            bob_path.to_str().unwrap(), &TEST_KEY, &bob_signer,
+            "123456788", "123e4567-e89b-42d3-a456-426614174001",
+            &bob_fingerprint, &bob_public,
+        ).expect("create Bob device-bound test KeyPackage");
+
+        let (group_id, _commit, welcome) = create_group_and_add_member(
+            alice_path.to_str().unwrap(), &TEST_KEY, &alice_signer,
+            "123456789", "123e4567-e89b-42d3-a456-426614174000",
+            &alice_fingerprint, &alice_public,
+            "123456788", "123e4567-e89b-42d3-a456-426614174001",
+            &bob_fingerprint, &bob_public, &bob_package,
+        ).expect("create Alice group and add authenticated Bob");
+        let bob_group_id = join_group_from_welcome(
+            bob_path.to_str().unwrap(), &TEST_KEY, &welcome,
+        ).expect("join Bob from Welcome");
+        assert_eq!(bob_group_id, group_id, "both clients must join the same MLS group");
+
+        let plaintext = b"SKY native Kotlin bridge is next";
+        let ciphertext = encrypt_application_message(
+            alice_path.to_str().unwrap(), &TEST_KEY, &group_id, &alice_signer, plaintext,
+        ).expect("encrypt native MLS application message");
+        assert_ne!(ciphertext, plaintext);
+        let recovered = decrypt_application_message(
+            bob_path.to_str().unwrap(), &TEST_KEY, &bob_group_id, &ciphertext,
+        ).expect("decrypt native MLS application message");
+        assert_eq!(recovered, plaintext);
+        assert!(
+            decrypt_application_message(
+                bob_path.to_str().unwrap(), &TEST_KEY, &bob_group_id, &ciphertext,
+            ).is_err(),
+            "a replayed application message must be rejected"
+        );
+
+        fs::remove_file(alice_path).expect("remove isolated Alice test store");
+        fs::remove_file(bob_path).expect("remove isolated Bob test store");
+    }
+}
