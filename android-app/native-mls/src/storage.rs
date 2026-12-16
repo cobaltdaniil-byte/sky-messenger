@@ -382,6 +382,129 @@ pub fn load_conversation_group_mapping(
     Ok(stored)
 }
 
+
+/// One locally decrypted conversation message. Plaintext is stored only in the
+/// account/device SQLCipher database, never in preferences or transport state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkyStoredMessage {
+    pub client_message_id: String,
+    pub sender_public_id: String,
+    pub created_at: i64,
+    pub plaintext: Vec<u8>,
+}
+
+fn open_history_connection(path: &str, key: &[u8; 32]) -> Result<Connection, String> {
+    if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
+        return Err("mls_history_database_path_invalid".to_owned());
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
+    SkyMlsSqliteProvider::apply_key(&connection, key)?;
+    SkyMlsSqliteProvider::validate_sqlcipher(&connection)?;
+    let version: i64 = connection.query_row(
+        "SELECT format_version FROM sky_mls_storage_meta WHERE id = 1",
+        [], |row| row.get(0),
+    ).map_err(|_| "storage_marker_missing_or_unreadable".to_owned())?;
+    if version != SKY_STORAGE_FORMAT_VERSION {
+        return Err("storage_format_version_unsupported".to_owned());
+    }
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sky_mls_conversation_messages (
+            conversation_id TEXT NOT NULL,
+            client_message_id TEXT NOT NULL,
+            sender_public_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            plaintext BLOB NOT NULL,
+            PRIMARY KEY (conversation_id, client_message_id)
+        );
+        CREATE INDEX IF NOT EXISTS sky_mls_conversation_messages_order
+            ON sky_mls_conversation_messages(conversation_id, created_at, client_message_id);"
+    ).map_err(|_| "mls_history_schema_failed".to_owned())?;
+    Ok(connection)
+}
+
+/// Idempotently persist a successfully sent or decrypted message. Reusing an
+/// ID for different authenticated content is a hard conflict, not an overwrite.
+pub fn save_conversation_message(
+    path: &str, key: &[u8; 32], conversation_id: &str, message: &SkyStoredMessage,
+) -> Result<(), String> {
+    if !crate::key_package::valid_uuid(conversation_id)
+        || !crate::key_package::valid_uuid(&message.client_message_id)
+        || message.sender_public_id.is_empty()
+        || message.sender_public_id.len() > 64
+        || message.created_at < 0
+        || message.plaintext.is_empty()
+        || message.plaintext.len() > 64 * 1024
+    {
+        return Err("mls_history_message_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    connection.execute(
+        "INSERT INTO sky_mls_conversation_messages
+         (conversation_id, client_message_id, sender_public_id, created_at, plaintext)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(conversation_id, client_message_id) DO NOTHING",
+        params![conversation_id, message.client_message_id, message.sender_public_id,
+            message.created_at, message.plaintext],
+    ).map_err(|_| "mls_history_message_save_failed".to_owned())?;
+    let stored: (String, i64, Vec<u8>) = connection.query_row(
+        "SELECT sender_public_id, created_at, plaintext
+         FROM sky_mls_conversation_messages
+         WHERE conversation_id = ?1 AND client_message_id = ?2",
+        params![conversation_id, message.client_message_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).map_err(|_| "mls_history_message_read_failed".to_owned())?;
+    if stored.0 != message.sender_public_id
+        || stored.1 != message.created_at
+        || stored.2 != message.plaintext
+    {
+        return Err("mls_history_message_id_conflict".to_owned());
+    }
+    Ok(())
+}
+
+/// Load a bounded page of plaintext messages from SQLCipher in stable order.
+pub fn load_conversation_messages(
+    path: &str, key: &[u8; 32], conversation_id: &str, limit: usize,
+) -> Result<Vec<SkyStoredMessage>, String> {
+    if !crate::key_package::valid_uuid(conversation_id) || limit == 0 || limit > 500 {
+        return Err("mls_history_query_invalid".to_owned());
+    }
+    let connection = open_history_connection(path, key)?;
+    let exists: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sky_mls_conversation_messages'",
+        [], |row| row.get(0),
+    ).map_err(|_| "mls_history_schema_unreadable".to_owned())?;
+    if exists == 0 { return Ok(Vec::new()); }
+    let mut statement = connection.prepare(
+        "SELECT client_message_id, sender_public_id, created_at, plaintext
+         FROM sky_mls_conversation_messages
+         WHERE conversation_id = ?1
+         ORDER BY created_at ASC, client_message_id ASC LIMIT ?2"
+    ).map_err(|_| "mls_history_query_prepare_failed".to_owned())?;
+    let rows = statement.query_map(params![conversation_id, limit as i64], |row| {
+        Ok(SkyStoredMessage {
+            client_message_id: row.get(0)?,
+            sender_public_id: row.get(1)?,
+            created_at: row.get(2)?,
+            plaintext: row.get(3)?,
+        })
+    }).map_err(|_| "mls_history_query_failed".to_owned())?;
+    let mut messages = Vec::new();
+    for row in rows {
+        let message = row.map_err(|_| "mls_history_row_invalid".to_owned())?;
+        if message.plaintext.is_empty() || message.plaintext.len() > 64 * 1024
+            || !crate::key_package::valid_uuid(&message.client_message_id)
+            || message.sender_public_id.is_empty() || message.sender_public_id.len() > 64
+            || message.created_at < 0
+        {
+            return Err("mls_history_row_invalid".to_owned());
+        }
+        messages.push(message);
+    }
+    Ok(messages)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -731,6 +854,63 @@ mod tests {
         drop(bob_provider);
         fs::remove_file(alice_path).expect("remove only isolated Alice test database");
         fs::remove_file(bob_path).expect("remove only isolated Bob test database");
+    }
+
+
+    #[test]
+    fn conversation_message_history_is_encrypted_idempotent_and_conflict_safe() {
+        let path = unique_test_db_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize isolated message-history database");
+        drop(provider);
+        let conversation = "123e4567-e89b-42d3-a456-426614174000";
+        let message = SkyStoredMessage {
+            client_message_id: "223e4567-e89b-42d3-a456-426614174000".to_owned(),
+            sender_public_id: "123456789".to_owned(),
+            created_at: 1_800_000_000_000,
+            plaintext: b"only inside SQLCipher".to_vec(),
+        };
+        save_conversation_message(path.to_str().unwrap(), &TEST_KEY, conversation, &message)
+            .expect("save authenticated message");
+        save_conversation_message(path.to_str().unwrap(), &TEST_KEY, conversation, &message)
+            .expect("identical retry is idempotent");
+        let loaded = load_conversation_messages(path.to_str().unwrap(), &TEST_KEY, conversation, 50)
+            .expect("load saved history");
+        assert_eq!(loaded, vec![message.clone()]);
+        let mut conflict = message.clone();
+        conflict.plaintext = b"different content under same ID".to_vec();
+        assert_eq!(
+            save_conversation_message(path.to_str().unwrap(), &TEST_KEY, conversation, &conflict)
+                .unwrap_err(),
+            "mls_history_message_id_conflict"
+        );
+        assert_eq!(
+            load_conversation_messages(path.to_str().unwrap(), &TEST_KEY, conversation, 50)
+                .expect("history unchanged after conflict"),
+            vec![message]
+        );
+        let mut wrong_key = [0x19; 32];
+        assert!(open_history_connection(path.to_str().unwrap(), &wrong_key).is_err());
+        wrong_key.zeroize();
+        fs::remove_file(path).expect("remove only isolated history database");
+    }
+
+    #[test]
+    fn conversation_message_history_rejects_unbounded_queries_and_payloads() {
+        let path = unique_test_db_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize isolated history database");
+        drop(provider);
+        let conversation = "123e4567-e89b-42d3-a456-426614174000";
+        assert!(load_conversation_messages(path.to_str().unwrap(), &TEST_KEY, conversation, 501).is_err());
+        let invalid = SkyStoredMessage {
+            client_message_id: "223e4567-e89b-42d3-a456-426614174000".to_owned(),
+            sender_public_id: "123456789".to_owned(),
+            created_at: 1,
+            plaintext: vec![0x41; 64 * 1024 + 1],
+        };
+        assert!(save_conversation_message(path.to_str().unwrap(), &TEST_KEY, conversation, &invalid).is_err());
+        fs::remove_file(path).expect("remove only isolated history database");
     }
 
     #[test]
