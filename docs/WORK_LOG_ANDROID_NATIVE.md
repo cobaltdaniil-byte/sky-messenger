@@ -34,3 +34,18 @@
 
 ## Следующий безопасный шаг
 Продолжить этап 19: исследовать и реализовать изолированный JNI boundary для Rust OpenMLS storage/provider и Kotlin key ownership, с тестами на передачу/очистку буферов и ошибках. Не подключать реальные пользовательские MLS state или account master key, пока не доказаны end-to-end key derivation, native signer callback, SQLCipher open/reopen и recovery behavior. Не менять сервер и не собирать/устанавливать финальный APK до этапа 23.
+
+
+## Контрольная точка — 16 декабря 2026, продолжение Android MLS receive/ACK
+
+- Рабочая ветка: `native/android-kotlin-foundation-2026-12-14`.
+- Текущий HEAD на момент записи: `12470c872d66641fdf6935ebc70f933283f89101`.
+- Предшествующая проверенная контрольная точка: коммит `76554e13ec390bab5f60c7c844a593c126a2c244`, GitHub Actions `49761918984` — `completed / success`.
+- Более ранний extractor-коммит `62700f9912fac3c4968a105eefef422b016da56e` также успешно прошёл CI `49750269759`; статус «выполняется» в исторических абзацах выше устарел и заменён этой записью.
+- В текущем Android-коде уже есть SQLCipher pending-validation queue, совместное сохранение MLS ratchet state и записи очереди в транзакции, retry credential validation, обработка состояний pending/validated/rejected, восстановление ACK после перезапуска и fail-closed для неподдерживаемых control packets. Не начинать реализацию этой очереди повторно.
+- Проверен путь `SkyNativeMlsConversationRepository.receive()`: приложение повторно читает незавершённые ACK из SQLCipher, использует сохранённую очередь вместо повторной обработки уже продвинувшегося MLS ratchet, валидирует credential до помещения plaintext в историю.
+- Найдена и исправлена точечная ошибка: обработчик `Welcome` ранее игнорировал JSON-ответ ACK и мог продолжить обработку страницы без явного подтверждения сервера. Коммит `12470c872d66641fdf6935ebc70f933283f89101` меняет только `android-app/app/src/main/kotlin/com/sky/messenger/android/SkyNativeMlsConversationRepository.kt` и требует `ok: true`, иначе выбрасывает `mls_delivery_ack_not_confirmed`. Файл перечитан после commit; blob SHA `d2c5cf8593ea86d678b9ea3acd12ed9f0676b97b`.
+- CI для точного HEAD `12470c872d66641fdf6935ebc70f933283f89101`: run `49772866661`, на момент записи `in_progress`, job `153335806166`; активный шаг — установка Android SDK/NDK. Не считать проверку завершённой, пока run не завершится.
+- Ограничения: фактический обмен на двух физических устройствах не проверялся; live ACK/credential requests к VDS вручную не запускались; Proposal/Commit пока остаются fail-closed; APK не собирался и остаётся этапом 23.
+- Следующий конкретный шаг после завершения run `49772866661`: если CI успешен — изучить и закрыть crash/retry-gap для Welcome после локального join, не меняя сервер и не повторяя уже реализованную application pending queue. Если CI падает — исправлять только конкретную ошибку из лога.
+- Никаких изменений Web/PWA/desktop, VDS/backend/API, production DB, DNS, secrets или `main` в этом действии не было.
