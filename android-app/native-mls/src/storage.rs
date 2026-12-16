@@ -548,6 +548,26 @@ mod tests {
             .into_group(&bob_provider)
             .expect("join isolated Bob to MLS group");
 
+        // Simulate process death: close both encrypted stores, reopen them,
+        // and restore each MLS group solely from persisted SQLCipher state.
+        let group_id = alice_group.group_id().clone();
+        assert_eq!(bob_group.group_id(), &group_id);
+        drop(bob_group);
+        drop(alice_group);
+        drop(alice_provider);
+        drop(bob_provider);
+
+        let alice_provider = SkyMlsSqliteProvider::open_existing_database(&alice_path, &TEST_KEY)
+            .expect("reopen isolated Alice SQLCipher store");
+        let bob_provider = SkyMlsSqliteProvider::open_existing_database(&bob_path, &TEST_KEY)
+            .expect("reopen isolated Bob SQLCipher store");
+        let mut alice_group = MlsGroup::load(alice_provider.storage(), &group_id)
+            .expect("load Alice MLS group after restart")
+            .expect("Alice group must persist in SQLCipher");
+        let mut bob_group = MlsGroup::load(bob_provider.storage(), &group_id)
+            .expect("load Bob MLS group after restart")
+            .expect("Bob group must persist in SQLCipher");
+
         let plaintext = b"SKY native MLS application-message roundtrip";
         let encrypted = alice_group
             .create_message(&alice_provider, &alice_signer, plaintext)
