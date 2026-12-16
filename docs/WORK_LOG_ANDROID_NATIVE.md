@@ -122,5 +122,6 @@
 - Retry frame SKYO1 теперь содержит только `clientMessageId` и opaque ciphertext. Plaintext и group ID не отправляются в Kotlin retry frame и остаются внутри SQLCipher до атомарного переноса в историю.
 - Весь outbox source-блок сохранён атомарным коммитом `8f32b3c17736c730a9bfee7492436154cd0993f2` в native Android-ветке.
 - Полный CI для этого коммита — run `49786025094` — запущен. Предыдущий run `49783156211` отменён новым коммитом до получения результата AndroidKeyStore emulator test; Stage 10 пока не закрыт.
+- В run `49786025094` уже прошли Rust/OpenMLS/SQLCipher tests и OPAQUE Rust + ARM64 JNI build. Сейчас выполняется x86_64 JNI build; Kotlin/AndroidKeyStore этапы ещё впереди.
 - После успешного CI всё ещё нужна физическая проверка Galaxy S24 FE.
 - Ни Web/PWA/desktop, VDS/server/API/schema/production, `main`, live KeyPackage publish, существующая пользовательская identity/AndroidKeyStore aliases и release APK не затрагиваются. APK остаётся этапом 23.
