@@ -54,3 +54,14 @@
 ## Уточнение нумерации плана — 16 декабря 2026
 
 Ранее в заголовке этого журнала была указана формулировка «Этап 19 из 23». Она не соответствует нумерации в корневом `Этап.md`: этап 19 — проверка протокола звонков; этап 23 — финальный подписанный APK. Текущая нативная работа с перепиской, MLS receive, credential validation, SQLCipher history и ACK относится к реализации переписки и истории (этапы 8–14). Реальный обмен между двумя устройствами и регрессия всё ещё необходимы; этап 19 (звонки) не начат.
+
+## Stage 10 — OpenMLS AndroidKeyStore instrumentation test (2026-12-16)
+
+- Added `SkyNativeMlsAndroidKeyStoreIntegrationTest` under `src/androidTest`. This is an Android runtime test, not a host-JVM mock.
+- The test creates a fresh random device UUID and temporary Ed25519 AndroidKeyStore key, then passes the real `SkyNativeMlsSigningCallback` to `SkyNativeMlsNative.generateKeyPackage`. That calls the OpenMLS JNI builder and forces the native `Signer` adapter to obtain its signature from the AndroidKeyStore callback.
+- It validates the returned KeyPackage using the native validator, flips one byte and confirms the modified package is rejected, then reopens the temporary SQLCipher store.
+- Cleanup erases temporary byte buffers and deletes only the alias derived from the random handle created by the test. The SQLCipher file is created under app cache and only that file plus its journal/WAL/SHM companions are deleted. No stored user identity, real device handle, session, server KeyPackage publication or live account is accessed.
+- Added AndroidX Test runner dependencies and a CI emulator step. CI builds x86_64 JNI variants for the disposable emulator while keeping existing ARM64 JNI compilation for the production device.
+- Code commits: `6a7af476b4e8b999700a2b700d676361e1ea97b9`, `71944d186e2d61cd46d3f8983b24f8955ac17239`, `d0b91573359326767ab1557850599ae1c5395bef`, `b929f4d97f9b89d527d470cba6ecbf54587a280e`.
+- CI run `49775915054` tests exact source HEAD `b929f4d97f9b89d527d470cba6ecbf54587a280e`. At checkpoint it was in progress in Android SDK/NDK setup; no result is claimed yet.
+- Stage 10 remains open until the instrumentation test passes. A separate Galaxy S24 FE smoke test using only a new test scope remains required; do not touch the existing user identity/alias. Stage 11 publish/claim remains gated. APK remains stage 23.
