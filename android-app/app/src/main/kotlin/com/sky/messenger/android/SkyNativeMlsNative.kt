@@ -95,6 +95,19 @@ internal object SkyNativeMlsNative {
         conversationId: String,
     ): ByteArray?
 
+    /** Saves authenticated plaintext in the device's encrypted SQLCipher history. */
+    @JvmStatic
+    external fun saveConversationMessage(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String,
+        clientMessageId: String, senderPublicId: String, createdAt: Long, plaintext: ByteArray,
+    ): Boolean
+
+    /** Loads up to 500 encrypted-at-rest messages as a SKYH1 binary frame. */
+    @JvmStatic
+    external fun loadConversationMessages(
+        databasePath: String, sqlCipherKey: ByteArray, conversationId: String, limit: Long,
+    ): ByteArray
+
     /** Verifies an untrusted KeyPackage's OpenMLS signature and SKY device credential. */
     @JvmStatic
     external fun validateKeyPackage(
