@@ -494,7 +494,7 @@ pub(crate) fn with_transactional_provider<T>(
     if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
         return Err("mls_history_database_path_invalid".to_owned());
     }
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
     SkyMlsSqliteProvider::apply_key(&connection, key)?;
     SkyMlsSqliteProvider::validate_sqlcipher(&connection)?;
@@ -506,7 +506,7 @@ pub(crate) fn with_transactional_provider<T>(
         return Err("storage_format_version_unsupported".to_owned());
     }
     {
-        let mut migrations = SqliteStorageProvider::<SkyJsonCodec, &Connection>::new(&connection);
+        let mut migrations = SqliteStorageProvider::<SkyJsonCodec, &mut Connection>::new(&mut connection);
         migrations.run_migrations()
             .map_err(|_| "openmls_storage_migration_failed".to_owned())?;
     }
