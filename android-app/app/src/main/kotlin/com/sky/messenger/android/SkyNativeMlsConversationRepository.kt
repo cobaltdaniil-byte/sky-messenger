@@ -10,6 +10,11 @@ internal data class SkyNativeMlsOutgoingMessage(
     val delivery: SkyNativeMlsSendResult,
 )
 
+internal data class SkyNativeMlsReceiveResult(
+    val messages: List<SkyNativeDecryptedMlsMessage>,
+    val quarantinedCount: Int,
+)
+
 internal data class SkyNativeDecryptedMlsMessage(
     val clientMessageId: String,
     val senderPublicId: String,
@@ -116,67 +121,73 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
         accountPublicId: String,
         conversation: SkyNativeConversation,
         limit: Int = 25,
-    ): List<SkyNativeDecryptedMlsMessage> {
+    ): SkyNativeMlsReceiveResult {
         val cursorKey = accountPublicId + ":" + conversation.id
-        val decoded = ArrayList<SkyNativeDecryptedMlsMessage>()
-        try {
-            // Recover rows where the server ACK may have succeeded but the app
-            // died before deleting the local state=1 row.
-            while (true) {
-                val ackIds = stores.loadPendingMlsValidationAckIds(accountPublicId, conversation.id)
-                if (ackIds.isEmpty()) break
-                for (deliveryId in ackIds) {
-                    val ack = transport.acknowledgeDelivery(accountPublicId, conversation.id, deliveryId)
-                    if (!ack.optBoolean("ok", false)) {
-                        throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
-                    }
-                    stores.deletePendingMlsValidationAfterAck(accountPublicId, conversation.id, deliveryId)
-                }
-            }
+        var quarantinedCount = 0
 
-            val after = preferences.getString(cursorKey, "0:") ?: "0:"
-            val page = transport.pollDeliveries(accountPublicId, conversation.id, after, limit)
-            try {
-                for (delivery in page.deliveries) {
-                    try {
-                        when (delivery.type) {
-                            "welcome" -> {
-                                val groupId = stores.joinGroupFromWelcome(accountPublicId, delivery.payload)
-                                try {
-                                    stores.saveConversationGroupMapping(accountPublicId, conversation.id, groupId)
-                                } finally {
-                                    groupId.fill(0)
-                                }
-                                transport.acknowledgeDelivery(accountPublicId, conversation.id, delivery.deliveryId)
-                            }
-                            "application" -> receiveApplicationDelivery(accountPublicId, conversation, delivery)
-                            else -> throw SkyNativeMlsTransportException(
-                                "mls_control_packet_processing_not_available",
-                            )
-                        }
-                    } finally {
-                        delivery.payload.fill(0)
-                    }
+        // Recover rows where the server ACK may have succeeded but the app
+        // died before deleting the local state=1 row.
+        while (true) {
+            val ackIds = stores.loadPendingMlsValidationAckIds(accountPublicId, conversation.id)
+            if (ackIds.isEmpty()) break
+            for (deliveryId in ackIds) {
+                val ack = transport.acknowledgeDelivery(accountPublicId, conversation.id, deliveryId)
+                if (!ack.optBoolean("ok", false)) {
+                    throw SkyNativeMlsTransportException("mls_delivery_ack_not_confirmed")
                 }
-                page.nextCursor?.let { preferences.edit().putString(cursorKey, it).apply() }
-            } finally {
-                page.deliveries.forEach { it.payload.fill(0) }
+                stores.deletePendingMlsValidationAfterAck(accountPublicId, conversation.id, deliveryId)
             }
-
-            // The UI always reloads from SQLCipher; network polling is only the
-            // mechanism for advancing the local, authenticated message history.
-            return stores.loadConversationMessages(accountPublicId, conversation.id, 500)
-        } catch (error: Exception) {
-            decoded.clear()
-            throw error
         }
+
+        val after = preferences.getString(cursorKey, "0:") ?: "0:"
+        val page = transport.pollDeliveries(accountPublicId, conversation.id, after, limit)
+        try {
+            for (delivery in page.deliveries) {
+                try {
+                    when (delivery.type) {
+                        "welcome" -> {
+                            val groupId = stores.joinGroupFromWelcome(accountPublicId, delivery.payload)
+                            try {
+                                stores.saveConversationGroupMapping(accountPublicId, conversation.id, groupId)
+                            } finally {
+                                groupId.fill(0)
+                            }
+                            transport.acknowledgeDelivery(accountPublicId, conversation.id, delivery.deliveryId)
+                        }
+                        "application" -> {
+                            if (!receiveApplicationDelivery(accountPublicId, conversation, delivery)) {
+                                // The delivery remains unacknowledged and quarantined locally.
+                                // Advancing the page cursor prevents one rejected sender
+                                // from blocking unrelated messages in this conversation.
+                                quarantinedCount += 1
+                            }
+                        }
+                        else -> throw SkyNativeMlsTransportException(
+                            "mls_control_packet_processing_not_available",
+                        )
+                    }
+                } finally {
+                    delivery.payload.fill(0)
+                }
+            }
+            page.nextCursor?.let { preferences.edit().putString(cursorKey, it).apply() }
+        } finally {
+            page.deliveries.forEach { it.payload.fill(0) }
+        }
+
+        // Always reload from SQLCipher; network polling only advances the
+        // authenticated local message history.
+        return SkyNativeMlsReceiveResult(
+            stores.loadConversationMessages(accountPublicId, conversation.id, 500),
+            quarantinedCount,
+        )
     }
 
     private fun receiveApplicationDelivery(
         accountPublicId: String,
         conversation: SkyNativeConversation,
         delivery: SkyNativeMlsDelivery,
-    ) {
+    ): Boolean {
         var pending = stores.loadPendingMlsValidation(
             accountPublicId, conversation.id, delivery.deliveryId,
         )
@@ -184,8 +195,6 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
             val groupId = stores.loadConversationGroupMapping(accountPublicId, conversation.id)
                 ?: throw SkyNativeMlsKeyPackageException("mls_conversation_not_initialized")
             try {
-                // processMessage(), ratchet persistence and the pending row are
-                // committed atomically inside native SQLCipher storage.
                 stores.processApplicationMessageIntoPendingValidation(
                     accountPublicId,
                     conversation.id,
@@ -214,10 +223,19 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 throw SkyNativeMlsTransportException("mls_pending_validation_delivery_mismatch")
             }
 
-            val senderPublicId = SkyNativeMlsSenderCredentialIdentity.accountPublicId(
-                record.credentialIdentity,
-                record.signaturePublicKey,
-            )
+            val senderPublicId = try {
+                SkyNativeMlsSenderCredentialIdentity.accountPublicId(
+                    record.credentialIdentity,
+                    record.signaturePublicKey,
+                )
+            } catch (_: Exception) {
+                stores.rejectPendingMlsValidation(
+                    accountPublicId, conversation.id, delivery.deliveryId,
+                    delivery.digest, "invalid_credential_identity",
+                )
+                return false
+            }
+
             when (record.state) {
                 0 -> {
                     if (senderPublicId != delivery.senderPublicId) {
@@ -225,7 +243,7 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                             accountPublicId, conversation.id, delivery.deliveryId,
                             delivery.digest, "delivery_sender_mismatch",
                         )
-                        throw SkyNativeMlsCredentialValidationException("mls_delivery_sender_mismatch")
+                        return false
                     }
                     val valid = credentialValidation.validate(
                         accountPublicId,
@@ -241,7 +259,7 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                             accountPublicId, conversation.id, delivery.deliveryId,
                             delivery.digest, "credential_rejected",
                         )
-                        throw SkyNativeMlsCredentialValidationException("mls_credential_rejected")
+                        return false
                     }
                     stores.markPendingMlsValidationValidated(
                         accountPublicId, conversation.id, delivery.deliveryId,
@@ -249,14 +267,13 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                     )
                 }
                 1 -> Unit
-                2 -> throw SkyNativeMlsCredentialValidationException(
-                    SkyNativeMlsCredentialValidationFailure.fromStored(record.failureCode),
-                )
+                // Previously rejected records remain quarantined. They are never
+                // promoted to history or acknowledged, but they no longer block
+                // newer deliveries after the page cursor advances.
+                2 -> return false
                 else -> throw SkyNativeMlsTransportException("mls_pending_validation_state_invalid")
             }
 
-            // State=1 means the message is already visible in SQLCipher history.
-            // Delete the pending row only after the idempotent server ACK succeeds.
             val ack = transport.acknowledgeDelivery(
                 accountPublicId, conversation.id, delivery.deliveryId,
             )
@@ -266,8 +283,10 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
             stores.deletePendingMlsValidationAfterAck(
                 accountPublicId, conversation.id, delivery.deliveryId,
             )
+            return true
         } finally {
             record.close()
         }
     }
+
 }

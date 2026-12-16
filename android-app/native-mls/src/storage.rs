@@ -1211,6 +1211,9 @@ mod tests {
             ).unwrap_err(),
             "mls_pending_validation_not_acknowledgeable",
         );
+        assert!(list_pending_mls_validation_ack_ids(
+            path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, 10,
+        ).expect("quarantined rows are excluded from ACK retry").is_empty());
         let pending = load_pending_mls_validations(
             path.to_str().unwrap(), &TEST_KEY, &record.conversation_id, 10,
         ).expect("load quarantined row");

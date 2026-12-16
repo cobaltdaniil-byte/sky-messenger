@@ -187,7 +187,12 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    decryptedMlsMessages = result
+                    decryptedMlsMessages = result.messages
+                    conversationLoadError = when (result.quarantinedCount) {
+                        0 -> null
+                        1 -> "Одно сообщение скрыто: устройство отправителя не подтверждено."
+                        else -> "Скрыто сообщений: ${result.quarantinedCount}. Устройства отправителей не подтверждены."
+                    }
                     render()
                 }
             } catch (error: Exception) {
