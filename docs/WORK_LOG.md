@@ -3090,3 +3090,13 @@
 - Corrected the test to return a fresh public-key byte buffer for each read and assert that each buffer is zeroed after its comparison. Production callback code and AndroidKeyStore behavior were not weakened or changed.
 - Test fix commit: `9af16823c691e32e383057c12afaa4d3b1f84554`; updated test blob: `bfe97af1e732ad64725333b8904b93b1017e0f2d`.
 - New push-triggered CI run `49730116812` is queued/in progress for exactly this commit. No pass claim until all steps finish. No live identity, KeyPackage publishing, APK packaging, VDS/server/database/production, Web/PWA/desktop or main-branch changes.
+
+## 2026-12-16 — Stage 10 callback test gate passed
+
+- Verified GitHub Actions run `49730116812` on code/test commit `9af16823c691e32e383057c12afaa4d3b1f84554`: job `153193969573` completed with success; all 12 substantive steps passed.
+- Passed: OpenMLS/SQLCipher tests; OPAQUE Rust and Android ARM64 JNI build; read-only pinned VDS public-key retrieval; no-WebView/Capacitor guard; six Kotlin/JVM signer-callback tests; Android source compilation. No APK packaging step was run.
+- Callback tests cover per-signature identity/key revalidation, rejection of changed/missing identity or key, invalid payload rejection before identity access, and zeroing temporary public-key buffers.
+- Documentation checkpoint recorded separately in commit `12c80250750085e0f5df6143fa2871dcf98c72f2`.
+- Stage 10 is still open pending a real AndroidKeyStore signing test on a disposable device/emulator. Do not touch the user's live aliases, account identity, or local MLS store.
+- Stage 11 publish/list/claim remains gated. No live KeyPackage generated/published. No server/VDS/database/production, Web/PWA/desktop, PR, merge, or APK changes.
+- Next safe task: inspect the native test/device harness and available emulator CI capability; if unavailable, record the device-validation blocker and continue with isolated, non-live KeyPackage lifecycle tests. Any live publish requires explicit approval.
