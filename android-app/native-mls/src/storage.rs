@@ -573,6 +573,37 @@ mod tests {
         };
         assert_eq!(recovered, plaintext);
 
+        // A replay of the exact same authenticated application message must fail.
+        let mut replay_input = encrypted_bytes.as_slice();
+        let replay_message = MlsMessageIn::tls_deserialize(&mut replay_input)
+            .expect("deserialize replay candidate");
+        let replay_protocol = replay_message
+            .try_into_protocol_message()
+            .expect("extract replay candidate");
+        assert!(
+            bob_group.process_message(&bob_provider, replay_protocol).is_err(),
+            "the same MLS application message must not be accepted twice"
+        );
+
+        // A modified ciphertext must never yield application plaintext.
+        let mut tampered_bytes = encrypted_bytes.clone();
+        let last = tampered_bytes.len() - 1;
+        tampered_bytes[last] ^= 0x01;
+        let mut tampered_input = tampered_bytes.as_slice();
+        let tampered_result = MlsMessageIn::tls_deserialize(&mut tampered_input)
+            .map_err(|_| "tampered MLS message failed TLS decoding".to_owned())
+            .and_then(|message| {
+                message.try_into_protocol_message()
+                    .map_err(|_| "tampered MLS message was not a protocol message".to_owned())
+            })
+            .and_then(|message| {
+                bob_group.process_message(&bob_provider, message)
+                    .map(|_| ())
+                    .map_err(|_| "tampered MLS message authentication failed".to_owned())
+            });
+        assert!(tampered_result.is_err(), "modified ciphertext must be rejected");
+        tampered_bytes.zeroize();
+
         drop(bob_group);
         drop(alice_group);
         drop(alice_provider);
