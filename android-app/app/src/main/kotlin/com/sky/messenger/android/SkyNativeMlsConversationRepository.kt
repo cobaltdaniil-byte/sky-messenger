@@ -250,7 +250,7 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
                 }
                 1 -> Unit
                 2 -> throw SkyNativeMlsCredentialValidationException(
-                    record.failureCode ?: "mls_credential_rejected",
+                    SkyNativeMlsCredentialValidationFailure.fromStored(record.failureCode),
                 )
                 else -> throw SkyNativeMlsTransportException("mls_pending_validation_state_invalid")
             }

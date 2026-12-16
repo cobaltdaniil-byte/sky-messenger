@@ -118,7 +118,14 @@ internal class SkyNativeMlsCredentialValidationRepository(context: Context) {
                     status,
                 )
             }
-            return response.optBoolean("valid", false)
+            val validField = response.opt("valid")
+            if (validField !is Boolean) {
+                throw SkyNativeMlsCredentialValidationException(
+                    "invalid_mls_credential_validation_response",
+                    status,
+                )
+            }
+            return validField
         } catch (error: SkyNativeMlsCredentialValidationException) {
             throw error
         } catch (_: IOException) {
