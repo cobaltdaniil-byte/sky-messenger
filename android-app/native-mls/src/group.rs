@@ -1,6 +1,9 @@
 use crate::{
     key_package::{encode_base64url_no_pad, valid_account_id, valid_fingerprint, valid_uuid, validate_device_key_package},
-    storage::SkyMlsSqliteProvider,
+    storage::{
+        insert_pending_mls_validation_on_connection, with_transactional_provider,
+        SkyMlsSqliteProvider, SkyPendingMlsValidation,
+    },
 };
 use openmls::prelude::{
     BasicCredential, CredentialType, CredentialWithKey, GroupId, KeyPackageIn, MlsGroup, MlsGroupCreateConfig,
@@ -244,6 +247,128 @@ pub fn decrypt_application_message(
 
 
 
+
+/// Process an incoming current-epoch application message and persist its
+/// sender credential + plaintext in the SQLCipher validation inbox in the
+/// SAME transaction as OpenMLS secret-tree/ratchet state.
+pub fn process_application_message_into_validation_queue(
+    path: &str,
+    storage_key: &[u8; 32],
+    group_id_bytes: &[u8],
+    conversation_id: &str,
+    delivery_id: &str,
+    client_message_id: &str,
+    message_digest: &str,
+    created_at: i64,
+    ciphertext: &[u8],
+) -> Result<(), String> {
+    if !valid_uuid(conversation_id) ||
+        !valid_uuid(delivery_id) ||
+        !valid_uuid(client_message_id) ||
+        !valid_fingerprint(message_digest) ||
+        created_at < 0 ||
+        ciphertext.is_empty() || ciphertext.len() > 256 * 1024 {
+        return Err("mls_pending_validation_metadata_invalid".to_owned());
+    }
+    let actual_digest = encode_base64url_no_pad(&Sha256::digest(ciphertext));
+    if actual_digest != message_digest {
+        return Err("mls_pending_validation_message_digest_mismatch".to_owned());
+    }
+
+    with_transactional_provider(path, storage_key, |provider, connection| {
+        let group_id = parse_group_id(group_id_bytes)?;
+        let mut group = MlsGroup::load(provider.storage(), &group_id)
+            .map_err(|_| "mls_group_load_failed".to_owned())?
+            .ok_or_else(|| "mls_group_not_found".to_owned())?;
+        let mut input = ciphertext;
+        let message = MlsMessageIn::tls_deserialize(&mut input)
+            .map_err(|_| "mls_application_deserialization_failed".to_owned())?;
+        if !input.is_empty() {
+            return Err("mls_application_trailing_bytes".to_owned());
+        }
+        let protocol_message = message.try_into_protocol_message()
+            .map_err(|_| "mls_application_protocol_message_invalid".to_owned())?;
+        let processed = group.process_message(provider, protocol_message)
+            .map_err(|_| "mls_application_authentication_failed".to_owned())?;
+
+        if processed.epoch() != group.epoch() {
+            return Err("mls_sender_credential_historical_epoch_unsupported".to_owned());
+        }
+        let sender_index = match processed.sender() {
+            Sender::Member(index) => *index,
+            _ => return Err("mls_sender_type_not_supported".to_owned()),
+        };
+        let member = group.member_at(sender_index)
+            .ok_or_else(|| "mls_sender_member_not_found".to_owned())?;
+        if member.index != sender_index || &member.credential != processed.credential() {
+            return Err("mls_sender_credential_member_mismatch".to_owned());
+        }
+        if member.credential.credential_type() != CredentialType::Basic {
+            return Err("mls_sender_credential_type_unsupported".to_owned());
+        }
+
+        let mut credential_identity = member.credential.serialized_content().to_vec();
+        let mut signature_public_key = member.signature_key;
+        if credential_identity.is_empty() || credential_identity.len() > 6 * 1024 ||
+            signature_public_key.len() != 32 {
+            credential_identity.zeroize();
+            signature_public_key.zeroize();
+            return Err("mls_sender_credential_size_invalid".to_owned());
+        }
+        let identity: SkyDeviceCredentialOwned = match serde_json::from_slice(&credential_identity) {
+            Ok(value) => value,
+            Err(_) => {
+                credential_identity.zeroize();
+                signature_public_key.zeroize();
+                return Err("mls_sender_credential_identity_invalid".to_owned());
+            }
+        };
+        let fingerprint = encode_base64url_no_pad(&Sha256::digest(&signature_public_key));
+        if identity.version != 1 ||
+            !valid_account_id(&identity.account_public_id) ||
+            !valid_uuid(&identity.device_id) ||
+            !valid_fingerprint(&identity.signing_key_fingerprint) ||
+            identity.signing_key_fingerprint != fingerprint {
+            credential_identity.zeroize();
+            signature_public_key.zeroize();
+            return Err("mls_sender_credential_identity_mismatch".to_owned());
+        }
+
+        let mut plaintext = match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(application) => application.into_bytes(),
+            _ => {
+                credential_identity.zeroize();
+                signature_public_key.zeroize();
+                return Err("mls_application_message_type_invalid".to_owned());
+            }
+        };
+        if plaintext.is_empty() || plaintext.len() > 64 * 1024 {
+            credential_identity.zeroize();
+            signature_public_key.zeroize();
+            plaintext.zeroize();
+            return Err("mls_application_plaintext_size_invalid".to_owned());
+        }
+
+        let mut pending = SkyPendingMlsValidation {
+            conversation_id: conversation_id.to_owned(),
+            delivery_id: delivery_id.to_owned(),
+            client_message_id: client_message_id.to_owned(),
+            message_digest: message_digest.to_owned(),
+            credential_identity: std::mem::take(&mut credential_identity),
+            signature_public_key: std::mem::take(&mut signature_public_key),
+            created_at,
+            plaintext: std::mem::take(&mut plaintext),
+            state: 0,
+            failure_code: None,
+        };
+        let save_result = insert_pending_mls_validation_on_connection(connection, &pending);
+        pending.credential_identity.zeroize();
+        pending.signature_public_key.zeroize();
+        pending.plaintext.zeroize();
+        save_result
+    })
+}
+
 /// Decrypts one current-epoch application message and returns a SKY-authenticated
 /// sender frame. This is deliberately not wired into the live receive/ack path:
 /// callers must durably stage the returned frame before remote registry
@@ -455,6 +580,95 @@ mod tests {
         assert_eq!(&sender_frame[length_end..], credential_frame_plaintext);
         sender_frame.zeroize();
 
+
+        // A failed pending-inbox insert must roll back OpenMLS' ratchet update.
+        let pending_text = b"Atomic MLS receive and SQLCipher validation inbox";
+        let pending_ciphertext = encrypt_application_message(
+            alice_path.to_str().unwrap(), &TEST_KEY, &group_id, &alice_signer, pending_text,
+        ).expect("encrypt atomic inbox test message");
+        let pending_delivery_id = "523e4567-e89b-42d3-a456-426614174000";
+        let pending_client_message_id = "623e4567-e89b-42d3-a456-426614174000";
+        let pending_conversation_id = "723e4567-e89b-42d3-a456-426614174000";
+        let pending_digest = encode_base64url_no_pad(&Sha256::digest(&pending_ciphertext));
+        let bad_credential = serde_json::to_vec(&SkyDeviceCredential {
+            version: 1,
+            account_public_id: "123456789",
+            device_id: "123e4567-e89b-42d3-a456-426614174000",
+            signing_key_fingerprint: &alice_fingerprint,
+        }).expect("encode pending test credential");
+        let rollback = crate::storage::with_transactional_provider(
+            bob_path.to_str().unwrap(), &TEST_KEY,
+            |provider, connection| {
+                let mut input = pending_ciphertext.as_slice();
+                let message = MlsMessageIn::tls_deserialize(&mut input)
+                    .map_err(|_| "test_message_deserialize_failed".to_owned())?;
+                if !input.is_empty() {
+                    return Err("test_message_trailing_bytes".to_owned());
+                }
+                let protocol_message = message.try_into_protocol_message()
+                    .map_err(|_| "test_protocol_message_invalid".to_owned())?;
+                let test_group_id = parse_group_id(&bob_group_id)?;
+                let mut group = MlsGroup::load(provider.storage(), &test_group_id)
+                    .map_err(|_| "test_group_load_failed".to_owned())?
+                    .ok_or_else(|| "test_group_missing".to_owned())?;
+                let _processed = group.process_message(provider, protocol_message)
+                    .map_err(|_| "test_message_process_failed".to_owned())?;
+                let invalid = SkyPendingMlsValidation {
+                    conversation_id: pending_conversation_id.to_owned(),
+                    delivery_id: pending_delivery_id.to_owned(),
+                    client_message_id: pending_client_message_id.to_owned(),
+                    message_digest: pending_digest.clone(),
+                    credential_identity: bad_credential.clone(),
+                    signature_public_key: alice_public.clone(),
+                    created_at: 1_800_000_000_000,
+                    plaintext: pending_text.to_vec(),
+                    state: 1,
+                    failure_code: None,
+                };
+                insert_pending_mls_validation_on_connection(connection, &invalid)
+            },
+        );
+        assert_eq!(
+            rollback.unwrap_err(),
+            "mls_pending_validation_new_record_state_invalid",
+            "the invalid inbox record must fail after process_message"
+        );
+
+        process_application_message_into_validation_queue(
+            bob_path.to_str().unwrap(),
+            &TEST_KEY,
+            &bob_group_id,
+            pending_conversation_id,
+            pending_delivery_id,
+            pending_client_message_id,
+            &pending_digest,
+            1_800_000_000_000,
+            &pending_ciphertext,
+        ).expect("same MLS ciphertext must remain processable after transaction rollback");
+
+        let pending = crate::storage::load_pending_mls_validations(
+            bob_path.to_str().unwrap(), &TEST_KEY, pending_conversation_id, 10,
+        ).expect("load pending validation inbox");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].delivery_id, pending_delivery_id);
+        assert_eq!(pending[0].client_message_id, pending_client_message_id);
+        assert_eq!(pending[0].credential_identity, bad_credential);
+        assert_eq!(pending[0].signature_public_key, alice_public);
+        assert_eq!(pending[0].plaintext, pending_text);
+        assert_eq!(pending[0].state, 0);
+
+        crate::storage::mark_pending_mls_validation_validated(
+            bob_path.to_str().unwrap(), &TEST_KEY, pending_conversation_id,
+            pending_delivery_id, &pending_digest, "123456789",
+        ).expect("promote registry-validated message");
+        let visible = crate::storage::load_conversation_messages(
+            bob_path.to_str().unwrap(), &TEST_KEY, pending_conversation_id, 10,
+        ).expect("load promoted message history");
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].client_message_id, pending_client_message_id);
+        assert_eq!(visible[0].sender_public_id, "123456789");
+        assert_eq!(visible[0].plaintext, pending_text);
+        pending_ciphertext.zeroize();
         fs::remove_file(alice_path).expect("remove isolated Alice test store");
         fs::remove_file(bob_path).expect("remove isolated Bob test store");
     }

@@ -246,6 +246,32 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         )
     }
 
+    /**
+     * Advances the MLS ratchet and persists the pending sender-validation record
+     * in one SQLCipher transaction. Not connected to the live receive loop yet.
+     */
+    @Synchronized
+    fun processApplicationMessageIntoPendingValidation(
+        accountPublicId: String,
+        conversationId: String,
+        groupId: ByteArray,
+        deliveryId: String,
+        clientMessageId: String,
+        messageDigest: String,
+        createdAt: Long,
+        ciphertext: ByteArray,
+    ) {
+        require(ciphertext.isNotEmpty() && ciphertext.size <= 256 * 1024) {
+            "mls_application_ciphertext_size_invalid"
+        }
+        withStorageKey(accountPublicId) { store, storageKey ->
+            check(SkyNativeMlsNative.processApplicationMessageIntoPendingValidation(
+                store.databasePath, storageKey, groupId, conversationId, deliveryId,
+                clientMessageId, messageDigest, createdAt, ciphertext,
+            )) { "mls_pending_validation_stage_failed" }
+        }
+    }
+
     /** Saves the local immutable conversation-to-MLS-group binding. */
     @Synchronized
     fun saveConversationGroupMapping(accountPublicId: String, conversationId: String, groupId: ByteArray) {

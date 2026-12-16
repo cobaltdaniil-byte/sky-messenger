@@ -87,6 +87,20 @@ internal object SkyNativeMlsNative {
         ciphertext: ByteArray,
     ): ByteArray
 
+    /** Processes and atomically stages an incoming application message for device validation. */
+    @JvmStatic
+    external fun processApplicationMessageIntoPendingValidation(
+        databasePath: String,
+        sqlCipherKey: ByteArray,
+        groupId: ByteArray,
+        conversationId: String,
+        deliveryId: String,
+        clientMessageId: String,
+        messageDigest: String,
+        createdAt: Long,
+        ciphertext: ByteArray,
+    ): Boolean
+
     /** Saves an immutable conversation-to-MLS-group binding inside SQLCipher. */
     @JvmStatic
     external fun saveConversationGroupMapping(
