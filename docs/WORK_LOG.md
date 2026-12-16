@@ -3170,3 +3170,15 @@
 - New push-triggered native CI run `49746180947` is active for exact fix commit `e92c40f7220dcaecb819bb0182a71c5ee0c40421`. Do not mark the Kotlin compile/history block verified until the run completes successfully.
 - No APK packaging, live KeyPackage generation/publication, live AndroidKeyStore alias/account mutation, PR, merge, deployment, Web/PWA/desktop, server/VDS/database/production or `main` changes.
 - Next: verify run `49746180947`; if successful, add Kotlin unit tests for the strict SQLCipher history-frame decoder and continue with MLS control-message policy. Incoming Proposal/Commit remain unacknowledged until their authorization and state-transition rules are implemented and tested.
+
+
+## 2026-12-16 — Native history frame regression tests
+
+- Prior correction commit `e92c40f7220dcaecb819bb0182a71c5ee0c40421` completed native CI run `49746180947`: **success**. The run passed all 20 OpenMLS/SQLCipher tests, all 3 OPAQUE Rust tests, ARM64 JNI compilation for both native libraries, read-only retrieval of the pinned OPAQUE public key from the verified VDS, the no-WebView/Capacitor guard, and Gradle `testDebugUnitTest` + `compileDebugSources` (`BUILD SUCCESSFUL`). No APK was packaged.
+- Added five JVM regression tests in `SkyNativeMlsHistoryFrameTest.kt`: valid history decode and input-buffer erasure, malformed UTF-8 rejection, truncated-frame rejection, trailing-byte rejection, and invalid magic / excessive count rejection. Every negative test also verifies the supplied input frame is zeroed.
+- Corrected the conversation UI's MLS-control error mapping in `MainActivity.kt`: the repository throws `SkyNativeMlsTransportException`, not `SkyNativeMlsKeyPackageException`, for the deliberately unsupported control-packet path. The UI now shows the specific “group update handler is being connected” state instead of the generic receive failure.
+- Code commit: `da9814a0c8100aad125931961301aec73d32861b`; changes exactly `MainActivity.kt` and the new history-frame test file. Both files were read back from GitHub after the branch ref update.
+- Push-triggered native CI run `49747159705` is active for exact code commit `da9814a0c8100aad125931961301aec73d32861b`. Do not mark the new Kotlin tests verified until this run completes successfully.
+- Proposal / Commit packets remain intentionally unacknowledged. Do not mark MLS control-message handling complete or add a blind acknowledgement path; OpenMLS processing needs application-policy inspection and sender credential validation before state merge/ack.
+- No live KeyPackage publish, no live identity/alias/account mutation, no APK packaging, no PR/merge/deployment, and no Web/PWA/desktop/server/VDS/database/production/main changes.
+- Next: verify run `49747159705`. If successful, continue the control-message design by checking the exact OpenMLS 0.9 processing APIs and the existing authentication/authorization contract; keep unsupported packets unacknowledged until both cryptographic and application policy checks are implemented.
