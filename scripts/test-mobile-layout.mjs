@@ -43,7 +43,11 @@ assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"'
   "unread count must be attached to the avatar, not appended after the SKY ID");
 assert.ok(stylesSource.includes(".conversation-button .conversation-avatar-wrap > .unread-count"),
   "unread count must overlay the avatar without affecting the identity row");
-const settingsNav = appSource.match(/<button class="bottom-nav-item[^"]*" type="button" data-main-nav="profile"[\\s\\S]*?<\\/button>/)?.[0] ?? "";
+const settingsStart = appSource.indexOf('<button class="bottom-nav-item settings-nav-bottom" type="button" data-main-nav="profile"');
+const settingsEnd = appSource.indexOf("</button>", settingsStart);
+const settingsNav = settingsStart >= 0 && settingsEnd >= 0
+  ? appSource.slice(settingsStart, settingsEnd + "</button>".length)
+  : "";
 assert.ok(settingsNav.includes('fill-rule="evenodd"') && settingsNav.includes('fill="currentColor"'),
   "settings must use the full-size recognizable gear glyph");
 assert.ok(stylesSource.includes(".messenger-app:has(#main-view-calls:not([hidden])) .messenger-search") &&
