@@ -99,6 +99,7 @@ const fixture = `<!doctype html>
                 <aside class="chat-sidebar" id="chat-sidebar">
                   <section class="stories-panel" id="stories-panel"></section>
                   <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
+                  <nav class="bot-platform-tabs"><button class="bot-platform-tab is-active" type="button">Каталог</button><button class="bot-platform-tab" type="button">Мои диалоги</button><button class="bot-platform-tab" type="button">BotFather</button></nav>
                   <div class="main-view-heading"><h2>Чаты</h2></div>
                   <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
