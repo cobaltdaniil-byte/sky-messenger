@@ -119,7 +119,7 @@ const fixture = `<!doctype html>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
-                    <div class="mls-message-actions"><button class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
+                    <div class="mls-message-actions"><button id="mls-message-send" class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
                   </form>
                 </section>
