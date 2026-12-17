@@ -422,8 +422,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     assert.equal(await page.locator("#main-view-chats").isVisible(), true,
       "Successful registration must land on the SKY Chats home screen");
-    assert.equal(await page.locator("#stories-panel").isVisible(), false,
-      "Stories stay hidden until publishing and viewing are implemented");
+    assert.equal(await page.locator("#stories-panel").isVisible(), true,
+      "Stories rail must be visible on the Chats home screen");
+    await page.locator("#stories-rail").waitFor({ state: "visible", timeout: 10000 });
+    await page.locator("#stories-panel .story-create").waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await page.locator("#chat-category-tabs").isVisible(), true,
       "Chat categories must be available on the Chats home screen");
     assert.equal(await page.locator("#unread-chat-badge").isVisible(), false,
@@ -1734,6 +1736,52 @@ async function runThreeUserPwaMessagingE2E(
     await api(pageA, "contacts/request", "POST", { publicId: accountCId }, 201);
     const directAC = await api(pageC, "contacts/accept", "POST", { publicId: accountAId });
     assert.ok(typeof directAC.conversationId === "string", "The second direct conversation must be created");
+
+    stage.value = "publish encrypted contact-only text Story and enforce an exclusion";
+    await api(pageA, "story-exclusions", "PUT", { publicId: accountCId });
+    await pageA.locator("#stories-panel .story-create").click();
+    await pageA.locator(".story-composer-dialog").waitFor({ state: "visible", timeout: 10000 });
+    await pageA.locator('[data-story-kind="text"]').click();
+    const storyText = "SKY Stories encrypted cloud text E2E";
+    await pageA.locator("#story-text-input").fill(storyText);
+    await pageA.locator("#story-publish-button").click();
+    await pageA.locator(".story-composer-dialog").waitFor({ state: "hidden", timeout: 15000 });
+    const authorStories = await api(pageA, "stories");
+    const publishedStory = authorStories.stories.find((story) =>
+      story.authorPublicId === accountAId && story.kind === "text");
+    assert.ok(publishedStory?.id, "The author must see the newly published text Story");
+    assert.ok(publishedStory.expiresAt > publishedStory.createdAt,
+      "A Story must have a server-generated expiry after publication");
+
+    await pageB.locator("#stories-panel .stories-refresh").click();
+    const peerStoryBubble = pageB.locator(
+      '#stories-rail button.story-bubble[aria-label="Открыть историю SKY Browser User"]',
+    );
+    await peerStoryBubble.waitFor({ state: "visible", timeout: 15000 });
+    const excludedStories = await api(pageC, "stories");
+    assert.equal(excludedStories.stories.some((story) => story.id === publishedStory.id), false,
+      "An explicitly excluded contact must not receive the Story in their feed");
+    await api(pageC, "stories/" + publishedStory.id, "GET", undefined, 404);
+
+    stage.value = "view Story, react and verify unique viewer list";
+    await peerStoryBubble.click();
+    await pageB.locator(".story-viewer-dialog").waitFor({ state: "visible", timeout: 10000 });
+    await pageB.locator(".story-viewer-text").filter({ hasText: storyText })
+      .waitFor({ state: "visible", timeout: 10000 });
+    await pageB.locator(".story-reaction-button").filter({ hasText: "❤️" }).click();
+    await pageB.locator("#story-viewer-close").click();
+    const reactedStories = await api(pageA, "stories");
+    assert.equal(reactedStories.stories.find((story) => story.id === publishedStory.id)?.reactionCount, 1,
+      "A Story reaction must be persisted and visible to its author");
+    const storyViewers = await api(pageA, "stories/" + publishedStory.id + "/viewers");
+    assert.ok(storyViewers.viewers.some((viewer) => viewer.publicId === accountBId),
+      "Opening Story content must create exactly one viewer entry for the viewing account");
+
+    stage.value = "delete the Story early and verify feed removal";
+    await api(pageA, "stories/" + publishedStory.id, "DELETE");
+    const remainingStories = await api(pageB, "stories");
+    assert.equal(remainingStories.stories.some((story) => story.id === publishedStory.id), false,
+      "Deleting a Story early must immediately remove it from viewers' feeds");
 
     stage.value = "create a three-member cloud group";
     const groupId = randomUUID();
