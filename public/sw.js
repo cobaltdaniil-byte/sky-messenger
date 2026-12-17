@@ -56,3 +56,5 @@ self.addEventListener("fetch", (event) => {
     }
   })());
 });
+
+// SKY branding release: use the selected dove mark and PWA assets. [deploy-vds]
