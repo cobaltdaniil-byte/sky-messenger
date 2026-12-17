@@ -58,6 +58,29 @@ data class SkyNativeStoredMessage(
     val readCount: Int,
 )
 
+data class SkyNativeCloudEncryptionConfig(
+    val keyId: String,
+    val publicKey: String,
+)
+
+data class SkyNativeCloudMessage(
+    val id: String,
+    val clientMessageId: String,
+    val senderPublicId: String,
+    val senderIsSelf: Boolean,
+    /** Null only for legacy MLS ciphertext that the cloud server cannot decrypt. */
+    val text: String?,
+    val legacyEncrypted: Boolean,
+    val createdAt: Long,
+    val deliveredCount: Int,
+    val readCount: Int,
+)
+
+data class SkyNativeCloudMessageSendResult(
+    val messageId: String,
+    val createdAt: Long,
+)
+
 class SkyNativeMessagingException(
     val code: String,
     val httpStatus: Int = 0,
@@ -208,6 +231,104 @@ class SkyNativeMessagingRepository(context: Context) {
         }
     }
 
+    /** Fetches and pins the VDS cloud-message encryption key for this session. */
+    fun messageEncryptionConfig(): SkyNativeCloudEncryptionConfig {
+        val root = get("/api/v1/messages/crypto-config")
+        if (root.optInt("version", -1) != 1 ||
+            requiredString(root, "algorithm") != SkyCloudMessageCrypto.ALGORITHM) {
+            throw SkyNativeMessagingException("message_encryption_unsupported")
+        }
+        val publicKey = requiredString(root, "publicKey")
+        val keyId = requiredString(root, "keyId")
+        val actualKeyId = try {
+            SkyCloudMessageCrypto.keyId(publicKey)
+        } catch (_: Exception) {
+            throw SkyNativeMessagingException("message_encryption_config_invalid")
+        }
+        if (actualKeyId != keyId) {
+            throw SkyNativeMessagingException("message_encryption_key_mismatch")
+        }
+        return SkyNativeCloudEncryptionConfig(keyId, publicKey)
+    }
+
+    /**
+     * Fetches one bounded cloud-history page. The VDS decrypts only the
+     * server-readable cloud envelope and returns plaintext over this HTTPS
+     * session. Legacy MLS rows remain opaque and are represented with text=null.
+     */
+    fun cloudMessages(
+        conversationId: String,
+        before: Long? = null,
+        limit: Int = 50,
+    ): List<SkyNativeCloudMessage> {
+        require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
+        require(limit in 1..100) { "invalid_message_page_size" }
+        require(before == null || before > 0L) { "invalid_message_cursor" }
+        val path = buildString {
+            append("/api/v1/conversations/")
+            append(conversationId)
+            append("/messages?limit=")
+            append(limit)
+            if (before != null) {
+                append("&before=")
+                append(before)
+            }
+        }
+        val root = get(path)
+        return parseArray(root, "messages") { item ->
+            val senderFlag = item.optInt("sender_is_self", -1)
+            require(senderFlag == 0 || senderFlag == 1)
+            val legacy = item.optBoolean("legacy_encrypted", false)
+            val text = nullableString(item, "text")
+            require(legacy || !text.isNullOrBlank())
+            SkyNativeCloudMessage(
+                id = requiredString(item, "message_uuid"),
+                clientMessageId = requiredString(item, "client_message_id"),
+                senderPublicId = requiredString(item, "sender_public_id"),
+                senderIsSelf = senderFlag == 1,
+                text = text,
+                legacyEncrypted = legacy,
+                createdAt = requiredLong(item, "created_at"),
+                deliveredCount = item.optInt("delivered_count", 0),
+                readCount = item.optInt("read_count", 0),
+            ).also {
+                require(UUID_PATTERN.matches(it.id))
+                require(it.clientMessageId.matches(CLIENT_MESSAGE_ID_PATTERN))
+                require(PUBLIC_ID_PATTERN.matches(it.senderPublicId))
+                require(it.deliveredCount >= 0 && it.readCount >= 0)
+                require(it.legacyEncrypted == (it.text == null))
+            }
+        }
+    }
+
+    /** Sends only the opaque encrypted envelope; no plaintext is placed in the request body. */
+    fun sendCloudMessage(
+        conversationId: String,
+        clientMessageId: String,
+        envelope: JSONObject,
+    ): SkyNativeCloudMessageSendResult {
+        require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
+        require(clientMessageId.matches(CLIENT_MESSAGE_ID_PATTERN)) { "invalid_client_message_id" }
+        require(envelope.optInt("version", -1) == 1)
+        require(envelope.optString("algorithm") == SkyCloudMessageCrypto.ALGORITHM)
+        require(envelope.optString("wrappedKey").length == 512)
+        val root = post(
+            "/api/v1/conversations/" + conversationId + "/messages",
+            JSONObject()
+                .put("clientMessageId", clientMessageId)
+                .put("envelope", envelope),
+        )
+        return SkyNativeCloudMessageSendResult(
+            messageId = requiredString(root, "messageId"),
+            createdAt = requiredLong(root, "createdAt"),
+        ).also { require(UUID_PATTERN.matches(it.messageId)) }
+    }
+
+    fun markConversationRead(conversationId: String) {
+        require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
+        post("/api/v1/conversations/" + conversationId + "/read", JSONObject())
+    }
+
     private fun get(path: String): JSONObject = request(path, "GET", null)
 
     private fun post(path: String, body: JSONObject): JSONObject = request(path, "POST", body)
@@ -335,7 +456,7 @@ class SkyNativeMessagingRepository(context: Context) {
         const val SESSION_COOKIE_NAME = "__Host-sky_session"
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 15_000
-        const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+        const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
         const val MAX_ITEMS = 200
         val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         val PUBLIC_ID_PATTERN = Regex("^(1|[0-9]{9})$")
