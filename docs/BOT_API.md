@@ -4,7 +4,7 @@ The first-party bot platform is available in the isolated web-bots branch. It us
 
 ## Security boundary
 
-A bot is an automated recipient, not a human conversation. A user must explicitly open a bot chat before messages are sent. Text written in a bot chat is intentionally available to that bot and may be processed by its owner/operator. Do not send passwords, recovery phrases, one-time codes, private keys, or sensitive personal information.
+A bot is an automated recipient, not a human conversation. A user must explicitly open a bot chat before messages are sent. Bot chats are not end-to-end encrypted. Text is stored in plaintext on the SKY server for delivery/history and is available to the bot, its owner/operator, and service operators who have access to server data. Do not send passwords, recovery phrases, one-time codes, private keys, or sensitive personal information.
 
 Ordinary user-to-user conversations are not routed through this API and are not exposed to bots. There is no implicit group membership or group-message access in this MVP. Bot permissions are enforced server-side.
 
@@ -61,4 +61,4 @@ The bot receives a per-bot pseudonymous `userId`; it does not receive a phone nu
 
 ## MVP limits
 
-Polling is implemented; webhooks, media, inline keyboards, group bots, and bot participation in calls are not part of this first server slice. User and bot requests are rate limited. New bot chats and messages are stored separately from ordinary encrypted conversations; this explicit boundary must remain visible in the UI.
+Polling is implemented; webhooks, media, inline keyboards, group bots, and bot participation in calls are not part of this first server slice. User and bot requests are rate limited. New bot chats and messages are stored as plaintext in separate tables for delivery/history, not in ordinary encrypted-conversation tables. The backend and bot operator can access this bot-chat content; this explicit boundary must remain visible in the UI.

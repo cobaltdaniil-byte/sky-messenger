@@ -218,7 +218,7 @@ async function botApiRequest(request: Request, url: URL, env: Env): Promise<Resp
     await env.DB.prepare(
       "UPDATE bot_chats SET last_message_at = ? WHERE chat_uuid = ?",
     ).bind(now, chat.chat_uuid).run();
-    return json({ ok: true, message: { id: messageId, text, date: now } }, 201);
+    return json({ ok: true, message: { id: messageId, sender: "bot", text, date: now } }, 201);
   }
 
   if (request.method !== "GET" && request.method !== "POST") {
@@ -274,6 +274,9 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
   if (startMatch && request.method === "POST") {
     const bot = await findActiveBot(env.DB, startMatch[1]!);
     if (!bot) return fail(404, "bot_not_found", "Активный бот не найден.");
+    if (!hasPermission(bot, "messages:read")) {
+      return fail(409, "bot_not_ready", "Этот бот пока не настроен на приём сообщений.");
+    }
     if (!(await consumeRateLimit(env.DB, account.accountUuid, "start-bot-chat", USER_MESSAGES_PER_MINUTE))) {
       return fail(429, "bot_chat_rate_limited", "Слишком часто запускаются диалоги с ботами.");
     }

@@ -4502,7 +4502,12 @@ async function refreshBotSection(): Promise<void> {
 }
 
 async function startBotConversation(botId: string): Promise<void> {
-  if (!activeDeviceSession || !accountMasterKey || botMessageBusy) return;
+  if (!accountMasterKey) {
+    const status = document.querySelector<HTMLElement>("#bot-list-status");
+    if (status) status.textContent = "Сначала войди в аккаунт SKY.";
+    return;
+  }
+  if (botMessageBusy) return;
   if (botChatStatus) botChatStatus.textContent = "";
   try {
     const chat = await botsApi.startChat(botId);
@@ -4536,6 +4541,7 @@ async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (botMessageInput) botMessageInput.value = "";
   if (botChatStatus) botChatStatus.textContent = "";
   await loadBotMessages();
+  if (activeBotChat?.chat_uuid !== chat.chat_uuid) return;
   botMessagePollingTimer = window.setInterval(() => {
     if (document.visibilityState === "visible" && activeBotChat?.chat_uuid === chat.chat_uuid) {
       void loadBotMessages(true);

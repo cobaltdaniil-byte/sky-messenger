@@ -154,6 +154,14 @@ test("bot API requires valid token and explicit permission", async () => {
   assert.equal(response?.status,403);
 });
 
+test("a bot without messages:read permission cannot be started", async () => {
+  const env = makeEnv({ permissions: ["messages:send"] });
+  const start = makeRequest("/api/v1/bots/skybot_abcdef123456/start", "POST", { user: true, body: {} });
+  const response = await handleBotRequest(start, new URL(start.url), env);
+  assert.equal(response?.status, 409);
+  assert.equal((await response.json()).error, "bot_not_ready");
+});
+
 test("a user starts a bot chat; the bot receives only the explicitly sent /start and user messages", async () => {
   const env=makeEnv();
   await env._setDigest(await sha256Base64Url(BOT_TOKEN));

@@ -7219,3 +7219,5 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 @media (min-width: 761px) {
   .bot-conversation-preview { border-left: 1px solid #e1eaf0; }
 }
+
+.bot-list-status:empty { display: none; }
