@@ -165,3 +165,13 @@ Validation state:
 - Source fix commit follows this record. A fresh exact-HEAD Android native CI run is required; do not describe the cloud implementation as compile-verified until it completes.
 - Native Cloud Chats remain AES-256-GCM per-message with RSA-OAEP/SHA-256 key wrapping to the VDS public key plus HTTPS. The VDS can decrypt for account history synchronization; this is not E2EE. Existing MLS/SQLCipher history and AndroidKeyStore identity are preserved.
 - No Web/PWA/desktop, VDS/backend/API/schema, PostgreSQL, DNS, production, main branch, live account, app signature/applicationId, installed app or release APK was changed.
+
+
+## Android JVM JSON test-runtime correction — 17 December 2026
+
+- Native validation run 50144608408 checked exact HEAD 23d8535c31dd790e0cb0d7e305df8fdd608ab4eb.
+- Passed: OpenMLS/SQLCipher Rust tests (26), OPAQUE Rust tests (3), ARM64 and x86_64 JNI builds, read-only verified VDS OPAQUE pin retrieval, and the explicit native-only guard confirming no Capacitor, WebView or web assets are packaged.
+- The only failing step was :app:testDebugUnitTest. Four SkyCloudMessageCryptoTest cases called JSONObject.put(), but the host-side Android org.json classes are SDK stubs and throw an unmocked-method RuntimeException. This was a test-runtime dependency problem, not an Android source compile or cryptographic interoperability failure.
+- Added testImplementation org.json:json:20261213 only to the JVM test classpath. The Android runtime continues using the platform org.json implementation; no JSON library is added to the production APK.
+- Maven Central identifies org.json:json 20261213 as the current reference implementation; its published license is Public Domain. Source: https://central.sonatype.com/artifact/org.json/json.
+- Fresh native CI on the exact new HEAD is required. No APK, no device installation, no account/SQLCipher/Keystore mutation, no server/VDS/API/schema/database/production, no Web/PWA, and no main-branch change.

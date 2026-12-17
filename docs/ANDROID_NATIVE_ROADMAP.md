@@ -150,3 +150,8 @@ The user-facing deliverable is a working native Android conversation, not a long
 - [ ] Add end-to-end app-level restart/history tests on Android.
 - [ ] Continue with incoming MLS Proposal/Commit processing; unsupported control packets remain unacknowledged.
 - Note: the passing CI run `49743918830` is for the earlier exact head `57dfa14...`, not the later history commits. Do not treat it as validation of this block. APK packaging remains Stage 23.
+
+
+## 17 December 2026 — Native CI test-runtime fix
+
+Run 50144608408 passed Rust/OpenMLS, OPAQUE, both JNI architectures, pinned VDS public-key read, and native-only WebView/Capacitor guard. Four Cloud Chat crypto JVM tests failed because Android's host-test org.json is a stub. Added test-only org.json:json:20261213; this dependency is not included in the APK runtime. Await exact-HEAD CI before marking Kotlin validation complete. No APK, device state, user identity, Web/PWA, backend or production changes.
