@@ -103,7 +103,7 @@ const fixture = `<!doctype html>
                   <div class="main-view-heading"><h2>Чаты</h2></div>
                   <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
-                <div class="chat-empty-panel"></div>
+                <section class="chat-empty-panel" id="chat-empty-panel"><div class="chat-empty-content"><span class="chat-empty-icon"><svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/></span><h3>Выбери переписку</h3><p>Открой чат слева, чтобы продолжить общение.</p></div></section>
                 <section class="conversation-preview" id="conversation-preview" hidden>
                   <header class="conversation-header">
                     <button class="chat-back-button" type="button">Назад</button>
@@ -393,6 +393,8 @@ try {
             sendSize: Math.round(send.getBoundingClientRect().width),
             surfaces: {
               botConversation: background(".bot-conversation-preview"),
+              chatEmptyPanel: background(".chat-empty-panel"),
+              chatEmptyIcon: background(".chat-empty-icon"),
               botPrivacy: background(".bot-trust-note"),
               botTabs: background(".bot-platform-tabs"),
               botActiveTab: background(".bot-platform-tab.is-active"),
@@ -410,6 +412,8 @@ try {
             },
             text: {
               botPrivacy: color(".bot-trust-note"),
+              chatEmptyTitle: color(".chat-empty-content h3"),
+              chatEmptyDescription: color(".chat-empty-content p"),
               groupTitle: color(".group-members-heading h4"),
               reportTitle: color(".user-report-panel h3"),
               botTab: color(".bot-platform-tab.is-active"),
