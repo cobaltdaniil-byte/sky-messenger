@@ -187,6 +187,47 @@ systemctl daemon-reload
 systemctl enable --now sky-messenger
 systemctl restart sky-messenger
 
+# Stories expire after 24 hours. Purge only expired story rows; FK cascades
+# remove their audience, views and reactions without touching chats or accounts.
+cat > /etc/systemd/system/sky-stories-cleanup.service <<'UNIT'
+[Unit]
+Description=SKY Messenger expired Stories cleanup
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=skyapp
+Group=skyapp
+WorkingDirectory=/opt/sky-messenger/vds-migration
+EnvironmentFile=/etc/sky-messenger/database.env
+ExecStart=/usr/bin/node ./scripts/cleanup-expired-stories.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/sky-stories-cleanup.timer <<'TIMER'
+[Unit]
+Description=Run SKY Stories cleanup every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+Unit=sky-stories-cleanup.service
+
+[Install]
+WantedBy=timers.target
+TIMER
+chmod 0644 /etc/systemd/system/sky-stories-cleanup.service /etc/systemd/system/sky-stories-cleanup.timer
+systemctl daemon-reload
+systemctl enable --now sky-stories-cleanup.timer
+systemctl is-active --quiet sky-stories-cleanup.timer || fail "Stories expiry cleanup timer is not active."
+
 for attempt in $(seq 1 30); do
   if curl --silent --show-error --fail http://127.0.0.1:3000/health >/dev/null; then
     break
