@@ -109,7 +109,7 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             const isStartMessage = sql.includes("'/start'");
             const [id, chat, clientId, insertedText, insertedAt] = values;
             const text = isStartMessage ? "/start" : insertedText;
-            const created = isStartMessage ? insertedAt : values[4];
+            const created = isStartMessage ? insertedText : insertedAt;
             const kind = sql.includes("'bot'") ? "bot" : "user";
             if (messages.some((item) => item.chat_uuid === chat &&
                 item.sender_kind === kind && item.client_message_id === clientId)) {
@@ -234,14 +234,16 @@ test("bot polls pending updates, acknowledges them and sends a reply", async () 
   const ack=makeRequest("/api/v1/bot-api/updates/ack","POST",{bot:true,body:{updateIds:[updateBody.updates[0].updateId]}});
   const acked=await handleBotRequest(ack,new URL(ack.url),env);
   assert.equal(acked?.status,200);
-  const ackAgain=await handleBotRequest(ack,new URL(ack.url),env);
+  const ackAgainRequest=makeRequest("/api/v1/bot-api/updates/ack","POST",{bot:true,body:{updateIds:[updateBody.updates[0].updateId]}});
+  const ackAgain=await handleBotRequest(ackAgainRequest,new URL(ackAgainRequest.url),env);
   assert.equal(ackAgain?.status,200);
   assert.equal((await ackAgain.json()).acknowledged,0);
 
   const reply=makeRequest("/api/v1/bot-api/messages","POST",{bot:true,body:{chatId:chat.chat.chat_uuid,text:"Hello from bot",clientMessageId:"bot-reply-0001"}});
   const replied=await handleBotRequest(reply,new URL(reply.url),env);
   assert.equal(replied?.status,201);
-  const retryReply=await handleBotRequest(reply,new URL(reply.url),env);
+  const retryReplyRequest=makeRequest("/api/v1/bot-api/messages","POST",{bot:true,body:{chatId:chat.chat.chat_uuid,text:"Hello from bot",clientMessageId:"bot-reply-0001"}});
+  const retryReply=await handleBotRequest(retryReplyRequest,new URL(retryReplyRequest.url),env);
   assert.equal(retryReply?.status,200);
   assert.equal((await retryReply.json()).duplicate,true);
 
