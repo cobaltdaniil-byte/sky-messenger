@@ -9042,3 +9042,22 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   color: var(--sky);
   background: var(--theme-active);
 }
+
+
+/* Empty conversation placeholder follows the selected palette on desktop and mobile. */
+:root[data-theme]:not([data-theme="light"]) .chat-empty-panel {
+  color: var(--ink);
+  background: var(--theme-soft);
+}
+:root[data-theme]:not([data-theme="light"]) .chat-empty-icon {
+  color: var(--sky);
+  border-color: var(--line);
+  background: var(--theme-active);
+  box-shadow: none;
+}
+:root[data-theme]:not([data-theme="light"]) .chat-empty-content h3 {
+  color: var(--ink);
+}
+:root[data-theme]:not([data-theme="light"]) .chat-empty-content p {
+  color: var(--muted);
+}
