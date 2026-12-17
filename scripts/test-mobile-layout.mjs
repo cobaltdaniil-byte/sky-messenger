@@ -20,10 +20,9 @@ assert.ok(appSource.includes('<h1 id="brand-title">KOBA</h1>') && appSource.incl
 assert.ok(indexSource.includes("<title>KOBA — мессенджер</title>") && indexSource.includes('content="KOBA"') && manifestSource.includes('"short_name": "KOBA"') && manifestSource.includes("KOBA — защищённый мессенджер"), "browser and PWA names must use KOBA");
 assert.ok(faviconSource.includes("KOBA application mark") && faviconSource.includes('stroke-width="6"'), "favicon must carry the new KOBA K mark");
 assert.ok(['chats','groups','calls','bots','contacts','settings'].every((name)=>appSource.includes('data-nav-icon="'+name+'"')), "all six navigation items must use the premium icon family");
-const navHandlerStart=appSource.indexOf("for (const button of mainNavButtons) {");
-const navHandlerEnd=appSource.indexOf("\n}\n",navHandlerStart);
-const chatsNavHandler=navHandlerStart>=0&&navHandlerEnd>=0?appSource.slice(navHandlerStart,navHandlerEnd+3):"";
-assert.ok(chatsNavHandler.includes("closeConversation();")&&chatsNavHandler.includes('setActiveChatCategory("all");')&&chatsNavHandler.includes('showMainView("chats");'), "Chats navigation must return to the shared All conversations list");
+assert.match(appSource,
+  /if \(view === "chats"\) \{\s*closeConversation\(\);\s*setActiveChatCategory\("all"\);\s*showMainView\("chats"\);/u,
+  "Chats navigation must return to the shared All conversations list");
 
 assert.ok(stylesSource.includes(".bottom-nav-icon[data-nav-icon]") && stylesSource.includes("fill:none !important;") && stylesSource.includes("border-radius:14px;"), "premium navigation icons must use outlined SVGs inside tactile tiles");
 assert.ok(stylesSource.includes(".messenger-account-chip > .messenger-account-avatar") && stylesSource.includes("flex:0 0 40px;"), "mobile account avatar must fill the complete header avatar area");
