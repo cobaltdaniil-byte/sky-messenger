@@ -939,11 +939,27 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     const cloudArticle = recoveryPage.locator("#message-history article")
       .filter({ hasText: cloudPwaMessage });
     await cloudArticle.waitFor({ state: "visible", timeout: 20000 });
-    await recoveryPage.waitForFunction(
-      () => document.querySelector("#mls-message-input")?.value === "",
-      null,
-      { timeout: 10000 },
-    );
+    try {
+      await recoveryPage.waitForFunction(
+        () => document.querySelector("#mls-message-input")?.value === "",
+        null,
+        { timeout: 10000 },
+      );
+    } catch (error) {
+      const composerState = await recoveryPage.evaluate(() => ({
+        value: document.querySelector("#mls-message-input")?.value ?? null,
+        status: document.querySelector("#mls-message-status")?.textContent ?? null,
+        buttonDisabled: document.querySelector("#mls-message-send")?.disabled ?? null,
+        conversationId: document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") ?? null,
+        messageVisible: [...document.querySelectorAll("#message-history article")]
+          .some((article) => article.textContent?.includes("PWA cloud message from a recovered device")),
+      }));
+      throw new Error(
+        "Cloud message was rendered but the composer did not clear: " +
+        JSON.stringify(composerState) + "; " +
+        (error instanceof Error ? error.message : String(error)),
+      );
+    }
     assert.equal(
       await cloudArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
       0,
