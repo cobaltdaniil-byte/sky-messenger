@@ -423,7 +423,8 @@ export async function handleStoriesRequest(
         author.display_name AS author_display_name,
         author.is_verified AS author_verified,
         avatar.updated_at AS author_avatar_updated_at,
-        CASE WHEN view.viewer_account_uuid IS NULL THEN 0 ELSE 1 END AS viewed,\n        CASE WHEN story.caption_envelope_json IS NULL THEN 0 ELSE 1 END AS has_caption,
+        CASE WHEN view.viewer_account_uuid IS NULL THEN 0 ELSE 1 END AS viewed,
+        CASE WHEN story.caption_envelope_json IS NULL THEN 0 ELSE 1 END AS has_caption,
         (SELECT COUNT(*) FROM story_reactions reaction
           WHERE reaction.story_uuid = story.story_uuid) AS reaction_count,
         (SELECT reaction.reaction FROM story_reactions reaction
@@ -463,8 +464,13 @@ export async function handleStoriesRequest(
         myReaction: row.my_reaction ?? null,
         viewerCount: row.viewer_count === null ? null : Number(row.viewer_count),
         contentUrl: "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/content",
-        thumbnailUrl: row.story_kind !== "video" ? null :
-          "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/thumbnail",
+        thumbnailUrl: row.story_kind === "text" ? null :
+          row.story_kind === "photo"
+            ? "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/content"
+            : "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/thumbnail",
+        captionUrl: Number(row.has_caption) === 1
+          ? "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/caption"
+          : null,
       })),
     });
   }
