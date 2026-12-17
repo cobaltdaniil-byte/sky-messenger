@@ -125,7 +125,7 @@ const fixture = `<!doctype html>
                   <main id="message-history"></main>
                   <section id="group-members-panel" class="group-members-panel" hidden><div class="group-members-heading"><h4>Участники группы</h4></div><div class="group-member-item"><strong>Участник</strong></div><form class="group-member-add-form"><label>Добавить участника</label></form></section>
                   <section id="mls-setup-panel" hidden></section>
-                  <form id="mls-message-form">
+                  <form class="mls-message-form" id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
                     <div class="mls-message-actions"><button id="mls-message-send" class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
