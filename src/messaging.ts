@@ -1436,66 +1436,36 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, requestId, decision: "approved" }, 201);
   }
 
-  const groupAdminsMatch = path.match(/^conversations\/([0-9a-f-]+)\/admins$/i);
+  const groupAdminsMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/admins$/i);
   if (groupAdminsMatch && validUuid(groupAdminsMatch[1])) {
     const conversationId = groupAdminsMatch[1].toLowerCase();
     if (request.method !== "PUT") return json({ error: "method_not_allowed" }, 405);
     if (!(await member(env, conversationId, account.accountUuid))) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
     }
-    if (!account.deviceId) {
-      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
-    }
-
     const body = await readJsonObject(request, 4096);
     if (!body || Object.keys(body).length !== 2 || !validId(body.memberPublicId) ||
         (body.role !== "admin" && body.role !== "member")) {
       return json({ error: "invalid_group_admin_request", message: "Укажи участника и роль." }, 400);
     }
-
-    let ownerDevice: { ok: number } | null;
-    try {
-      ownerDevice = await env.DB.prepare(`
-        SELECT 1 AS ok
-        FROM conversations c
-        INNER JOIN conversation_groups group_info
-          ON group_info.conversation_uuid = c.conversation_uuid
-        INNER JOIN conversation_group_devices joined
-          ON joined.conversation_uuid = c.conversation_uuid
-         AND joined.account_uuid = c.created_by
-         AND joined.device_uuid = group_info.created_by_device_uuid
-        INNER JOIN account_devices device
-          ON device.device_uuid = group_info.created_by_device_uuid
-         AND device.account_uuid = c.created_by
-         AND device.revoked_at IS NULL
-        WHERE c.conversation_uuid = ? AND c.kind = 'group'
-          AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-      `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
-    } catch {
-      return json({ error: "group_admin_state_unavailable" }, 503);
+    const creator = await env.DB.prepare(`
+      SELECT 1 AS ok FROM conversations
+      WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+    `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
+    if (!creator) {
+      return json({ error: "group_creator_required", message: "Назначать администраторов может только создатель группы." }, 403);
     }
-    if (!ownerDevice) {
-      return json({ error: "group_creator_device_required", message: "Назначать администраторов может только исходное устройство создателя группы." }, 403);
-    }
-
+    const adminRolesAvailable = await groupAdminRolesAvailable(env);
+    if (!adminRolesAvailable) return json({ error: "group_admins_unavailable" }, 503);
     const target = await findAccountByPublicId(env.DB, body.memberPublicId);
     if (!target) return json({ error: "group_member_not_found" }, 404);
     if (target.account_uuid === account.accountUuid) {
       return json({ error: "group_owner_role_implicit", message: "Создатель группы уже имеет полный доступ." }, 400);
     }
-    const joinedTarget = await env.DB.prepare(`
-      SELECT 1 AS ok
-      FROM conversation_group_devices joined
-      INNER JOIN account_devices device
-        ON device.device_uuid = joined.device_uuid
-       AND device.account_uuid = joined.account_uuid
-       AND device.revoked_at IS NULL
-      WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
-    `).bind(conversationId, target.account_uuid).first<{ ok: number }>();
+    const joinedTarget = await member(env, conversationId, target.account_uuid);
     if (!joinedTarget) {
-      return json({ error: "group_admin_requires_joined_member", message: "Назначить администратором можно только участника с подтверждённым защищённым подключением." }, 409);
+      return json({ error: "group_admin_requires_joined_member", message: "Назначить администратором можно только участника группы." }, 409);
     }
-
     try {
       if (body.role === "admin") {
         await env.DB.prepare(`
@@ -1512,7 +1482,6 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     } catch {
       return json({ error: "group_admin_update_failed", message: "Не удалось изменить права участника группы." }, 503);
     }
-
     const recipients = await env.DB.prepare(
       "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ?",
     ).bind(conversationId).all<{ account_uuid: string }>();
@@ -1524,17 +1493,13 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, role: body.role });
   }
 
-  const groupNameMatch = path.match(/^conversations\/([0-9a-f-]+)\/name$/i);
+  const groupNameMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/name$/i);
   if (groupNameMatch && validUuid(groupNameMatch[1])) {
     const conversationId = groupNameMatch[1].toLowerCase();
     if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
     if (!(await member(env, conversationId, account.accountUuid))) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
     }
-    if (!account.deviceId) {
-      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
-    }
-
     const body = await readJsonObject(request, 4096);
     if (!body || Object.keys(body).length !== 1 || typeof body.groupName !== "string") {
       return json({ error: "invalid_group_name", message: "Укажи название группы." }, 400);
@@ -1544,99 +1509,41 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (groupNameLength < 1 || groupNameLength > 64) {
       return json({ error: "invalid_group_name", message: "Название группы должно содержать от 1 до 64 символов." }, 400);
     }
-
-    let groupExists: { ok: number } | null;
-    try {
-      groupExists = await env.DB.prepare(`
-        SELECT 1 AS ok
-        FROM conversations c
-        INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
-        WHERE c.conversation_uuid = ? AND c.kind = 'group'
-      `).bind(conversationId).first<{ ok: number }>();
-    } catch {
-      return json({ error: "group_rename_unavailable", message: "Не удалось проверить группу." }, 503);
-    }
-    if (!groupExists) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
-
-    let renamed: { meta: { changes: number } } | null = null;
     const adminRolesAvailable = await groupAdminRolesAvailable(env);
+    let renamed;
     try {
       renamed = adminRolesAvailable
         ? await env.DB.prepare(`
-        UPDATE conversation_groups
-        SET group_name = ?
-        WHERE conversation_uuid = ?
-          AND EXISTS (
-            SELECT 1
-            FROM conversations c
-            WHERE c.conversation_uuid = conversation_groups.conversation_uuid
-              AND c.kind = 'group'
-              AND (
-                (
-                  c.created_by = ?
-                  AND EXISTS (
-                    SELECT 1
-                    FROM conversation_members owner_member
-                    INNER JOIN conversation_group_devices owner_joined
-                      ON owner_joined.conversation_uuid = c.conversation_uuid
-                     AND owner_joined.account_uuid = c.created_by
-                    INNER JOIN account_devices owner_device
-                      ON owner_device.device_uuid = owner_joined.device_uuid
-                     AND owner_device.account_uuid = owner_joined.account_uuid
-                     AND owner_device.revoked_at IS NULL
-                    WHERE owner_member.conversation_uuid = c.conversation_uuid
-                      AND owner_member.account_uuid = c.created_by
-                      AND owner_joined.device_uuid = ?
-                      AND conversation_groups.created_by_device_uuid = owner_device.device_uuid
+            UPDATE conversation_groups SET group_name = ?
+            WHERE conversation_uuid = ?
+              AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+                  AND c.kind = 'group'
+                  AND (
+                    c.created_by = ?
+                    OR EXISTS (
+                      SELECT 1 FROM conversation_group_admins admin
+                      WHERE admin.conversation_uuid = c.conversation_uuid
+                        AND admin.account_uuid = ?
+                    )
                   )
-                )
-                OR EXISTS (
-                  SELECT 1
-                  FROM conversation_group_admins admin
-                  INNER JOIN conversation_group_devices admin_joined
-                    ON admin_joined.conversation_uuid = admin.conversation_uuid
-                   AND admin_joined.account_uuid = admin.account_uuid
-                  INNER JOIN account_devices admin_device
-                    ON admin_device.device_uuid = admin_joined.device_uuid
-                   AND admin_device.account_uuid = admin.account_uuid
-                   AND admin_device.revoked_at IS NULL
-                  WHERE admin.conversation_uuid = c.conversation_uuid
-                    AND admin.account_uuid = ?
-                    AND admin_joined.device_uuid = ?
-                )
               )
-          )
-      `).bind(groupName, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run()
-        : await env.DB.prepare(`UPDATE conversation_groups
-SET group_name = ?
-WHERE conversation_uuid = ?
-  AND EXISTS (
-    SELECT 1
-    FROM conversations c
-    INNER JOIN conversation_members creator_member
-      ON creator_member.conversation_uuid = c.conversation_uuid
-     AND creator_member.account_uuid = c.created_by
-    INNER JOIN account_devices device
-      ON device.device_uuid = ?
-     AND device.account_uuid = c.created_by
-     AND device.revoked_at IS NULL
-    INNER JOIN conversation_group_devices joined
-      ON joined.conversation_uuid = c.conversation_uuid
-     AND joined.account_uuid = c.created_by
-     AND joined.device_uuid = device.device_uuid
-    WHERE c.conversation_uuid = conversation_groups.conversation_uuid
-      AND c.kind = 'group'
-      AND c.created_by = ?
-      AND conversation_groups.created_by_device_uuid = device.device_uuid
-  )`).bind(groupName, conversationId, account.deviceId, account.accountUuid).run();
+          `).bind(groupName, conversationId, account.accountUuid, account.accountUuid).run()
+        : await env.DB.prepare(`
+            UPDATE conversation_groups SET group_name = ?
+            WHERE conversation_uuid = ?
+              AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+                  AND c.kind = 'group' AND c.created_by = ?
+              )
+          `).bind(groupName, conversationId, account.accountUuid).run();
     } catch {
       return json({ error: "group_rename_unavailable", message: "Не удалось сохранить название группы." }, 503);
     }
     if (!renamed || renamed.meta.changes !== 1) {
-      return json({
-        error: "group_creator_device_required",
-        message: "Менять название может только создатель или назначенный администратор группы.",
-      }, 403);
+      return json({ error: "group_creator_required", message: "Менять название может только создатель или назначенный администратор группы." }, 403);
     }
     const groupRecipients = await env.DB.prepare(
       "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ? AND account_uuid <> ?",
@@ -1649,114 +1556,57 @@ WHERE conversation_uuid = ?
     return json({ ok: true, conversationId, groupName });
   }
 
-  const groupDescriptionMatch = path.match(/^conversations\/([0-9a-f-]+)\/description$/i);
+  const groupDescriptionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/description$/i);
   if (groupDescriptionMatch && validUuid(groupDescriptionMatch[1])) {
     const conversationId = groupDescriptionMatch[1].toLowerCase();
     if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
     if (!(await member(env, conversationId, account.accountUuid))) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
     }
-    if (!account.deviceId) {
-      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
-    }
-
     const body = await readJsonObject(request, 4096);
     if (!body || Object.keys(body).length !== 1 || typeof body.description !== "string") {
       return json({ error: "invalid_group_description", message: "Укажи описание группы." }, 400);
     }
     const description = body.description.trim();
-    const descriptionLength = Array.from(description).length;
-    if (descriptionLength > 280) {
-      return json({
-        error: "invalid_group_description",
-        message: "Описание группы не должно превышать 280 символов.",
-      }, 400);
+    if (Array.from(description).length > 280) {
+      return json({ error: "invalid_group_description", message: "Описание группы не должно превышать 280 символов." }, 400);
     }
-
-    let updated: { meta: { changes: number } } | null = null;
     const adminRolesAvailable = await groupAdminRolesAvailable(env);
+    let updated;
     try {
       updated = adminRolesAvailable
         ? await env.DB.prepare(`
-        UPDATE conversation_groups
-        SET description = ?
-        WHERE conversation_uuid = ?
-          AND EXISTS (
-            SELECT 1
-            FROM conversations c
-            WHERE c.conversation_uuid = conversation_groups.conversation_uuid
-              AND c.kind = 'group'
-              AND (
-                (
-                  c.created_by = ?
-                  AND EXISTS (
-                    SELECT 1
-                    FROM conversation_members owner_member
-                    INNER JOIN conversation_group_devices owner_joined
-                      ON owner_joined.conversation_uuid = c.conversation_uuid
-                     AND owner_joined.account_uuid = c.created_by
-                    INNER JOIN account_devices owner_device
-                      ON owner_device.device_uuid = owner_joined.device_uuid
-                     AND owner_device.account_uuid = owner_joined.account_uuid
-                     AND owner_device.revoked_at IS NULL
-                    WHERE owner_member.conversation_uuid = c.conversation_uuid
-                      AND owner_member.account_uuid = c.created_by
-                      AND owner_joined.device_uuid = ?
-                      AND conversation_groups.created_by_device_uuid = owner_device.device_uuid
+            UPDATE conversation_groups SET description = ?
+            WHERE conversation_uuid = ?
+              AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+                  AND c.kind = 'group'
+                  AND (
+                    c.created_by = ?
+                    OR EXISTS (
+                      SELECT 1 FROM conversation_group_admins admin
+                      WHERE admin.conversation_uuid = c.conversation_uuid
+                        AND admin.account_uuid = ?
+                    )
                   )
-                )
-                OR EXISTS (
-                  SELECT 1
-                  FROM conversation_group_admins admin
-                  INNER JOIN conversation_group_devices admin_joined
-                    ON admin_joined.conversation_uuid = admin.conversation_uuid
-                   AND admin_joined.account_uuid = admin.account_uuid
-                  INNER JOIN account_devices admin_device
-                    ON admin_device.device_uuid = admin_joined.device_uuid
-                   AND admin_device.account_uuid = admin.account_uuid
-                   AND admin_device.revoked_at IS NULL
-                  WHERE admin.conversation_uuid = c.conversation_uuid
-                    AND admin.account_uuid = ?
-                    AND admin_joined.device_uuid = ?
-                )
               )
-          )
-      `).bind(description, conversationId, account.accountUuid, account.deviceId, account.accountUuid, account.deviceId).run()
-        : await env.DB.prepare(`UPDATE conversation_groups
-SET description = ?
-WHERE conversation_uuid = ?
-  AND EXISTS (
-    SELECT 1
-    FROM conversations c
-    INNER JOIN conversation_members creator_member
-      ON creator_member.conversation_uuid = c.conversation_uuid
-     AND creator_member.account_uuid = c.created_by
-    INNER JOIN account_devices device
-      ON device.device_uuid = ?
-     AND device.account_uuid = c.created_by
-     AND device.revoked_at IS NULL
-    INNER JOIN conversation_group_devices joined
-      ON joined.conversation_uuid = c.conversation_uuid
-     AND joined.account_uuid = c.created_by
-     AND joined.device_uuid = device.device_uuid
-    WHERE c.conversation_uuid = conversation_groups.conversation_uuid
-      AND c.kind = 'group'
-      AND c.created_by = ?
-      AND conversation_groups.created_by_device_uuid = device.device_uuid
-  )`).bind(description, conversationId, account.deviceId, account.accountUuid).run();
+          `).bind(description, conversationId, account.accountUuid, account.accountUuid).run()
+        : await env.DB.prepare(`
+            UPDATE conversation_groups SET description = ?
+            WHERE conversation_uuid = ?
+              AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.conversation_uuid = conversation_groups.conversation_uuid
+                  AND c.kind = 'group' AND c.created_by = ?
+              )
+          `).bind(description, conversationId, account.accountUuid).run();
     } catch {
-      return json({
-        error: "group_description_unavailable",
-        message: "Не удалось сохранить описание группы.",
-      }, 503);
+      return json({ error: "group_description_unavailable", message: "Не удалось сохранить описание группы." }, 503);
     }
     if (!updated || updated.meta.changes !== 1) {
-      return json({
-        error: "group_creator_device_required",
-        message: "Менять описание может только создатель или назначенный администратор группы.",
-      }, 403);
+      return json({ error: "group_creator_required", message: "Менять описание может только создатель или назначенный администратор группы." }, 403);
     }
-
     const groupRecipients = await env.DB.prepare(
       "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ? AND account_uuid <> ?",
     ).bind(conversationId, account.accountUuid).all<{ account_uuid: string }>();
