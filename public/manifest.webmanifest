@@ -1,33 +1,27 @@
 {
   "id": "/",
-  "name": "KOBA — защищённый мессенджер",
-  "short_name": "KOBA",
-  "description": "Личное пространство для общения.",
+  "name": "SKY — защищённый мессенджер",
+  "short_name": "SKY",
+  "description": "Личное пространство для защищённого общения.",
   "lang": "ru",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f4faff",
+  "background_color": "#0758df",
   "theme_color": "#f4faff",
   "icons": [
     {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
+      "src": "/icon-192.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
+      "src": "/icon-512.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ]
 }

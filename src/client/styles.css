@@ -9253,3 +9253,36 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .bottom-nav-icon[data-nav-icon] { transition:none; }
   .bottom-nav-item:hover:not(:disabled) .bottom-nav-icon[data-nav-icon] { transform:none; }
 }
+
+
+/* SKY brand system: the official dove mark from the message-send control. */
+.brand-mark {
+  background: linear-gradient(145deg, #168dff 0%, #0758df 54%, #5630d7 100%);
+  box-shadow: 0 12px 26px rgba(43, 107, 221, .24), inset 0 1px 0 rgba(255,255,255,.32);
+}
+.brand-mark img {
+  display: block;
+  width: 47px;
+  height: 47px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 40, 120, .18));
+}
+.messenger-brand-mark {
+  color: #fff;
+  background: linear-gradient(145deg, #168dff 0%, #0758df 54%, #5630d7 100%);
+  box-shadow: 0 6px 16px rgba(43, 107, 221, .2), inset 0 1px 0 rgba(255,255,255,.3);
+}
+.messenger-brand-mark img {
+  display: block;
+  width: 39px;
+  height: 39px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 40, 120, .16));
+}
+.rail-brand img {
+  display: block;
+  width: 66px;
+  height: 66px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 9px rgba(30, 101, 190, .2));
+}

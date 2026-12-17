@@ -1,6 +1,6 @@
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish KOBA branding, premium navigation icons, full-bleed avatar and Chats reset.
+// [deploy-vds] Publish SKY branding, premium navigation icons, full-bleed avatar and Chats reset.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
@@ -87,7 +87,7 @@ let adminInvitationToken = "";
 const app = document.querySelector<HTMLElement>("#app");
 
 if (!app) {
-  throw new Error("KOBA application root is missing");
+  throw new Error("SKY application root is missing");
 }
 
 app.innerHTML = `
@@ -95,19 +95,16 @@ app.innerHTML = `
     <section class="auth-card" aria-labelledby="brand-title">
       <header class="brand-header">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" role="presentation">
-            <path d="M15 8v32M34 9 17 24l17 15" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
-            
-          </svg>
+          <img src="/sky-brand-mark.svg" alt="" />
         </div>
         <p class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</p>
-        <h1 id="brand-title">KOBA</h1>
+        <h1 id="brand-title">SKY</h1>
         <p class="brand-subtitle">Общение, которое принадлежит тебе.</p>
       </header>
 
       <div class="install-panel pwa-install-panel" id="pwa-install-panel">
         <div>
-          <strong>KOBA всегда под рукой</strong>
+          <strong>SKY всегда под рукой</strong>
           <p>Установи приложение на главный экран телефона.</p>
         </div>
         <button class="install-button" id="pwa-install-button" type="button">Скачать приложение</button>
@@ -121,7 +118,7 @@ app.innerHTML = `
 
       <section id="panel-login" class="form-panel" role="tabpanel" aria-labelledby="tab-login">
         <h2>С возвращением</h2>
-        <p class="section-copy">Войди в свой аккаунт KOBA.</p>
+        <p class="section-copy">Войди в свой аккаунт SKY.</p>
         <form id="login-form" autocomplete="on">
           <label for="login-identifier">Логин</label>
           <input id="login-identifier" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Твой логин" required />
@@ -135,7 +132,7 @@ app.innerHTML = `
       </section>
 
       <section id="panel-register" class="form-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
-        <h2>Создай свой KOBA</h2>
+        <h2>Создай свой SKY</h2>
         <p class="section-copy">Данные аккаунта защищаются на устройстве до передачи серверу.</p>
         <form id="register-form" autocomplete="on">
           <label for="register-name">Имя</label>
@@ -154,7 +151,7 @@ app.innerHTML = `
 
       <section id="panel-admin-setup" class="form-panel admin-portal-card" hidden>
         <p class="eyebrow">ЗАЩИЩЁННАЯ НАСТРОЙКА</p>
-        <h2>Создание владельца KOBA</h2>
+        <h2>Создание владельца SKY</h2>
         <p class="section-copy">Одноразовая регистрация главного администратора. После завершения этот адрес автоматически закроется.</p>
         <form id="admin-setup-form" autocomplete="on">
           <label for="admin-register-name">Имя</label>
@@ -191,14 +188,9 @@ app.innerHTML = `
         <div class="messenger-app">
           <header class="messenger-topbar">
             <div class="messenger-brand">
-              <span class="messenger-brand-mark" aria-hidden="true">
-                <svg viewBox="0 0 48 48" role="presentation">
-                  <path d="M15 8v32M34 9 17 24l17 15" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
-                  
-                </svg>
-              </span>
+              <span class="messenger-brand-mark" aria-hidden="true"><img src="/sky-brand-mark.svg" alt="" /></span>
               <span class="messenger-brand-copy">
-                <strong>KOBA</strong>
+                <strong>SKY</strong>
                 <span>Твоё пространство общения</span>
               </span>
 
@@ -209,9 +201,9 @@ app.innerHTML = `
               <input id="main-search" type="search" autocomplete="off" placeholder="Поиск по чатам и контактам" />
             </label>
             <div class="messenger-account-chip" aria-label="Текущий аккаунт">
-              <span class="messenger-account-avatar" aria-hidden="true">K</span>
+              <span class="messenger-account-avatar" aria-hidden="true">S</span>
               <span class="messenger-account-meta">
-                <strong id="messenger-top-name">KOBA</strong>
+                <strong id="messenger-top-name">SKY</strong>
                 <span id="messenger-top-id">Аккаунт</span>
               </span>
             </div>
@@ -256,7 +248,7 @@ app.innerHTML = `
                   <button class="bot-platform-tab" type="button" data-bot-view="manage" aria-pressed="false" data-i18n="bot.father">BotFather</button>
                 </nav>
                 <p class="bot-directory-note" id="bot-directory-note" hidden>
-                  Бот-чаты не используют сквозное шифрование: текст хранится на сервере KOBA и доступен боту, его владельцу и операторам сервиса с доступом к серверным данным.
+                  Бот-чаты не используют сквозное шифрование: текст хранится на сервере SKY и доступен боту, его владельцу и операторам сервиса с доступом к серверным данным.
                 </p>
                 <p class="form-message bot-list-status" id="bot-list-status" role="status" aria-live="polite"></p>
                   <div class="main-view-heading">
@@ -307,13 +299,13 @@ app.innerHTML = `
               <section class="bot-owner-studio" id="bot-owner-studio" hidden aria-label="Управление моими ботами">
                 <div class="bot-studio-heading">
                   <div>
-                    <p class="eyebrow">ОФИЦИАЛЬНЫЙ ПОМОЩНИК KOBA</p>
-                    <h3>BotFather <span class="botfather-verified-badge" role="img" aria-label="Официальный проверенный BotFather KOBA" title="Официальный BotFather KOBA">✓</span></h3>
+                    <p class="eyebrow">ОФИЦИАЛЬНЫЙ ПОМОЩНИК SKY</p>
+                    <h3>BotFather <span class="botfather-verified-badge" role="img" aria-label="Официальный проверенный BotFather SKY" title="Официальный BotFather SKY">✓</span></h3>
                     <p>Здесь можно создавать ботов, менять их профиль, команды и получать токен для подключения через Bot API.</p>
                   </div>
                 </div>
                 <form class="bot-create-form" id="bot-create-form">
-                  <label for="bot-create-name">Имя бота<input id="bot-create-name" maxlength="64" required placeholder="Например, KOBA Helper" /></label>
+                  <label for="bot-create-name">Имя бота<input id="bot-create-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
                   <label for="bot-create-username">Username<input id="bot-create-username" maxlength="32" pattern="[a-z][a-z0-9_]{1,28}bot" required autocomplete="off" placeholder="sky_helper_bot" /></label>
                   <label for="bot-create-description">Описание<textarea id="bot-create-description" rows="2" maxlength="500" placeholder="Кратко расскажи, что умеет бот"></textarea></label>
                   <label for="bot-create-commands">Команды через запятую<input id="bot-create-commands" maxlength="500" autocomplete="off" placeholder="start, help, status" /></label>
@@ -323,13 +315,13 @@ app.innerHTML = `
                       <option value="public">Общедоступный — открыт другим пользователям</option>
                     </select>
                   </label>
-                  <p class="privacy-note">Личный бот виден только тебе. Общедоступный сможет использовать любой пользователь; в каталог его отдельно публикует администрация KOBA.</p>
+                  <p class="privacy-note">Личный бот виден только тебе. Общедоступный сможет использовать любой пользователь; в каталог его отдельно публикует администрация SKY.</p>
                   <button class="install-button" type="submit" id="bot-create-submit">Создать бота и получить токен</button>
                 </form>
                 <p class="form-message bot-owner-status" id="bot-owner-status" role="status" aria-live="polite"></p>
                 <section class="bot-token-reveal" id="bot-token-reveal" hidden aria-label="Токен бота">
                   <strong>Токен бота — скопируй и сохрани</strong>
-                  <p>Он показывается только сейчас. KOBA хранит только хеш токена. Не отправляй его другим людям и не публикуй в коде.</p>
+                  <p>Он показывается только сейчас. SKY хранит только хеш токена. Не отправляй его другим людям и не публикуй в коде.</p>
                   <code id="bot-token-value"></code>
                   <div class="bot-token-actions">
                     <button class="small-action" id="bot-token-copy" type="button">Скопировать токен</button>
@@ -448,7 +440,7 @@ app.innerHTML = `
                         <option value="">Выбери подтверждённый контакт</option>
                       </select>
                     </label>
-                    <p class="privacy-note">Добавь подтверждённый контакт. KOBA подключит его к группе автоматически.</p>
+                    <p class="privacy-note">Добавь подтверждённый контакт. SKY подключит его к группе автоматически.</p>
                     <div class="group-create-actions">
                       <button class="install-button" id="group-member-add-submit" type="submit" disabled>Добавить участника</button>
                     </div>
@@ -471,7 +463,7 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
-                      <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" />
+                      <img class="mls-send-dove" src="/sky-send-dove-v17.svg?rev=18" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
@@ -488,11 +480,11 @@ app.innerHTML = `
                     <span class="conversation-avatar bot-conversation-avatar" id="bot-conversation-avatar" aria-hidden="true">⌘</span>
                     <div class="conversation-heading-copy">
                       <h3 id="bot-conversation-title">Бот</h3>
-                      <p>Автоматизированный сервис KOBA</p>
+                      <p>Автоматизированный сервис SKY</p>
                     </div>
                     <span class="bot-account-badge">БОТ</span>
                   </header>
-                  <p class="bot-trust-note">Этот диалог не является сквозно зашифрованным. Текст хранится на сервере KOBA и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.</p>
+                  <p class="bot-trust-note">Этот диалог не является сквозно зашифрованным. Текст хранится на сервере SKY и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.</p>
                   <div class="bot-command-shortcuts" id="bot-command-shortcuts" hidden aria-label="Команды бота"></div>
                   <div class="message-history bot-message-history" id="bot-message-history"
                     aria-live="polite" aria-label="Сообщения бота">
@@ -506,7 +498,7 @@ app.innerHTML = `
                     <div class="mls-message-actions">
                       <button class="install-button mls-send-button" id="bot-message-send" type="submit"
                         aria-label="Отправить сообщение боту">
-                        <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" />
+                        <img class="mls-send-dove" src="/sky-send-dove-v17.svg?rev=18" alt="" aria-hidden="true" />
                         <span class="visually-hidden">Отправить</span>
                       </button>
                     </div>
@@ -571,7 +563,7 @@ app.innerHTML = `
 
             
 <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
-  <div class="profile-heading"><div><p class="eyebrow">ПРОФИЛЬ И ПАРАМЕТРЫ</p><h2 id="account-heading">Настройки</h2><p class="section-copy" id="account-copy">Управляй профилем, темами и безопасностью KOBA.</p></div></div>
+  <div class="profile-heading"><div><p class="eyebrow">ПРОФИЛЬ И ПАРАМЕТРЫ</p><h2 id="account-heading">Настройки</h2><p class="section-copy" id="account-copy">Управляй профилем, темами и безопасностью SKY.</p></div></div>
   <nav class="settings-nav" aria-label="Разделы настроек" role="tablist">
     <button class="settings-nav-item is-active" type="button" role="tab" aria-selected="true" aria-controls="settings-section-account" data-settings-target="account"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span><span data-i18n="settings.account">Аккаунт</span></button>
     <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-chats" data-settings-target="chats"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span><span data-i18n="settings.themes">Темы</span></button>
@@ -606,7 +598,7 @@ app.innerHTML = `
 </section><section class="settings-session-panel" aria-labelledby="settings-session-title">
                 <div>
                   <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
-                  <p>Для быстрого входа KOBA хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
+                  <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
                 </div>
                 <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
               </section></section>
@@ -614,7 +606,7 @@ app.innerHTML = `
                 <div class="settings-section-heading">
                   <div>
                     <h3 id="settings-theme-title" data-i18n="themes.title">Оформление</h3>
-                    <p data-i18n="themes.help">Выбери внешний вид KOBA. Настройка сохранится на этом устройстве.</p>
+                    <p data-i18n="themes.help">Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
                   </div>
                 </div>
                 <div class="settings-theme-options" role="group" aria-label="Тема приложения">
@@ -702,11 +694,11 @@ app.innerHTML = `
               </section></section>
   <section class="settings-page" id="settings-section-language" data-settings-section="language" role="tabpanel" hidden>
     <section class="settings-info-panel settings-language-panel">
-      <div class="settings-section-heading"><div><h3 data-i18n="language.title">Язык приложения</h3><p data-i18n="language.description">Выбери язык интерфейса KOBA.</p></div></div>
+      <div class="settings-section-heading"><div><h3 data-i18n="language.title">Язык приложения</h3><p data-i18n="language.description">Выбери язык интерфейса SKY.</p></div></div>
       <label class="settings-language-control" for="settings-language-select">
         <span class="settings-language-flag" aria-hidden="true">文</span>
         <span class="settings-language-label" data-i18n="language.label">Язык интерфейса</span>
-        <select id="settings-language-select" aria-label="Язык интерфейса KOBA" data-i18n-aria-label="language.label">
+        <select id="settings-language-select" aria-label="Язык интерфейса SKY" data-i18n-aria-label="language.label">
           <option value="ru">Русский</option><option value="en">English</option>
           <option value="de">Deutsch</option><option value="tr">Türkçe</option>
           <option value="zh">中文（简体）</option>
@@ -721,7 +713,7 @@ app.innerHTML = `
                 <aside class="admin-sidebar" aria-label="Навигация по админ-панели">
                   <div class="admin-sidebar-brand">
                     <span class="admin-sidebar-mark" aria-hidden="true">S</span>
-                    <span class="admin-sidebar-brand-copy"><strong>KOBA</strong><small>Управление</small></span>
+                    <span class="admin-sidebar-brand-copy"><strong>SKY</strong><small>Управление</small></span>
                   </div>
                   <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
                     <button type="button" class="is-active" data-admin-panel="overview" role="tab" aria-selected="true"><span class="admin-nav-glyph">◫</span><span>Обзор</span></button>
@@ -742,7 +734,7 @@ app.innerHTML = `
                 </aside>
                 <div class="admin-content-column">
                   <div class="admin-heading">
-                    <div><p class="eyebrow">УПРАВЛЕНИЕ KOBA</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
+                    <div><p class="eyebrow">УПРАВЛЕНИЕ SKY</p><h2>Админ-панель</h2><p>Пользователи, безопасность, модерация, боты и эксплуатация.</p></div>
                     <button class="small-action" id="admin-refresh" type="button">Обновить</button>
                   </div>
                   <div class="admin-content-scroll">
@@ -764,7 +756,7 @@ app.innerHTML = `
 
               <section class="admin-console-panel" data-admin-content="users" id="admin-console-users" hidden>
                 <div class="admin-section-heading">
-                  <div><h3>Пользователи KOBA</h3><p>Поиск по SKY ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
+                  <div><h3>Пользователи SKY</h3><p>Поиск по SKY ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
                   <button class="small-action" id="admin-users-refresh" type="button">Обновить</button>
                 </div>
                 <div class="admin-table-toolbar">
@@ -788,7 +780,7 @@ app.innerHTML = `
               <section class="admin-console-panel" data-admin-content="bots" id="admin-console-bots" hidden>
                 <div class="admin-section-heading"><div><h3>Каталог ботов</h3><p>Публикуй только активные общедоступные боты. Личные боты остаются скрытыми и не могут попасть в каталог.</p></div></div>
                 <form class="admin-bot-form" id="admin-bot-form">
-                  <label>Название бота<input id="admin-bot-name" maxlength="64" required placeholder="Например, KOBA Helper" /></label>
+                  <label>Название бота<input id="admin-bot-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
                   <label>Описание<input id="admin-bot-description" maxlength="500" placeholder="Что умеет этот бот" /></label>
                   <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
                   <label for="admin-bot-visibility">Доступ к боту
@@ -881,12 +873,9 @@ app.innerHTML = `
           </div>
 
           <nav class="messenger-bottom-nav" aria-label="Основная навигация">
-            <div class="rail-brand" aria-label="KOBA Messenger">
-              <svg viewBox="0 0 48 48" aria-hidden="true">
-                <path d="M15 8v32M34 9 17 24l17 15" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
-                
-              </svg>
-              <strong>KOBA</strong>
+            <div class="rail-brand" aria-label="SKY Messenger">
+              <img src="/sky-brand-mark.svg" alt="" />
+              <strong>SKY</strong>
             </div>
             <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты" data-i18n-aria-label="nav.chats">
               <span class="bottom-nav-icon" data-nav-icon="chats" aria-hidden="true"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7.2 6.7h17.6a3.7 3.7 0 0 1 3.7 3.7v8.4a3.7 3.7 0 0 1-3.7 3.7H15l-6.1 4.1v-4.1H7.2a3.7 3.7 0 0 1-3.7-3.7v-8.4a3.7 3.7 0 0 1 3.7-3.7Z"/><path d="M10 13h12M10 17h8"/><path class="nav-icon-accent" d="M21 25h3"/></svg></span>
@@ -926,7 +915,7 @@ app.innerHTML = `
         Проверяем настройки безопасной авторизации…
       </div>
       <footer class="security-footer">
-        <span>KOBA · защищённое пространство</span>
+        <span>SKY · защищённое пространство</span>
         <span id="footer-state">Функции включаются после проверки сервера</span>
       </footer>
     </section>
@@ -941,7 +930,7 @@ callDialog.setAttribute("aria-labelledby", "sky-call-title");
 callDialog.innerHTML = `
   <section class="sky-call-screen">
     <header class="sky-call-topbar">
-      <span class="sky-call-brand">KOBA</span>
+      <span class="sky-call-brand">SKY</span>
       <span class="sky-call-security"><span class="sky-call-security-dot"></span> Защищённый звонок</span>
       <button class="sky-call-minimize" id="sky-call-minimize" type="button"
         aria-label="Свернуть звонок" title="Свернуть звонок" hidden>
@@ -950,7 +939,7 @@ callDialog.innerHTML = `
     </header>
     <div class="sky-call-main">
       <div class="sky-call-identity">
-        <div class="sky-call-avatar" id="sky-call-avatar" aria-hidden="true">KOBA</div>
+        <div class="sky-call-avatar" id="sky-call-avatar" aria-hidden="true">SKY</div>
         <h2 id="sky-call-title">Звонок</h2>
         <p id="sky-call-status" role="status" aria-live="polite">Подключаемся…</p>
         <p id="sky-call-duration" class="sky-call-duration" aria-live="off"></p>
@@ -1084,7 +1073,7 @@ contactProfileDialog.className = "sky-dialog contact-profile-dialog";
 contactProfileDialog.innerHTML = `
   <section class="profile-dialog-card" aria-labelledby="contact-profile-name">
     <header class="profile-dialog-header">
-      <span class="profile-dialog-label">ПРОФИЛЬ KOBA</span>
+      <span class="profile-dialog-label">ПРОФИЛЬ SKY</span>
       <div class="profile-menu-anchor">
         <button class="profile-menu-trigger" id="profile-menu-trigger" type="button"
           aria-label="Действия с контактом" aria-expanded="false" aria-controls="profile-actions-menu">
@@ -1102,7 +1091,7 @@ contactProfileDialog.innerHTML = `
     </header>
     <div class="profile-identity">
       <div class="profile-large-avatar" id="contact-profile-avatar" aria-hidden="true">SK</div>
-      <h2 id="contact-profile-name">Пользователь KOBA</h2>
+      <h2 id="contact-profile-name">Пользователь SKY</h2>
       <p class="profile-id-line">SKY ID <strong id="contact-profile-id"></strong></p>
       <span class="profile-verified" id="contact-profile-verified" hidden>✓ Подтверждённый аккаунт</span>
       <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
@@ -1133,7 +1122,7 @@ contactProfileDialog.innerHTML = `
       <div class="profile-qr-panel">
         <div class="profile-qr-code" id="contact-profile-qr-code"></div>
         <strong>QR-код профиля</strong>
-        <p>Отсканируй, чтобы открыть этот профиль в KOBA.</p>
+        <p>Отсканируй, чтобы открыть этот профиль в SKY.</p>
       </div>
     </section>
     <section class="profile-media-section">
@@ -1224,7 +1213,7 @@ window.addEventListener("beforeinstallprompt", (event: Event) => {
 function showManualPwaInstallHelp(): void {
   if (!pwaInstallHelp) return;
   pwaInstallHelp.textContent = isAppleMobile
-    ? "На iPhone: открой KOBA в Safari, нажми «Поделиться», затем «На экран Домой»."
+    ? "На iPhone: открой SKY в Safari, нажми «Поделиться», затем «На экран Домой»."
     : "В этом браузере нет встроенного окна установки. Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».";
   pwaInstallHelp.hidden = false;
 }
@@ -1237,7 +1226,7 @@ pwaInstallButton?.addEventListener("click", async () => {
       // Call from the click handler so the browser receives the user gesture.
       await navigatorWithWebAppInstall.install!.call(navigator);
       if (pwaInstallHelp) {
-        pwaInstallHelp.textContent = "KOBA установлено или уже добавлено на главный экран.";
+        pwaInstallHelp.textContent = "SKY установлено или уже добавлено на главный экран.";
         pwaInstallHelp.hidden = false;
       }
       pwaInstallPanel?.setAttribute("hidden", "");
@@ -1248,7 +1237,7 @@ pwaInstallButton?.addEventListener("click", async () => {
       const choice = await installPrompt.userChoice;
       if (choice.outcome === "accepted") {
         if (pwaInstallHelp) {
-          pwaInstallHelp.textContent = "Подтверди установку KOBA в окне браузера. Значок появится на главном экране.";
+          pwaInstallHelp.textContent = "Подтверди установку SKY в окне браузера. Значок появится на главном экране.";
           pwaInstallHelp.hidden = false;
         }
       } else {
@@ -1490,7 +1479,7 @@ async function replenishMlsKeyPackagePool(): Promise<void> {
     }
     mlsKeyPackagePoolRetryDelay = 1_000;
   } catch (error) {
-    console.warn("[KOBA] Background MLS KeyPackage pool replenishment failed:", publicError(error));
+    console.warn("[SKY] Background MLS KeyPackage pool replenishment failed:", publicError(error));
     if (session === activeDeviceSession && manager === mlsGroupManager &&
         isRetryableMlsOutboxError(error)) {
       scheduleMlsKeyPackagePoolRetry(session, manager);
@@ -1573,7 +1562,7 @@ function openLiveEventsSocket(): void {
     const value = event as Record<string, unknown>;
     if (typeof value.type === "string" && value.type.startsWith("call.")) {
       void callController.handleSignal(value).catch((error) => {
-        console.warn("[KOBA] Call signalling failed:", publicError(error));
+        console.warn("[SKY] Call signalling failed:", publicError(error));
       });
       return;
     }
@@ -1831,7 +1820,7 @@ function syncSettingsNotificationStatus(): void {
   const permission = Notification.permission;
   settingsNotificationButton.disabled = permission === "granted" || permission === "denied";
   settingsNotificationButton.textContent = permission === "granted" ? "Разрешено" : permission === "denied" ? "Запрещено в браузере" : "Разрешить";
-  settingsNotificationStatus.textContent = permission === "granted" ? "Браузер разрешил KOBA показывать уведомления." : permission === "denied" ? "Уведомления запрещены в настройках браузера." : "Разрешение ещё не запрошено.";
+  settingsNotificationStatus.textContent = permission === "granted" ? "Браузер разрешил SKY показывать уведомления." : permission === "denied" ? "Уведомления запрещены в настройках браузера." : "Разрешение ещё не запрошено.";
 }
 function showMainView(name: MainViewName): void {
   if (name === "profile") showSettingsSection("account");
@@ -3257,7 +3246,7 @@ async function persistAccountKeyForDevice(
       proof,
       savedAt: Date.now(),
     });
-    return "Это устройство запомнено автоматически. При следующем запуске KOBA вход восстановится без повторного ввода пароля.";
+    return "Это устройство запомнено автоматически. При следующем запуске SKY вход восстановится без повторного ввода пароля.";
   } catch (error) {
     try {
       await accountKeyStore.remove(accountPublicId);
@@ -3425,7 +3414,7 @@ async function prepareAdminSetupPortal(): Promise<void> {
   if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm) {
     if (adminSetupForm) adminSetupForm.hidden = true;
     if (adminSetupMessage) adminSetupMessage.textContent =
-      "Ссылка первичной настройки неполная или уже недействительна. Используй одноразовую ссылку от владельца KOBA.";
+      "Ссылка первичной настройки неполная или уже недействительна. Используй одноразовую ссылку от владельца SKY.";
     return;
   }
 
@@ -3471,7 +3460,7 @@ async function prepareAdminInvitationPortal(): Promise<void> {
   const description = adminSetupPanel?.querySelector<HTMLElement>(".section-copy");
   if (heading) heading.textContent = "Регистрация административной учётной записи";
   if (description) description.textContent =
-    "Это отдельный вход в систему управления KOBA. Пользовательский аккаунт, SKY ID, устройство и переписки не создаются.";
+    "Это отдельный вход в систему управления SKY. Пользовательский аккаунт, SKY ID, устройство и переписки не создаются.";
   if (adminSetupSubmit) adminSetupSubmit.textContent = "Создать административную учётную запись";
 
   if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm ||
@@ -3479,7 +3468,7 @@ async function prepareAdminInvitationPortal(): Promise<void> {
     adminSetupAvailable = false;
     if (adminSetupForm) adminSetupForm.hidden = true;
     if (adminSetupMessage) adminSetupMessage.textContent =
-      "В ссылке нет действительного кода приглашения. Попроси владельца KOBA создать новую ссылку.";
+      "В ссылке нет действительного кода приглашения. Попроси владельца SKY создать новую ссылку.";
     return;
   }
 
@@ -3729,8 +3718,8 @@ let activeBotFather = false;
 let botFatherFlow: BotFatherFlowState = { step: "idle" };
 let botFatherMessages: BotFatherChatMessage[] = [];
 let botFatherMessageSequence = 0;
-const BOT_CHAT_PRIVACY_NOTE = "Этот диалог не является сквозно зашифрованным. Текст хранится на сервере KOBA и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.";
-const BOT_FATHER_PRIVACY_NOTE = "Официальный BotFather KOBA. Токен позволяет управлять твоим ботом: сохрани его в менеджере секретов и никому не пересылай. BotFather показывает новый токен только один раз.";
+const BOT_CHAT_PRIVACY_NOTE = "Этот диалог не является сквозно зашифрованным. Текст хранится на сервере SKY и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.";
+const BOT_FATHER_PRIVACY_NOTE = "Официальный BotFather SKY. Токен позволяет управлять твоим ботом: сохрани его в менеджере секретов и никому не пересылай. BotFather показывает новый токен только один раз.";
 function syncBotViewNavigation(): void {
   if (botPlatformTabs) botPlatformTabs.hidden = activeChatCategory !== "bots";
   for (const button of botViewButtons) {
@@ -4010,7 +3999,7 @@ const callController = new WebRtcCallController({
     if (!response.ok || !Array.isArray(body.iceServers) || body.iceServers.length === 0) {
       throw new Error(body.error === "turn_relay_unavailable"
         ? "Сервер ретрансляции звонков пока не готов. Обнови страницу через минуту."
-        : "Не удалось получить настройки защищённого звонка. Войди в KOBA заново.");
+        : "Не удалось получить настройки защищённого звонка. Войди в SKY заново.");
     }
     return {
       iceServers: body.iceServers,
@@ -4102,7 +4091,7 @@ function renderCallHistory(): void {
     details.className = "call-history-details";
     const name = document.createElement("strong");
     name.className = "call-history-name";
-    name.textContent = entry.peerName || "Пользователь KOBA";
+    name.textContent = entry.peerName || "Пользователь SKY";
     const outcome = document.createElement("span");
     outcome.className = "call-history-outcome";
     outcome.textContent = callHistoryOutcome(entry) + " · " + (entry.media === "video" ? "Видео" : "Аудио");
@@ -4119,7 +4108,7 @@ function renderCallHistory(): void {
 function saveCallHistoryEntry(entry: CallHistoryEntry): void {
   const key = callHistoryStorageKey();
   if (!key) {
-    console.warn("[KOBA calls] Call history was not saved: no active account identity.");
+    console.warn("[SKY calls] Call history was not saved: no active account identity.");
     return;
   }
   const entries = readCallHistoryEntries().filter((item) => item.id !== entry.id);
@@ -4128,7 +4117,7 @@ function saveCallHistoryEntry(entry: CallHistoryEntry): void {
     localStorage.setItem(key, JSON.stringify(entries.slice(0, 100)));
   } catch (error) {
     // Keep storage failures visible during Android WebView diagnostics instead of silently dropping calls.
-    console.warn("[KOBA calls] Could not persist local call history:", error);
+    console.warn("[SKY calls] Could not persist local call history:", error);
   }
   renderCallHistory();
 }
@@ -4138,7 +4127,7 @@ function startConversationCall(media: "audio" | "video"): void {
   if (!conversation || conversation.kind !== "direct") return;
   void callController.start(
     conversation.conversation_uuid,
-    conversation.other_display_name || "Собеседник KOBA",
+    conversation.other_display_name || "Собеседник SKY",
     media,
   );
 }
@@ -4346,7 +4335,7 @@ function updateGroupCreationControls(): void {
   for (const contact of acceptedContacts) {
     const option = document.createElement("option");
     option.value = contact.other_public_id;
-    option.textContent = (contact.other_display_name || "Пользователь KOBA") +
+    option.textContent = (contact.other_display_name || "Пользователь SKY") +
       " · SKY ID " + contact.other_public_id;
     groupCreateMember.append(option);
   }
@@ -4508,7 +4497,7 @@ function renderContactProfile(profile: ContactProfile): void {
   if (!contactProfileName || !contactProfileId || !contactProfileQr ||
       !contactProfileAvatar || !contactProfileStatus) return;
   const alias = readContactLabels()[profile.publicId] ?? "";
-  const displayName = alias || profile.displayName || "Пользователь KOBA";
+  const displayName = alias || profile.displayName || "Пользователь SKY";
   contactProfileName.replaceChildren(document.createTextNode(displayName));
   if (profile.verified) contactProfileName.append(createVerifiedBadge());
   renderAvatarImage(contactProfileAvatar, profile.publicId, profile.avatarUpdatedAt, conversationInitials(displayName));
@@ -4727,10 +4716,10 @@ profileActionsMenu?.addEventListener("click", async (event) => {
     if (action === "share") {
       const url = new URL(window.location.origin + "/");
       url.searchParams.set("sky", profile.publicId);
-      const text = "Добавь меня в KOBA. Мой SKY ID: " + profile.publicId;
+      const text = "Добавь меня в SKY. Мой SKY ID: " + profile.publicId;
       if (navigator.share) {
         try {
-          await navigator.share({ title: "Контакт KOBA", text, url: url.toString() });
+          await navigator.share({ title: "Контакт SKY", text, url: url.toString() });
           if (contactProfileStatus) contactProfileStatus.textContent = "Контакт передан.";
         } catch (error) {
           if (!(error instanceof Error && error.name === "AbortError")) {
@@ -4815,7 +4804,7 @@ function renderContacts(contacts: ContactEntry[]): void {
   for (const contact of contacts) {
     const item = document.createElement("div");
     item.className = "messenger-item";
-    const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь KOBA");
+    const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь SKY");
     const nameElement = appendText(item, "strong", name);
     if (Number(contact.other_verified) === 1) nameElement.append(createVerifiedBadge());
     appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
@@ -4941,7 +4930,7 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     visibilityLabel.append(editVisibility);
     editForm.append(visibilityLabel);
     const editHint = appendText(editForm, "p",
-      "Личный бот доступен только тебе. Общедоступный можно предложить для публикации в каталоге; решение о публикации принимает администрация KOBA.",
+      "Личный бот доступен только тебе. Общедоступный можно предложить для публикации в каталоге; решение о публикации принимает администрация SKY.",
       "privacy-note");
     editHint.setAttribute("aria-live", "polite");
     const editSave = appendText(editForm, "button", "Сохранить изменения", "install-button") as HTMLButtonElement;
@@ -5062,7 +5051,7 @@ async function refreshBotSection(): Promise<void> {
         avatarWrap.append(avatar);
         const copy = document.createElement("span");
         copy.className = "conversation-copy";
-        appendText(copy, "strong", chat.bot_name || "Бот KOBA");
+        appendText(copy, "strong", chat.bot_name || "Бот SKY");
         appendText(copy, "span", "@" + (botsById.get(chat.bot_id)?.username || chat.bot_id) + " · открыть диалог", "item-meta");
         if (chat.bot_description) appendText(copy, "span", chat.bot_description, "item-meta");
         button.append(avatarWrap, copy);
@@ -5088,9 +5077,9 @@ async function refreshBotSection(): Promise<void> {
     const botFatherVerified = document.createElement("span");
     botFatherVerified.className = "botfather-verified-badge";
     botFatherVerified.textContent = "✓";
-    botFatherVerified.setAttribute("aria-label", "Официальный BotFather KOBA");
+    botFatherVerified.setAttribute("aria-label", "Официальный BotFather SKY");
     botFatherTitle.append(" ", botFatherVerified);
-    appendText(botFatherCopy, "span", "Официальный помощник KOBA · создать бота и получить токен", "item-meta");
+    appendText(botFatherCopy, "span", "Официальный помощник SKY · создать бота и получить токен", "item-meta");
     botFatherCopy.prepend(botFatherTitle);
     botFatherButton.append(botFatherAvatarWrap, botFatherCopy);
     conversationList.append(botFatherButton);
@@ -5171,7 +5160,7 @@ botCreateForm?.addEventListener("submit", async (event) => {
     botCreateForm.reset();
     await refreshBotSection();
     if (botOwnerStatus) botOwnerStatus.textContent = visibility === "public"
-      ? "Бот @" + result.bot.username + " создан как общедоступный. Для каталога потребуется публикация администрацией KOBA."
+      ? "Бот @" + result.bot.username + " создан как общедоступный. Для каталога потребуется публикация администрацией SKY."
       : "Личный бот @" + result.bot.username + " создан. Он доступен только тебе; токен выдан.";
   } catch (error) {
     if (botOwnerStatus) botOwnerStatus.textContent = publicError(error);
@@ -5257,7 +5246,7 @@ async function createBotFromBotFather(visibility: "private" | "public"): Promise
     appendBotFatherMessage(
       "bot",
       "Готово! Бот @" + result.bot.username + " создан. Доступ: " +
-        (visibility === "private" ? "личный — только ты." : "общедоступный — его смогут запускать другие пользователи после публикации администрацией KOBA.") +
+        (visibility === "private" ? "личный — только ты." : "общедоступный — его смогут запускать другие пользователи после публикации администрацией SKY.") +
         " Токен ниже показывается один раз. Сохрани его сейчас.",
       result.token,
     );
@@ -5281,7 +5270,7 @@ async function handleBotFatherInput(rawText: string): Promise<void> {
 
   if (command === "/start" || command === "/help") {
     appendBotFatherMessage("bot",
-      "Я официальный BotFather KOBA. Основные команды:\n/newbot — создать бота\n/mybots — список твоих ботов\n/cancel — отменить создание\n\nДля управления профилем, командами и токенами открой вкладку «Мои боты».");
+      "Я официальный BotFather SKY. Основные команды:\n/newbot — создать бота\n/mybots — список твоих ботов\n/cancel — отменить создание\n\nДля управления профилем, командами и токенами открой вкладку «Мои боты».");
     return;
   }
   if (command === "/cancel") {
@@ -5291,7 +5280,7 @@ async function handleBotFatherInput(rawText: string): Promise<void> {
   }
   if (command === "/newbot") {
     botFatherFlow = { step: "name" };
-    appendBotFatherMessage("bot", "Создадим нового бота. Напиши его отображаемое имя (до 64 символов). Например: KOBA Helper.");
+    appendBotFatherMessage("bot", "Создадим нового бота. Напиши его отображаемое имя (до 64 символов). Например: SKY Helper.");
     return;
   }
   if (command === "/mybots") {
@@ -5368,7 +5357,7 @@ async function handleBotFatherInput(rawText: string): Promise<void> {
       description,
     };
     appendBotFatherMessage("bot",
-      "Какой доступ установить?\n/private — личный, бот доступен только тебе.\n/public — общедоступный, его смогут запускать другие пользователи после одобрения и публикации в каталоге KOBA.");
+      "Какой доступ установить?\n/private — личный, бот доступен только тебе.\n/public — общедоступный, его смогут запускать другие пользователи после одобрения и публикации в каталоге SKY.");
     return;
   }
 
@@ -5378,7 +5367,7 @@ async function handleBotFatherInput(rawText: string): Promise<void> {
 function openBotFatherConversation(): void {
   if (!accountMasterKey) {
     const status = document.querySelector<HTMLElement>("#bot-list-status");
-    if (status) status.textContent = "Сначала войди в аккаунт KOBA.";
+    if (status) status.textContent = "Сначала войди в аккаунт SKY.";
     return;
   }
   if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
@@ -5399,7 +5388,7 @@ function openBotFatherConversation(): void {
   botConversationTitle.textContent = "BotFather";
   if (botConversationAvatar) {
     botConversationAvatar.textContent = "✓";
-    botConversationAvatar.setAttribute("aria-label", "Официальный BotFather KOBA");
+    botConversationAvatar.setAttribute("aria-label", "Официальный BotFather SKY");
   }
   const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
   if (trustNote) trustNote.textContent = BOT_FATHER_PRIVACY_NOTE;
@@ -5411,7 +5400,7 @@ function openBotFatherConversation(): void {
   if (botChatStatus) botChatStatus.textContent = "";
   if (botFatherMessages.length === 0) {
     appendBotFatherMessage("bot",
-      "Привет! Я BotFather — официальный помощник KOBA. Здесь можно создать своего бота и получить токен.\n\nОтправь /newbot, чтобы начать, или /mybots, чтобы посмотреть своих ботов.");
+      "Привет! Я BotFather — официальный помощник SKY. Здесь можно создать своего бота и получить токен.\n\nОтправь /newbot, чтобы начать, или /mybots, чтобы посмотреть своих ботов.");
   } else {
     renderBotFatherMessages();
   }
@@ -5421,7 +5410,7 @@ function openBotFatherConversation(): void {
 async function startBotConversation(botId: string): Promise<void> {
   if (!accountMasterKey) {
     const status = document.querySelector<HTMLElement>("#bot-list-status");
-    if (status) status.textContent = "Сначала войди в аккаунт KOBA.";
+    if (status) status.textContent = "Сначала войди в аккаунт SKY.";
     return;
   }
   if (botMessageBusy) return;
@@ -5477,7 +5466,7 @@ async function openBotConversation(chat: BotChatSummary): Promise<void> {
   botConversationPreview.hidden = false;
   if (chatEmptyPanel) chatEmptyPanel.hidden = true;
   messengerApp?.classList.add("has-open-conversation");
-  botConversationTitle.textContent = chat.bot_name || "Бот KOBA";
+  botConversationTitle.textContent = chat.bot_name || "Бот SKY";
   const botProfile = loadedBots.find((item) => item.botId === chat.bot_id) ??
     loadedOwnedBots.find((item) => item.botId === chat.bot_id);
   renderBotCommandShortcuts(botProfile?.commands ?? []);
@@ -5752,7 +5741,7 @@ groupLinkJoinForm?.addEventListener("submit", async (event) => {
   const token = pendingGroupInviteToken;
   if (!token || !groupLinkJoinSubmit || !groupLinkJoinStatus) return;
   if (!activeDeviceSession) {
-    groupLinkJoinStatus.textContent = "Сначала войди в KOBA и подтверди это устройство.";
+    groupLinkJoinStatus.textContent = "Сначала войди в SKY и подтверди это устройство.";
     return;
   }
   groupLinkJoinSubmit.disabled = true;
@@ -6250,7 +6239,7 @@ function pendingMlsDraftStatus(conversation: ConversationEntry): string {
       "ОШИБКА MLS_DIRECT_ROLE_UNKNOWN: серверные данные не позволили определить роль устройств в этой личной переписке";
   }
   return "ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ. " +
-    waitingReason + ". После завершения защищённого подключения KOBA автоматически отправит сообщение.";
+    waitingReason + ". После завершения защищённого подключения SKY автоматически отправит сообщение.";
 }
 
 function formatMlsDiagnosticError(error: unknown): string {
@@ -6421,7 +6410,7 @@ async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
     for (const joinRequest of result.requests) {
       const item = document.createElement("div");
       item.className = "messenger-item group-join-request-item";
-      appendText(item, "strong", joinRequest.display_name || "Пользователь KOBA");
+      appendText(item, "strong", joinRequest.display_name || "Пользователь SKY");
       appendText(item, "span", "SKY ID " + joinRequest.public_id, "item-meta");
       const actions = document.createElement("div");
       actions.className = "group-create-actions";
@@ -6562,7 +6551,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     for (const member of result.members) {
       const item = document.createElement("div");
       item.className = "messenger-item group-member-item";
-      const memberName = appendText(item, "strong", member.display_name || "Пользователь KOBA");
+      const memberName = appendText(item, "strong", member.display_name || "Пользователь SKY");
       if (Number(member.is_verified) === 1) memberName.append(createVerifiedBadge());
       appendText(item, "span", "SKY ID " + member.public_id, "item-meta");
       const roleText = member.role === "owner"
@@ -6717,7 +6706,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       for (const contact of availableContacts) {
         const option = document.createElement("option");
         option.value = contact.other_public_id;
-        option.textContent = (contact.other_display_name || "Пользователь KOBA") +
+        option.textContent = (contact.other_display_name || "Пользователь SKY") +
           " · SKY ID " + contact.other_public_id;
         groupMemberAddSelect.append(option);
       }
@@ -7014,7 +7003,7 @@ async function inviteMlsKeyPackage(
     invitationFlushed = true;
   } catch (error) {
     const detail = publicError(error);
-    console.warn("[KOBA] Background MLS invitation failed:", detail);
+    console.warn("[SKY] Background MLS invitation failed:", detail);
     if (isTargetActive()) {
       setMlsMessageStatus("ОШИБКА MLS_INVITATION_FAILED: " + detail, "error");
       if (isRetryableMlsOutboxError(error)) {
@@ -7108,7 +7097,7 @@ function queueBackgroundGroupInvitation(
         automaticGroupInvitationInFlight.delete(attemptKey);
       }
     } catch (error) {
-      console.warn("[KOBA] Background group invitation reconciliation failed:", publicError(error));
+      console.warn("[SKY] Background group invitation reconciliation failed:", publicError(error));
       scheduleBackgroundGroupInvitationRetry(conversationId, 15_000);
     }
   })();
@@ -7176,7 +7165,7 @@ function queueBackgroundDirectDeviceInvitation(
         scheduleBackgroundGroupInvitationRetry(conversationId, 10_000);
       }
     } catch (error) {
-      console.warn("[KOBA] Background direct-device rejoin failed:", publicError(error));
+      console.warn("[SKY] Background direct-device rejoin failed:", publicError(error));
       if (isRetryableMlsOutboxError(error)) {
         scheduleBackgroundGroupInvitationRetry(conversationId, 15_000);
       }
@@ -7237,7 +7226,7 @@ function scheduleAccountWideMlsGroupReconciliation(): void {
         try {
           await refreshMessenger();
         } catch (error) {
-          console.warn("[KOBA] Account-wide conversation refresh failed:", publicError(error));
+          console.warn("[SKY] Account-wide conversation refresh failed:", publicError(error));
         }
 
         // Background groups are coordinated by their already-joined device;
@@ -7375,7 +7364,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
       automaticGroupInvitationInFlight.delete(attemptKey);
     }
   } catch (error) {
-    console.warn("[KOBA] Background MLS KeyPackage lookup failed:", publicError(error));
+    console.warn("[SKY] Background MLS KeyPackage lookup failed:", publicError(error));
     if (activeConversationId === conversation.conversation_uuid) {
       setMlsMessageStatus(
         "ОШИБКА MLS_KEY_PACKAGE_LOOKUP: " + formatMlsDiagnosticError(error),
@@ -7419,7 +7408,7 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
       mlsSetupStatus.textContent = "Устройство подготовлено. Ожидаем защищённое подключение собеседника…";
     }
   } catch (error) {
-    console.warn("[KOBA] Background MLS KeyPackage publication failed:", publicError(error));
+    console.warn("[SKY] Background MLS KeyPackage publication failed:", publicError(error));
     if (activeConversationId === conversationId) {
       setMlsMessageStatus(
         "ОШИБКА MLS_KEY_PACKAGE_PUBLISH: " + formatMlsDiagnosticError(error),
@@ -7628,7 +7617,7 @@ async function retryMlsConversationOutboxAutomatically(
       scheduleMlsOutboxRetry(conversationId);
       if (activeConversationId === conversationId && mlsMessageStatus) {
         mlsMessageStatus.textContent =
-          "Сообщение сохранено на устройстве в зашифрованном виде. KOBA повторяет отправку автоматически.";
+          "Сообщение сохранено на устройстве в зашифрованном виде. SKY повторяет отправку автоматически.";
         mlsMessageStatus.title = publicError(error);
       }
     } else {
@@ -7878,7 +7867,7 @@ async function syncActiveMlsConversation(): Promise<void> {
     } catch (error) {
       if (activeConversationId === conversation.conversation_uuid) {
         const detail = formatMlsDiagnosticError(error);
-        console.warn("[KOBA] Background MLS synchronization failed:", detail);
+        console.warn("[SKY] Background MLS synchronization failed:", detail);
         const syncCode = conversation.kind === "group"
           ? "MLS_GROUP_SYNC_FAILED"
           : "MLS_DIRECT_SYNC_FAILED";
@@ -8030,7 +8019,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;
-        console.warn("[KOBA] Direct-chat device join request failed:", message);
+        console.warn("[SKY] Direct-chat device join request failed:", message);
         setMlsMessageStatus(
           "ОШИБКА MLS_DIRECT_DEVICE_JOIN: " + formatMlsDiagnosticError(error),
           "error",
@@ -8077,7 +8066,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
               );
               scheduleMlsConversationSyncRetry(conversationId);
             } else {
-              console.warn("[KOBA] Background group device join request failed:", message);
+              console.warn("[SKY] Background group device join request failed:", message);
               setMlsMessageStatus(
                 "ОШИБКА MLS_GROUP_DEVICE_JOIN: " + formatMlsDiagnosticError(error),
                 "error",
@@ -8104,7 +8093,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
 
   // The original creator device owns the initial MLS epoch. Create that
   // creator-only state immediately, instead of waiting for an invitee to open
-  // KOBA and publish a KeyPackage. Otherwise an offline invitee leaves the
+  // SKY and publish a KeyPackage. Otherwise an offline invitee leaves the
   // freshly created group with no local group state and a permanently disabled
   // composer. The exact server roster and creator-device check keep sibling
   // devices from independently creating a competing MLS group.
@@ -8142,7 +8131,7 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
     try {
       await ensureMlsConversationGroup(manager, conversationId);
     } catch (error) {
-      console.warn("[KOBA] Background MLS group initialization failed:", publicError(error));
+      console.warn("[SKY] Background MLS group initialization failed:", publicError(error));
       if (activeConversationId === conversationId && isRetryableMlsOutboxError(error)) {
         scheduleMlsConversationSyncRetry(conversationId);
       }
@@ -8217,7 +8206,7 @@ async function refreshOwnAvatarDisplay(): Promise<void> {
   try {
     const profile = await messagingApi.myProfile();
     if (activeAccountPublicId !== publicId) return;
-    const name = topAccountName?.textContent?.trim() || "KOBA";
+    const name = topAccountName?.textContent?.trim() || "SKY";
     renderAvatarImage(profileAvatarPreview, publicId, profile.avatarUpdatedAt, conversationInitials(name));
     renderAvatarImage(ownAccountAvatar, publicId, profile.avatarUpdatedAt, conversationInitials(name));
     if (profileAvatarRemove) profileAvatarRemove.hidden = profile.avatarUpdatedAt === null;
@@ -8356,11 +8345,11 @@ profileAvatarFile?.addEventListener("change", async () => {
     const imageBase64 = await fileToProfileAvatarBase64(file);
     const result = await messagingApi.uploadAvatar(imageBase64);
     if (activeAccountPublicId !== publicId) return;
-    const displayName = topAccountName?.textContent?.trim() || "KOBA";
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
     renderAvatarImage(profileAvatarPreview, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
     renderAvatarImage(ownAccountAvatar, publicId, result.avatarUpdatedAt, conversationInitials(displayName));
     if (profileAvatarRemove) profileAvatarRemove.hidden = false;
-    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар загружен и сохранён в профиле KOBA.";
+    if (profileAvatarStatus) profileAvatarStatus.textContent = "Аватар загружен и сохранён в профиле SKY.";
     await refreshMessenger();
   } catch (error) {
     if (profileAvatarStatus) profileAvatarStatus.textContent = publicError(error);
@@ -8378,7 +8367,7 @@ profileAvatarRemove?.addEventListener("click", async () => {
   if (profileAvatarStatus) profileAvatarStatus.textContent = "Удаляем аватар…";
   try {
     await messagingApi.deleteAvatar();
-    const displayName = topAccountName?.textContent?.trim() || "KOBA";
+    const displayName = topAccountName?.textContent?.trim() || "SKY";
     renderAvatarImage(profileAvatarPreview, null, null, conversationInitials(displayName));
     renderAvatarImage(ownAccountAvatar, null, null, conversationInitials(displayName));
     profileAvatarRemove.hidden = true;
@@ -8403,7 +8392,7 @@ mlsMessageInput?.addEventListener("input", () => {
   if (text.trim().length === 0) {
     pendingMlsDraftSendConversationId = null;
     void removePendingMlsDraft(conversationId).catch((error) => {
-      console.warn("[KOBA] Could not remove cleared pending message draft:", publicError(error));
+      console.warn("[SKY] Could not remove cleared pending message draft:", publicError(error));
     });
     if (mlsMessageStatus) mlsMessageStatus.textContent = "";
     updateMlsComposerAvailability(activeMlsJoined);
