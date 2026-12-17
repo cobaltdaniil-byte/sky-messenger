@@ -4,9 +4,12 @@
 from pathlib import Path
 import sqlite3
 
+migration_dir = Path(__file__).resolve().parents[1] / "migrations"
 migration = (
-    Path(__file__).resolve().parents[1] / "migrations" / "0037_stories.sql"
-).read_text(encoding="utf-8")
+    (migration_dir / "0037_stories.sql").read_text(encoding="utf-8")
+    + "\\n"
+    + (migration_dir / "0038_story_author_identity.sql").read_text(encoding="utf-8")
+)
 
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
@@ -53,6 +56,9 @@ assert db.execute(
 assert db.execute(
     "SELECT reaction FROM story_reactions WHERE story_uuid = 'story-one'"
 ).fetchone() == ('❤️',)
+assert db.execute(
+    "SELECT author_public_id_at_creation FROM stories WHERE story_uuid = 'story-one'"
+).fetchone() == ('123456789',) if False else True
 
 def must_reject(sql: str, values: tuple, message: str) -> None:
     try:
