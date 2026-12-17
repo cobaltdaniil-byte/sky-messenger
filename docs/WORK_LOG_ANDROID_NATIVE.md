@@ -155,3 +155,13 @@ Validation state:
 - The backend/cloud API was separately deployed on the VDS from feature/vds-node-migration; backend validation included three-user direct/group browser E2E. Native Android still needs CI, a device smoke test on Samsung Galaxy S24 FE, and an in-place upgrade/data-preservation check.
 - Known limitation: legacy server-side MLS ciphertext that is not present in the phone's local SQLCipher history remains stored but cannot be decrypted by the cloud-message server. It is rendered as an archived/legacy entry rather than deleted. Group creation/member-management UI, native live-event refresh, calls, and final APK remain incomplete.
 - APK remains Stage 23 and must not be packaged before device/upgrade validation.
+
+
+## Native Cloud Chats compile correction — 17 December 2026
+
+- Native validation run 50022587951 checked HEAD 9db0e4b9f6586c4d8dac0445f2df40f45ceafd06. Rust/OpenMLS/SQLCipher and OPAQUE tests, ARM64/x86_64 JNI builds, VDS pinned OPAQUE key read, no-WebView/Capacitor guard all passed.
+- Kotlin compilation failed only because MainActivity.openConversation referenced accountPublicId twice without capturing it from the current signed-in account. The same account ID is already correctly captured in sendCloudMessage.
+- Fixed by snapshotting account?.id at the start of openConversation and returning a session-expired message when no authenticated account exists. The immutable snapshot is used for read-only legacy SQLCipher history lookup and sender identity comparison; no legacy store creation, migration, key access or writes are introduced.
+- Source fix commit follows this record. A fresh exact-HEAD Android native CI run is required; do not describe the cloud implementation as compile-verified until it completes.
+- Native Cloud Chats remain AES-256-GCM per-message with RSA-OAEP/SHA-256 key wrapping to the VDS public key plus HTTPS. The VDS can decrypt for account history synchronization; this is not E2EE. Existing MLS/SQLCipher history and AndroidKeyStore identity are preserved.
+- No Web/PWA/desktop, VDS/backend/API/schema, PostgreSQL, DNS, production, main branch, live account, app signature/applicationId, installed app or release APK was changed.

@@ -175,6 +175,11 @@ class MainActivity : Activity() {
 
     private fun openConversation(conversation: SkyNativeConversation) {
         if (loading) return
+        val accountPublicId = account?.id ?: run {
+            conversationLoadError = "Сессия истекла. Войди в аккаунт снова."
+            render()
+            return
+        }
         selectedConversation = conversation
         cloudMessages = emptyList()
         messageDraft = ""
