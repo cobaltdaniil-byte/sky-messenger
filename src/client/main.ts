@@ -3704,6 +3704,7 @@ let activeBotChat: BotChatSummary | null = null;
 let botMessagePollingTimer: number | null = null;
 let botDirectoryRefreshSequence = 0;
 let botMessageBusy = false;
+// First-party BotFather is a built-in chat surface; its dialog is isolated from bot API chats.
 type BotFatherFlowState =
   | { step: "idle" }
   | { step: "name" }
