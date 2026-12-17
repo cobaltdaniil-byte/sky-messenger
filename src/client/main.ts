@@ -4531,7 +4531,7 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     const identity = document.createElement("div");
     appendText(identity, "strong", bot.name);
     appendText(identity, "span", "@" + bot.username, "item-meta");
-    const state = appendText(
+    appendText(
       heading,
       "span",
       bot.status === "active" ? "Активен" : bot.status === "blocked" ? "Заблокирован" : "Выключен",
