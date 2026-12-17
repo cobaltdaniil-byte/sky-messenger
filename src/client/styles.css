@@ -6095,7 +6095,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 
 /* Shared SKY send control: ordinary chats and BotFather use the same dove,
    blue glass button, dimensions and disabled/hover states. */
-.mls-message-form .mls-send-button.install-button {
+:root .mls-message-form .mls-send-button.install-button {
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -6116,7 +6116,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   line-height: normal;
   overflow: hidden;
 }
-.mls-message-form .mls-send-button.install-button::before { display: none; }
+:root .mls-message-form .mls-send-button.install-button::before { display: none; }
 .mls-message-form .mls-send-button .mls-send-dove {
   position: absolute;
   top: 50%;
@@ -6130,12 +6130,12 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   transform: translate(-50%, -50%);
   filter: drop-shadow(0 1px 1px rgba(0,52,100,.22));
 }
-.mls-message-form .mls-send-button.install-button:disabled {
+:root .mls-message-form .mls-send-button.install-button:disabled {
   opacity: 1;
   cursor: not-allowed;
   background: radial-gradient(circle at 32% 24%, #74d6ff 0%, #27aef4 38%, #0784df 72%, #086bc1 100%);
 }
-.mls-message-form .mls-send-button.install-button:hover:not(:disabled) {
+:root .mls-message-form .mls-send-button.install-button:hover:not(:disabled) {
   background: radial-gradient(circle at 32% 24%, #8be0ff 0%, #37b9ff 38%, #0b91ed 72%, #0876d0 100%);
 }
 :root[data-theme="dark"] .mls-message-form .mls-send-button.install-button {
@@ -6147,7 +6147,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   filter: drop-shadow(0 1px 2px rgba(6,26,47,.4));
 }
 @media (max-width: 760px) {
-  .mls-message-form .mls-send-button.install-button {
+  :root .mls-message-form .mls-send-button.install-button {
     width: 44px;
     min-width: 44px;
     max-width: 44px;
@@ -9194,7 +9194,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 
 
 /* Keep the primary send action comfortably touch-sized on every viewport. */
-.mls-message-form .mls-send-button.install-button {
+:root .mls-message-form .mls-send-button.install-button {
   width: 44px;
   min-width: 44px;
   max-width: 44px;

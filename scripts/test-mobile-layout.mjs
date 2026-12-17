@@ -43,7 +43,7 @@ assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSourc
   "stable public assets must be revalidated while hashed build assets may remain immutable");
 assert.ok(serverSource.includes('".svg": "image/svg+xml"'),
   "VDS must serve the vector dove with the correct SVG MIME type");
-assert.ok(stylesSource.includes(".mls-message-form .mls-send-button.install-button {") &&
+assert.ok(stylesSource.includes(":root .mls-message-form .mls-send-button.install-button {") &&
   stylesSource.includes("width: 44px;") && stylesSource.includes("height: 44px;"),
   "ordinary chat and BotFather must share the same 44px circular send control");
 assert.ok(stylesSource.includes(':root[data-theme="dark"] .mls-message-form .mls-send-button.install-button'),
