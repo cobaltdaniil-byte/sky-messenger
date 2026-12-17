@@ -303,7 +303,7 @@ export function mountStoriesUI(
         </label>
         <label id="story-text-background-label">Фон текста и подписи
           <select id="story-text-background">
-            <option value="none">Без фона</option>
+            <option value="none">Графитовый</option>
             <option value="blue" selected>Голубой</option>
             <option value="violet">Фиолетовый</option>
             <option value="dark">Тёмный</option>
@@ -534,6 +534,7 @@ export function mountStoriesUI(
     cameraInput.value = "";
     photoTools.hidden = true;
     if (kind === "text") {
+      captionInput.value = "";
       textBackgroundLabel.hidden = false;
       if (textBackground.value === "none") textBackground.value = "blue";
       renderTextPreview();
@@ -1115,7 +1116,7 @@ export function mountStoriesUI(
         contentType,
         content: await bytesOf(content),
         thumbnail: thumbnail ? await bytesOf(thumbnail) : null,
-        caption: captionInput.value.trim() || null,
+        caption: selectedKind === "text" ? null : (captionInput.value.trim() || null),
         presentation: currentPresentation(),
         audienceMode: audienceMode.value === "selected" ? "selected" : "contacts",
         ...(selectedIds ? { audiencePublicIds: selectedIds } : {}),
