@@ -469,6 +469,33 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator("#bot-owner-studio h3 .botfather-verified-badge").waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await page.locator("#bot-owner-studio h3").textContent()?.then(value => value?.includes("BotFather")), true,
       "The verified BotFather helper must be the self-service bot creation and management entry point");
+
+    const createdBotUsername = "sky_e2e_" + Date.now().toString(36) + "bot";
+    await page.locator("#bot-create-name").fill("SKY E2E Helper");
+    await page.locator("#bot-create-username").fill(createdBotUsername);
+    await page.locator("#bot-create-description").fill("Created by the isolated BotFather E2E test.");
+    await page.locator("#bot-create-commands").fill("start, help");
+    await page.locator("#bot-create-submit").click();
+    await page.locator("#bot-token-reveal").waitFor({ state: "visible", timeout: 15000 });
+    await page.locator("#my-bots-list .bot-owned-card").filter({ hasText: createdBotUsername })
+      .waitFor({ state: "visible", timeout: 15000 });
+    const ownedBotCard = page.locator("#my-bots-list .bot-owned-card").filter({ hasText: createdBotUsername });
+    await ownedBotCard.locator(".bot-owned-edit-details summary").click();
+    const ownedBotFields = ownedBotCard.locator(".bot-owned-edit-form input, .bot-owned-edit-form textarea");
+    await ownedBotFields.nth(0).fill("SKY E2E Helper Updated");
+    const updatedBotUsername = "sky_e2e_edit_" + Date.now().toString(36) + "bot";
+    await ownedBotFields.nth(1).fill(updatedBotUsername);
+    await ownedBotFields.nth(2).fill("Updated profile through BotFather.");
+    await ownedBotFields.nth(3).fill("start, help, status");
+    await ownedBotCard.locator(".bot-owned-edit-form button[type='submit']").click();
+    await page.waitForFunction((username) => {
+      const cards = [...document.querySelectorAll("#my-bots-list .bot-owned-card")];
+      return cards.some((card) =>
+        card.textContent?.includes("@"+username) &&
+        card.textContent?.includes("Updated profile through BotFather.") &&
+        card.textContent?.includes("/status"));
+    }, updatedBotUsername, { timeout: 15000 });
+
     await page.locator('[data-chat-category="all"]').click();
     await page.locator('[data-main-nav="chats"]').click();
     const createdAccountText = await page.locator("#account-copy").textContent();
