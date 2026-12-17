@@ -5430,7 +5430,6 @@ function renderBotCommandShortcuts(commands: string[]): void {
 async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
   activeBotFather = false;
-  botFatherFlow = { step: "idle" };
   delete botConversationPreview.dataset.botFather;
   const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
   if (trustNote) trustNote.textContent = BOT_CHAT_PRIVACY_NOTE;
