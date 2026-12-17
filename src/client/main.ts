@@ -7286,11 +7286,16 @@ async function sendCloudMessageFromComposer(): Promise<void> {
     submittedText,
   );
   await messagingApi.sendEncryptedMessage(conversationId, clientMessageId, envelope);
-  // Clear only the exact submitted text after the server confirms the write.
-  // The user may have switched chats while encryption/network I/O was pending;
-  // in that case never refresh or repaint the newly active conversation here.
-  if (input.value === submittedText) input.value = "";
-  if (activeConversationId !== conversationId) return;
+  // The composer may have been replaced during an async refresh. Resolve the
+  // current field from the document, and only clear it while this chat is active.
+  // Never clear a draft belonging to another conversation.
+  if (activeConversationId === conversationId) {
+    const currentInput = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      "#mls-message-input",
+    );
+    if (currentInput?.value === submittedText) currentInput.value = "";
+  }
+  if (activeConversationId !== conversationId || !activeConversation) return;
   setMlsMessageStatus("Сообщение отправлено. Доставляем собеседнику.");
   await refreshCloudMessages(conversationId);
   const conversation = loadedConversations.find((item) =>
