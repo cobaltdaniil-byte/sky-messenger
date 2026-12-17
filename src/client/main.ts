@@ -5689,8 +5689,7 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
   const state = activeGroupMembersResult;
   const manager = mlsGroupManager;
   if (!conversation || conversation.kind !== "group" || !state?.canInvite ||
-      !state.isCreatorDevice || !manager || !activeDeviceSession ||
-      !groupMemberAddSelect || groupMemberAddBusy) return;
+      !state.isCreatorDevice || !groupMemberAddSelect || groupMemberAddBusy) return;
 
   const memberPublicId = groupMemberAddSelect.value;
   if (!acceptedContacts.some((contact) =>
@@ -5716,21 +5715,12 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
     groupMemberSelections.delete(conversation.conversation_uuid);
     if (groupMemberAddSelect) groupMemberAddSelect.value = "";
     if (groupMembersStatus) {
-      groupMembersStatus.textContent = result.status === "joined"
-        ? "Этот участник уже в группе."
-        : result.duplicate
-          ? "Этот контакт уже добавляется в группу."
-          : "Участник добавлен. SKY подключит его автоматически.";
+      groupMembersStatus.textContent = result.duplicate
+        ? "Этот человек уже состоит в группе."
+        : "Участник добавлен в группу.";
     }
     await refreshMessenger();
-    if (result.status === "pending" &&
-        activeConversationId === conversation.conversation_uuid &&
-        activeConversation?.conversation_uuid === conversation.conversation_uuid) {
-      // Refresh the authoritative roster before MLS setup. The earlier
-      // refreshMessenger() updates the conversation list, not this group's
-      // pendingInvite snapshot; running setup first would see pendingInvite=null
-      // and skip an already-published KeyPackage. The final refresh below is
-      // still retained to display the resulting Welcome-ack stage.
+    if (activeConversationId === conversation.conversation_uuid) {
       await refreshGroupMembers(conversation.conversation_uuid);
     }
   } catch (error) {
