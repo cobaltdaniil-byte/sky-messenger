@@ -120,6 +120,17 @@ test("owner overview returns administrative counts without message content", asy
   assert.equal("messages" in payload, false);
 });
 
+test("admin reports list uses a PostgreSQL-typable empty status filter", async () => {
+  const env = envFor("owner");
+  const response = await call(request("/api/v1/admin/console/reports"), env);
+  assert.equal(response?.status, 200);
+  const query = env.queries.find((sql) => sql.includes("FROM abuse_reports report"));
+  assert.ok(query, "the reports query must be executed");
+  assert.match(query, /COALESCE\\(\\?, ''\\) = '' OR report\\.status = \\?/u);
+  assert.doesNotMatch(query, /\\?\\s+IS\\s+NULL/u,
+    "PostgreSQL must be able to infer the first parameter type");
+});
+
 test("user-facing report endpoint still requires an ordinary user session", async () => {
   const req = new Request("https://sky.example/api/v1/reports", {
     method: "POST",

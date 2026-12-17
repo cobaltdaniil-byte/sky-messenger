@@ -673,7 +673,7 @@ async function listReports(db: D1Database, url: URL): Promise<Response> {
     INNER JOIN accounts reporter ON reporter.account_uuid = report.reporter_account_uuid
     INNER JOIN accounts target ON target.account_uuid = report.target_account_uuid
     LEFT JOIN admin_principals assignee ON assignee.admin_id = report.assigned_to_admin_id
-    WHERE (? IS NULL OR report.status = ?)
+    WHERE COALESCE(?, '') = '' OR report.status = ?
       AND NOT EXISTS (
         SELECT 1 FROM admin_principals principal
         WHERE principal.opaque_user_identifier = report.reporter_account_uuid
