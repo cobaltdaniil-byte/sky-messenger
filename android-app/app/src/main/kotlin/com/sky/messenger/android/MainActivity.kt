@@ -17,6 +17,7 @@ import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
 import android.widget.Toast
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /** Native-only SKY shell. No WebView, Capacitor, or browser assets. */
@@ -32,7 +33,7 @@ class MainActivity : Activity() {
     private var serverStatus = "Проверяем соединение…"
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var selectedConversation: SkyNativeConversation? = null
-    private var decryptedMlsMessages: List<SkyNativeDecryptedMlsMessage> = emptyList()
+    private var cloudMessages: List<SkyNativeCloudMessage> = emptyList()
     private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
@@ -79,7 +80,7 @@ class MainActivity : Activity() {
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
         if (settingsPage != null) { settingsPage = null; render() }
-        else if (selectedConversation != null) { selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render() }
+        else if (selectedConversation != null) { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() }
         else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
         else super.onBackPressed()
     }
@@ -127,7 +128,7 @@ class MainActivity : Activity() {
         title.addView(txt(pageTitle, 25f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (settingsPage != null) row.addView(headerAction("‹") { settingsPage = null; render() })
-        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render() })
+        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() })
         else if (tab != Tab.SETTINGS) {
             row.addView(headerAction("⌕") { Toast.makeText(this, "Поиск подключим к каталогу SKY", Toast.LENGTH_SHORT).show() })
             row.addView(headerAction("+") { Toast.makeText(this, "Создание чата подключим к существующему API", Toast.LENGTH_SHORT).show() })
@@ -145,7 +146,7 @@ class MainActivity : Activity() {
                 setPadding(dp(3), dp(6), dp(3), dp(5))
                 background = rounded(if (selected) c.soft else Color.TRANSPARENT, 15)
                 setOnClickListener {
-                    tab = item.first; settingsPage = null; selectedConversation = null; decryptedMlsMessages = emptyList(); conversationLoadError = null; render()
+                    tab = item.first; settingsPage = null; selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render()
                     if (tab == Tab.CONTACTS) loadContacts()
                     if (tab == Tab.CHATS) loadConversations()
                 }
@@ -175,39 +176,39 @@ class MainActivity : Activity() {
     private fun openConversation(conversation: SkyNativeConversation) {
         if (loading) return
         selectedConversation = conversation
-        decryptedMlsMessages = emptyList()
+        cloudMessages = emptyList()
         messageDraft = ""
         conversationLoadError = null
         loading = true
         render()
         worker.execute {
             try {
-                val accountPublicId = account?.id ?: throw IllegalStateException("session_missing")
-                val result = SkyNativeMlsConversationRepository(this).receive(accountPublicId, conversation)
+                val repository = SkyNativeMessagingRepository(this)
+                val result = repository.cloudMessages(conversation.id, limit = 50)
+                // Mark-read is a separate receipt update; a temporary receipt error
+                // must not hide a successfully loaded message history.
+                try {
+                    repository.markConversationRead(conversation.id)
+                } catch (_: Exception) {
+                    // The conversation remains readable even if this receipt retries later.
+                }
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    decryptedMlsMessages = result.messages
-                    conversationLoadError = when (result.quarantinedCount) {
-                        0 -> null
-                        1 -> "Одно сообщение скрыто: устройство отправителя не подтверждено."
-                        else -> "Скрыто сообщений: ${result.quarantinedCount}. Устройства отправителей не подтверждены."
-                    }
+                    cloudMessages = result
+                    conversationLoadError = null
                     render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    conversationLoadError = when {
-                        (error as? SkyNativeMlsTransportException)?.code == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
-                        (error as? SkyNativeMlsTransportException)?.code == "mls_control_packet_processing_not_available" -> "Получено обновление состава группы. Его обработчик ещё подключается."
-                        (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_credential_rejected" ||
-                            (error as? SkyNativeMlsCredentialValidationException)?.code == "mls_delivery_sender_mismatch" -> "Сообщение скрыто: устройство отправителя не подтверждено."
-                        error is SkyNativeMlsCredentialValidationException -> "Не удалось проверить устройство отправителя. Сообщение сохранено для повторной проверки."
-                        (error as? SkyNativeMlsKeyPackageException)?.code == "mls_conversation_not_initialized" -> "Защищённая группа ещё не создана. Отправь первое сообщение, чтобы начать настройку."
-                        error.message == "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
-                        else -> "Не удалось получить или проверить MLS-сообщения."
+                    conversationLoadError = when ((error as? SkyNativeMessagingException)?.code) {
+                        "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
+                        "message_encryption_unavailable" -> "Облачное шифрование временно недоступно на сервере."
+                        "message_decryption_failed" -> "Не удалось открыть сохранённое сообщение. Оно осталось на сервере."
+                        "conversation_not_found" -> "У этого аккаунта нет доступа к переписке."
+                        else -> "Не удалось загрузить переписку. Проверь соединение и повтори попытку."
                     }
                     render()
                 }
@@ -215,10 +216,15 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendMlsMessage(conversation: SkyNativeConversation, rawText: String) {
+    private fun sendCloudMessage(conversation: SkyNativeConversation, rawText: String) {
         if (loading) return
-        val text = rawText.trim()
-        if (text.isEmpty()) return
+        val text = rawText
+        if (text.isBlank()) return
+        if (text.length > SkyCloudMessageCrypto.MAX_MESSAGE_LENGTH) {
+            conversationLoadError = "Сообщение слишком длинное. Максимум — 12 000 символов."
+            render()
+            return
+        }
         val accountPublicId = account?.id ?: run {
             conversationLoadError = "Сессия истекла. Войди в аккаунт снова."
             render()
@@ -229,28 +235,67 @@ class MainActivity : Activity() {
         render()
         worker.execute {
             try {
-                val repository = SkyNativeMlsConversationRepository(this)
-                if (conversation.kind == "direct") {
-                    repository.establishDirectGroup(accountPublicId, conversation)
+                val repository = SkyNativeMessagingRepository(this)
+                val config = repository.messageEncryptionConfig()
+                val clientMessageId = UUID.randomUUID().toString().replace("-", "")
+                val envelope = SkyCloudMessageCrypto.encrypt(
+                    publicKeyBase64Url = config.publicKey,
+                    expectedKeyId = config.keyId,
+                    conversationId = conversation.id,
+                    clientMessageId = clientMessageId,
+                    senderPublicId = accountPublicId,
+                    messageText = text,
+                )
+                val sent = repository.sendCloudMessage(conversation.id, clientMessageId, envelope)
+                val refreshed = try {
+                    repository.cloudMessages(conversation.id, limit = 50)
+                } catch (_: Exception) {
+                    null
                 }
-                val sent = repository.sendText(accountPublicId, conversation, text)
+                if (refreshed != null) {
+                    try {
+                        repository.markConversationRead(conversation.id)
+                    } catch (_: Exception) {
+                        // Read receipts are best effort; the accepted message is already durable.
+                    }
+                }
+                val visibleMessages = refreshed ?: (
+                    cloudMessages.filterNot { it.clientMessageId == clientMessageId } +
+                        SkyNativeCloudMessage(
+                            id = sent.messageId,
+                            clientMessageId = clientMessageId,
+                            senderPublicId = accountPublicId,
+                            senderIsSelf = true,
+                            text = text,
+                            legacyEncrypted = false,
+                            createdAt = sent.createdAt,
+                            deliveredCount = 0,
+                            readCount = 0,
+                        )
+                    )
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     messageDraft = ""
-                    decryptedMlsMessages = decryptedMlsMessages + SkyNativeDecryptedMlsMessage(
-                        sent.clientMessageId, accountPublicId, text, sent.delivery.createdAt,
-                    )
+                    cloudMessages = visibleMessages
+                    conversationLoadError = if (refreshed == null) {
+                        "Сообщение отправлено. История обновится при следующем открытии чата."
+                    } else {
+                        null
+                    }
                     render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    conversationLoadError = when ((error as? SkyNativeMlsKeyPackageException)?.code) {
-                        "mls_recipient_key_package_unavailable" -> "У собеседника пока нет доступного MLS-ключа для создания защищённой переписки."
-                        "mls_conversation_not_initialized" -> "Защищённая группа не создана. Проверь доступность ключа собеседника."
-                        else -> "Сообщение не отправлено. Защищённый канал не подтвердил доставку."
+                    // Keep the draft: no successful VDS acceptance was confirmed.
+                    conversationLoadError = when ((error as? SkyNativeMessagingException)?.code) {
+                        "session_missing" -> "Сессия истекла. Войди в аккаунт снова."
+                        "message_encryption_unavailable" -> "Облачное шифрование временно недоступно."
+                        "contact_blocked" -> "Отправка сообщений этому контакту заблокирована."
+                        "invalid_encrypted_message" -> "Сервер не принял формат зашифрованного сообщения."
+                        else -> "Сообщение не отправлено. Повтори попытку."
                     }
                     render()
                 }
@@ -261,25 +306,39 @@ class MainActivity : Activity() {
     private fun conversationScreen(parent: LinearLayout, conversation: SkyNativeConversation) {
         val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка SKY"
         val subtitle = if (conversation.kind == "group") "Группа · ${conversation.memberCount} участников" else "Личная переписка · SKY"
-        parent.addView(info(name, subtitle, "ЗАЩИЩЁННЫЙ ДИАЛОГ"))
-        parent.addView(info("Сквозное шифрование", "Сообщения шифруются и проверяются нативным MLS на устройстве. Сервер получает только зашифрованные пакеты.", "MLS / E2E"))
-        if (loading) parent.addView(emptyState("Обработка MLS", "Проверяем ключи или доставляем зашифрованное сообщение…"))
-        conversationLoadError?.let { parent.addView(info("Статус переписки", it, "MLS")) }
-        if (!loading && conversationLoadError == null && decryptedMlsMessages.isEmpty()) {
-            parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение. Для личной переписки потребуется опубликованный ключ собеседника."))
+        parent.addView(info(name, subtitle, "ОБЛАЧНЫЙ ЧАТ"))
+        parent.addView(info(
+            "Облачное шифрование SKY",
+            "Сообщение шифруется перед отправкой и хранится на сервере в зашифрованном виде. Для синхронизации сервер расшифровывает его и передаёт по HTTPS. Это не сквозное E2EE.",
+            "AES-256-GCM · RSA-OAEP",
+        ))
+        if (loading) parent.addView(emptyState("Обновляем переписку", "Загружаем историю или отправляем зашифрованное сообщение…"))
+        conversationLoadError?.let { parent.addView(info("Статус переписки", it, "SKY")) }
+        if (!loading && conversationLoadError == null && cloudMessages.isEmpty()) {
+            parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение. Подключать ключи других устройств больше не требуется."))
         }
-        decryptedMlsMessages.forEach { message ->
-            val own = message.senderPublicId == account?.id
+        cloudMessages.forEach { message ->
+            val own = message.senderIsSelf || message.senderPublicId == account?.id
             val card = vCard().apply {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 background = rounded(if (own) c.soft else c.card, 17)
             }
             card.addView(txt(if (own) "Вы" else "@" + message.senderPublicId, 12f, c.accent, true))
-            card.addView(txt(message.text, 15f, c.text, false).apply { setPadding(0, dp(5), 0, dp(5)) })
+            val body = message.text ?: "Старое сообщение сохранено в прежнем зашифрованном формате. Оно не удалено, но новый облачный режим не может открыть его без прежней локальной истории."
+            card.addView(txt(body, 15f, if (message.text == null) c.muted else c.text, false).apply {
+                setPadding(0, dp(5), 0, dp(5))
+            })
+            if (!message.legacyEncrypted && (message.deliveredCount > 0 || message.readCount > 0)) {
+                card.addView(txt(
+                    "Доставлено: ${message.deliveredCount} · Прочитано: ${message.readCount}",
+                    10f, c.muted, false,
+                ))
+            }
             parent.addView(card)
         }
         val composer = EditText(this).apply {
             hint = "Сообщение"
+            isEnabled = !loading
             setText(messageDraft)
             setTextColor(c.text)
             setHintTextColor(c.muted)
@@ -299,7 +358,7 @@ class MainActivity : Activity() {
         }
         parent.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
         parent.addView(primary(if (loading) "Отправка…" else "Отправить") {
-            if (!loading) sendMlsMessage(conversation, composer.text.toString())
+            if (!loading) sendCloudMessage(conversation, composer.text.toString())
         })
         parent.addView(primary("Обновить сообщения") { openConversation(conversation) })
     }
