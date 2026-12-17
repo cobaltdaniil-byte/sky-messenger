@@ -2647,3 +2647,11 @@
   - Исправлен верхний аватар аккаунта: изображение теперь заполняет всю круглую область 40×40 px на мобильных ширинах без пустого внутреннего кольца; сохранён `object-fit: cover`.
   - Обновлён favicon, PWA display name и Service Worker cache generation до `sky-static-v21`. Мобильные проверки дополнены проверкой KOBA бренда, шести SVG-плиток, возврата в «Общие» и полного заполнения верхнего аватара.
   - Это изменение только веб/PWA; Android-код, база, аккаунты и содержимое переписок не менялись.
+
+
+- 17 декабря 2026 — KOBA branding, premium navigation and full-bleed avatar deployed:
+  - VDS Node validation run `50130060320` завершился SUCCESS на code commit `ce8ff337b2ae79ee334b1bb4a6baca642a1e821e`: TypeScript, unit/PostgreSQL tests, SQLite migrations, safe import/idempotency, PWA build, three-user Chromium E2E и mobile layout прошли.
+  - VDS deployment run `50131029847` завершился SUCCESS на build commit `8fd84f1eb3dd627f020021cdc4b99c329c1cc6a9`. Перед обновлением создана и проверена резервная копия `/var/backups/sky-messenger/pre-migration-20261217T185151Z-8fd84f1.dump` (850706 bytes; SHA-256 `f0c4676033bdf53948bf5f294262d7bfd9e3683f7d08a11925578f99cacb8a74`).
+  - После deploy в PostgreSQL: `MIGRATIONS=40`, `SECURITY_TRIGGERS=58`, `ACCOUNTS=5`; данные аккаунтов и переписок не сбрасывались. Деплой подтвердил `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed` и `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+  - Доступно на VDS: бренд KOBA, K-mark/favicons/PWA title, шесть премиальных SVG значков в светлой и тёмных темах, возврат по «Чаты» в полный список/категорию «Общие», заполнение верхнего аватара. Публичный ярлык девятизначного идентификатора оставлен `SKY ID` ради обратной совместимости и привычного формата; меняется название приложения, а не идентификатор аккаунта.
+  - Рабочая ветка `feature/web-bots-2026-12-17`; `main` не менялся, merge не выполнялся, Android не затрагивался.
