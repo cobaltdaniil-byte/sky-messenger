@@ -14,7 +14,11 @@ const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8"
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
-assert.ok(appSource.includes('src="/sky-send-dove-v16.svg"'), "official dove send icon must be used");
+assert.match(
+  appSource,
+  /src="\/sky-send-dove-v16\.svg(?:\?[^"]*)?"/u,
+  "official dove send icon must be used; optional revision query is allowed for cache busting",
+);
 assert.ok(appSource.includes('id="main-search-toggle"') &&
   appSource.includes('setMainSearchOpen(!messengerTopbar?.classList.contains("search-open"))'),
   "chat search must open and close from the magnifier beside the SKY logo");
