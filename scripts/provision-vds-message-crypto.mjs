@@ -61,10 +61,10 @@ async function provision() {
   let existingFile = false;
   try {
     const metadata = await lstat(envPath);
+    existingFile = true;
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error("Message encryption environment path is not a regular file.");
     }
-    existingFile = true;
     const existing = parseEnvironment(await readFile(envPath, "utf8"));
     verifyKeyPair(existing);
     console.log("SKY message encryption key pair verified and preserved.");
