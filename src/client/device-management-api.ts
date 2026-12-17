@@ -99,6 +99,14 @@ function parseDevice(value: unknown): ManagedDevice {
   if (typeof device.isCurrentDevice !== "boolean") {
     throw new DeviceManagementApiError(502, "invalid_response", "Сервер не подтвердил текущее устройство.");
   }
+  const deviceName = optionalString(device, "deviceName");
+  const browser = optionalString(device, "browser");
+  const platform = optionalString(device, "platform");
+  const timezone = optionalString(device, "timezone");
+  const ipAddress = optionalNullableString(device, "ipAddress");
+  const locationLatitude = optionalNullableNumber(device, "locationLatitude");
+  const locationLongitude = optionalNullableNumber(device, "locationLongitude");
+  const locationUpdatedAt = optionalNullableNumber(device, "locationUpdatedAt");
   return {
     id: expectString(device, "id"),
     fingerprint: expectString(device, "fingerprint"),
@@ -106,14 +114,14 @@ function parseDevice(value: unknown): ManagedDevice {
     lastSeenAt: expectTimestamp(device, "lastSeenAt"),
     revokedAt,
     isCurrentDevice: device.isCurrentDevice,
-    deviceName: optionalString(device, "deviceName"),
-    browser: optionalString(device, "browser"),
-    platform: optionalString(device, "platform"),
-    timezone: optionalString(device, "timezone"),
-    ipAddress: optionalNullableString(device, "ipAddress"),
-    locationLatitude: optionalNullableNumber(device, "locationLatitude"),
-    locationLongitude: optionalNullableNumber(device, "locationLongitude"),
-    locationUpdatedAt: optionalNullableNumber(device, "locationUpdatedAt"),
+    ...(deviceName !== undefined ? { deviceName } : {}),
+    ...(browser !== undefined ? { browser } : {}),
+    ...(platform !== undefined ? { platform } : {}),
+    ...(timezone !== undefined ? { timezone } : {}),
+    ...(ipAddress !== undefined ? { ipAddress } : {}),
+    ...(locationLatitude !== undefined ? { locationLatitude } : {}),
+    ...(locationLongitude !== undefined ? { locationLongitude } : {}),
+    ...(locationUpdatedAt !== undefined ? { locationUpdatedAt } : {}),
   };
 }
 
