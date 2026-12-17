@@ -769,16 +769,18 @@ async function listAudit(db: D1Database, url: URL): Promise<Response> {
 
 async function listBots(db: D1Database): Promise<Response> {
   const result = await db.prepare(`
-    SELECT bot.bot_uuid, bot.bot_id, bot.display_name, bot.description,
-      bot.status, bot.commands_json, bot.permissions_json,
+    SELECT bot.bot_uuid, bot.bot_id, bot.bot_username, bot.display_name, bot.description,
+      bot.status, bot.visibility, bot.catalog_published, bot.commands_json, bot.permissions_json,
       bot.rate_limit_per_minute, bot.created_at, bot.updated_at,
-      creator.display_name AS creator_name
+      COALESCE(creator.display_name, account_creator.display_name) AS creator_name
     FROM managed_bots bot
-    LEFT JOIN admin_principals creator ON creator.admin_id = COALESCE(bot.created_by_admin_id, bot.created_by_account_uuid)
+    LEFT JOIN admin_principals creator ON creator.admin_id = bot.created_by_admin_id
+    LEFT JOIN accounts account_creator ON account_creator.account_uuid = bot.created_by_account_uuid
     ORDER BY bot.created_at DESC
   `).all<{
     bot_uuid: string; bot_id: string; bot_username: string | null; display_name: string; description: string;
-    status: string; commands_json: string; permissions_json: string;
+    status: string; visibility: "private" | "public"; catalog_published: number;
+    commands_json: string; permissions_json: string;
     rate_limit_per_minute: number; created_at: number; updated_at: number;
     creator_name: string | null;
   }>();
@@ -787,6 +789,7 @@ async function listBots(db: D1Database): Promise<Response> {
     bots: (result.results ?? []).map((bot) => ({
       id: bot.bot_uuid, botId: bot.bot_id, username: bot.bot_username, name: bot.display_name,
       description: bot.description, status: bot.status,
+      visibility: bot.visibility, catalogPublished: bot.catalog_published === 1,
       commands: JSON.parse(bot.commands_json) as string[],
       permissions: JSON.parse(bot.permissions_json) as string[],
       rateLimitPerMinute: bot.rate_limit_per_minute,
@@ -812,6 +815,10 @@ async function createBot(
   if (commands.length > 40 || commands.some((item) => typeof item !== "string" || !BOT_COMMAND_PATTERN.test(item))) {
     return fail(400, "invalid_bot_commands", "Команды должны быть короткими латинскими идентификаторами.");
   }
+  const visibility = body.visibility === undefined ? "public" : body.visibility;
+  if (visibility !== "private" && visibility !== "public") {
+    return fail(400, "invalid_bot_visibility", "Выбери личный или общедоступный доступ.");
+  }
   const permissions = Array.isArray(body.permissions) ? body.permissions : [];
   const allowedPermissions = new Set(["messages:read", "messages:send", "groups:read", "contacts:read"]);
   if (permissions.length > 10 || permissions.some((item) => typeof item !== "string" || !allowedPermissions.has(item))) {
@@ -828,19 +835,19 @@ async function createBot(
   const now = Date.now();
   await db.prepare(`
     INSERT INTO managed_bots (
-      bot_uuid, bot_id, bot_username, display_name, description, status, token_digest,
+      bot_uuid, bot_id, bot_username, display_name, description, status, visibility, catalog_published, token_digest,
       commands_json, permissions_json, rate_limit_per_minute,
       created_by_account_uuid, created_by_admin_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'disabled', ?, ?, ?, 30, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, 'disabled', ?, 0, ?, ?, ?, 30, ?, ?, ?, ?)
   `).bind(
-    botUuid, botId, botUsername, name, description, tokenDigest,
+    botUuid, botId, botUsername, name, description, visibility, tokenDigest,
     JSON.stringify([...new Set(commands)]),
     JSON.stringify([...new Set(permissions)]),
     null, actor.adminId, now, now,
   ).run();
   await audit(db, actor, "bot.created", "bot", botUuid, { botId, name });
   // The token is returned once and never stored or listed in plaintext.
-  return json({ ok: true, bot: { id: botUuid, botId, username: botUsername, name, status: "disabled" }, token }, 201);
+  return json({ ok: true, bot: { id: botUuid, botId, username: botUsername, name, status: "disabled", visibility }, token }, 201);
 }
 
 async function updateBot(
@@ -852,8 +859,8 @@ async function updateBot(
   if (!UUID_PATTERN.test(botUuid)) return fail(400, "invalid_bot_id", "Некорректный ID бота.");
   const body = await readJsonObject(request, 16 * 1024);
   if (!body) return fail(400, "invalid_request", "Проверь данные запроса.");
-  const current = await db.prepare("SELECT bot_uuid FROM managed_bots WHERE bot_uuid = ?")
-    .bind(botUuid).first<{ bot_uuid: string }>();
+  const current = await db.prepare("SELECT bot_uuid, status, visibility FROM managed_bots WHERE bot_uuid = ?")
+    .bind(botUuid).first<{ bot_uuid: string; status: string; visibility: "private" | "public" }>();
   if (!current) return fail(404, "bot_not_found", "Бот не найден.");
   const changed: string[] = [];
   if ("name" in body) {
@@ -878,6 +885,17 @@ async function updateBot(
     await db.prepare("UPDATE managed_bots SET status = ?, updated_at = ? WHERE bot_uuid = ?")
       .bind(body.status, Date.now(), botUuid).run();
     changed.push("status");
+  }
+  if ("catalogPublished" in body) {
+    if (typeof body.catalogPublished !== "boolean") {
+      return fail(400, "invalid_catalog_publication", "Некорректный статус публикации.");
+    }
+    if (body.catalogPublished && (current.visibility !== "public" || current.status !== "active")) {
+      return fail(409, "bot_not_publishable", "В каталог можно публиковать только активного общедоступного бота.");
+    }
+    await db.prepare("UPDATE managed_bots SET catalog_published = ?, updated_at = ? WHERE bot_uuid = ?")
+      .bind(body.catalogPublished ? 1 : 0, Date.now(), botUuid).run();
+    changed.push("catalogPublished");
   }
   if (changed.length === 0) return fail(400, "no_changes", "Не указаны изменения для сохранения.");
   await audit(db, actor, "bot.updated", "bot", botUuid, { changed });

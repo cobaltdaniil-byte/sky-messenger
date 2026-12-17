@@ -95,13 +95,18 @@ async function consumeRateLimit(
   return result.meta.changes === 1;
 }
 
-async function findActiveBot(db: D1Database, botId: string): Promise<BotIdentity | null> {
+async function findActiveBot(
+  db: D1Database,
+  botId: string,
+  accountUuid: string,
+): Promise<BotIdentity | null> {
   return db.prepare(`
     SELECT bot_uuid, bot_id, display_name, description, status, permissions_json
     FROM managed_bots
     WHERE bot_id = ? AND status = 'active'
+      AND (visibility = 'public' OR created_by_account_uuid = ?)
     LIMIT 1
-  `).bind(botId).first<BotIdentity>();
+  `).bind(botId, accountUuid).first<BotIdentity>();
 }
 
 async function authenticateBot(request: Request, db: D1Database): Promise<BotIdentity | null> {
@@ -310,13 +315,14 @@ async function listOwnedBots(
   accountUuid: string,
 ): Promise<Response> {
   const result = await db.prepare(
-    "SELECT bot_uuid, bot_id, bot_username, display_name, description, status, " +
+    "SELECT bot_uuid, bot_id, bot_username, display_name, description, status, visibility, " +
     "commands_json, rate_limit_per_minute, created_at, updated_at " +
     "FROM managed_bots WHERE created_by_account_uuid = ? " +
     "ORDER BY created_at DESC LIMIT 100",
   ).bind(accountUuid).all<{
     bot_uuid: string; bot_id: string; bot_username: string | null;
     display_name: string; description: string; status: "active" | "disabled" | "blocked";
+    visibility: "private" | "public";
     commands_json: string; rate_limit_per_minute: number; created_at: number; updated_at: number;
   }>();
   return json({
@@ -334,6 +340,7 @@ async function listOwnedBots(
         name: bot.display_name,
         description: bot.description,
         status: bot.status,
+        visibility: bot.visibility,
         commands,
         rateLimitPerMinute: bot.rate_limit_per_minute,
         createdAt: bot.created_at,
@@ -353,10 +360,14 @@ async function createOwnedBot(
   const name = normalizeBotName(body.name);
   const username = normalizeBotUsername(body.username);
   const description = typeof body.description === "string" ? body.description.trim() : "";
+  const visibility = body.visibility === undefined ? "private" : body.visibility;
   const commands = normalizeBotCommands(body.commands);
   if (!name) return fail(400, "invalid_bot_name", "Имя бота должно содержать от 1 до 64 символов.");
   if (!username) return fail(400, "invalid_bot_username", "Username должен содержать 5–32 символа, начинаться с буквы и заканчиваться на bot.");
   if (description.length > 500) return fail(400, "invalid_bot_description", "Описание не должно превышать 500 символов.");
+  if (visibility !== "private" && visibility !== "public") {
+    return fail(400, "invalid_bot_visibility", "Выбери личный или общедоступный доступ.");
+  }
   if (!commands) return fail(400, "invalid_bot_commands", "Команды должны быть латинскими идентификаторами длиной до 32 символов.");
 
   if (!(await consumeBotCreationLimit(db, accountUuid))) {
@@ -375,12 +386,12 @@ async function createOwnedBot(
   try {
     const inserted = await db.prepare(
       "INSERT INTO managed_bots (" +
-        "bot_uuid, bot_id, bot_username, display_name, description, status, token_digest, " +
+        "bot_uuid, bot_id, bot_username, display_name, description, status, visibility, token_digest, " +
         "commands_json, permissions_json, rate_limit_per_minute, " +
         "created_by_account_uuid, created_by_admin_id, created_at, updated_at" +
-      ") VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, 30, ?, NULL, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, 30, ?, NULL, ?, ?)",
     ).bind(
-      botUuid, botId, username, name, description, tokenDigest,
+      botUuid, botId, username, name, description, visibility, tokenDigest,
       JSON.stringify(commands),
       JSON.stringify(["messages:read", "messages:send"]),
       accountUuid, now, now,
@@ -396,7 +407,7 @@ async function createOwnedBot(
   return json({
     ok: true,
     bot: {
-      id: botUuid, botId, username, name, description, status: "active", commands,
+      id: botUuid, botId, username, name, description, status: "active", visibility, commands,
       rateLimitPerMinute: 30, createdAt: now, updatedAt: now,
     },
     token,
@@ -455,6 +466,15 @@ async function updateOwnedBot(
     sets.push("commands_json = ?");
     values.push(JSON.stringify(commands));
     changed.push("commands");
+  }
+  if ("visibility" in body) {
+    if (body.visibility !== "private" && body.visibility !== "public") {
+      return fail(400, "invalid_bot_visibility", "Выбери личный или общедоступный доступ.");
+    }
+    sets.push("visibility = ?");
+    values.push(body.visibility);
+    if (body.visibility === "private") sets.push("catalog_published = 0");
+    changed.push("visibility");
   }
   if ("status" in body) {
     if (body.status !== "active" && body.status !== "disabled") {
@@ -536,7 +556,7 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
     const result = await env.DB.prepare(`
       SELECT bot_id, bot_username, display_name, description, commands_json, permissions_json
       FROM managed_bots
-      WHERE status = 'active'
+      WHERE status = 'active' AND visibility = 'public' AND catalog_published = 1
       ORDER BY display_name ASC
       LIMIT 100
     `).all<{ bot_id: string; bot_username: string | null; display_name: string; description: string; commands_json: string; permissions_json: string }>();
@@ -564,15 +584,16 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
       FROM bot_chats chat
       INNER JOIN managed_bots bot ON bot.bot_uuid = chat.bot_uuid
       WHERE chat.user_account_uuid = ? AND bot.status = 'active'
+        AND (bot.visibility = 'public' OR bot.created_by_account_uuid = ?)
       ORDER BY chat.last_message_at DESC, chat.created_at DESC
       LIMIT 100
-    `).bind(account.accountUuid).all<BotChatRow>();
+    `).bind(account.accountUuid, account.accountUuid).all<BotChatRow>();
     return json({ ok: true, chats: result.results ?? [] });
   }
 
   const startMatch = url.pathname.match(/^\/api\/v1\/bots\/(skybot_[a-f0-9]{12})\/start$/u);
   if (startMatch && request.method === "POST") {
-    const bot = await findActiveBot(env.DB, startMatch[1]!);
+    const bot = await findActiveBot(env.DB, startMatch[1]!, account.accountUuid);
     if (!bot) return fail(404, "bot_not_found", "Активный бот не найден.");
     if (!hasPermission(bot, "messages:read") || !hasPermission(bot, "messages:send")) {
       return fail(409, "bot_not_ready", "Этот бот пока не настроен на приём и отправку сообщений.");
@@ -601,10 +622,12 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
       )
       SELECT ?, ?, ?, ?, ?, ?
       WHERE EXISTS (
-        SELECT 1 FROM managed_bots WHERE bot_uuid = ? AND status = 'active'
+        SELECT 1 FROM managed_bots
+        WHERE bot_uuid = ? AND status = 'active'
+          AND (visibility = 'public' OR created_by_account_uuid = ?)
       )
       ON CONFLICT(bot_uuid, user_account_uuid) DO NOTHING
-    `).bind(chatId, bot.bot_uuid, account.accountUuid, botUserId, now, now, bot.bot_uuid).run();
+    `).bind(chatId, bot.bot_uuid, account.accountUuid, botUserId, now, now, bot.bot_uuid, account.accountUuid).run();
     const chat = await env.DB.prepare(`
       SELECT chat.chat_uuid, bot.bot_id, bot.display_name AS bot_name,
         bot.description AS bot_description, chat.bot_user_id,
@@ -635,8 +658,9 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
       FROM bot_chats chat
       INNER JOIN managed_bots bot ON bot.bot_uuid = chat.bot_uuid
       WHERE chat.chat_uuid = ? AND chat.user_account_uuid = ? AND bot.status = 'active'
+        AND (bot.visibility = 'public' OR bot.created_by_account_uuid = ?)
       LIMIT 1
-    `).bind(chatId, account.accountUuid).first<{
+    `).bind(chatId, account.accountUuid, account.accountUuid).first<{
       chat_uuid: string; bot_uuid: string; bot_user_id: string;
     }>();
     if (!chat) return fail(404, "bot_chat_not_found", "Диалог с ботом не найден.");
