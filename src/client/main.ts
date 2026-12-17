@@ -235,6 +235,11 @@ app.innerHTML = `
                 <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
                 <button class="chat-category" type="button" data-chat-category="bots">Боты</button>
                 </nav>
+                <nav class="bot-platform-tabs" id="bot-platform-tabs" aria-label="Разделы ботов" hidden>
+                  <button class="bot-platform-tab is-active" type="button" data-bot-view="catalog" aria-pressed="true">Каталог</button>
+                  <button class="bot-platform-tab" type="button" data-bot-view="chats" aria-pressed="false">Мои диалоги</button>
+                  <button class="bot-platform-tab" type="button" data-bot-view="manage" aria-pressed="false">Мои боты</button>
+                </nav>
                 <p class="bot-directory-note" id="bot-directory-note" hidden>
                   Бот-чаты не используют сквозное шифрование: текст хранится на сервере SKY и доступен боту, его владельцу и операторам сервиса с доступом к серверным данным.
                 </p>
@@ -539,15 +544,42 @@ app.innerHTML = `
               </section>
             </section>
 
-            <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
-              <div class="profile-heading">
-                <div>
-                  <p class="eyebrow">ПРОФИЛЬ И БЕЗОПАСНОСТЬ</p>
-                  <h2 id="account-heading">Настройки</h2>
-                  <p class="section-copy" id="account-copy">Управляй данными аккаунта и его защитой.</p>
-                </div>
-              </div>
-              <section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+            
+<section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
+  <div class="profile-heading"><div><p class="eyebrow">ПРОФИЛЬ И ПАРАМЕТРЫ</p><h2 id="account-heading">Настройки</h2><p class="section-copy" id="account-copy">Управляй профилем, чатами и безопасностью SKY.</p></div></div>
+  <nav class="settings-nav" aria-label="Разделы настроек" role="tablist">
+    <button class="settings-nav-item is-active" type="button" role="tab" aria-selected="true" aria-controls="settings-section-account" data-settings-target="account"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span><span>Аккаунт</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-chats" data-settings-target="chats"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span><span>Чаты</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-privacy" data-settings-target="privacy"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><span>Конфиденциальность</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-notifications" data-settings-target="notifications"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></svg></span><span>Уведомления</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-storage" data-settings-target="storage"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg></span><span>Данные и память</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-devices" data-settings-target="devices"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span>Устройства</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-language" data-settings-target="language"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><span>Язык</span></button>
+  </nav>
+  <section class="settings-page" id="settings-section-account" data-settings-section="account" role="tabpanel">
+<section class="profile-avatar-panel settings-profile-hero" id="profile-avatar-panel" aria-label="Мой профиль">
+  <div class="settings-profile-hero-inner">
+    <div class="settings-profile-avatar-wrap">
+      <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
+      <button class="settings-profile-camera-button" id="profile-avatar-choose" type="button" aria-label="Сменить фотографию профиля" title="Сменить фотографию">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h3l1.5-2h7l1.5 2h3A1.5 1.5 0 0 1 21.5 9v9A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
+      </button>
+    </div>
+    <div class="settings-profile-details">
+      <p class="eyebrow">МОЙ АККАУНТ</p><h3 id="settings-account-name">—</h3>
+      <p class="settings-profile-id">SKY ID <strong id="settings-account-id">—</strong></p>
+      <div class="settings-profile-actions">
+        <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+        <button class="settings-photo-trigger" type="button">Сменить фотографию</button>
+        <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить фото</button>
+        <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
+      </div>
+      <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+  <p class="form-message settings-avatar-status" id="profile-avatar-status" role="status" aria-live="polite">Фотография отображается в твоём профиле и переписках. Подойдут JPEG, PNG или WebP.</p>
+</section></section>
+  <section class="settings-page" id="settings-section-chats" data-settings-section="chats" role="tabpanel" hidden><div class="settings-page-intro"><h3>Настройки чатов</h3><p>Оформление применяется ко всему мессенджеру, включая переписки.</p></div><section class="settings-theme-panel" aria-labelledby="settings-theme-title">
                 <div class="settings-section-heading">
                   <div>
                     <h3 id="settings-theme-title">Оформление</h3>
@@ -565,30 +597,8 @@ app.innerHTML = `
                   </button>
                 </div>
                 <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
-              </section>
-              <section class="settings-identity-panel" aria-labelledby="settings-identity-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-identity-title">Мой аккаунт</h3>
-                    <p>Данные, по которым тебя могут найти в SKY.</p>
-                  </div>
-                </div>
-                <div class="settings-identity-grid">
-                  <div class="settings-identity-field">
-                    <span>Имя</span>
-                    <strong id="settings-account-name">—</strong>
-                  </div>
-                  <div class="settings-identity-field">
-                    <span>SKY ID</span>
-                    <strong id="settings-account-id">—</strong>
-                  </div>
-                </div>
-                <div class="settings-identity-actions">
-                  <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
-                  <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
-                </div>
-              </section>
-              <section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+              </section></section>
+  <section class="settings-page" id="settings-section-privacy" data-settings-section="privacy" role="tabpanel" hidden><section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
                 <div class="settings-section-heading">
                   <div>
                     <h3 id="settings-privacy-title">Конфиденциальность</h3>
@@ -611,25 +621,26 @@ app.innerHTML = `
                   </div>
                   <span class="settings-state-label">Защищены</span>
                 </div>
-              </section>
-              <section class="profile-avatar-panel" id="profile-avatar-panel" aria-labelledby="profile-avatar-title">
-                <div class="profile-avatar-heading">
-                  <div>
-                    <h3 id="profile-avatar-title">Фото профиля</h3>
-                    <p>Это фото увидят другие пользователи SKY, открывшие твой профиль или переписку с тобой.</p>
-                  </div>
-                  <div class="profile-avatar-preview" id="profile-avatar-preview" aria-hidden="true">SK</div>
+              </section></section>
+  <section class="settings-page" id="settings-section-notifications" data-settings-section="notifications" role="tabpanel" hidden>
+    <section class="settings-info-panel settings-notifications-panel"><div class="settings-section-heading"><div><h3>Уведомления браузера</h3><p>Управление разрешением на показ системных уведомлений в этом браузере.</p></div></div>
+      <div class="settings-notification-row"><span class="settings-notification-symbol" aria-hidden="true">♢</span><div><strong>Разрешение уведомлений</strong><p id="settings-notification-status" role="status" aria-live="polite">Проверяем разрешение браузера…</p></div><button class="small-action" id="settings-notification-enable" type="button">Разрешить</button></div>
+      <p class="privacy-note">Разрешение браузера само по себе не включает доставку push. Системная доставка новых сообщений подключается отдельно и не меняет настройки конфиденциальности переписок.</p>
+    </section>
+  </section>
+  <section class="settings-page" id="settings-section-storage" data-settings-section="storage" role="tabpanel" hidden><div class="settings-page-intro"><h3>Данные и память</h3><p>Резервная копия переписок и восстановление истории.</p></div><section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                <div class="history-backup-heading">
+                  <h3 id="history-backup-title">Резервная копия истории</h3>
+                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
                 </div>
-                <div class="profile-avatar-actions">
-                  <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
-                  <button class="small-action" id="profile-avatar-choose" type="button">Загрузить аватар</button>
-                  <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить аватар</button>
+                <div class="history-backup-actions">
+                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
                 </div>
-                <p class="form-message" id="profile-avatar-status" role="status" aria-live="polite">
-                  Подойдёт фотография JPEG, PNG или WebP. Изображение будет уменьшено до квадрата.
-                </p>
-              </section>
-              <section class="device-management-panel" aria-labelledby="device-management-title">
+                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+              </section></section>
+  <section class="settings-page" id="settings-section-devices" data-settings-section="devices" role="tabpanel" hidden><div class="settings-page-intro"><h3>Устройства</h3><p>Сессии и устройства, подключённые к твоему аккаунту.</p></div><section class="device-management-panel" aria-labelledby="device-management-title">
                 <div class="device-management-heading">
                   <div>
                     <h3 id="device-management-title">Устройства</h3>
@@ -641,29 +652,21 @@ app.innerHTML = `
                 <div class="device-management-list" id="device-management-list">
                   <p class="empty-state">Список появится после подтверждения устройства.</p>
                 </div>
-              </section>
-              <section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
-                <div class="history-backup-heading">
-                  <h3 id="history-backup-title">Резервная копия истории</h3>
-                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
-                </div>
-                <div class="history-backup-actions">
-                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
-                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
-                </div>
-                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
-                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
-              </section>
-              <section class="settings-session-panel" aria-labelledby="settings-session-title">
+              </section><section class="settings-session-panel" aria-labelledby="settings-session-title">
                 <div>
                   <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
                   <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
                 </div>
                 <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
-              </section>
-            </section>
-
-            <section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
+              </section></section>
+  <section class="settings-page" id="settings-section-language" data-settings-section="language" role="tabpanel" hidden>
+    <section class="settings-info-panel settings-language-panel"><div class="settings-section-heading"><div><h3>Язык приложения</h3><p>Язык интерфейса SKY.</p></div></div>
+      <div class="settings-language-current"><span class="settings-language-flag" aria-hidden="true">А</span><div><strong>Русский</strong><p>Текущий язык приложения</p></div><span class="settings-language-check" aria-label="Выбран">✓</span></div>
+      <p class="privacy-note">Другие языки появятся после полной локализации интерфейса.</p>
+    </section>
+  </section>
+</section>
+<section class="main-view admin-view" id="main-view-admin" data-main-view="admin" hidden>
               <div class="admin-layout">
                 <aside class="admin-sidebar" aria-label="Навигация по админ-панели">
                   <div class="admin-sidebar-brand">
@@ -846,7 +849,7 @@ app.innerHTML = `
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg></span>
               <span>Звонки</span>
             </button>
-            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Истории — скоро">
+            <button class="bottom-nav-item rail-stories-button" type="button" data-rail-stories aria-label="Истории" title="Открыть истории">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></span>
               <span>Истории</span>
             </button>
@@ -1266,6 +1269,15 @@ const mainSearchToggle = document.querySelector<HTMLButtonElement>("#main-search
 const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
 const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
 const botRailButton = document.querySelector<HTMLButtonElement>("[data-rail-bots]");
+const storiesRailButton = document.querySelector<HTMLButtonElement>("[data-rail-stories]");
+const settingsSectionButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-target]")];
+const settingsSectionPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-section]")];
+const settingsNotificationButton = document.querySelector<HTMLButtonElement>("#settings-notification-enable");
+const settingsNotificationStatus = document.querySelector<HTMLElement>("#settings-notification-status");
+const botPlatformTabs = document.querySelector<HTMLElement>("#bot-platform-tabs");
+const botViewButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-bot-view]")];
+let activeBotView: "catalog" | "chats" | "manage" = "catalog";
+let storiesRailActive = false;
 let activeChatCategory: "all" | "groups" | "bots" = "all";
 const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
 const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-view]")];
@@ -1739,7 +1751,33 @@ function showTab(name: "login" | "register" | "recoveryInfo"): void {
 
 type MainViewName = "chats" | "contacts" | "calls" | "profile" | "admin";
 
+function showSettingsSection(section: "account" | "chats" | "privacy" | "notifications" | "storage" | "devices" | "language"): void {
+  for (const panel of settingsSectionPanels) panel.hidden = panel.dataset.settingsSection !== section;
+  for (const button of settingsSectionButtons) {
+    const active = button.dataset.settingsTarget === section;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+  if (section === "notifications") syncSettingsNotificationStatus();
+}
+function syncSettingsNotificationStatus(): void {
+  if (!settingsNotificationButton || !settingsNotificationStatus) return;
+  if (!("Notification" in window)) {
+    settingsNotificationButton.disabled = true;
+    settingsNotificationStatus.textContent = "Этот браузер не поддерживает системные уведомления.";
+    settingsNotificationButton.textContent = "Недоступно";
+    return;
+  }
+  const permission = Notification.permission;
+  settingsNotificationButton.disabled = permission === "granted" || permission === "denied";
+  settingsNotificationButton.textContent = permission === "granted" ? "Разрешено" : permission === "denied" ? "Запрещено в браузере" : "Разрешить";
+  settingsNotificationStatus.textContent = permission === "granted" ? "Браузер разрешил SKY показывать уведомления." : permission === "denied" ? "Уведомления запрещены в настройках браузера." : "Разрешение ещё не запрошено.";
+}
 function showMainView(name: MainViewName): void {
+  storiesRailActive = false;
+  storiesRailButton?.classList.remove("is-active");
+  storiesRailButton?.removeAttribute("aria-current");
+  if (name === "profile") showSettingsSection("account");
   if (name !== "chats") setMainSearchOpen(false);
   const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
   for (const panel of mainViewPanels) {
@@ -1764,6 +1802,7 @@ function showMainView(name: MainViewName): void {
   }
   const botsActive = name === "chats" && activeChatCategory === "bots";
   botRailButton?.classList.toggle("is-active", botsActive);
+  storiesRailButton?.classList.toggle("is-active", name === "chats" && storiesRailActive);
   if (botsActive) botRailButton?.setAttribute("aria-current", "page");
   else botRailButton?.removeAttribute("aria-current");
   if (storiesPanel) storiesPanel.hidden = name !== "chats";
@@ -3324,6 +3363,17 @@ for (const button of tabButtons) {
   });
 }
 
+for (const button of settingsSectionButtons) {
+  button.addEventListener("click", () => {
+    const section = button.dataset.settingsTarget;
+    if (section === "account" || section === "chats" || section === "privacy" || section === "notifications" ||
+        section === "storage" || section === "devices" || section === "language") showSettingsSection(section);
+  });
+}
+settingsNotificationButton?.addEventListener("click", async () => {
+  if (!("Notification" in window)) return syncSettingsNotificationStatus();
+  try { await Notification.requestPermission(); } finally { syncSettingsNotificationStatus(); }
+});
 for (const button of mainNavButtons) {
   button.addEventListener("click", () => {
     const view = button.dataset.mainNav;
@@ -3442,6 +3492,28 @@ let activeBotChat: BotChatSummary | null = null;
 let botMessagePollingTimer: number | null = null;
 let botDirectoryRefreshSequence = 0;
 let botMessageBusy = false;
+function syncBotViewNavigation(): void {
+  if (botPlatformTabs) botPlatformTabs.hidden = activeChatCategory !== "bots";
+  for (const button of botViewButtons) {
+    const active = button.dataset.botView === activeBotView;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (botOwnerStudio) botOwnerStudio.hidden = activeChatCategory !== "bots" || activeBotView !== "manage";
+  if (conversationList) conversationList.hidden = activeChatCategory === "bots" && activeBotView === "manage";
+  if (botDirectoryNote) botDirectoryNote.hidden = activeChatCategory !== "bots" || activeBotView === "manage";
+}
+function setActiveBotView(view: "catalog" | "chats" | "manage"): void {
+  activeBotView = view;
+  syncBotViewNavigation();
+  if (activeChatCategory === "bots") void refreshBotSection();
+}
+for (const button of botViewButtons) {
+  button.addEventListener("click", () => {
+    const view = button.dataset.botView;
+    if (view === "catalog" || view === "chats" || view === "manage") setActiveBotView(view);
+  });
+}
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
 let loadedContacts: ContactEntry[] = [];
@@ -4599,7 +4671,7 @@ async function refreshBotSection(): Promise<void> {
   const botListStatus = document.querySelector<HTMLElement>("#bot-list-status");
   if (botListStatus) botListStatus.textContent = "";
   try {
-    if (botOwnerStudio) botOwnerStudio.hidden = false;
+    syncBotViewNavigation();
     const [bots, chats, ownedBots] = await Promise.all([
       botsApi.listBots(), botsApi.listChats(), botsApi.listMyBots(),
     ]);
@@ -4608,11 +4680,46 @@ async function refreshBotSection(): Promise<void> {
     loadedBotChats = chats;
     loadedOwnedBots = ownedBots;
     renderOwnedBots(loadedOwnedBots);
-    if (bots.length === 0) {
-      appendText(conversationList, "p", "Пока нет опубликованных ботов. Администратор должен создать и включить бота с правами чтения и отправки сообщений. Чтобы бот отвечал, его программа должна быть запущена.", "empty-state");
+    if (activeBotView === "manage") {
+      conversationList.hidden = true;
+      if (botOwnerStudio) botOwnerStudio.hidden = false;
       return;
     }
-
+    conversationList.hidden = false;
+    if (botOwnerStudio) botOwnerStudio.hidden = true;
+    if (activeBotView === "chats") {
+      if (chats.length === 0) {
+        appendText(conversationList, "p", "Здесь появятся диалоги с ботами. Открой каталог, чтобы найти бота.", "empty-state");
+        return;
+      }
+      const botsById = new Map(bots.map((bot) => [bot.botId, bot]));
+      for (const chat of chats) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "conversation-button bot-chat-button";
+        button.dataset.botId = chat.bot_id;
+        button.dataset.botChatId = chat.chat_uuid;
+        const avatarWrap = document.createElement("span");
+        avatarWrap.className = "conversation-avatar-wrap";
+        const avatar = document.createElement("span");
+        avatar.className = "conversation-list-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = "⌘";
+        avatarWrap.append(avatar);
+        const copy = document.createElement("span");
+        copy.className = "conversation-copy";
+        appendText(copy, "strong", chat.bot_name || "Бот SKY");
+        appendText(copy, "span", "@" + (botsById.get(chat.bot_id)?.username || chat.bot_id) + " · открыть диалог", "item-meta");
+        if (chat.bot_description) appendText(copy, "span", chat.bot_description, "item-meta");
+        button.append(avatarWrap, copy);
+        conversationList.append(button);
+      }
+      return;
+    }
+    if (bots.length === 0) {
+      appendText(conversationList, "p", "Пока нет активных ботов. Загляни в «Мои боты», чтобы создать своего, или вернись позже.", "empty-state");
+      return;
+    }
     const chatsByBot = new Map(chats.map((chat) => [chat.bot_id, chat]));
     for (const bot of bots) {
       const existingChat = chatsByBot.get(bot.botId);
@@ -4837,7 +4944,10 @@ function setActiveChatCategory(category: "all" | "groups" | "bots"): void {
   } else if (category !== "bots") {
     closeBotConversation();
   }
+  const previousCategory = activeChatCategory;
   activeChatCategory = category;
+  if (category === "bots" && previousCategory !== "bots") activeBotView = "catalog";
+  syncBotViewNavigation();
   for (const button of chatCategoryButtons) {
     const active = button.dataset.chatCategory === category;
     button.classList.toggle("is-active", active);
@@ -4855,8 +4965,7 @@ function setActiveChatCategory(category: "all" | "groups" | "bots"): void {
     groupCreateForm.hidden = true;
     groupCreateToggle?.setAttribute("aria-expanded", "false");
   }
-  if (botDirectoryNote) botDirectoryNote.hidden = category !== "bots";
-  if (botOwnerStudio) botOwnerStudio.hidden = category !== "bots";
+  syncBotViewNavigation();
   if (category === "bots") {
     void refreshBotSection();
   } else {
@@ -4881,7 +4990,16 @@ botRailButton?.addEventListener("click", () => {
   showMainView("chats");
   setActiveChatCategory("bots");
 });
-
+storiesRailButton?.addEventListener("click", () => {
+  if (conversationPreview && !conversationPreview.hidden) closeConversation();
+  if (botConversationPreview && !botConversationPreview.hidden) closeBotConversation();
+  showMainView("chats");
+  setActiveChatCategory("all");
+  storiesRailActive = true;
+  storiesRailButton.classList.add("is-active");
+  storiesRailButton.setAttribute("aria-current", "page");
+  storiesPanel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
 groupCreateToggle?.addEventListener("click", () => {
   if (groupCreateToggle.disabled || !groupCreateForm) return;
   groupCreateForm.hidden = !groupCreateForm.hidden;

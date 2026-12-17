@@ -109,7 +109,7 @@ export default {
           privateMessaging: true,
           endToEndEncryption: false,
           contacts: true,
-          stories: false,
+          stories: true,
           calls: false,
           bots: true,
         },

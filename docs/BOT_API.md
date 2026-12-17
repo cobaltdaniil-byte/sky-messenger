@@ -1,4 +1,4 @@
-# SKY Bot API — MVP
+# SKY Bot API — initial text/polling MVP (not full Telegram parity)
 
 The first-party bot platform is available in the isolated web-bots branch. It uses the existing SKY account session for users and a separate one-time bot token for bot developers.
 
@@ -85,3 +85,6 @@ node examples/sky-echo-bot.mjs
 ```
 
 Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place it in browser JavaScript or commit it to Git. User-created bots receive `messages:read` and `messages:send` automatically and are active immediately. Bots created by an administrator may still require explicit activation in the administration console. This example only works after the bot platform has been deployed to the target SKY server.
+
+
+The intended broader platform scope and remaining capability gaps are tracked in [BOT_PLATFORM_PARITY_PLAN.md](./BOT_PLATFORM_PARITY_PLAN.md). The user-facing web area now separates **Каталог / Мои диалоги / Мои боты**, but these navigation improvements do not imply that missing API capabilities (keyboards, media, webhooks, group bots, Mini Apps, inline mode and deep links) have already been implemented.
