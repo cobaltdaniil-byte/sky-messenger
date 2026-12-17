@@ -1175,10 +1175,10 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
     assert.equal(createdGroup.creatorDeviceId, deviceSession.deviceId,
       "The initial MLS participant must be the exact registered session device");
     assert.equal(createdGroup.memberCount, 2);
-    assert.equal(createdGroup.joinedAccountCount, 1,
-      "Only the creator device may join before a targeted Welcome is accepted");
-    assert.equal(createdGroup.pendingInviteCount, 1,
-      "The accepted contact must remain a serialized pending MLS invitation");
+    assert.equal(createdGroup.joinedAccountCount, 2,
+      "Cloud groups grant account access immediately to the creator and accepted first member");
+    assert.equal(createdGroup.pendingInviteCount, 0,
+      "Cloud group creation must not create an MLS pending-invite record");
 
     const duplicateGroupResponse = await accountClient.network.fetcher(
       "/api/v1/conversations/groups",
