@@ -331,6 +331,7 @@ export function mountStoriesUI(
   let isMuted = true;
   let touchStartX: number | null = null;
   let holdTimer: number | null = null;
+  let railRefreshTimer: number | null = null;
   let selectedCandidates: Array<{ publicId: string; displayName: string }> = [];
 
   function clearTimer(): void {
@@ -951,14 +952,25 @@ export function mountStoriesUI(
       if (viewer.open) closeViewer();
       return;
     }
+    if (railRefreshTimer !== null) window.clearInterval(railRefreshTimer);
+    railRefreshTimer = publicId ? window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 60_000) : null;
     void refresh();
   };
+
+  const handleVisibility = (): void => {
+    if (!document.hidden && accountPublicId) void refresh();
+  };
+  document.addEventListener("visibilitychange", handleVisibility);
 
   return {
     setAccount,
     refresh,
     dispose() {
       stopViewer();
+      if (railRefreshTimer !== null) window.clearInterval(railRefreshTimer);
+      document.removeEventListener("visibilitychange", handleVisibility);
       revokePreview();
       revokeCurrentMedia();
       if (composer.open) composer.close();
