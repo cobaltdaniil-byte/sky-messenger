@@ -30,6 +30,9 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
     display_name: "SKY Helper",
     description: "Помощник",
     status: active ? "active" : "disabled",
+    visibility: "public",
+    catalog_published: 1,
+    created_by_account_uuid: null,
     permissions_json: JSON.stringify(permissions),
   }];
   const chats = [];
@@ -61,7 +64,8 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             return bots.find((item) => item.status === "active" && item.token_digest === digest) ?? null;
           }
           if (sql.includes("FROM managed_bots") && sql.includes("WHERE bot_id = ?")) {
-            return bots.find((item) => item.bot_id === values[0] && item.status === "active") ?? null;
+            return bots.find((item) => item.bot_id === values[0] && item.status === "active" &&
+              (item.visibility === "public" || item.created_by_account_uuid === values[1])) ?? null;
           }
           if (sql.includes("FROM bot_chats chat") && sql.includes("WHERE chat.bot_uuid = ? AND chat.user_account_uuid = ?")) {
             const item = chats.find((row) => row.bot_uuid === values[0] && row.user_account_uuid === values[1]);
@@ -82,7 +86,7 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
           return null;
         },
         async all() {
-          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) return { results: bots.filter(b=>b.status==="active").map(b=>({bot_id:b.bot_id,display_name:b.display_name,description:b.description,commands_json:"[]",permissions_json:b.permissions_json})) };
+          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) return { results: bots.filter(b=>b.status==="active" && b.visibility==="public" && b.catalog_published===1).map(b=>({bot_id:b.bot_id,bot_username:b.bot_username,display_name:b.display_name,description:b.description,commands_json:"[]",permissions_json:b.permissions_json})) };
           if (sql.includes("FROM bot_chats chat") && sql.includes("chat.user_account_uuid = ?")) return { results: chats.filter(c=>c.user_account_uuid===values[0]) };
           if (sql.includes("FROM bot_messages message")) return { results: updates.filter(u=>u.bot_uuid===values[0] && !u.bot_acknowledged_at).map(u=>({update_id:u.message_uuid,chat_id:u.chat_uuid,user_id:u.user_id,text:u.text,created_at:u.created_at})) };
           if (sql.includes("FROM bot_messages") && sql.includes("WHERE chat_uuid = ?")) return { results: messages.filter(m=>m.chat_uuid===values[0]).sort((a,b)=>a.created_at-b.created_at) };
@@ -100,7 +104,8 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
           }
           if (sql.includes("INSERT INTO bot_chats")) {
             if(chats.some(c=>c.bot_uuid===values[1]&&c.user_account_uuid===values[2])) return {success:true,meta:{changes:0}};
-            const bot=bots.find(b=>b.bot_uuid===values[6]&&b.status==="active");
+            const bot=bots.find(b=>b.bot_uuid===values[6]&&b.status==="active" &&
+              (b.visibility==="public" || b.created_by_account_uuid===values[7]));
             if(!bot) return {success:true,meta:{changes:0}};
             chats.push({chat_uuid:values[0],bot_uuid:values[1],user_account_uuid:values[2],bot_user_id:values[3],created_at:values[4],last_message_at:values[5],bot_id:bot.bot_id,bot_name:bot.display_name,bot_description:bot.description,bot_status:bot.status});
             return {success:true,meta:{changes:1}};
@@ -292,6 +297,7 @@ function makeOwnerEnv() {
               bot_uuid: bot.bot_uuid, bot_id: bot.bot_id, bot_username: bot.bot_username,
               display_name: bot.display_name, description: bot.description, status: bot.status,
               commands_json: bot.commands_json, rate_limit_per_minute: bot.rate_limit_per_minute,
+              visibility: bot.visibility,
               created_at: bot.created_at, updated_at: bot.updated_at,
             })) };
           }
@@ -321,19 +327,30 @@ function makeOwnerEnv() {
             return { success: true, meta: { changes: 1 } };
           }
           if (sql.includes("INSERT INTO managed_bots")) {
-            const [bot_uuid, bot_id, bot_username, display_name, description, token_digest,
+            const [bot_uuid, bot_id, bot_username, display_name, description, visibility, token_digest,
               commands_json, permissions_json, created_by_account_uuid, created_at, updated_at] = values;
             if (bots.some((bot) => bot.bot_username === bot_username)) {
               throw new Error("unique username");
             }
             bots.push({
               bot_uuid, bot_id, bot_username, display_name, description, status: "active",
+              visibility, catalog_published: 0,
               token_digest, commands_json, permissions_json, rate_limit_per_minute: 30,
               created_by_account_uuid, created_at, updated_at,
             });
             return { success: true, meta: { changes: 1 } };
           }
-          if (sql.includes("UPDATE managed_bots SET token_digest = ?")) {
+          if (sql.includes("UPDATE managed_bots SET") && sql.includes("visibility = ?")) {
+            const botUuid = values[values.length - 2];
+            const accountUuid = values[values.length - 1];
+            const bot = bots.find((item) => item.bot_uuid === botUuid && item.created_by_account_uuid === accountUuid);
+            if (!bot) return { success: true, meta: { changes: 0 } };
+            bot.visibility = values[0];
+            if (sql.includes("catalog_published = 0")) bot.catalog_published = 0;
+            bot.updated_at = values[values.length - 3];
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes("UPDATE managed_bots SET token_digest = ?"))
             const bot = bots.find((item) => item.bot_uuid === values[2] &&
               item.created_by_account_uuid === values[3]);
             if (!bot) return { success: true, meta: { changes: 0 } };
@@ -368,7 +385,7 @@ function makeBotTokenRequest(path, token) {
   });
 }
 
-test("a user can create a public bot and receive a one-time token", async () => {
+test("BotFather creates private bots by default; public bots enter the catalog only after moderation", async () => {
   const env = makeOwnerEnv();
   const create = makeOwnerRequest("/api/v1/my-bots", "POST", {
     name: "My Helper",
@@ -381,22 +398,46 @@ test("a user can create a public bot and receive a one-time token", async () => 
   const payload = await response.json();
   assert.equal(payload.bot.username, "my_helper_bot");
   assert.equal(payload.bot.status, "active");
+  assert.equal(payload.bot.visibility, "private");
   assert.equal(payload.bot.commands.length, 2);
   assert.equal(typeof payload.token, "string");
   assert.equal(payload.token.length, 43);
   assert.equal(env.bots.length, 1);
   assert.notEqual(env.bots[0].token_digest, payload.token);
   assert.equal(env.bots[0].created_by_account_uuid, USER_UUID);
+  assert.equal(env.bots[0].catalog_published, 0);
 
   const mine = makeOwnerRequest("/api/v1/my-bots");
   const mineResponse = await handleBotRequest(mine, new URL(mine.url), env);
   assert.equal(mineResponse?.status, 200);
-  assert.equal((await mineResponse.json()).bots[0].username, "my_helper_bot");
+  assert.equal((await mineResponse.json()).bots[0].visibility, "private");
 
   const directory = makeOwnerRequest("/api/v1/bots");
   const directoryResponse = await handleBotRequest(directory, new URL(directory.url), env);
   assert.equal(directoryResponse?.status, 200);
-  assert.equal((await directoryResponse.json()).bots[0].username, "my_helper_bot");
+  assert.deepEqual((await directoryResponse.json()).bots, []);
+
+  const setPublic = makeOwnerRequest("/api/v1/my-bots/" + payload.bot.id, "PATCH", { visibility: "public" });
+  const changed = await handleBotRequest(setPublic, new URL(setPublic.url), env);
+  assert.equal(changed?.status, 200);
+  assert.deepEqual((await changed.json()).changed, ["visibility"]);
+  assert.equal(env.bots[0].visibility, "public");
+  assert.equal(env.bots[0].catalog_published, 0);
+
+  const stillHidden = makeOwnerRequest("/api/v1/bots");
+  const stillHiddenResponse = await handleBotRequest(stillHidden, new URL(stillHidden.url), env);
+  assert.deepEqual((await stillHiddenResponse.json()).bots, []);
+
+  // This flag is only writable through the administrator console endpoint.
+  env.bots[0].catalog_published = 1;
+  const published = makeOwnerRequest("/api/v1/bots");
+  const publishedResponse = await handleBotRequest(published, new URL(published.url), env);
+  assert.equal((await publishedResponse.json()).bots[0].username, "my_helper_bot");
+
+  const makePrivate = makeOwnerRequest("/api/v1/my-bots/" + payload.bot.id, "PATCH", { visibility: "private" });
+  const privatized = await handleBotRequest(makePrivate, new URL(makePrivate.url), env);
+  assert.equal(privatized?.status, 200);
+  assert.equal(env.bots[0].catalog_published, 0);
 });
 
 test("rotating a bot token invalidates the previous token immediately", async () => {
