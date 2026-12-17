@@ -1000,7 +1000,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(allRequestBodies.includes(recoveryPhrase), false, "Recovery phrase must never leave the browser");
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     console.log(
-      "Local Chromium PWA E2E passed: clean-context recovery restored read-only history, revoking the secondary device removed its KeyPackage and bound auth cookie, signed MLS polling was rejected, the primary device remained active, and the PWA completed targeted Welcome/live-send flow.",
+      "Local Chromium PWA E2E passed: clean-context recovery restored read-only legacy history, cloud chat was immediately available without MLS Welcome, a new encrypted cloud message was delivered to another account, revoking the secondary device invalidated its cookie, the primary device remained active, and logout removed the recovered session.",
     );
   } finally {
     if (seededHistory && typeof seededHistory.disposePeer === "function") {
