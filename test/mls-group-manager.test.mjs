@@ -571,7 +571,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
     };
     const welcomeCursor = `${String(welcomeCreatedAt + 1)}:ffffffff-ffff-4fff-8fff-ffffffffffff`;
     const pendingWelcomes = await managerB.listPendingWelcomes(conversationId, 50, welcomeCursor);
-    assert.equal(deliveryPollCursors.at(-1), undefined,
+    assert.equal(deliveryPollCursors.at(-1), null,
       "pending Welcome metadata must be polled even when the ordinary inbox cursor is already newer");
     assert.deepEqual(pendingWelcomes, [{
       deliveryId: welcomeDeliveryId,
@@ -1544,7 +1544,7 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   try {
     const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-after-welcome");
     assert.equal(pending.length, 1);
-    assert.equal(requestedAfter, null,
+    assert.equal(requestedAfter, undefined,
       "a targeted Welcome must be polled without the ordinary cursor even when that cursor is newer");
 
     group = await createMlsConversationGroup(manager, conversationId);
