@@ -1677,6 +1677,16 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           DELETE FROM conversation_group_admins
           WHERE conversation_uuid = ? AND account_uuid = ?
         `).bind(conversationId, target.account_uuid),
+        // Remove legacy MLS membership/invite markers as well, so an old device
+        // row cannot re-create account membership on the next roster refresh.
+        env.DB.prepare(`
+          DELETE FROM conversation_group_devices
+          WHERE conversation_uuid = ? AND account_uuid = ?
+        `).bind(conversationId, target.account_uuid),
+        env.DB.prepare(`
+          DELETE FROM conversation_group_pending_invites
+          WHERE conversation_uuid = ? AND account_uuid = ?
+        `).bind(conversationId, target.account_uuid),
       ]);
       if ((removed[0]?.meta.changes ?? 0) !== 1) {
         return json({ error: "group_member_not_found", message: "Участник уже отсутствует в группе." }, 404);
