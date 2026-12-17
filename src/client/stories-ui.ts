@@ -493,6 +493,7 @@ export function mountStoriesUI(
   }
 
   function createBubble(group: StoryGroup, own = false): HTMLElement {
+    const wrapper = element("div", "story-bubble-wrap");
     const button = element("button", "story-bubble" + (group.stories.some((story) => !story.viewed) ? " is-unseen" : " is-viewed"));
     button.type = "button";
     button.setAttribute("aria-label", own
@@ -513,15 +514,20 @@ export function mountStoriesUI(
     } else {
       circle.append(element("span", "story-bubble-placeholder", group.stories.some((story) => story.kind === "text") ? "Aa" : group.authorName.slice(0, 1).toUpperCase()));
     }
-    if (own) {
-      circle.append(element("span", "story-bubble-plus", "+"));
-    }
     button.append(circle, element("span", "story-bubble-name", own ? "Моя история" : group.authorName));
     button.addEventListener("click", () => {
-      if (own && group.stories.length === 0) void openComposer();
-      else openViewer(group, own);
+      openViewer(group, own);
     });
-    return button;
+    wrapper.append(button);
+    if (own) {
+      const addButton = element("button", "story-bubble-add", "+");
+      addButton.type = "button";
+      addButton.setAttribute("aria-label", "Добавить ещё одну историю");
+      addButton.title = "Добавить историю";
+      addButton.addEventListener("click", () => void openComposer());
+      wrapper.append(addButton);
+    }
+    return wrapper;
   }
 
   function renderRail(): void {
@@ -602,6 +608,7 @@ export function mountStoriesUI(
       }
       viewerCaption.textContent = caption ?? "";
       const own = story.authorPublicId === accountPublicId;
+      viewerReplyForm.hidden = own;
       if (!own) {
         for (const reaction of REACTIONS) {
           const button = element("button", "story-reaction-button", reaction);
@@ -692,7 +699,7 @@ export function mountStoriesUI(
     renderProgress(group, activeStoryIndex);
     await loadStoryContent(story);
     story.viewed = true;
-    await refresh();
+    renderRail();
   }
 
   function advance(direction: -1 | 1): void {
@@ -707,8 +714,9 @@ export function mountStoriesUI(
     const nextGroup = activeGroupIndex + direction;
     if (nextGroup >= 0 && nextGroup < groups.length) {
       activeGroupIndex = nextGroup;
+      const nextUnseen = groups[nextGroup]!.stories.findIndex((story) => !story.viewed);
       activeStoryIndex = direction > 0
-        ? Math.max(0, groups[nextGroup]!.stories.findIndex((story) => !story.viewed))
+        ? (nextUnseen >= 0 ? nextUnseen : 0)
         : groups[nextGroup]!.stories.length - 1;
       void showCurrentStory();
       return;
