@@ -1754,9 +1754,11 @@ async function runThreeUserPwaMessagingE2E(
       "A Story must have a server-generated expiry after publication");
 
     await pageB.locator("#stories-panel .stories-refresh").click();
-    const peerStoryBubble = pageB.locator(
-      '#stories-rail button.story-bubble[aria-label="Открыть историю SKY Browser User"]',
-    );
+    const peerStories = await api(pageB, "stories");
+    assert.ok(peerStories.stories.some((story) => story.id === publishedStory.id),
+      "The allowed direct-chat contact must receive the published Story in their feed");
+    const peerStoryBubble = pageB.locator("#stories-rail button.story-bubble")
+      .filter({ hasText: publishedStory.authorName });
     await peerStoryBubble.waitFor({ state: "visible", timeout: 15000 });
     const excludedStories = await api(pageC, "stories");
     assert.equal(excludedStories.stories.some((story) => story.id === publishedStory.id), false,
