@@ -13,12 +13,14 @@ const serviceWorkerSource = readFileSync(join(process.cwd(), "public/sw.js"), "u
 const indexSource = readFileSync(join(process.cwd(), "index.html"), "utf8");
 const manifestSource = readFileSync(join(process.cwd(), "public/manifest.webmanifest"), "utf8");
 const faviconSource = readFileSync(join(process.cwd(), "public/favicon.svg"), "utf8");
+const brandMarkSource = readFileSync(join(process.cwd(), "public/sky-brand-mark.svg"), "utf8");
 const storiesSource = readFileSync(join(process.cwd(), "src/client/stories-ui.ts"), "utf8");
 const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8");
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
-assert.ok(appSource.includes('<h1 id="brand-title">KOBA</h1>') && appSource.includes('<strong>KOBA</strong>'), "visible product name must be KOBA");
-assert.ok(indexSource.includes("<title>KOBA — мессенджер</title>") && indexSource.includes('content="KOBA"') && manifestSource.includes('"short_name": "KOBA"') && manifestSource.includes("KOBA — защищённый мессенджер"), "browser and PWA names must use KOBA");
-assert.ok(faviconSource.includes("KOBA application mark") && faviconSource.includes('stroke-width="6"'), "favicon must carry the new KOBA K mark");
+assert.ok(appSource.includes('<h1 id="brand-title">SKY</h1>') && appSource.includes('<strong>SKY</strong>'), "visible product name must be SKY");
+assert.ok(indexSource.includes("<title>SKY — мессенджер</title>") && indexSource.includes('content="SKY"') && manifestSource.includes('"short_name": "SKY"') && manifestSource.includes("SKY — защищённый мессенджер"), "browser and PWA names must use SKY");
+assert.ok(faviconSource.includes("sky-bg") && faviconSource.includes("#5630d7"), "favicon must use the selected SKY blue-purple mark");
+assert.ok(brandMarkSource.includes('aria-label="Голубь SKY"'), "the shared brand mark must use the official SKY dove");
 assert.ok(['chats','groups','calls','bots','contacts','settings'].every((name)=>appSource.includes('data-nav-icon="'+name+'"')), "all six navigation items must use the premium icon family");
 assert.match(appSource,
   /if \(view === "chats"\) \{\s*closeConversation\(\);\s*setActiveChatCategory\("all"\);\s*showMainView\("chats"\);/u,
@@ -37,7 +39,7 @@ assert.ok(
 );
 assert.match(
   appSource,
-  /src="\/sky-send-dove-v16\.svg(?:\?[^"]*)?"/u,
+  /src="\/sky-send-dove-v17\.svg(?:\?[^"]*)?"/u,
   "official dove send icon must be used; optional revision query is allowed for cache busting",
 );
 assert.ok(appSource.includes('id="main-search-toggle"') &&
@@ -51,7 +53,7 @@ assert.ok(storiesSource.includes('class="stories-refresh"') && storiesSource.inc
 assert.doesNotMatch(storiesSource, /обновить\s+фон/iu, "there must be no separate update-wallpaper control");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v21"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v22"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
@@ -93,13 +95,13 @@ assert.match(appSource, /apple-mobile-web-app-status-bar-style/, "iOS PWA status
 assert.ok(stylesSource.includes("#mls-message-form #mls-message-input {") &&
   stylesSource.includes("resize: none !important;"),
   "message composer must not expose the native textarea resize grip");
-const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
+const doveSvg = readFileSync(join(process.cwd(), "public", "sky-send-dove-v17.svg"), "utf8");
 assert.match(doveSvg, /<path[^>]+d="/, "the SKY dove must be drawn as scalable SVG vector paths");
 assert.doesNotMatch(doveSvg, /<image|data:image\/|base64,/, "the SKY dove must not contain a small embedded bitmap");
 assert.match(doveSvg, /viewBox="0 0 100 100"/, "the vector dove must have a scalable viewBox");
-assert.ok(readFileSync(join(process.cwd(), "dist", "sky-send-dove-v16.svg"), "utf8").includes("<path"),
+assert.ok(readFileSync(join(process.cwd(), "dist", "sky-send-dove-v17.svg"), "utf8").includes("<path"),
   "Vite must copy the complete vector dove to the production build");
-for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v16.svg"]) {
+for (const asset of ["chat-bg-light.svg", "chat-bg-dark.svg", "sky-send-dove-v17.svg"]) {
   assert.ok(readFileSync(join(process.cwd(), "public", asset), "utf8").includes("<svg"),
     `missing theme asset: ${asset}`);
 }
@@ -114,7 +116,7 @@ const fixture = `<!doctype html>
       <section id="account-panel">
         <div class="messenger-app">
           <header class="messenger-topbar">
-            <div class="messenger-brand"><span class="messenger-brand-mark">K</span><span class="messenger-brand-copy"><strong>KOBA</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
+            <div class="messenger-brand"><span class="messenger-brand-mark"><img src="/sky-brand-mark.svg" alt="" /></span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
             <label class="messenger-search" id="main-search-field"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
             <div class="messenger-account-chip"><span class="messenger-account-avatar">K</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
           </header>
@@ -144,7 +146,7 @@ const fixture = `<!doctype html>
                   <section id="mls-setup-panel" hidden></section>
                   <form class="mls-message-form" id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
-                    <div class="mls-message-actions"><button id="mls-message-send" class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt=""></button></div>
+                    <div class="mls-message-actions"><button id="mls-message-send" class="install-button mls-send-button" type="button"><img class="mls-send-dove" src="/sky-send-dove-v17.svg" alt=""></button></div>
                     <p id="mls-message-status"></p>
                   </form>
                 </section>
@@ -174,14 +176,14 @@ const fixture = `<!doctype html>
               <p class="bot-trust-note">Этот чат не использует сквозное шифрование.</p>
               <div class="bot-command-shortcuts"></div>
               <div class="bot-message-history"><article class="bot-message"><p>Привет</p><small>BotFather</small></article><article class="bot-message is-mine"><p>Тест</p><small>Ты</small></article></div>
-              <form class="mls-message-form bot-message-form"><button class="install-button mls-send-button" id="bot-message-send" type="button" aria-label="Отправить сообщение боту"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt="" aria-hidden="true"></button></form>
+              <form class="mls-message-form bot-message-form"><button class="install-button mls-send-button" id="bot-message-send" type="button" aria-label="Отправить сообщение боту"><img class="mls-send-dove" src="/sky-send-dove-v17.svg" alt="" aria-hidden="true"></button></form>
             </section>
             <section class="sky-dialog-card" hidden><header class="sky-dialog-header"><h2>Профиль</h2></header><p class="sky-dialog-copy">Детали профиля</p></section>
             <section class="profile-dialog-card" hidden><header class="profile-dialog-header"><h2>Профиль</h2></header></section>
             <div class="profile-actions-menu" hidden><button type="button" class="profile-report-action">Пожаловаться</button></div>
           </div>
           <nav class="messenger-bottom-nav">
-            <div class="rail-brand"><strong>KOBA</strong></div>
+            <div class="rail-brand"><img src="/sky-brand-mark.svg" alt="" /><strong>SKY</strong></div>
             <button class="bottom-nav-item is-active" data-main-nav="chats"><span class="bottom-nav-icon" data-nav-icon="chats"><svg viewBox="0 0 32 32"><path d="M7 7h18v16H15l-6 4v-4H7Z"/></svg></span><span>Чаты</span></button>
             <button class="bottom-nav-item rail-groups-button" data-rail-groups><span class="bottom-nav-icon" data-nav-icon="groups"><svg viewBox="0 0 32 32"><circle cx="16" cy="10" r="4"/></svg></span><span>Группы</span></button>
             <button class="bottom-nav-item" data-main-nav="calls"><span class="bottom-nav-icon" data-nav-icon="calls"><svg viewBox="0 0 32 32"><path d="M9 5 14 11"/></svg></span><span>Звонки</span></button>
@@ -209,8 +211,12 @@ try {
       hasTouch: true,
     });
     const page = await context.newPage();
-    const doveAsset = readFileSync(join(process.cwd(), "public", "sky-send-dove-v16.svg"), "utf8");
-    await page.route("https://sky.local/sky-send-dove-v16.svg", (route) =>
+    const doveAsset = readFileSync(join(process.cwd(), "public", "sky-send-dove-v17.svg"), "utf8");
+    const brandAsset = readFileSync(join(process.cwd(), "public", "sky-brand-mark.svg"), "utf8");
+    await page.route("https://sky.local/sky-brand-mark.svg", (route) =>
+      route.fulfill({ status: 200, contentType: "image/svg+xml", body: brandAsset }),
+    );
+    await page.route("https://sky.local/sky-send-dove-v17.svg", (route) =>
       route.fulfill({ status: 200, contentType: "image/svg+xml", body: doveAsset }),
     );
     await page.setContent(fixture, { waitUntil: "domcontentloaded" });
@@ -527,7 +533,7 @@ try {
           "Stories refresh must animate while refreshing");
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
-        assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
+        assert.equal(themeReport.dove, "/sky-send-dove-v17.svg", "send button must retain the official dove");
         assert.ok(themeReport.botSendBackground.includes("gradient"),
           `${theme} BotFather send button must retain the shared blue treatment at ${width}px`);
         assert.equal(themeReport.botSendBackground, themeReport.sendBackground,
