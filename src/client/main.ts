@@ -1,6 +1,6 @@
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish theme-aware empty conversation placeholder for all dark palettes.
+// [deploy-vds] Publish Enter-to-send, transparent plus controls and animated Stories refresh.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
