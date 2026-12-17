@@ -29,6 +29,23 @@ export interface StoryViewerEntry {
   viewedAt: number;
 }
 
+export type StoryTextPosition = "top" | "center" | "bottom";
+export type StoryTextSize = "small" | "normal" | "large";
+export type StoryTextBackground = "none" | "blue" | "violet" | "dark" | "sunset" | "green";
+
+export interface StoryPresentation {
+  position: StoryTextPosition;
+  size: StoryTextSize;
+  background: StoryTextBackground;
+}
+
+export interface StoryCaption {
+  text: string;
+  position: StoryTextPosition;
+  size: StoryTextSize;
+  background: StoryTextBackground;
+}
+
 export interface StoryExclusionEntry {
   publicId: string;
   displayName: string;
@@ -42,6 +59,7 @@ export interface StoryPublishInput {
   content: Uint8Array;
   thumbnail?: Uint8Array | null;
   caption?: string | null;
+  presentation?: StoryPresentation;
   audienceMode: "contacts" | "selected";
   audiencePublicIds?: string[];
 }
@@ -104,6 +122,30 @@ function uuid(): string {
   return crypto.randomUUID();
 }
 
+function parseCaption(value: string): StoryCaption {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      if (record.version === 1 &&
+          typeof record.text === "string" &&
+          ["top", "center", "bottom"].includes(String(record.position)) &&
+          ["small", "normal", "large"].includes(String(record.size)) &&
+          ["none", "blue", "violet", "dark", "sunset", "green"].includes(String(record.background))) {
+        return {
+          text: record.text,
+          position: record.position as StoryTextPosition,
+          size: record.size as StoryTextSize,
+          background: record.background as StoryTextBackground,
+        };
+      }
+    }
+  } catch {
+    // Older Stories stored a plain encrypted caption. Keep it readable.
+  }
+  return { text: value, position: "bottom", size: "normal", background: "none" };
+}
+
 export const storiesApi = {
   async list(): Promise<StoryEntry[]> {
     const result = await jsonRequest<{ ok: true; stories: StoryEntry[] }>("/api/v1/stories");
@@ -150,12 +192,25 @@ export const storiesApi = {
       );
     }
     let captionEnvelope: CloudMediaEnvelope | null = null;
-    if (input.caption?.trim()) {
+    const captionText = input.caption?.trim() ?? "";
+    if (captionText || input.presentation) {
+      const presentation = input.presentation ?? {
+        position: "bottom" as const,
+        size: "normal" as const,
+        background: "none" as const,
+      };
+      const captionPayload = JSON.stringify({
+        version: 1,
+        text: captionText,
+        position: presentation.position,
+        size: presentation.size,
+        background: presentation.background,
+      });
       captionEnvelope = await encryptCloudMedia(
         config.publicKey,
         config.keyId,
         { storyId, authorPublicId: input.authorPublicId, assetKind: "caption" },
-        new TextEncoder().encode(input.caption.trim()),
+        new TextEncoder().encode(captionPayload),
       );
     }
     const result = await jsonRequest<StoryPublishResult>("/api/v1/stories", {
@@ -184,14 +239,14 @@ export const storiesApi = {
     return mediaRequest("/api/v1/stories/" + encodeURIComponent(storyId) + "/thumbnail");
   },
 
-  async caption(storyId: string): Promise<string | null> {
+  async caption(storyId: string): Promise<StoryCaption | null> {
     const response = await fetch(
       "/api/v1/stories/" + encodeURIComponent(storyId) + "/caption",
       { credentials: "same-origin", cache: "no-store" },
     );
     if (response.status === 404) return null;
     if (!response.ok) throw new Error("Не удалось загрузить подпись истории.");
-    return response.text();
+    return parseCaption(await response.text());
   },
 
   async viewers(storyId: string): Promise<StoryViewerEntry[]> {
