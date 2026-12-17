@@ -848,6 +848,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
         current.getAttribute("data-device-id") !== id);
     }, firstDeviceId, { timeout: 15000 });
     await recoveryPage.locator('[data-main-nav="profile"]').click();
+    await recoveryPage.locator('[data-settings-target="devices"]').click();
     const currentDeviceItem = recoveryPage.locator("#device-management-list .device-item[data-current-device='true']");
     await currentDeviceItem.waitFor({ state: "visible", timeout: 15000 });
     const currentDeviceId = await currentDeviceItem.getAttribute("data-device-id");

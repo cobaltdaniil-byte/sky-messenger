@@ -2572,3 +2572,6 @@
 
 
 - CI E2E device registry assertions now navigate Profile → «Устройства» before checking the current device. This explicitly follows the dedicated settings tab and does not change device registration logic.
+
+
+- CI E2E second clean-recovery browser now also selects Profile → «Устройства» before the visibility assertion for the newly registered current device. All test access to the device-management list now uses the dedicated tab.
