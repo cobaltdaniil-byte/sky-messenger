@@ -31,6 +31,12 @@ concurrency:
 
 jobs:
   apply-schema:
+    # The long-lived VDS branch may deploy on every tested push. This feature branch
+    # deploys only when a commit explicitly carries [deploy-vds], or on manual dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/feature/vds-node-migration' ||
+      contains(github.event.head_commit.message, '[deploy-vds]')
     name: Apply verified schema to local-only VDS PostgreSQL
     runs-on: ubuntu-latest
     timeout-minutes: 20
