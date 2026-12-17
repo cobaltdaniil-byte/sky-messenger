@@ -874,7 +874,7 @@ export function mountStoriesUI(
         thumbnail: thumbnail ? await bytesOf(thumbnail) : null,
         caption: captionInput.value.trim() || null,
         audienceMode: audienceMode.value === "selected" ? "selected" : "contacts",
-        audiencePublicIds: selectedIds,
+        ...(selectedIds ? { audiencePublicIds: selectedIds } : {}),
       });
       composer.close();
       resetEditor();
