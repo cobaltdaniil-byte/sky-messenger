@@ -350,7 +350,7 @@ function makeOwnerEnv() {
             bot.updated_at = values[values.length - 3];
             return { success: true, meta: { changes: 1 } };
           }
-          if (sql.includes("UPDATE managed_bots SET token_digest = ?"))
+          if (sql.includes("UPDATE managed_bots SET token_digest = ?")) {
             const bot = bots.find((item) => item.bot_uuid === values[2] &&
               item.created_by_account_uuid === values[3]);
             if (!bot) return { success: true, meta: { changes: 0 } };
