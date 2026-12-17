@@ -13,7 +13,7 @@ const base64Url = /^[A-Za-z0-9_-]+$/u;
 
 function parseEnvironment(text) {
   const values = new Map();
-  for (const line of text.split(/\\r?\\n/u)) {
+  for (const line of text.split(/\r?\n/u)) {
     if (!line || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     if (separator <= 0) throw new Error("Malformed message encryption environment file.");
@@ -79,8 +79,8 @@ async function provision() {
   const privateKey = Buffer.from(pair.privateKey).toString("base64url");
   verifyKeyPair({ publicKey, privateKey });
   const content =
-    "MESSAGE_ENCRYPTION_PUBLIC_KEY=" + publicKey + "\\n" +
-    "MESSAGE_ENCRYPTION_PRIVATE_KEY=" + privateKey + "\\n";
+    "MESSAGE_ENCRYPTION_PUBLIC_KEY=" + publicKey + "\n" +
+    "MESSAGE_ENCRYPTION_PRIVATE_KEY=" + privateKey + "\n";
   const handle = await open(tempPath, "wx", 0o600);
   try {
     await handle.writeFile(content, "utf8");
