@@ -815,7 +815,7 @@ app.innerHTML = `
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></span>
               <span>Истории</span>
             </button>
-            <button class="bottom-nav-item rail-feature-disabled" type="button" disabled aria-label="Боты — скоро">
+            <button class="bottom-nav-item rail-bots-button" type="button" data-rail-bots aria-label="Боты" title="Открыть каталог ботов">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
               <span>Боты</span>
             </button>
@@ -1230,6 +1230,8 @@ const mainSearchInput = document.querySelector<HTMLInputElement>("#main-search")
 const mainSearchToggle = document.querySelector<HTMLButtonElement>("#main-search-toggle");
 const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
 const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
+const botRailButton = document.querySelector<HTMLButtonElement>("[data-rail-bots]");
+let activeChatCategory: "all" | "groups" | "bots" = "all";
 const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
 const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-view]")];
 const storiesPanel = document.querySelector<HTMLElement>("#stories-panel");
@@ -1720,6 +1722,10 @@ function showMainView(name: MainViewName): void {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  const botsActive = name === "chats" && activeChatCategory === "bots";
+  botRailButton?.classList.toggle("is-active", botsActive);
+  if (botsActive) botRailButton?.setAttribute("aria-current", "page");
+  else botRailButton?.removeAttribute("aria-current");
   if (storiesPanel) storiesPanel.hidden = name !== "chats";
   if (chatCategoryTabs) chatCategoryTabs.hidden = name !== "chats";
   if (name === "calls") renderCallHistory();
@@ -3373,7 +3379,6 @@ const groupMemberAddForm = document.querySelector<HTMLFormElement>("#group-membe
 const groupMemberAddSelect = document.querySelector<HTMLSelectElement>("#group-member-add-select");
 const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-member-add-submit");
 const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#chat-category-tabs [data-chat-category]")];
-let activeChatCategory: "all" | "groups" | "bots" = "all";
 let loadedBots: BotDirectoryEntry[] = [];
 let loadedBotChats: BotChatSummary[] = [];
 let activeBotChat: BotChatSummary | null = null;
@@ -4457,7 +4462,7 @@ async function refreshBotSection(): Promise<void> {
     loadedBots = bots;
     loadedBotChats = chats;
     if (bots.length === 0) {
-      appendText(conversationList, "p", "Пока нет доступных ботов. Они появятся здесь после публикации в каталоге SKY.", "empty-state");
+      appendText(conversationList, "p", "Пока нет опубликованных ботов. Администратор должен создать и включить бота с правами чтения и отправки сообщений. Чтобы бот отвечал, его программа должна быть запущена.", "empty-state");
       return;
     }
 
@@ -4653,6 +4658,11 @@ function setActiveChatCategory(category: "all" | "groups" | "bots"): void {
     else button.removeAttribute("aria-current");
   }
   groupRailButton?.classList.toggle("is-active", category === "groups");
+  const botsActive = category === "bots" &&
+    mainViewPanels.find((panel) => panel.dataset.mainView === "chats")?.hidden === false;
+  botRailButton?.classList.toggle("is-active", botsActive);
+  if (botsActive) botRailButton?.setAttribute("aria-current", "page");
+  else botRailButton?.removeAttribute("aria-current");
   if (groupCreateToggle) groupCreateToggle.hidden = category !== "groups";
   if (category !== "groups" && groupCreateForm) {
     groupCreateForm.hidden = true;
@@ -4677,6 +4687,11 @@ groupRailButton?.addEventListener("click", () => {
   if (groupRailButton.disabled) return;
   showMainView("chats");
   setActiveChatCategory("groups");
+});
+
+botRailButton?.addEventListener("click", () => {
+  showMainView("chats");
+  setActiveChatCategory("bots");
 });
 
 groupCreateToggle?.addEventListener("click", () => {
