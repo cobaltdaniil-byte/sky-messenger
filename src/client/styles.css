@@ -8163,3 +8163,30 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   }
   html[data-theme="dark"] .story-editor-hint { color: #a1b9c7; }
 }
+
+
+/* Final responsive adjustments for the Stories editor. */
+.story-caption-label[hidden] { display: none; }
+.story-editor-preview[data-frame="portrait"] {
+  width: min(100%, 220px);
+  height: auto;
+  min-height: 0;
+  max-height: 390px;
+  aspect-ratio: 9 / 16;
+}
+.story-editor-preview[data-frame="square"] {
+  width: min(100%, 320px);
+  height: auto;
+  min-height: 0;
+  max-height: 340px;
+  aspect-ratio: 1 / 1;
+}
+@media (max-width: 520px) {
+  .story-editor-preview[data-frame="portrait"] {
+    width: min(100%, 196px);
+    height: auto;
+    min-height: 0;
+    max-height: 350px;
+    aspect-ratio: 9 / 16;
+  }
+}
