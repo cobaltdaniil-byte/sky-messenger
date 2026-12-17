@@ -777,7 +777,7 @@ async function listBots(db: D1Database): Promise<Response> {
     LEFT JOIN admin_principals creator ON creator.admin_id = COALESCE(bot.created_by_admin_id, bot.created_by_account_uuid)
     ORDER BY bot.created_at DESC
   `).all<{
-    bot_uuid: string; bot_id: string; display_name: string; description: string;
+    bot_uuid: string; bot_id: string; bot_username: string | null; display_name: string; description: string;
     status: string; commands_json: string; permissions_json: string;
     rate_limit_per_minute: number; created_at: number; updated_at: number;
     creator_name: string | null;
@@ -785,7 +785,7 @@ async function listBots(db: D1Database): Promise<Response> {
   return json({
     ok: true,
     bots: (result.results ?? []).map((bot) => ({
-      id: bot.bot_uuid, botId: bot.bot_id, name: bot.display_name,
+      id: bot.bot_uuid, botId: bot.bot_id, username: bot.bot_username, name: bot.display_name,
       description: bot.description, status: bot.status,
       commands: JSON.parse(bot.commands_json) as string[],
       permissions: JSON.parse(bot.permissions_json) as string[],
@@ -822,24 +822,25 @@ async function createBot(
   // authoritative creator is the separate admin principal ID.
   const botUuid = crypto.randomUUID();
   const botId = "skybot_" + crypto.randomUUID().replace(/-/gu, "").slice(0, 12);
+  const botUsername = "sky_" + botId.slice("skybot_".length) + "_bot";
   const token = randomToken();
   const tokenDigest = await sha256Base64Url(token);
   const now = Date.now();
   await db.prepare(`
     INSERT INTO managed_bots (
-      bot_uuid, bot_id, display_name, description, status, token_digest,
+      bot_uuid, bot_id, bot_username, display_name, description, status, token_digest,
       commands_json, permissions_json, rate_limit_per_minute,
       created_by_account_uuid, created_by_admin_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'disabled', ?, ?, ?, 30, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, 'disabled', ?, ?, ?, 30, ?, ?, ?, ?)
   `).bind(
-    botUuid, botId, name, description, tokenDigest,
+    botUuid, botId, botUsername, name, description, tokenDigest,
     JSON.stringify([...new Set(commands)]),
     JSON.stringify([...new Set(permissions)]),
     null, actor.adminId, now, now,
   ).run();
   await audit(db, actor, "bot.created", "bot", botUuid, { botId, name });
   // The token is returned once and never stored or listed in plaintext.
-  return json({ ok: true, bot: { id: botUuid, botId, name, status: "disabled" }, token }, 201);
+  return json({ ok: true, bot: { id: botUuid, botId, username: botUsername, name, status: "disabled" }, token }, 201);
 }
 
 async function updateBot(
