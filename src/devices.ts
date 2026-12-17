@@ -186,7 +186,7 @@ export async function handleDeviceRequest(
     }
 
     const assignments: string[] = [];
-    const values: unknown[] = [];
+    const values: (string | number | null)[] = [];
     const addText = (key: string, column: string, maxLength: number): boolean => {
       if (!Object.prototype.hasOwnProperty.call(body, key)) return true;
       const value = body[key];
