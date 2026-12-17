@@ -110,7 +110,7 @@ export default {
           contacts: true,
           stories: false,
           calls: false,
-          bots: false,
+          bots: true,
         },
       });
     }

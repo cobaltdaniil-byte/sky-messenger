@@ -30,6 +30,7 @@ test("status does not claim that authentication or user features are enabled", a
   assert.equal(body.authenticationConfigured, false);
   assert.equal(body.features.registration, false);
   assert.equal(body.features.contacts, true);
+  assert.equal(body.features.bots, true);
   assert.equal(body.features.privateMessaging, true);
   assert.equal(body.features.endToEndEncryption, false);
 });

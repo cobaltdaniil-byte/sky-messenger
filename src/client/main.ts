@@ -25,6 +25,7 @@ import {
 } from "./admin-console-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
+import { botsApi, type BotChatSummary, type BotDirectoryEntry, type BotChatMessage } from "./bots-api.js";
 import { adminAuthFlow } from "./admin-auth-flow.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
 import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
@@ -231,8 +232,11 @@ app.innerHTML = `
                 <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
                 <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
                 <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
-                <button class="chat-category" type="button" disabled aria-label="Боты — раздел ещё не подключён">Боты</button>
+                <button class="chat-category" type="button" data-chat-category="bots">Боты</button>
                 </nav>
+                <p class="bot-directory-note" id="bot-directory-note" hidden>
+                  Важно: сообщения, которые ты отправляешь боту, доступны самому боту и могут обрабатываться его владельцем.
+                </p>
                   <div class="main-view-heading">
                 <div>
                   <h2>Чаты</h2>
@@ -409,6 +413,38 @@ app.innerHTML = `
                   </div>
                 </form>
                   <p class="privacy-note conversation-privacy-note">Сообщения передаются по защищённому соединению и хранятся на сервере в зашифрованном виде.</p>
+                </section>
+                <section class="conversation-preview bot-conversation-preview" id="bot-conversation-preview" hidden
+                  aria-label="Переписка с ботом">
+                  <header class="conversation-header">
+                    <button class="chat-back-button" id="bot-conversation-back" type="button"
+                      aria-label="Вернуться к списку ботов" title="Назад">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18 9 12l6-6M10 12h10"/></svg>
+                    </button>
+                    <span class="conversation-avatar bot-conversation-avatar" id="bot-conversation-avatar" aria-hidden="true">⌘</span>
+                    <div class="conversation-heading-copy">
+                      <h3 id="bot-conversation-title">Бот</h3>
+                      <p>Автоматизированный сервис SKY</p>
+                    </div>
+                    <span class="bot-account-badge">БОТ</span>
+                  </header>
+                  <p class="bot-trust-note">Это автоматизированный сервис. Сообщения в этом диалоге получает бот, и их может обрабатывать его владелец. Не отправляй пароли, коды подтверждения и другие секретные данные.</p>
+                  <div class="message-history bot-message-history" id="bot-message-history"
+                    aria-live="polite" aria-label="Сообщения бота">
+                    <p class="empty-state">Загружаем переписку…</p>
+                  </div>
+                  <p class="form-message bot-chat-status" id="bot-chat-status" role="status" aria-live="polite"></p>
+                  <form class="mls-message-form bot-message-form" id="bot-message-form">
+                    <label class="visually-hidden" for="bot-message-input">Сообщение боту</label>
+                    <textarea id="bot-message-input" rows="1" maxlength="4000"
+                      placeholder="Напиши боту…" required></textarea>
+                    <div class="mls-message-actions">
+                      <button class="install-button mls-send-button" id="bot-message-send" type="submit"
+                        aria-label="Отправить сообщение боту">
+                        <span aria-hidden="true">➤</span><span class="visually-hidden">Отправить</span>
+                      </button>
+                    </div>
+                  </form>
                 </section>
               </div>
             </section>
@@ -668,8 +704,8 @@ app.innerHTML = `
                   <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
                   <label>Разрешения
                     <select id="admin-bot-permissions" multiple size="4" aria-label="Разрешения бота">
-                      <option value="messages:read">Чтение сообщений</option>
-                      <option value="messages:send">Отправка сообщений</option>
+                      <option value="messages:read" selected>Чтение сообщений</option>
+                      <option value="messages:send" selected>Отправка сообщений</option>
                       <option value="groups:read">Просмотр групп</option>
                       <option value="contacts:read">Просмотр контактов</option>
                     </select>
@@ -3286,6 +3322,16 @@ const userReportCategory = document.querySelector<HTMLSelectElement>("#user-repo
 const userReportDetails = document.querySelector<HTMLTextAreaElement>("#user-report-details");
 const userReportStatus = document.querySelector<HTMLElement>("#user-report-status");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const botDirectoryNote = document.querySelector<HTMLElement>("#bot-directory-note");
+const botConversationPreview = document.querySelector<HTMLElement>("#bot-conversation-preview");
+const botConversationBackButton = document.querySelector<HTMLButtonElement>("#bot-conversation-back");
+const botConversationTitle = document.querySelector<HTMLElement>("#bot-conversation-title");
+const botConversationAvatar = document.querySelector<HTMLElement>("#bot-conversation-avatar");
+const botMessageHistory = document.querySelector<HTMLElement>("#bot-message-history");
+const botChatStatus = document.querySelector<HTMLElement>("#bot-chat-status");
+const botMessageForm = document.querySelector<HTMLFormElement>("#bot-message-form");
+const botMessageInput = document.querySelector<HTMLTextAreaElement>("#bot-message-input");
+const botMessageSend = document.querySelector<HTMLButtonElement>("#bot-message-send");
 const groupCategoryButton = document.querySelector<HTMLButtonElement>('#chat-category-tabs [data-chat-category="groups"]');
 const groupRailButton = document.querySelector<HTMLButtonElement>("[data-rail-groups]");
 const groupCreateToggle = document.querySelector<HTMLButtonElement>("#group-create-toggle");
@@ -3327,7 +3373,13 @@ const groupMemberAddForm = document.querySelector<HTMLFormElement>("#group-membe
 const groupMemberAddSelect = document.querySelector<HTMLSelectElement>("#group-member-add-select");
 const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-member-add-submit");
 const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#chat-category-tabs [data-chat-category]")];
-let activeChatCategory: "all" | "groups" = "all";
+let activeChatCategory: "all" | "groups" | "bots" = "all";
+let loadedBots: BotDirectoryEntry[] = [];
+let loadedBotChats: BotChatSummary[] = [];
+let activeBotChat: BotChatSummary | null = null;
+let botMessagePollingTimer: number | null = null;
+let botDirectoryRefreshSequence = 0;
+let botMessageBusy = false;
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
 let loadedContacts: ContactEntry[] = [];
@@ -3984,7 +4036,8 @@ async function refreshMessenger(): Promise<void> {
       setActiveChatCategory("all");
     }
     renderContacts(contacts);
-    renderConversations(loadedConversations);
+    if (activeChatCategory === "bots") void refreshBotSection();
+    else renderConversations(loadedConversations);
     await refreshUnreadConversationBadges();
     if (activeConversation?.kind === "group" && !conversationPreview?.hidden) {
       await refreshGroupMembers(activeConversation.conversation_uuid);
@@ -4390,8 +4443,196 @@ function renderContacts(contacts: ContactEntry[]): void {
   }
 }
 
-function setActiveChatCategory(category: "all" | "groups"): void {
+
+async function refreshBotSection(): Promise<void> {
+  if (!conversationList || !accountMasterKey || activeChatCategory !== "bots") return;
+  const sequence = ++botDirectoryRefreshSequence;
+  conversationList.replaceChildren();
+  try {
+    const [bots, chats] = await Promise.all([botsApi.listBots(), botsApi.listChats()]);
+    if (sequence !== botDirectoryRefreshSequence || activeChatCategory !== "bots") return;
+    loadedBots = bots;
+    loadedBotChats = chats;
+    if (bots.length === 0) {
+      appendText(conversationList, "p", "Пока нет доступных ботов. Они появятся здесь после публикации в каталоге SKY.", "empty-state");
+      return;
+    }
+
+    const chatsByBot = new Map(chats.map((chat) => [chat.bot_id, chat]));
+    for (const bot of bots) {
+      const existingChat = chatsByBot.get(bot.botId);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-button bot-chat-button";
+      button.dataset.botId = bot.botId;
+      if (existingChat) button.dataset.botChatId = existingChat.chat_uuid;
+
+      const avatarWrap = document.createElement("span");
+      avatarWrap.className = "conversation-avatar-wrap";
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-list-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = "⌘";
+      avatarWrap.append(avatar);
+
+      const copy = document.createElement("span");
+      copy.className = "conversation-copy";
+      const title = document.createElement("strong");
+      title.textContent = bot.name;
+      const subtitle = document.createElement("span");
+      subtitle.className = "item-meta";
+      subtitle.textContent = existingChat
+        ? "Бот · продолжить диалог"
+        : "Бот · начать общение";
+      copy.append(title, subtitle);
+      if (bot.description) {
+        const description = document.createElement("span");
+        description.className = "item-meta";
+        description.textContent = bot.description;
+        copy.append(description);
+      }
+      button.append(avatarWrap, copy);
+      conversationList.append(button);
+    }
+    filterMessengerLists(mainSearchInput?.value ?? "");
+  } catch (error) {
+    if (sequence !== botDirectoryRefreshSequence) return;
+    appendText(conversationList, "p", "Не удалось загрузить каталог ботов. " + publicError(error), "empty-state");
+  }
+}
+
+async function startBotConversation(botId: string): Promise<void> {
+  if (!activeDeviceSession || !accountMasterKey || botMessageBusy) return;
+  if (botChatStatus) botChatStatus.textContent = "";
+  try {
+    const chat = await botsApi.startChat(botId);
+    loadedBotChats = [chat, ...loadedBotChats.filter((item) => item.chat_uuid !== chat.chat_uuid)];
+    await openBotConversation(chat);
+    void refreshBotSection();
+  } catch (error) {
+    if (botChatStatus) botChatStatus.textContent = publicError(error);
+  }
+}
+
+async function openBotConversation(chat: BotChatSummary): Promise<void> {
+  if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
+  if (botMessagePollingTimer !== null) {
+    window.clearInterval(botMessagePollingTimer);
+    botMessagePollingTimer = null;
+  }
+  activeConversationId = null;
+  activeConversation = null;
+  activeBotChat = chat;
+  if (conversationPreview) conversationPreview.hidden = true;
+  botConversationPreview.dataset.chatId = chat.chat_uuid;
+  botConversationPreview.hidden = false;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = true;
+  messengerApp?.classList.add("has-open-conversation");
+  botConversationTitle.textContent = chat.bot_name || "Бот SKY";
+  if (botConversationAvatar) {
+    botConversationAvatar.textContent = "⌘";
+    botConversationAvatar.setAttribute("aria-label", "Автоматизированный бот");
+  }
+  if (botMessageInput) botMessageInput.value = "";
+  if (botChatStatus) botChatStatus.textContent = "";
+  await loadBotMessages();
+  botMessagePollingTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible" && activeBotChat?.chat_uuid === chat.chat_uuid) {
+      void loadBotMessages(true);
+    }
+  }, 4_000);
+  botMessageInput?.focus();
+}
+
+function closeBotConversation(): void {
+  if (botMessagePollingTimer !== null) {
+    window.clearInterval(botMessagePollingTimer);
+    botMessagePollingTimer = null;
+  }
+  activeBotChat = null;
+  if (botConversationPreview) {
+    botConversationPreview.hidden = true;
+    delete botConversationPreview.dataset.chatId;
+  }
+  if (conversationPreview?.hidden) {
+    messengerApp?.classList.remove("has-open-conversation");
+    if (chatEmptyPanel) chatEmptyPanel.hidden = false;
+  }
+  if (botChatStatus) botChatStatus.textContent = "";
+}
+
+async function loadBotMessages(silent = false): Promise<void> {
+  const chat = activeBotChat;
+  if (!chat || !botMessageHistory) return;
+  try {
+    const messages = await botsApi.messages(chat.chat_uuid);
+    if (activeBotChat?.chat_uuid !== chat.chat_uuid) return;
+    const fragment = document.createDocumentFragment();
+    if (messages.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Начни диалог с ботом — отправь первое сообщение.";
+      fragment.append(empty);
+    } else {
+      for (const message of messages) {
+        const bubble = document.createElement("article");
+        bubble.className = "bot-message" + (message.sender === "user" ? " is-mine" : "");
+        const body = document.createElement("p");
+        body.textContent = message.text;
+        const meta = document.createElement("small");
+        const time = new Date(message.date).toLocaleTimeString("ru-RU", {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        meta.textContent = (message.sender === "user" ? "Ты" : chat.bot_name) + " · " + time;
+        bubble.append(body, meta);
+        fragment.append(bubble);
+      }
+    }
+    botMessageHistory.replaceChildren(fragment);
+    botMessageHistory.scrollTop = botMessageHistory.scrollHeight;
+  } catch (error) {
+    if (!silent && botChatStatus) botChatStatus.textContent = publicError(error);
+  }
+}
+
+botConversationBackButton?.addEventListener("click", () => {
+  closeBotConversation();
+  if (activeChatCategory === "bots") void refreshBotSection();
+});
+
+botMessageForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const chat = activeBotChat;
+  const text = botMessageInput?.value.trim() ?? "";
+  if (!chat || !text || botMessageBusy || !botMessageSend) return;
+  if (text.length > 4_000) {
+    if (botChatStatus) botChatStatus.textContent = "Сообщение не должно превышать 4000 символов.";
+    return;
+  }
+  botMessageBusy = true;
+  botMessageSend.disabled = true;
+  if (botChatStatus) botChatStatus.textContent = "";
+  try {
+    await botsApi.sendMessage(chat.chat_uuid, text);
+    if (activeBotChat?.chat_uuid !== chat.chat_uuid) return;
+    if (botMessageInput) botMessageInput.value = "";
+    await loadBotMessages();
+  } catch (error) {
+    if (botChatStatus) botChatStatus.textContent = publicError(error);
+  } finally {
+    botMessageBusy = false;
+    if (botMessageSend) botMessageSend.disabled = false;
+  }
+});
+
+function setActiveChatCategory(category: "all" | "groups" | "bots"): void {
   if (category === "groups" && !groupConversationsAvailable) return;
+  if (category === "bots" && conversationPreview && !conversationPreview.hidden) {
+    closeConversation();
+  } else if (category !== "bots") {
+    closeBotConversation();
+  }
   activeChatCategory = category;
   for (const button of chatCategoryButtons) {
     const active = button.dataset.chatCategory === category;
@@ -4405,13 +4646,18 @@ function setActiveChatCategory(category: "all" | "groups"): void {
     groupCreateForm.hidden = true;
     groupCreateToggle?.setAttribute("aria-expanded", "false");
   }
-  renderConversations(loadedConversations);
+  if (botDirectoryNote) botDirectoryNote.hidden = category !== "bots";
+  if (category === "bots") {
+    void refreshBotSection();
+  } else {
+    renderConversations(loadedConversations);
+  }
 }
 
 for (const button of chatCategoryButtons) {
   button.addEventListener("click", () => {
     const category = button.dataset.chatCategory;
-    if (category === "all" || category === "groups") setActiveChatCategory(category);
+    if (category === "all" || category === "groups" || category === "bots") setActiveChatCategory(category);
   });
 }
 
@@ -4649,10 +4895,25 @@ let conversationListClickHandlerAttached = false;
 
 function renderConversations(conversations: ConversationEntry[]): void {
   if (!conversationList) return;
+  if (activeChatCategory === "bots") {
+    void refreshBotSection();
+    return;
+  }
   if (!conversationListClickHandlerAttached) {
     conversationList.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
+      const botButton = target.closest<HTMLButtonElement>("button.bot-chat-button");
+      if (botButton) {
+        const chatId = botButton.dataset.botChatId;
+        if (chatId) {
+          const chat = loadedBotChats.find((item) => item.chat_uuid === chatId);
+          if (chat) void openBotConversation(chat);
+        } else if (botButton.dataset.botId) {
+          void startBotConversation(botButton.dataset.botId);
+        }
+        return;
+      }
       const button = target.closest<HTMLButtonElement>("button.conversation-button");
       const conversationId = button?.dataset.conversationId;
       if (!conversationId) return;
@@ -7024,6 +7285,7 @@ async function fileToProfileAvatarBase64(file: File): Promise<string> {
 }
 
 function closeConversation(): void {
+  closeBotConversation();
   if (conversationPreview) {
     conversationPreview.hidden = true;
     delete conversationPreview.dataset.conversationId;
@@ -7322,6 +7584,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     if (mlsMessageInput) mlsMessageInput.value = "";
     setMlsMessageStatus("");
   }
+  closeBotConversation();
   activeConversationId = conversation.conversation_uuid;
   conversationPreview.dataset.conversationId = conversation.conversation_uuid;
   pendingMlsDraftSendConversationId = null;
@@ -7883,6 +8146,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   activeInvitationRole = null;
   activeMlsInboxCursor = undefined;
   updateMlsComposerAvailability(false);
+  closeBotConversation();
   if (conversationPreview) conversationPreview.hidden = true;
   if (chatEmptyPanel) chatEmptyPanel.hidden = false;
   messengerApp?.classList.remove("has-open-conversation");
