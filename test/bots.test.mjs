@@ -8,7 +8,6 @@ const USER_COOKIE = "__Host-sky_session=" + "U".repeat(43);
 const BOT_TOKEN = "A".repeat(43);
 const BOT_UUID = "11111111-1111-4111-8111-111111111111";
 const USER_UUID = "22222222-2222-4222-8222-222222222222";
-const CHAT_UUID = "33333333-3333-4333-8333-333333333333";
 
 function makeRequest(path, method = "GET", options = {}) {
   const headers = {
@@ -166,13 +165,10 @@ test("a user starts a bot chat; the bot receives only the explicitly sent /start
   assert.equal(env.counts.chats,1);
   assert.equal(env.counts.updates,1);
 
-  const send=makeRequest("/api/v1/bot-chats/"+CHAT_UUID+"/messages","POST",{user:true,body:{text:"Hello",clientMessageId:"client-msg-0001"}});
-  // Use the ID returned by the start endpoint.
   const chatSend=makeRequest("/api/v1/bot-chats/"+payload.chat.chat_uuid+"/messages","POST",{user:true,body:{text:"Hello",clientMessageId:"client-msg-0001"}});
   const sent=await handleBotRequest(chatSend,new URL(chatSend.url),env);
   assert.equal(sent?.status,201);
   assert.equal(env.counts.updates,2);
-  assert.equal(send.method,"POST");
 });
 
 test("bot polls pending updates, acknowledges them and sends a reply", async () => {

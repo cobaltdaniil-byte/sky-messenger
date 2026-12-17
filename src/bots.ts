@@ -55,7 +55,6 @@ const fail = (status: number, error: string, message: string) => json({ error, m
 const uuid = () => crypto.randomUUID();
 const validUuid = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value);
-const validBotId = (value: string) => /^skybot_[a-f0-9]{12}$/u.test(value);
 
 function normalizeMessage(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -241,7 +240,7 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
       SELECT bot_id, display_name, description, commands_json
       FROM managed_bots
       WHERE status = 'active'
-      ORDER BY display_name COLLATE NOCASE ASC
+      ORDER BY display_name ASC
       LIMIT 100
     `).all<{ bot_id: string; display_name: string; description: string; commands_json: string }>();
     return json({
