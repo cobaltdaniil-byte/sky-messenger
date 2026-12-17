@@ -282,7 +282,7 @@ export function mountStoriesUI(
         Текст истории
         <textarea id="story-text-input" maxlength="2000" rows="4" placeholder="Напиши, чем хочешь поделиться…"></textarea>
       </label>
-      <label class="story-caption-label">
+      <label class="story-caption-label" id="story-caption-label">
         Подпись или текст поверх фото
         <textarea id="story-caption-input" maxlength="500" rows="2" placeholder="Добавь подпись (необязательно)"></textarea>
       </label>
@@ -301,7 +301,7 @@ export function mountStoriesUI(
             <option value="large">Крупный</option>
           </select>
         </label>
-        <label id="story-text-background-label">Фон текстовой истории
+        <label id="story-text-background-label">Фон текста и подписи
           <select id="story-text-background">
             <option value="none">Без фона</option>
             <option value="blue" selected>Голубой</option>
@@ -389,6 +389,7 @@ export function mountStoriesUI(
   const preview = composer.querySelector<HTMLElement>("#story-editor-preview")!;
   const textInput = composer.querySelector<HTMLTextAreaElement>("#story-text-input")!;
   const captionInput = composer.querySelector<HTMLTextAreaElement>("#story-caption-input")!;
+  const captionLabel = composer.querySelector<HTMLElement>("#story-caption-label")!;
   const textLabel = composer.querySelector<HTMLElement>("#story-text-label")!;
   const fileLabel = composer.querySelector<HTMLElement>("#story-file-label")!;
   const audienceMode = composer.querySelector<HTMLSelectElement>("#story-audience-mode")!;
@@ -464,7 +465,7 @@ export function mountStoriesUI(
     return {
       position: captionPosition.value as StoryTextPosition,
       size: captionSize.value as StoryTextSize,
-      background: (selectedKind === "text" ? textBackground.value : textBackground.value) as StoryTextBackground,
+      background: textBackground.value as StoryTextBackground,
     };
   }
 
@@ -523,6 +524,7 @@ export function mountStoriesUI(
     }
     fileLabel.hidden = kind !== "media";
     textLabel.hidden = kind !== "text";
+    captionLabel.hidden = kind === "text";
     preview.classList.toggle("is-text", kind === "text");
     preview.replaceChildren();
     delete preview.dataset.frame;
@@ -598,12 +600,14 @@ export function mountStoriesUI(
     setKind("media");
     textInput.value = "";
     captionInput.value = "";
+    textBackground.value = "none";
     photoFrame.value = "portrait";
     photoFocusX.value = "50";
     photoFocusY.value = "50";
     captionPosition.value = "bottom";
     captionSize.value = "normal";
     textBackground.value = "none";
+    captionLabel.hidden = selectedKind === "text";
     photoTools.hidden = true;
     audienceMode.value = "contacts";
     setEditorStatus("");
