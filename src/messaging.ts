@@ -1213,28 +1213,16 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, inviteLinkId, revoked: true });
   }
 
-  const groupJoinRequestsMatch = path.match(/^conversations\/([0-9a-f-]+)\/join-requests$/i);
+  const groupJoinRequestsMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/join-requests$/i);
   if (groupJoinRequestsMatch && validUuid(groupJoinRequestsMatch[1])) {
     const conversationId = groupJoinRequestsMatch[1].toLowerCase();
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const owner = await env.DB.prepare(`
-      SELECT 1 AS ok
-      FROM conversations c
-      INNER JOIN conversation_groups group_info
-        ON group_info.conversation_uuid = c.conversation_uuid
-      INNER JOIN conversation_group_devices joined
-        ON joined.conversation_uuid = c.conversation_uuid
-       AND joined.account_uuid = c.created_by
-       AND joined.device_uuid = group_info.created_by_device_uuid
-      INNER JOIN account_devices device
-        ON device.device_uuid = group_info.created_by_device_uuid
-       AND device.account_uuid = c.created_by
-       AND device.revoked_at IS NULL
-      WHERE c.conversation_uuid = ? AND c.kind = 'group'
-        AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-    `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
+      SELECT 1 AS ok FROM conversations
+      WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+    `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
     if (!owner) {
-      return json({ error: "group_creator_device_required", message: "Запросы на вступление может рассматривать только создатель группы." }, 403);
+      return json({ error: "group_creator_required", message: "Запросы на вступление может рассматривать только создатель группы." }, 403);
     }
     const rows = await env.DB.prepare(`
       SELECT request.request_uuid, account.public_id, account.display_name, request.created_at
@@ -1251,7 +1239,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, requests: rows.results });
   }
 
-  const groupJoinRequestDecisionMatch = path.match(/^conversations\/([0-9a-f-]+)\/join-requests\/([0-9a-f-]+)$/i);
+  const groupJoinRequestDecisionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/join-requests\\/([0-9a-f-]+)$/i);
   if (groupJoinRequestDecisionMatch && validUuid(groupJoinRequestDecisionMatch[1]) && validUuid(groupJoinRequestDecisionMatch[2])) {
     const conversationId = groupJoinRequestDecisionMatch[1].toLowerCase();
     const requestId = groupJoinRequestDecisionMatch[2].toLowerCase();
@@ -1261,25 +1249,12 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         (body.decision !== "approve" && body.decision !== "decline")) {
       return json({ error: "invalid_group_join_decision", message: "Выбери, одобрить или отклонить запрос." }, 400);
     }
-    const now = Date.now();
     const owner = await env.DB.prepare(`
-      SELECT 1 AS ok
-      FROM conversations c
-      INNER JOIN conversation_groups group_info
-        ON group_info.conversation_uuid = c.conversation_uuid
-      INNER JOIN conversation_group_devices joined
-        ON joined.conversation_uuid = c.conversation_uuid
-       AND joined.account_uuid = c.created_by
-       AND joined.device_uuid = group_info.created_by_device_uuid
-      INNER JOIN account_devices device
-        ON device.device_uuid = group_info.created_by_device_uuid
-       AND device.account_uuid = c.created_by
-       AND device.revoked_at IS NULL
-      WHERE c.conversation_uuid = ? AND c.kind = 'group'
-        AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-    `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
+      SELECT 1 AS ok FROM conversations
+      WHERE conversation_uuid = ? AND kind = 'group' AND created_by = ?
+    `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
     if (!owner) {
-      return json({ error: "group_creator_device_required", message: "Одобрять запросы может только исходное активное устройство создателя группы." }, 403);
+      return json({ error: "group_creator_required", message: "Обрабатывать запросы может только создатель группы." }, 403);
     }
     const pending = await env.DB.prepare(`
       SELECT account_uuid
@@ -1289,7 +1264,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     if (!pending) {
       return json({ error: "group_join_request_not_found", message: "Ожидающий запрос не найден." }, 404);
     }
-
+    const now = Date.now();
     if (body.decision === "decline") {
       const declined = await env.DB.prepare(`
         UPDATE conversation_group_join_requests
@@ -1306,90 +1281,40 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       });
       return json({ ok: true, requestId, decision: "declined" });
     }
-
     try {
       const results = await env.DB.batch([
         env.DB.prepare(`
-          INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+          INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at)
           SELECT ?, request.account_uuid, ?
           FROM conversation_group_join_requests request
-          WHERE request.request_uuid = ?
-            AND request.conversation_uuid = ?
+          WHERE request.request_uuid = ? AND request.conversation_uuid = ?
             AND request.status = 'pending'
             AND EXISTS (
               SELECT 1 FROM conversations c
-              INNER JOIN conversation_groups group_info
-                ON group_info.conversation_uuid = c.conversation_uuid
-              INNER JOIN conversation_group_devices creator_joined
-                ON creator_joined.conversation_uuid = c.conversation_uuid
-               AND creator_joined.account_uuid = c.created_by
-               AND creator_joined.device_uuid = group_info.created_by_device_uuid
-              INNER JOIN account_devices creator_device
-                ON creator_device.device_uuid = group_info.created_by_device_uuid
-               AND creator_device.account_uuid = c.created_by
-               AND creator_device.revoked_at IS NULL
               WHERE c.conversation_uuid = ? AND c.kind = 'group'
-                AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM conversation_group_pending_invites pending_invite
-              WHERE pending_invite.conversation_uuid = ?
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM conversation_group_devices joined
-              WHERE joined.conversation_uuid = ? AND joined.account_uuid = request.account_uuid
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM mls_group_member_removal_coordinators removal
-              WHERE removal.conversation_uuid = ? AND removal.delivery_uuid IS NULL
+                AND c.created_by = ?
             )
         `).bind(
           conversationId, now, requestId, conversationId,
-          conversationId, account.accountUuid, account.deviceId,
-          conversationId, conversationId, conversationId,
-        ),
-        env.DB.prepare(`
-          INSERT INTO conversation_group_pending_invites
-            (conversation_uuid, account_uuid, created_at)
-          SELECT ?, request.account_uuid, ?
-          FROM conversation_group_join_requests request
-          WHERE request.request_uuid = ?
-            AND request.conversation_uuid = ?
-            AND request.status = 'pending'
-            AND EXISTS (
-              SELECT 1 FROM conversation_members member
-              WHERE member.conversation_uuid = ? AND member.account_uuid = request.account_uuid
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM conversation_group_devices joined
-              WHERE joined.conversation_uuid = ? AND joined.account_uuid = request.account_uuid
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM conversation_group_pending_invites pending_invite
-              WHERE pending_invite.conversation_uuid = ? AND pending_invite.account_uuid <> request.account_uuid
-            )
-        `).bind(
-          conversationId, now, requestId, conversationId,
-          conversationId, conversationId, conversationId,
+          conversationId, account.accountUuid,
         ),
         env.DB.prepare(`
           UPDATE conversation_group_join_requests
           SET status = 'approved', updated_at = ?
           WHERE request_uuid = ? AND conversation_uuid = ? AND status = 'pending'
             AND EXISTS (
-              SELECT 1 FROM conversation_group_pending_invites pending_invite
-              WHERE pending_invite.conversation_uuid = conversation_group_join_requests.conversation_uuid
-                AND pending_invite.account_uuid = conversation_group_join_requests.account_uuid
+              SELECT 1 FROM conversation_members member
+              WHERE member.conversation_uuid = conversation_group_join_requests.conversation_uuid
+                AND member.account_uuid = conversation_group_join_requests.account_uuid
             )
         `).bind(now, requestId, conversationId),
       ]);
-      if (results.some((result) => result.meta.changes !== 1)) {
-        return json({ error: "group_join_approval_conflict", message: "Группа уже подключает другого участника или запрос изменился. Обнови список и повтори попытку." }, 409);
+      if (results[1]?.meta.changes !== 1) {
+        return json({ error: "group_join_approval_conflict", message: "Запрос изменился. Обнови список и повтори попытку." }, 409);
       }
     } catch {
-      return json({ error: "group_join_approval_failed", message: "Не удалось подготовить безопасное приглашение. Повтори попытку." }, 503);
+      return json({ error: "group_join_approval_failed", message: "Не удалось добавить участника в группу. Повтори попытку." }, 503);
     }
-
     await publishLiveEvent(env, [pending.account_uuid], {
       type: "conversation.changed",
       conversationId,
