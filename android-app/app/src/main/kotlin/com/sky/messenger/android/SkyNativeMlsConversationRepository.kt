@@ -31,6 +31,25 @@ internal class SkyNativeMlsConversationRepository(context: Context) {
     private val preferences = app.getSharedPreferences("sky_native_mls_delivery_v1", Context.MODE_PRIVATE)
 
     /**
+     * Opens only an already-existing local SQLCipher history database.
+     * This method performs no network calls, MLS ratchet operations, key-package
+     * publication, Welcome processing, or database initialization.
+     */
+    fun loadExistingLocalHistory(
+        accountPublicId: String,
+        conversationId: String,
+    ): List<SkyNativeDecryptedMlsMessage> {
+        require(accountPublicId.matches(Regex("^(1|[0-9]{9})$"))) {
+            "native_mls_account_public_id_invalid"
+        }
+        require(runCatching { UUID.fromString(conversationId).toString() == conversationId.lowercase() }.getOrDefault(false)) {
+            "mls_conversation_id_invalid"
+        }
+        if (!stores.hasExistingStore(accountPublicId)) return emptyList()
+        return stores.loadConversationMessages(accountPublicId, conversationId, 500)
+    }
+
+    /**
      * Establishes the first direct MLS epoch using an already-published,
      * authenticated recipient KeyPackage. It never publishes a local package.
      */
