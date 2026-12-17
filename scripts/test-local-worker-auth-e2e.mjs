@@ -449,6 +449,17 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator('[data-settings-target="language"]').click();
     assert.equal(await page.locator("#settings-language-select option").count(), 5,
       "The language selector must offer Russian, English, German, Turkish and Simplified Chinese");
+    assert.equal(await page.locator("[data-theme-choice]").count(), 6,
+      "The appearance picker must offer six distinct visual themes");
+    await page.locator('[data-theme-choice="ocean"]').click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "ocean",
+      "Selecting Ocean must apply the selected palette");
+    await page.locator('[data-theme-choice="graphite"]').click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "graphite",
+      "Selecting Graphite must apply the dark graphite palette");
+    await page.locator('[data-theme-choice="light"]').click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light",
+      "The original Light palette must remain available");
     await page.locator("#settings-language-select").selectOption("en");
     assert.equal((await page.locator('[data-main-nav="chats"] [data-i18n="nav.chats"]').textContent())?.trim(), "Chats",
       "Selecting English must translate the main navigation");
