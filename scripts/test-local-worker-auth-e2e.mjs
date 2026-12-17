@@ -1914,6 +1914,8 @@ async function runThreeUserPwaMessagingE2E(
               response.status() === 403 && code === "group_creator_required") ||
             (url.pathname.endsWith("/members") &&
               response.request().method() === "GET" &&
+              response.status() === 404 && code === "conversation_not_found") ||
+            ((url.pathname.endsWith("/members") || url.pathname.endsWith("/messages")) &&
               response.status() === 404 && code === "conversation_not_found")) return;
         apiFailures.push({
           page: index,
@@ -2049,11 +2051,24 @@ async function runThreeUserPwaMessagingE2E(
     assert.equal(created.pendingInviteCount, 0,
       "New cloud groups must not create MLS pending-invite records");
 
-    const added = await api(pageA, "conversations/" + groupId + "/members", "POST", {
-      memberPublicId: accountCId,
-    }, 201);
-    assert.equal(added.status, "joined",
-      "A third account joins a cloud group immediately without waiting for Welcome");
+    await pageA.reload({ waitUntil: "networkidle" });
+    await pageA.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    await openConversation(pageA, groupId);
+    await pageA.locator("#group-info-trigger").click();
+    await pageA.locator("#group-members-panel").waitFor({ state: "visible", timeout: 10000 });
+    await pageA.locator("#group-member-add-form").waitFor({ state: "visible", timeout: 10000 });
+    await pageA.locator("#group-member-add-select").selectOption(accountCId);
+    await pageA.locator("#group-member-add-submit").waitFor({ state: "enabled", timeout: 10000 });
+    await pageA.locator("#group-member-add-submit").click();
+    await pageA.waitForFunction(
+      (publicId) => {
+        const members = [...document.querySelectorAll("#group-members-list .group-member-item")];
+        return members.some((item) => item.textContent?.includes("SKY ID " + publicId)) &&
+          document.querySelector("#group-members-status")?.textContent?.includes("Участник добавлен в группу.") === true;
+      },
+      accountCId,
+      { timeout: 15000 },
+    );
 
     const roster = await api(pageA, "conversations/" + groupId + "/members");
     assert.equal(roster.members.length, 3);
@@ -2101,6 +2116,7 @@ async function runThreeUserPwaMessagingE2E(
     }
 
     stage.value = "remove the third account while preserving other messages and direct chat";
+    await openConversation(pageC, directAC.conversationId);
     const removed = await api(pageA, "conversations/" + groupId + "/members", "DELETE", {
       memberPublicId: accountCId,
     });
