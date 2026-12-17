@@ -1914,121 +1914,43 @@ WHERE conversation_uuid = ?
     if (request.method === "DELETE") {
       if (!creatorDevice) {
         return json({
-          error: "group_creator_device_required",
-          message: "Отменять приглашения может только исходное устройство создателя группы.",
+          error: "group_creator_required",
+          message: "Удалять участников может только создатель группы.",
         }, 403);
       }
       const body = await readJsonObject(request, 4096);
       if (!body || Object.keys(body).length !== 1 || !validId(body.memberPublicId)) {
         return json({ error: "invalid_group_member_request", message: "Укажи корректный SKY ID участника." }, 400);
       }
-      const invitee = await findAccountByPublicId(env.DB, body.memberPublicId);
-      if (!invitee) {
-        return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
+      if (body.memberPublicId === account.publicId) {
+        return json({ error: "group_creator_cannot_leave", message: "Создатель не может удалить сам себя из группы." }, 409);
       }
-
-      type PendingInviteState = {
-        device_uuid: string | null;
-        key_package_uuid: string | null;
-        commit_delivery_uuid: string | null;
-        welcome_delivery_uuid: string | null;
-      };
-      let pending: PendingInviteState | null;
-      try {
-        pending = await env.DB.prepare(`
-          SELECT device_uuid, key_package_uuid, commit_delivery_uuid, welcome_delivery_uuid
-          FROM conversation_group_pending_invites
+      const target = await findAccountByPublicId(env.DB, body.memberPublicId);
+      if (!target) return json({ error: "group_member_not_found", message: "Участник не найден." }, 404);
+      const removed = await env.DB.batch([
+        env.DB.prepare(`
+          DELETE FROM conversation_members
           WHERE conversation_uuid = ? AND account_uuid = ?
-        `).bind(conversationId, invitee.account_uuid).first<PendingInviteState>();
-      } catch {
-        return json({ error: "group_invite_state_unavailable", message: "Не удалось проверить приглашение." }, 503);
+            AND EXISTS (
+              SELECT 1 FROM conversations c
+              WHERE c.conversation_uuid = ? AND c.kind = 'group' AND c.created_by = ?
+            )
+        `).bind(conversationId, target.account_uuid, conversationId, account.accountUuid),
+        env.DB.prepare(`
+          DELETE FROM conversation_group_admins
+          WHERE conversation_uuid = ? AND account_uuid = ?
+        `).bind(conversationId, target.account_uuid),
+      ]);
+      if ((removed[0]?.meta.changes ?? 0) !== 1) {
+        return json({ error: "group_member_not_found", message: "Участник уже отсутствует в группе." }, 404);
       }
-      if (!pending) {
-        return json({ error: "group_pending_invite_not_found", message: "Ожидающее приглашение не найдено." }, 404);
-      }
-      if (pending.device_uuid !== null || pending.key_package_uuid !== null ||
-          pending.commit_delivery_uuid !== null || pending.welcome_delivery_uuid !== null) {
-        return json({
-          error: "group_invite_already_advanced",
-          message: "Устройство уже подготовило защищённое подключение. Дождись завершения MLS Welcome.",
-        }, 409);
-      }
-
-      let cancellation;
-      try {
-        cancellation = await env.DB.batch([
-          env.DB.prepare(`
-            DELETE FROM conversation_group_pending_invites
-            WHERE conversation_uuid = ? AND account_uuid = ?
-              AND device_uuid IS NULL AND key_package_uuid IS NULL
-              AND commit_delivery_uuid IS NULL AND welcome_delivery_uuid IS NULL
-              AND EXISTS (
-                SELECT 1 FROM conversations c
-                INNER JOIN conversation_groups group_info
-                  ON group_info.conversation_uuid = c.conversation_uuid
-                INNER JOIN account_devices creator_device
-                  ON creator_device.device_uuid = group_info.created_by_device_uuid
-                 AND creator_device.account_uuid = c.created_by
-                 AND creator_device.revoked_at IS NULL
-                WHERE c.conversation_uuid = ? AND c.kind = 'group'
-                  AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-              )
-              AND EXISTS (
-                SELECT 1 FROM conversation_members member
-                WHERE member.conversation_uuid = ? AND member.account_uuid = ?
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM conversation_group_devices joined
-                WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM mls_deliveries delivery
-                WHERE delivery.conversation_uuid = ?
-                  AND delivery.recipient_uuid = ?
-                  AND delivery.packet_type IN ('commit', 'welcome')
-              )
-          `).bind(
-            conversationId, invitee.account_uuid,
-            conversationId, account.accountUuid, account.deviceId,
-            conversationId, invitee.account_uuid,
-            conversationId, invitee.account_uuid,
-            conversationId, invitee.account_uuid,
-          ),
-          env.DB.prepare(`
-            DELETE FROM conversation_members
-            WHERE conversation_uuid = ? AND account_uuid = ?
-              AND NOT EXISTS (
-                SELECT 1 FROM conversation_group_pending_invites pending
-                WHERE pending.conversation_uuid = ? AND pending.account_uuid = ?
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM conversation_group_devices joined
-                WHERE joined.conversation_uuid = ? AND joined.account_uuid = ?
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM mls_deliveries delivery
-                WHERE delivery.conversation_uuid = ?
-                  AND delivery.recipient_uuid = ?
-                  AND delivery.packet_type IN ('commit', 'welcome')
-              )
-          `).bind(
-            conversationId, invitee.account_uuid,
-            conversationId, invitee.account_uuid,
-            conversationId, invitee.account_uuid,
-            conversationId, invitee.account_uuid,
-          ),
-        ]);
-      } catch {
-        return json({ error: "group_invite_cancel_failed", message: "Не удалось безопасно отменить приглашение." }, 503);
-      }
-
-      if (cancellation[0]?.meta.changes !== 1 || cancellation[1]?.meta.changes !== 1) {
-        return json({
-          error: "group_invite_cancel_race",
-          message: "Состояние приглашения изменилось. Обнови список участников.",
-        }, 409);
-      }
-      await publishLiveEvent(env, [invitee.account_uuid], {
+      const remaining = await env.DB.prepare(
+        "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ?",
+      ).bind(conversationId).all<{ account_uuid: string }>();
+      await publishLiveEvent(env, [
+        target.account_uuid,
+        ...remaining.results.map((row) => row.account_uuid),
+      ], {
         type: "conversation.changed",
         conversationId,
         createdAt: Date.now(),
@@ -2044,22 +1966,19 @@ WHERE conversation_uuid = ?
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     if (!creatorDevice) {
       return json({
-        error: "group_creator_device_required",
-        message: "Добавлять участников может только исходное устройство создателя группы.",
+        error: "group_creator_required",
+        message: "Добавлять участников может только создатель группы.",
       }, 403);
     }
     const body = await readJsonObject(request, 4096);
-    if (!body || Object.keys(body).length !== 1 ||
-        !validId(body.memberPublicId)) {
+    if (!body || Object.keys(body).length !== 1 || !validId(body.memberPublicId)) {
       return json({ error: "invalid_group_member_request", message: "Укажи корректный SKY ID участника." }, 400);
     }
     if (body.memberPublicId === account.publicId) {
       return json({ error: "group_cannot_invite_self", message: "Нельзя добавить в группу самого себя повторно." }, 400);
     }
-
     const invitee = await findAccountByPublicId(env.DB, body.memberPublicId);
     if (!invitee) return json({ error: "group_invitee_not_found", message: "Аккаунт с таким SKY ID не найден." }, 404);
-
     const acceptedContact = await env.DB.prepare(`
       SELECT 1 AS ok FROM contact_requests
       WHERE status = 'accepted'
@@ -2079,180 +1998,45 @@ WHERE conversation_uuid = ?
       }, 409);
     }
 
-    const readInviteState = async () => {
-      const [pending, existingMember, joined] = await Promise.all([
-        env.DB!.prepare(
-          "SELECT account_uuid FROM conversation_group_pending_invites WHERE conversation_uuid = ?",
-        ).bind(conversationId).first<{ account_uuid: string }>(),
-        env.DB!.prepare(
-          "SELECT 1 AS ok FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
-        ).bind(conversationId, invitee.account_uuid).first<{ ok: number }>(),
-        env.DB!.prepare(
-          "SELECT 1 AS ok FROM conversation_group_devices WHERE conversation_uuid = ? AND account_uuid = ?",
-        ).bind(conversationId, invitee.account_uuid).first<{ ok: number }>(),
-      ]);
-      return { pending, existingMember: Boolean(existingMember), joined: Boolean(joined) };
-    };
-
-    let inviteState;
+    let inserted = 0;
     try {
-      inviteState = await readInviteState();
+      const result = await env.DB.prepare(`
+        INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at)
+        SELECT ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM conversations c
+          WHERE c.conversation_uuid = ? AND c.kind = 'group' AND c.created_by = ?
+        )
+      `).bind(
+        conversationId, invitee.account_uuid, Date.now(),
+        conversationId, account.accountUuid,
+      ).run();
+      inserted = result.meta.changes;
     } catch {
-      return json({ error: "group_invite_state_unavailable", message: "Не удалось проверить состояние приглашения." }, 503);
-    }
-    if (inviteState.pending) {
-      if (inviteState.pending.account_uuid === invitee.account_uuid) {
-        return json({
-          ok: true,
-          conversationId,
-          memberPublicId: body.memberPublicId,
-          status: "pending",
-          duplicate: true,
-        });
-      }
-      return json({
-        error: "group_invite_pending",
-        message: "Сначала дождись, пока предыдущий участник примет защищённое приглашение.",
-      }, 409);
-    }
-    if (inviteState.joined && inviteState.existingMember) {
-      return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, status: "joined", duplicate: true });
-    }
-    if (inviteState.joined) {
-      return json({ error: "group_member_state_conflict", message: "Состояние участника группы требует проверки." }, 409);
-    }
-    if (inviteState.existingMember) {
-      return json({
-        error: "group_member_state_conflict",
-        message: "Состояние этого участника требует проверки; повторное приглашение остановлено.",
-      }, 409);
+      return json({ error: "group_member_add_failed", message: "Не удалось добавить участника. Повтори попытку." }, 503);
     }
 
-    const now = Date.now();
-    let invitationBatchCreated = false;
-    try {
-      // The serialized pending-invite row is the server-side gate: a second
-      // account cannot be added until the current invitee ACKs its exact Welcome.
-      const batchResults = await env.DB.batch([
-        env.DB.prepare(`
-          INSERT INTO conversation_members (conversation_uuid, account_uuid, joined_at)
-          SELECT ?, ?, ?
-          WHERE EXISTS (
-            SELECT 1 FROM conversations c
-            INNER JOIN conversation_groups group_info
-              ON group_info.conversation_uuid = c.conversation_uuid
-            INNER JOIN conversation_group_devices creator_device
-              ON creator_device.conversation_uuid = c.conversation_uuid
-             AND creator_device.account_uuid = c.created_by
-             AND creator_device.device_uuid = group_info.created_by_device_uuid
-            INNER JOIN account_devices active_device
-              ON active_device.device_uuid = group_info.created_by_device_uuid
-             AND active_device.account_uuid = c.created_by
-             AND active_device.revoked_at IS NULL
-            WHERE c.conversation_uuid = ? AND c.kind = 'group'
-              AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-          )
-          AND EXISTS (
-            SELECT 1 FROM contact_requests
-            WHERE status = 'accepted'
-              AND (
-                (requester_uuid = ? AND recipient_uuid = ?)
-                OR (requester_uuid = ? AND recipient_uuid = ?)
-              )
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM conversation_group_pending_invites
-            WHERE conversation_uuid = ?
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM mls_group_member_removal_coordinators
-            WHERE conversation_uuid = ? AND delivery_uuid IS NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM conversation_members
-            WHERE conversation_uuid = ? AND account_uuid = ?
-          )
-        `).bind(
-          conversationId, invitee.account_uuid, now,
-          conversationId, account.accountUuid, account.deviceId,
-          account.accountUuid, invitee.account_uuid,
-          invitee.account_uuid, account.accountUuid,
-          conversationId, conversationId, conversationId, invitee.account_uuid,
-        ),
-        env.DB.prepare(`
-          INSERT INTO conversation_group_pending_invites
-            (conversation_uuid, account_uuid, created_at)
-          SELECT ?, ?, ?
-          WHERE EXISTS (
-            SELECT 1 FROM conversation_members
-            WHERE conversation_uuid = ? AND account_uuid = ?
-          )
-          AND EXISTS (
-            SELECT 1 FROM conversation_group_devices
-            WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM conversation_group_devices
-            WHERE conversation_uuid = ? AND account_uuid = ?
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM conversation_group_pending_invites
-            WHERE conversation_uuid = ?
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM mls_group_member_removal_coordinators
-            WHERE conversation_uuid = ? AND delivery_uuid IS NULL
-          )
-        `).bind(
-          conversationId, invitee.account_uuid, now,
-          conversationId, invitee.account_uuid,
-          conversationId, account.accountUuid, account.deviceId,
-          conversationId, invitee.account_uuid,
-          conversationId, conversationId,
-        ),
-      ]);
-      invitationBatchCreated = batchResults[0]?.meta.changes === 1 &&
-        batchResults[1]?.meta.changes === 1;
-    } catch {
-      // Re-read after a concurrent insert or transient D1 error. This makes
-      // an exact retry idempotent while refusing a different in-flight target.
+    const currentMember = await env.DB.prepare(
+      "SELECT 1 AS ok FROM conversation_members WHERE conversation_uuid = ? AND account_uuid = ?",
+    ).bind(conversationId, invitee.account_uuid).first<{ ok: number }>();
+    if (!currentMember) {
+      return json({ error: "group_member_add_failed", message: "Не удалось подтвердить добавление участника." }, 503);
     }
-
-    try {
-      inviteState = await readInviteState();
-    } catch {
-      return json({ error: "group_invite_state_unavailable", message: "Не удалось подтвердить создание приглашения." }, 503);
-    }
-    if (inviteState.joined && inviteState.existingMember) {
-      return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, status: "joined", duplicate: true });
-    }
-    if (inviteState.pending?.account_uuid === invitee.account_uuid) {
-      await publishLiveEvent(env, [invitee.account_uuid], {
-        type: "conversation.changed",
-        conversationId,
-        createdAt: Date.now(),
-      });
-      return json({
-        ok: true,
-        conversationId,
-        memberPublicId: body.memberPublicId,
-        status: "pending",
-        duplicate: !invitationBatchCreated,
-      }, invitationBatchCreated ? 201 : 200);
-    }
-    if (inviteState.pending) {
-      return json({
-        error: "group_invite_pending",
-        message: "Сначала дождись, пока предыдущий участник примет защищённое приглашение.",
-      }, 409);
-    }
-    if (inviteState.joined) {
-      return json({ error: "group_member_already_joined", message: "Этот человек уже состоит в группе." }, 409);
-    }
+    const recipients = await env.DB.prepare(
+      "SELECT account_uuid FROM conversation_members WHERE conversation_uuid = ?",
+    ).bind(conversationId).all<{ account_uuid: string }>();
+    await publishLiveEvent(env, recipients.results.map((row) => row.account_uuid), {
+      type: "conversation.changed",
+      conversationId,
+      createdAt: Date.now(),
+    });
     return json({
-      error: "group_invite_creation_failed",
-      message: "Не удалось подготовить приглашение. Обнови список участников и повтори попытку.",
-    }, 503);
+      ok: true,
+      conversationId,
+      memberPublicId: body.memberPublicId,
+      status: "joined",
+      duplicate: inserted !== 1,
+    }, inserted === 1 ? 201 : 200);
   }
 
   if (path === "conversations") {
