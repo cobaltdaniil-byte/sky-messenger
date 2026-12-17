@@ -84,4 +84,4 @@ SKY_BOT_TOKEN="<paste-the-one-time-token>" \
 node examples/sky-echo-bot.mjs
 ```
 
-Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place it in browser JavaScript or commit it to Git. The bot must be created with both `messages:read` and `messages:send` permissions and explicitly enabled in the administration console.
+Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place it in browser JavaScript or commit it to Git. User-created bots receive `messages:read` and `messages:send` automatically and are active immediately. Bots created by an administrator may still require explicit activation in the administration console. This example only works after the bot platform has been deployed to the target SKY server.
