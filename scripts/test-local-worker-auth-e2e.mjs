@@ -2044,7 +2044,7 @@ async function runThreeUserPwaMessagingE2E(
       openConversation(pageB, directAB.conversationId),
     ]);
     stage.value = "exchange encrypted direct messages";
-    const directMessage = "PWA cloud direct message A\\nto B";
+    const directMessage = ["PWA cloud direct message A", "to B"].join(String.fromCharCode(10));
     const directReply = "PWA cloud direct reply B to A";
     await sendAndReceive(pageA, [pageB], directMessage);
     await sendAndReceive(pageB, [pageA], directReply);
