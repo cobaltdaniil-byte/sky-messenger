@@ -1,6 +1,7 @@
-<!-- [deploy-vds] CI-verified SKY BotFather, device metadata, Stories ring and six theme palettes. -->
+<!-- KOBA application mark -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="18" fill="#e3f4ff"/>
-  <path d="M15 42h31a10 10 0 0 0 .5-20 15 15 0 0 0-28.4 2.7A8.5 8.5 0 0 0 15 42Z" fill="#168fd4"/>
-  <path d="M22 33h18" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  <defs><linearGradient id="koba-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#75d4ff"/><stop offset="1" stop-color="#0879c7"/></linearGradient></defs>
+  <rect width="64" height="64" rx="19" fill="url(#koba-bg)"/>
+  <path d="M20 12v40M46 14 23 32l24 18" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M38 31h8" stroke="#f4d8a0" stroke-width="3" stroke-linecap="round"/>
 </svg>

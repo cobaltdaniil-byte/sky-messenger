@@ -10,9 +10,24 @@ const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
 const stylesSource = readFileSync(join(process.cwd(), "src/client/styles.css"), "utf8");
 const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
 const serviceWorkerSource = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
+const indexSource = readFileSync(join(process.cwd(), "index.html"), "utf8");
+const manifestSource = readFileSync(join(process.cwd(), "public/manifest.webmanifest"), "utf8");
+const faviconSource = readFileSync(join(process.cwd(), "public/favicon.svg"), "utf8");
 const storiesSource = readFileSync(join(process.cwd(), "src/client/stories-ui.ts"), "utf8");
 const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8");
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
+assert.ok(appSource.includes('<h1 id="brand-title">KOBA</h1>') && appSource.includes('<strong>KOBA</strong>'), "visible product name must be KOBA");
+assert.ok(indexSource.includes("<title>KOBA — мессенджер</title>") && indexSource.includes('content="KOBA"') && manifestSource.includes('"short_name": "KOBA"') && manifestSource.includes("KOBA — защищённый мессенджер"), "browser and PWA names must use KOBA");
+assert.ok(faviconSource.includes("KOBA application mark") && faviconSource.includes('stroke-width="6"'), "favicon must carry the new KOBA K mark");
+assert.ok(['chats','groups','calls','bots','contacts','settings'].every((name)=>appSource.includes('data-nav-icon="'+name+'"')), "all six navigation items must use the premium icon family");
+const navHandlerStart=appSource.indexOf("for (const button of mainNavButtons) {");
+const navHandlerEnd=appSource.indexOf("\n}\n",navHandlerStart);
+const chatsNavHandler=navHandlerStart>=0&&navHandlerEnd>=0?appSource.slice(navHandlerStart,navHandlerEnd+3):"";
+assert.ok(chatsNavHandler.includes("closeConversation();")&&chatsNavHandler.includes('setActiveChatCategory("all");')&&chatsNavHandler.includes('showMainView("chats");'), "Chats navigation must return to the shared All conversations list");
+
+assert.ok(stylesSource.includes(".bottom-nav-icon[data-nav-icon]") && stylesSource.includes("fill:none !important;") && stylesSource.includes("border-radius:14px;"), "premium navigation icons must use outlined SVGs inside tactile tiles");
+assert.ok(stylesSource.includes(".messenger-account-chip > .messenger-account-avatar") && stylesSource.includes("flex:0 0 40px;"), "mobile account avatar must fill the complete header avatar area");
+
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
 assert.ok(
@@ -37,7 +52,7 @@ assert.ok(storiesSource.includes('class="stories-refresh"') && storiesSource.inc
 assert.doesNotMatch(storiesSource, /обновить\s+фон/iu, "there must be no separate update-wallpaper control");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
-assert.ok(serviceWorkerSource.includes("sky-static-v20"), "PWA cache generation must be bumped");
+assert.ok(serviceWorkerSource.includes("sky-static-v21"), "PWA cache generation must be bumped");
 assert.ok(serviceWorkerSource.includes('cache: "no-cache"'), "service-worker network fetches must revalidate HTTP assets");
 assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSource.includes("no-cache, must-revalidate"),
   "stable public assets must be revalidated while hashed build assets may remain immutable");
@@ -52,7 +67,7 @@ assert.ok(stylesSource.includes(".bot-message-history {\n  display: flex;\n  fle
   "incoming and outgoing bot messages must use one fixed vertical gap");
 assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"') &&
   appSource.includes('(avatarWrap ?? button).append(badge)'),
-  "unread count must be attached to the avatar, not appended after the SKY ID");
+  "unread count must be attached to the avatar, not appended after the KOBA ID");
 assert.ok(stylesSource.includes(".conversation-button .conversation-avatar-wrap > .unread-count"),
   "unread count must overlay the avatar without affecting the identity row");
 const settingsStart = appSource.indexOf('<button class="bottom-nav-item settings-nav-bottom" type="button" data-main-nav="profile"');
@@ -97,9 +112,9 @@ const fixture = `<!doctype html>
       <section id="account-panel">
         <div class="messenger-app">
           <header class="messenger-topbar">
-            <div class="messenger-brand"><span class="messenger-brand-mark">S</span><span class="messenger-brand-copy"><strong>SKY</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
+            <div class="messenger-brand"><span class="messenger-brand-mark">K</span><span class="messenger-brand-copy"><strong>KOBA</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
             <label class="messenger-search" id="main-search-field"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
-            <div class="messenger-account-chip"><span class="messenger-account-avatar">S</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
+            <div class="messenger-account-chip"><span class="messenger-account-avatar">K</span><span class="messenger-account-meta"><strong>Тест</strong><span>KOBA ID</span></span></div>
           </header>
           <div class="messenger-main-area">
             <section class="main-view" id="main-view-chats" data-main-view="chats">
@@ -109,7 +124,7 @@ const fixture = `<!doctype html>
                   <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
                   <nav class="bot-platform-tabs"><button class="bot-platform-tab is-active" type="button">Каталог</button><button class="bot-platform-tab" type="button">Мои диалоги</button><button class="bot-platform-tab" type="button">BotFather</button></nav>
                   <div class="main-view-heading"><div><h2>Чаты</h2></div><button class="add-contact-button" type="button" aria-label="Добавить контакт"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="small-action group-create-toggle" type="button" aria-label="Создать группу"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
-                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">KOBA ID 123456789</span></span></button></div>
                 </aside>
                 <section class="chat-empty-panel" id="chat-empty-panel"><div class="chat-empty-content"><span class="chat-empty-icon"><svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/></span><h3>Выбери переписку</h3><p>Открой чат слева, чтобы продолжить общение.</p></div></section>
                 <section class="conversation-preview" id="conversation-preview" hidden>
@@ -118,7 +133,7 @@ const fixture = `<!doctype html>
                     <button class="conversation-avatar" type="button">A</button>
                     <div class="conversation-heading-copy">
                       <h3 id="conversation-title">Контакт</h3>
-                      <p id="conversation-subtitle">SKY ID 123456789</p>
+                      <p id="conversation-subtitle">KOBA ID 123456789</p>
                     </div>
                     <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
                   </header>
@@ -136,7 +151,7 @@ const fixture = `<!doctype html>
             <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
               <div class="main-view-heading"><div><h2>Контакты</h2><p>Находи людей</p></div></div>
               <form class="contact-add-form">
-                <label>Добавить контакт по SKY ID</label>
+                <label>Добавить контакт по KOBA ID</label>
                 <div class="contact-add-row"><input id="contact-sky-id"><button class="install-button" type="button">Найти</button></div>
               </form>
               <div id="contact-list" class="messenger-list contact-list"><p>Список контактов</p></div>
@@ -164,11 +179,13 @@ const fixture = `<!doctype html>
             <div class="profile-actions-menu" hidden><button type="button" class="profile-report-action">Пожаловаться</button></div>
           </div>
           <nav class="messenger-bottom-nav">
-            <div class="rail-brand"><strong>SKY</strong></div>
-            <button class="bottom-nav-item">Чаты</button>
-            <button class="bottom-nav-item">Контакты</button>
-            <button class="bottom-nav-item">Звонки</button>
-            <button class="bottom-nav-item">Настройки</button>
+            <div class="rail-brand"><strong>KOBA</strong></div>
+            <button class="bottom-nav-item is-active" data-main-nav="chats"><span class="bottom-nav-icon" data-nav-icon="chats"><svg viewBox="0 0 32 32"><path d="M7 7h18v16H15l-6 4v-4H7Z"/></svg></span><span>Чаты</span></button>
+            <button class="bottom-nav-item rail-groups-button" data-rail-groups><span class="bottom-nav-icon" data-nav-icon="groups"><svg viewBox="0 0 32 32"><circle cx="16" cy="10" r="4"/></svg></span><span>Группы</span></button>
+            <button class="bottom-nav-item" data-main-nav="calls"><span class="bottom-nav-icon" data-nav-icon="calls"><svg viewBox="0 0 32 32"><path d="M9 5 14 11"/></svg></span><span>Звонки</span></button>
+            <button class="bottom-nav-item rail-bots-button" data-rail-bots><span class="bottom-nav-icon" data-nav-icon="bots"><svg viewBox="0 0 32 32"><rect x="5" y="9" width="22" height="18" rx="5"/></svg></span><span>Боты</span></button>
+            <button class="bottom-nav-item" data-main-nav="contacts"><span class="bottom-nav-icon" data-nav-icon="contacts"><svg viewBox="0 0 32 32"><rect x="5" y="6" width="22" height="20" rx="4"/></svg></span><span>Контакты</span></button>
+            <button class="bottom-nav-item settings-nav-bottom" data-main-nav="profile"><span class="bottom-nav-icon" data-nav-icon="settings"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="10"/></svg></span><span>Настройки</span></button>
           </nav>
         </div>
       </section>
@@ -295,6 +312,15 @@ try {
           listAvatarDisplay: getComputedStyle(document.querySelector(".conversation-list-avatar")).display,
           listAvatarWidth: measured(document.querySelector(".conversation-list-avatar"))?.width ?? 0,
           headerAvatarDisplay: getComputedStyle(document.querySelector(".conversation-avatar")).display,
+          accountChipBox: measured(document.querySelector(".messenger-account-chip")),
+          accountAvatarBox: measured(document.querySelector(".messenger-account-avatar")),
+          navIconBoxes: [...document.querySelectorAll(".bottom-nav-icon[data-nav-icon]")].map((element) => ({
+            name: element.dataset.navIcon,
+            box: measured(element),
+            itemDisplay: getComputedStyle(element.closest(".bottom-nav-item")).display,
+            svgCount: element.querySelectorAll("svg").length,
+            pathCount: element.querySelectorAll("svg path, svg circle, svg rect").length,
+          })),
           headerSubtitleAlign: getComputedStyle(document.querySelector("#conversation-subtitle")).textAlign,
           listCopyDisplay: getComputedStyle(document.querySelector(".conversation-copy")).display,
           listNameFontSize: getComputedStyle(document.querySelector(".conversation-copy > strong")).fontSize,
@@ -330,6 +356,19 @@ try {
       assert.ok(report.activeWidth && Math.abs(report.activeWidth.width - width) <= 1, `active view does not fill the phone in ${mode} at ${width}px: ${JSON.stringify(report)}`);
       assert.equal(report.hiddenPanelLeaks.length, 0,
         `a hidden section still occupies mobile layout space in ${mode} at ${width}px: ${JSON.stringify(report.hiddenPanelLeaks)}`);
+      assert.ok(report.accountChipBox && report.accountAvatarBox &&
+        Math.abs(report.accountChipBox.width - report.accountAvatarBox.width) <= 1 &&
+        Math.abs(report.accountChipBox.height - report.accountAvatarBox.height) <= 1,
+        `profile avatar must fully fill its header area at ${width}px: ${JSON.stringify({ chip: report.accountChipBox, avatar: report.accountAvatarBox })}`);
+      assert.equal(report.navIconBoxes.length, 6, `all six premium navigation SVGs must exist at ${width}px`);
+      for (const navIcon of report.navIconBoxes) {
+        assert.ok(navIcon.svgCount === 1 && navIcon.pathCount >= 1,
+          `navigation icon ${navIcon.name} must contain a vector glyph at ${width}px`);
+        if (navIcon.itemDisplay !== "none") {
+          assert.ok(navIcon.box && navIcon.box.width >= 36 && navIcon.box.height >= 36,
+            `visible navigation tile ${navIcon.name} must remain touch-sized at ${width}px: ${JSON.stringify(navIcon)}`);
+        }
+      }
       if (mode === "chats") {
         assert.notEqual(report.listAvatarDisplay, "none",
           `chat list avatar is hidden at ${width}px`);
@@ -340,7 +379,7 @@ try {
         assert.ok(Number.parseFloat(report.listNameFontSize) >= 16,
           `chat list display name must be enlarged at ${width}px: ${report.listNameFontSize}`);
         assert.equal(report.listMetaAlign, "right",
-          `chat list SKY ID must be aligned right at ${width}px`);
+          `chat list KOBA ID must be aligned right at ${width}px`);
         assert.ok(report.unreadBadgePlacement &&
           Math.abs(report.unreadBadgePlacement.right) <= 8 &&
           Math.abs(report.unreadBadgePlacement.bottom) <= 8,
@@ -383,7 +422,7 @@ try {
         assert.notEqual(report.headerAvatarDisplay, "none",
           `conversation header avatar is hidden at ${width}px`);
         assert.equal(report.headerSubtitleAlign, "left",
-          `personal-chat SKY ID should stay under the name on the left at ${width}px`);
+          `personal-chat KOBA ID should stay under the name on the left at ${width}px`);
         assert.ok(report.headerTitleWidth >= report.headerCopyWidth - 1,
           `contact name should span the heading width at ${width}px: ${JSON.stringify(report)}`);
       }
