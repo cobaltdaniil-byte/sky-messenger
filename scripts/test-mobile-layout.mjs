@@ -316,6 +316,8 @@ try {
           headerAvatarDisplay: getComputedStyle(document.querySelector(".conversation-avatar")).display,
           accountChipBox: measured(document.querySelector(".messenger-account-chip")),
           accountAvatarBox: measured(document.querySelector(".messenger-account-avatar")),
+          navContainerDisplay: getComputedStyle(document.querySelector(".messenger-bottom-nav")).display,
+          navContainerBox: measured(document.querySelector(".messenger-bottom-nav")),
           navIconBoxes: [...document.querySelectorAll(".bottom-nav-icon[data-nav-icon]")].map((element) => ({
             name: element.dataset.navIcon,
             box: measured(element),
@@ -366,7 +368,8 @@ try {
       for (const navIcon of report.navIconBoxes) {
         assert.ok(navIcon.svgCount === 1 && navIcon.pathCount >= 1,
           `navigation icon ${navIcon.name} must contain a vector glyph at ${width}px`);
-        if (navIcon.itemDisplay !== "none") {
+        if (report.navContainerDisplay !== "none" && report.navContainerBox?.width > 0 &&
+            navIcon.itemDisplay !== "none") {
           assert.ok(navIcon.box && navIcon.box.width >= 36 && navIcon.box.height >= 36,
             `visible navigation tile ${navIcon.name} must remain touch-sized at ${width}px: ${JSON.stringify(navIcon)}`);
         }
