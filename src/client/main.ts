@@ -669,8 +669,8 @@ app.innerHTML = `
       <div class="settings-section-heading"><div><h3 data-i18n="language.title">Язык приложения</h3><p data-i18n="language.description">Выбери язык интерфейса SKY.</p></div></div>
       <label class="settings-language-control" for="settings-language-select">
         <span class="settings-language-flag" aria-hidden="true">文</span>
-        <span class="settings-language-label">Язык интерфейса</span>
-        <select id="settings-language-select" aria-label="Язык интерфейса SKY">
+        <span class="settings-language-label" data-i18n="language.label">Язык интерфейса</span>
+        <select id="settings-language-select" aria-label="Язык интерфейса SKY" data-i18n-aria-label="language.label">
           <option value="ru">Русский</option><option value="en">English</option>
           <option value="de">Deutsch</option><option value="tr">Türkçe</option>
           <option value="zh">中文（简体）</option>
@@ -2769,13 +2769,13 @@ function formatDeviceTimestamp(timestamp: number): string {
 
 function detectDeviceBrowser(): string {
   const ua = navigator.userAgent;
-  if (/YaBrowser\\//iu.test(ua)) return "Yandex Browser";
-  if (/EdgA?\\//iu.test(ua) || /EdgiOS\\//iu.test(ua)) return "Microsoft Edge";
-  if (/SamsungBrowser\\//iu.test(ua)) return "Samsung Internet";
-  if (/OPR\\//iu.test(ua)) return "Opera";
-  if (/Firefox\\//iu.test(ua)) return "Firefox";
-  if (/Chrome\\//iu.test(ua) && !/Chromium\\//iu.test(ua)) return "Google Chrome";
-  if (/Safari\\//iu.test(ua) && /Version\\//iu.test(ua)) return "Safari";
+  if (ua.includes("YaBrowser/")) return "Yandex Browser";
+  if (ua.includes("EdgA/") || ua.includes("Edg/") || ua.includes("EdgiOS/")) return "Microsoft Edge";
+  if (ua.includes("SamsungBrowser/")) return "Samsung Internet";
+  if (ua.includes("OPR/")) return "Opera";
+  if (ua.includes("Firefox/")) return "Firefox";
+  if (ua.includes("Chrome/") && !ua.includes("Chromium/")) return "Google Chrome";
+  if (ua.includes("Safari/") && ua.includes("Version/")) return "Safari";
   return "Браузер не определён";
 }
 
