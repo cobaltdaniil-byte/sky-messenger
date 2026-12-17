@@ -1,4 +1,4 @@
-import type { EncryptedEnvelope } from "../auth/validation.js";
+import type { CloudMessageEnvelope } from "../cloud-message-crypto.js";
 
 export interface ContactEntry {
   status: "pending" | "accepted" | "blocked";
@@ -129,11 +129,21 @@ export interface AddGroupMemberResult {
   duplicate: boolean;
 }
 
+export interface CloudMessageCryptoConfig {
+  version: 1;
+  algorithm: "RSA-OAEP-256+A256GCM";
+  keyId: string;
+  publicKey: string;
+}
+
 export interface StoredMessage {
   message_uuid: string;
+  sender_public_id: string;
   sender_is_self: number;
   client_message_id: string;
   envelope_json: string;
+  text: string | null;
+  legacy_encrypted: boolean;
   created_at: number;
   delivered_count: number;
   read_count: number;
@@ -362,9 +372,14 @@ export const messagingApi = {
   async conversations(): Promise<ConversationListResult> {
     return request<ConversationListResult>("/api/v1/conversations");
   },
-  async messages(conversationId: string): Promise<StoredMessage[]> {
+  async messageEncryptionConfig(): Promise<CloudMessageCryptoConfig> {
+    return request<CloudMessageCryptoConfig>("/api/v1/messages/crypto-config");
+  },
+  async messages(conversationId: string, before?: number, limit = 100): Promise<StoredMessage[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before !== undefined) query.set("before", String(before));
     const result = await request<{ messages: StoredMessage[] }>(
-      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages?${query.toString()}`,
     );
     return result.messages;
   },
@@ -377,7 +392,7 @@ export const messagingApi = {
   async sendEncryptedMessage(
     conversationId: string,
     clientMessageId: string,
-    envelope: EncryptedEnvelope,
+    envelope: CloudMessageEnvelope,
   ): Promise<{ messageId: string; createdAt: number }> {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
