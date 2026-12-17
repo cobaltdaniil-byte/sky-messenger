@@ -423,7 +423,7 @@ export async function handleStoriesRequest(
         author.display_name AS author_display_name,
         author.is_verified AS author_verified,
         avatar.updated_at AS author_avatar_updated_at,
-        CASE WHEN view.viewer_account_uuid IS NULL THEN 0 ELSE 1 END AS viewed,
+        CASE WHEN view.viewer_account_uuid IS NULL THEN 0 ELSE 1 END AS viewed,\n        CASE WHEN story.caption_envelope_json IS NULL THEN 0 ELSE 1 END AS has_caption,
         (SELECT COUNT(*) FROM story_reactions reaction
           WHERE reaction.story_uuid = story.story_uuid) AS reaction_count,
         (SELECT reaction.reaction FROM story_reactions reaction
@@ -444,7 +444,7 @@ export async function handleStoriesRequest(
         AND ${storyAccessPredicate()}
       ORDER BY story.created_at DESC
       LIMIT 300
-    `).bind(account.accountUuid, now, account.accountUuid).all<Record<string, unknown>>();
+    `).bind(account.accountUuid, now).all<Record<string, unknown>>();
     return json({
       ok: true,
       stories: rows.results.map((row) => ({
@@ -681,7 +681,7 @@ export async function handleStoriesRequest(
     }, 201);
   }
 
-  const storyMatch = path.match(/^stories\/([0-9a-f-]{36})(?:\/(content|thumbnail|viewers|reaction))?$/i);
+  const storyMatch = path.match(/^stories\/([0-9a-f-]{36})(?:\/(content|thumbnail|caption|viewers|reaction))?$/i);
   if (!storyMatch || !validUuid(storyMatch[1])) {
     return json({ error: "not_found" }, 404);
   }
