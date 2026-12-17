@@ -4,8 +4,9 @@ import {
   generateKeyPairSync,
   timingSafeEqual,
 } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import { Pool } from "pg";
 
 const envPath = "/etc/sky-messenger/message.env";
 const tempPath = envPath + ".tmp";
@@ -57,17 +58,45 @@ async function provision() {
     throw new Error("Run message encryption key provisioning as root.");
   }
   await mkdir(dirname(envPath), { recursive: true, mode: 0o750 });
+  let existingFile = false;
   try {
     const metadata = await lstat(envPath);
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error("Message encryption environment path is not a regular file.");
     }
+    existingFile = true;
     const existing = parseEnvironment(await readFile(envPath, "utf8"));
     verifyKeyPair(existing);
     console.log("SKY message encryption key pair verified and preserved.");
     return;
   } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
+    if (!existingFile && error?.code === "ENOENT") {
+      // The first installation has no message-key file yet.
+    } else {
+      if (!process.env.DATABASE_URL) {
+        throw new Error("Cannot safely repair the message encryption file without PostgreSQL verification.");
+      }
+      const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+      let cloudMessages = 0;
+      try {
+        const result = await pool.query(
+          `SELECT COUNT(*)::int AS total
+           FROM encrypted_messages
+           WHERE envelope_json::jsonb ->> 'algorithm' = $1`,
+          ["RSA-OAEP-256+A256GCM"],
+        );
+        cloudMessages = Number(result.rows[0]?.total ?? 0);
+      } finally {
+        await pool.end();
+      }
+      if (cloudMessages !== 0) {
+        throw new Error("Cannot replace an invalid message key file: cloud messages already depend on it.");
+      }
+      const backupPath = envPath + ".invalid." + Date.now();
+      await rename(envPath, backupPath);
+      await chmod(backupPath, 0o600);
+      console.log("Invalid first-install key file archived; PostgreSQL confirms no cloud messages depend on it.");
+    }
   }
 
   const pair = generateKeyPairSync("rsa", {
