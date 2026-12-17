@@ -467,7 +467,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator('[data-rail-bots]').click();
     await page.locator('[data-bot-view="manage"]').click();
     await page.locator("#bot-owner-studio h3 .botfather-verified-badge").waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await page.locator("#bot-owner-studio h3").textContent()?.then(value => value?.includes("BotFather")), true,
+    assert.match(await page.locator("#bot-owner-studio h3").textContent() ?? "", /BotFather/u,
       "The verified BotFather helper must be the self-service bot creation and management entry point");
 
     const createdBotUsername = "sky_e2e_" + Date.now().toString(36) + "bot";
@@ -1837,7 +1837,7 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.waitForFunction((conversationId) => {
       const button = [...document.querySelectorAll("#conversation-list button.conversation-button")]
         .find((item) => item.dataset.conversationId === conversationId);
-      return button?.querySelector(".conversation-avatar-wrap.has-active-story") !== null;
+      return Boolean(button?.querySelector(".conversation-avatar-wrap.has-active-story"));
     }, directAB.conversationId, { timeout: 20000 });
     const excludedStories = await api(pageC, "stories");
     assert.equal(excludedStories.stories.some((story) => story.id === publishedStory.id), false,
