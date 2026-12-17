@@ -184,7 +184,35 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val repository = SkyNativeMessagingRepository(this)
-                val result = repository.cloudMessages(conversation.id, limit = 50)
+                val remoteMessages = repository.cloudMessages(conversation.id, limit = 50)
+                // Keep the user's old SQLCipher MLS history readable on this device.
+                // This is a read-only local lookup: a fresh cloud-only install does not
+                // initialize an MLS store or request a Welcome/KeyPackage.
+                val localLegacyMessages = try {
+                    SkyNativeMlsConversationRepository(this)
+                        .loadExistingLocalHistory(accountPublicId, conversation.id)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val localByClientId = localLegacyMessages.associateBy { it.clientMessageId }
+                val mergedMessages = (
+                    remoteMessages.filterNot { message ->
+                        message.legacyEncrypted && localByClientId.containsKey(message.clientMessageId)
+                    } + localLegacyMessages.map { message ->
+                        SkyNativeCloudMessage(
+                            id = message.clientMessageId,
+                            clientMessageId = message.clientMessageId,
+                            senderPublicId = message.senderPublicId,
+                            senderIsSelf = message.senderPublicId == accountPublicId,
+                            text = message.text,
+                            legacyEncrypted = true,
+                            createdAt = message.createdAt,
+                            deliveredCount = 0,
+                            readCount = 0,
+                        )
+                    }
+                ).distinctBy { it.clientMessageId }
+                    .sortedWith(compareBy<SkyNativeCloudMessage> { it.createdAt }.thenBy { it.clientMessageId })
                 // Mark-read is a separate receipt update; a temporary receipt error
                 // must not hide a successfully loaded message history.
                 try {
@@ -195,7 +223,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    cloudMessages = result
+                    cloudMessages = mergedMessages
                     conversationLoadError = null
                     render()
                 }
