@@ -709,8 +709,18 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     );
     assert.equal(
       await passwordPage.locator("#mls-message-form").isVisible(),
+      true,
+      "Cloud chat must be available immediately after password login without an MLS Welcome",
+    );
+    assert.equal(
+      await passwordPage.locator("#mls-setup-panel").isVisible(),
       false,
-      "Password-based history restore must not unlock live MLS messaging before a fresh Welcome",
+      "The password-login chat must not expose internal MLS setup controls",
+    );
+    assert.equal(
+      await passwordPage.locator("#mls-message-input").isEnabled(),
+      true,
+      "The cloud message composer must be enabled after password login",
     );
     assert.equal(
       requestBodies.join("\\n").includes(seededHistory.messageText),
