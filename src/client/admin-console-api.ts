@@ -90,6 +90,7 @@ export interface AdminAuditEvent {
 export interface AdminBot {
   id: string;
   botId: string;
+  username?: string | null;
   name: string;
   description: string;
   status: AdminBotStatus;
@@ -102,7 +103,7 @@ export interface AdminBot {
 }
 export interface AdminBotCreated {
   ok: true;
-  bot: { id: string; botId: string; name: string; status: "disabled" };
+  bot: { id: string; botId: string; username?: string; name: string; status: "disabled" };
   token: string;
 }
 
