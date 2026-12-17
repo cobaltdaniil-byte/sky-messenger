@@ -262,22 +262,281 @@ async function botApiRequest(request: Request, url: URL, env: Env): Promise<Resp
   return fail(404, "bot_api_route_not_found", "Маршрут Bot API не найден.");
 }
 
+
+const BOT_USERNAME_PATTERN = /^[a-z][a-z0-9_]{0,28}bot$/u;
+const BOT_COMMAND_PATTERN = /^[a-z0-9_]{1,32}$/iu;
+const BOT_CREATE_HOURLY_LIMIT = 5;
+
+function normalizeBotName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.normalize("NFC").trim().replace(/\s+/gu, " ");
+  if (!name || name.length > 64 || /[\u0000-\u001f\u007f]/u.test(name)) return null;
+  return name;
+}
+
+function normalizeBotUsername(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const username = value.trim().replace(/^@/u, "").toLowerCase();
+  if (username.length < 5 || username.length > 32 || !BOT_USERNAME_PATTERN.test(username)) return null;
+  return username;
+}
+
+function normalizeBotCommands(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 40 ||
+      value.some((item) => typeof item !== "string" || !BOT_COMMAND_PATTERN.test(item))) return null;
+  return [...new Set(value.map((item) => (item as string).toLowerCase()))];
+}
+
+async function consumeBotCreationLimit(
+  db: NonNullable<Env["DB"]>,
+  accountUuid: string,
+): Promise<boolean> {
+  const subjectHash = await sha256Base64Url("sky-bot-create-limit-v1:" + accountUuid);
+  const now = Date.now();
+  const windowSize = 60 * 60 * 1000;
+  const windowStart = Math.floor(now / windowSize) * windowSize;
+  const result = await db.prepare(
+    "INSERT INTO auth_rate_limits (subject_hash, action, window_start, hits) " +
+    "VALUES (?, 'create-bot', ?, 1) " +
+    "ON CONFLICT(subject_hash, action, window_start) " +
+    "DO UPDATE SET hits = auth_rate_limits.hits + 1 WHERE auth_rate_limits.hits < ?",
+  ).bind(subjectHash, windowStart, BOT_CREATE_HOURLY_LIMIT).run();
+  return result.meta.changes === 1;
+}
+
+async function listOwnedBots(
+  db: NonNullable<Env["DB"]>,
+  accountUuid: string,
+): Promise<Response> {
+  const result = await db.prepare(
+    "SELECT bot_uuid, bot_id, bot_username, display_name, description, status, " +
+    "commands_json, rate_limit_per_minute, created_at, updated_at " +
+    "FROM managed_bots WHERE created_by_account_uuid = ? " +
+    "ORDER BY created_at DESC LIMIT 100",
+  ).bind(accountUuid).all<{
+    bot_uuid: string; bot_id: string; bot_username: string | null;
+    display_name: string; description: string; status: "active" | "disabled" | "blocked";
+    commands_json: string; rate_limit_per_minute: number; created_at: number; updated_at: number;
+  }>();
+  return json({
+    ok: true,
+    bots: (result.results ?? []).map((bot) => {
+      let commands: string[] = [];
+      try {
+        const parsed: unknown = JSON.parse(bot.commands_json);
+        if (Array.isArray(parsed)) commands = parsed.filter((item): item is string => typeof item === "string");
+      } catch { /* malformed legacy metadata is not exposed */ }
+      return {
+        id: bot.bot_uuid,
+        botId: bot.bot_id,
+        username: bot.bot_username,
+        name: bot.display_name,
+        description: bot.description,
+        status: bot.status,
+        commands,
+        rateLimitPerMinute: bot.rate_limit_per_minute,
+        createdAt: bot.created_at,
+        updatedAt: bot.updated_at,
+      };
+    }),
+  });
+}
+
+async function createOwnedBot(
+  request: Request,
+  db: NonNullable<Env["DB"]>,
+  accountUuid: string,
+): Promise<Response> {
+  const body = await readJsonObject(request, 16 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь данные нового бота.");
+  const name = normalizeBotName(body.name);
+  const username = normalizeBotUsername(body.username);
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const commands = normalizeBotCommands(body.commands);
+  if (!name) return fail(400, "invalid_bot_name", "Имя бота должно содержать от 1 до 64 символов.");
+  if (!username) return fail(400, "invalid_bot_username", "Username должен содержать 5–32 символа, начинаться с буквы и заканчиваться на bot.");
+  if (description.length > 500) return fail(400, "invalid_bot_description", "Описание не должно превышать 500 символов.");
+  if (!commands) return fail(400, "invalid_bot_commands", "Команды должны быть латинскими идентификаторами длиной до 32 символов.");
+
+  if (!(await consumeBotCreationLimit(db, accountUuid))) {
+    return fail(429, "bot_creation_rate_limited", "Можно создать не более пяти ботов в час.");
+  }
+  const usernameTaken = await db.prepare(
+    "SELECT bot_uuid FROM managed_bots WHERE bot_username = ? LIMIT 1",
+  ).bind(username).first<{ bot_uuid: string }>();
+  if (usernameTaken) return fail(409, "bot_username_taken", "Этот username уже занят. Выбери другой.");
+
+  const botUuid = uuid();
+  const botId = "skybot_" + crypto.randomUUID().replace(/-/gu, "").slice(0, 12);
+  const token = randomToken();
+  const tokenDigest = await sha256Base64Url(token);
+  const now = Date.now();
+  try {
+    const inserted = await db.prepare(
+      "INSERT INTO managed_bots (" +
+        "bot_uuid, bot_id, bot_username, display_name, description, status, token_digest, " +
+        "commands_json, permissions_json, rate_limit_per_minute, " +
+        "created_by_account_uuid, created_by_admin_id, created_at, updated_at" +
+      ") VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, 30, ?, NULL, ?, ?)",
+    ).bind(
+      botUuid, botId, username, name, description, tokenDigest,
+      JSON.stringify(commands),
+      JSON.stringify(["messages:read", "messages:send"]),
+      accountUuid, now, now,
+    ).run();
+    if (inserted.meta.changes !== 1) {
+      return fail(409, "bot_create_conflict", "Не удалось создать бота. Попробуй ещё раз.");
+    }
+  } catch {
+    return fail(409, "bot_username_taken", "Этот username уже занят. Выбери другой.");
+  }
+
+  // The token is returned once and never stored in plaintext.
+  return json({
+    ok: true,
+    bot: { id: botUuid, botId, username, name, description, status: "active", commands },
+    token,
+  }, 201);
+}
+
+async function updateOwnedBot(
+  request: Request,
+  db: NonNullable<Env["DB"]>,
+  accountUuid: string,
+  botUuid: string,
+): Promise<Response> {
+  if (!validUuid(botUuid)) return fail(400, "invalid_bot_id", "Некорректный ID бота.");
+  const current = await db.prepare(
+    "SELECT bot_uuid, status FROM managed_bots " +
+    "WHERE bot_uuid = ? AND created_by_account_uuid = ? LIMIT 1",
+  ).bind(botUuid, accountUuid).first<{ bot_uuid: string; status: string }>();
+  if (!current) return fail(404, "bot_not_found", "Бот не найден среди твоих ботов.");
+  if (current.status === "blocked") return fail(403, "bot_blocked", "Бот заблокирован администрацией SKY.");
+
+  const body = await readJsonObject(request, 16 * 1024);
+  if (!body) return fail(400, "invalid_request", "Проверь изменения бота.");
+  const sets: string[] = [];
+  const values: Array<string | number> = [];
+  const changed: string[] = [];
+
+  if ("name" in body) {
+    const name = normalizeBotName(body.name);
+    if (!name) return fail(400, "invalid_bot_name", "Имя бота должно содержать от 1 до 64 символов.");
+    sets.push("display_name = ?");
+    values.push(name);
+    changed.push("name");
+  }
+  if ("username" in body) {
+    const username = normalizeBotUsername(body.username);
+    if (!username) return fail(400, "invalid_bot_username", "Username должен содержать 5–32 символа, начинаться с буквы и заканчиваться на bot.");
+    const taken = await db.prepare(
+      "SELECT bot_uuid FROM managed_bots WHERE bot_username = ? AND bot_uuid <> ? LIMIT 1",
+    ).bind(username, botUuid).first<{ bot_uuid: string }>();
+    if (taken) return fail(409, "bot_username_taken", "Этот username уже занят. Выбери другой.");
+    sets.push("bot_username = ?");
+    values.push(username);
+    changed.push("username");
+  }
+  if ("description" in body) {
+    if (typeof body.description !== "string" || body.description.trim().length > 500) {
+      return fail(400, "invalid_bot_description", "Описание не должно превышать 500 символов.");
+    }
+    sets.push("description = ?");
+    values.push(body.description.trim());
+    changed.push("description");
+  }
+  if ("commands" in body) {
+    const commands = normalizeBotCommands(body.commands);
+    if (!commands) return fail(400, "invalid_bot_commands", "Команды должны быть латинскими идентификаторами длиной до 32 символов.");
+    sets.push("commands_json = ?");
+    values.push(JSON.stringify(commands));
+    changed.push("commands");
+  }
+  if ("status" in body) {
+    if (body.status !== "active" && body.status !== "disabled") {
+      return fail(400, "invalid_bot_status", "Можно включить или выключить своего бота.");
+    }
+    sets.push("status = ?");
+    values.push(body.status);
+    changed.push("status");
+  }
+  if (changed.length === 0) return fail(400, "no_changes", "Не указаны изменения для сохранения.");
+
+  const now = Date.now();
+  sets.push("updated_at = ?");
+  values.push(now, botUuid, accountUuid);
+  try {
+    const result = await db.prepare(
+      "UPDATE managed_bots SET " + sets.join(", ") +
+      " WHERE bot_uuid = ? AND created_by_account_uuid = ? AND status <> 'blocked'",
+    ).bind(...values).run();
+    if (result.meta.changes !== 1) return fail(409, "bot_update_conflict", "Бот успел изменить статус. Обнови список.");
+  } catch {
+    return fail(409, "bot_update_conflict", "Не удалось сохранить изменения. Проверь username и повтори попытку.");
+  }
+  return json({ ok: true, botId: botUuid, changed });
+}
+
+async function rotateOwnedBotToken(
+  db: NonNullable<Env["DB"]>,
+  accountUuid: string,
+  botUuid: string,
+): Promise<Response> {
+  if (!validUuid(botUuid)) return fail(400, "invalid_bot_id", "Некорректный ID бота.");
+  const current = await db.prepare(
+    "SELECT bot_uuid, status FROM managed_bots " +
+    "WHERE bot_uuid = ? AND created_by_account_uuid = ? LIMIT 1",
+  ).bind(botUuid, accountUuid).first<{ bot_uuid: string; status: string }>();
+  if (!current) return fail(404, "bot_not_found", "Бот не найден среди твоих ботов.");
+  if (current.status === "blocked") return fail(403, "bot_blocked", "Бот заблокирован администрацией SKY.");
+  if (!(await consumeRateLimit(db, accountUuid, "rotate-bot-token", 3))) {
+    return fail(429, "bot_token_rate_limited", "Слишком часто запрашивается новый токен. Попробуй позже.");
+  }
+  const token = randomToken();
+  const digest = await sha256Base64Url(token);
+  const result = await db.prepare(
+    "UPDATE managed_bots SET token_digest = ?, updated_at = ? " +
+    "WHERE bot_uuid = ? AND created_by_account_uuid = ? AND status <> 'blocked'",
+  ).bind(digest, Date.now(), botUuid, accountUuid).run();
+  if (result.meta.changes !== 1) return fail(409, "bot_token_rotation_conflict", "Не удалось заменить токен. Повтори попытку.");
+  return json({ ok: true, token, message: "Старый токен отозван. Новый показывается только один раз." });
+}
+
 async function userBotRequest(request: Request, url: URL, env: Env): Promise<Response | null> {
   if (!url.pathname.startsWith(USER_API + "bots") &&
-      !url.pathname.startsWith(USER_API + "bot-chats")) return null;
+      !url.pathname.startsWith(USER_API + "bot-chats") &&
+      !url.pathname.startsWith(USER_API + "my-bots")) return null;
   if (!originIsAllowed(request)) return fail(403, "origin_not_allowed", "Запрос отклонён политикой безопасности.");
   if (!env.DB) return fail(503, "database_not_configured", "База данных недоступна.");
   const account = await resolveAuthenticatedAccount(request, env);
   if (!account) return fail(401, "not_authenticated", "Войди в аккаунт.");
 
+
+  const myBotsPath = USER_API + "my-bots";
+  if (url.pathname === myBotsPath && request.method === "GET") {
+    return listOwnedBots(env.DB, account.accountUuid);
+  }
+  if (url.pathname === myBotsPath && request.method === "POST") {
+    return createOwnedBot(request, env.DB, account.accountUuid);
+  }
+  const ownedBotTokenMatch = url.pathname.match(/^\/api\/v1\/my-bots\/([0-9a-f-]+)\/token\/rotate$/iu);
+  if (ownedBotTokenMatch && request.method === "POST") {
+    return rotateOwnedBotToken(env.DB, account.accountUuid, ownedBotTokenMatch[1]!);
+  }
+  const ownedBotMatch = url.pathname.match(/^\/api\/v1\/my-bots\/([0-9a-f-]+)$/iu);
+  if (ownedBotMatch && request.method === "PATCH") {
+    return updateOwnedBot(request, env.DB, account.accountUuid, ownedBotMatch[1]!);
+  }
+
   if (url.pathname === USER_API + "bots" && request.method === "GET") {
     const result = await env.DB.prepare(`
-      SELECT bot_id, display_name, description, commands_json, permissions_json
+      SELECT bot_id, bot_username, display_name, description, commands_json, permissions_json
       FROM managed_bots
       WHERE status = 'active'
       ORDER BY display_name ASC
       LIMIT 100
-    `).all<{ bot_id: string; display_name: string; description: string; commands_json: string; permissions_json: string }>();
+    `).all<{ bot_id: string; bot_username: string | null; display_name: string; description: string; commands_json: string; permissions_json: string }>();
     return json({
       ok: true,
       bots: (result.results ?? []).filter((bot) => {
@@ -289,7 +548,7 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
           const value: unknown = JSON.parse(bot.commands_json);
           if (Array.isArray(value)) commands = value.filter((item): item is string => typeof item === "string");
         } catch { /* malformed legacy command metadata is not exposed */ }
-        return { botId: bot.bot_id, name: bot.display_name, description: bot.description, commands };
+        return { botId: bot.bot_id, username: bot.bot_username, name: bot.display_name, description: bot.description, commands };
       }),
     });
   }
@@ -453,7 +712,7 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
     }
   }
 
-  if (request.method !== "GET" && request.method !== "POST") {
+  if (request.method !== "GET" && request.method !== "POST" && request.method !== "PATCH") {
     return fail(405, "method_not_allowed", "Метод запроса не поддерживается.");
   }
   return fail(404, "bot_route_not_found", "Маршрут ботов не найден.");
@@ -462,7 +721,8 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
 export async function handleBotRequest(request: Request, url: URL, env: Env): Promise<Response | null> {
   if (url.pathname.startsWith(BOT_API)) return botApiRequest(request, url, env);
   if (url.pathname.startsWith(USER_API + "bots") ||
-      url.pathname.startsWith(USER_API + "bot-chats")) {
+      url.pathname.startsWith(USER_API + "bot-chats") ||
+      url.pathname.startsWith(USER_API + "my-bots")) {
     return userBotRequest(request, url, env);
   }
   return null;
