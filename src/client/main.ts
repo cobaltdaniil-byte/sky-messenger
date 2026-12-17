@@ -3353,9 +3353,7 @@ function updateGroupMemberAddSubmitState(): void {
   if (!groupMemberAddSubmit) return;
   const hasSelectedContact = Boolean(groupMemberAddSelect?.value);
   const state = activeGroupMembersResult;
-  const canInvite = Boolean(
-    state?.canInvite && state.isCreatorDevice && mlsGroupManager && activeDeviceSession,
-  );
+  const canInvite = Boolean(state?.canInvite && state.isCreatorDevice);
   groupMemberAddSubmit.disabled = !canInvite || groupMemberAddBusy || !hasSelectedContact;
 }
 
@@ -3854,7 +3852,7 @@ function updateGroupCreationControls(): void {
     : null;
   if (groupCreateToggle) {
     groupCreateToggle.disabled =
-      !groupConversationsAvailable || !mlsGroupManager || groupCreationBusy;
+      !groupConversationsAvailable || !activeDeviceSession || groupCreationBusy;
     groupCreateToggle.textContent = pending ? "Продолжить создание группы" : "Создать группу";
   }
   if (!groupCreateMember || !groupCreateSubmit) return;
@@ -4439,9 +4437,8 @@ groupCreateCancel?.addEventListener("click", () => {
 
 groupCreateForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const manager = mlsGroupManager;
   const session = activeDeviceSession;
-  if (!groupConversationsAvailable || !manager || !session || groupCreationBusy ||
+  if (!groupConversationsAvailable || !session || groupCreationBusy ||
       !groupCreateName || !groupCreateMember || !groupCreateSubmit) return;
 
   const groupName = groupCreateName.value.trim();
@@ -5097,7 +5094,7 @@ async function waitForMlsConversationSyncIdle(conversationId: string): Promise<v
 
 async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void> {
   if (!groupInviteLinkPanel || activeConversationId !== conversationId ||
-      !activeGroupMembersResult?.isCreatorDevice || !activeDeviceSession) {
+      !activeGroupMembersResult?.isCreatorDevice) {
     if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = true;
     return;
   }
@@ -5151,8 +5148,7 @@ async function refreshGroupInviteLinkInfo(conversationId: string): Promise<void>
 
 async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
   if (!groupJoinRequestsPanel || !groupJoinRequestsList || !groupJoinRequestsStatus ||
-      activeConversationId !== conversationId || !activeGroupMembersResult?.isCreatorDevice ||
-      !activeDeviceSession) {
+      activeConversationId !== conversationId || !activeGroupMembersResult?.isCreatorDevice) {
     if (groupJoinRequestsPanel) groupJoinRequestsPanel.hidden = true;
     return;
   }
@@ -5308,7 +5304,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       listedGroup.group_name = result.groupName;
       renderConversations(loadedConversations);
     }
-    if (groupRenameForm) groupRenameForm.hidden = !result.canEditDetails || !activeDeviceSession;
+    if (groupRenameForm) groupRenameForm.hidden = !result.canEditDetails;
     if (groupRenameInput && !groupRenameDirty && !groupRenameBusy) {
       groupRenameInput.value = result.groupName;
     }
@@ -5320,7 +5316,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       groupDescriptionText.textContent = result.description || "Описание не добавлено.";
     }
     if (groupDescriptionForm) {
-      groupDescriptionForm.hidden = !result.canEditDetails || !activeDeviceSession;
+      groupDescriptionForm.hidden = !result.canEditDetails;
     }
     if (groupDescriptionInput && !groupDescriptionDirty && !groupDescriptionBusy) {
       groupDescriptionInput.value = result.description;
@@ -5425,7 +5421,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         item.append(cancelButton);
       }
       if (member.status === "joined" && member.public_id !== activeAccountPublicId &&
-          result.isCreatorDevice && mlsGroupManager && activeDeviceSession) {
+          result.isCreatorDevice) {
         const removeButton = document.createElement("button");
         removeButton.type = "button";
         removeButton.className = "small-action group-member-remove-button";
@@ -5434,38 +5430,24 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         removeButton.addEventListener("click", async () => {
           if (groupMemberAddBusy || !window.confirm(
             "Удалить " + (member.display_name || "этого участника") +
-            " из группы? Он потеряет доступ к новым сообщениям этой группы, но его аккаунт и остальные чаты останутся без изменений.",
+            " из группы? Он потеряет доступ к этой группе, но аккаунт и остальные чаты останутся без изменений.",
           )) return;
-
-          const manager = mlsGroupManager;
-          if (!manager || activeConversationId !== conversationId) return;
           groupMemberAddBusy = true;
           removeButton.disabled = true;
           if (groupMemberAddSubmit) groupMemberAddSubmit.disabled = true;
-          groupMembersStatus.textContent = "Обновляем защищённый состав группы…";
+          groupMembersStatus.textContent = "Удаляем участника из группы…";
           let removalError: string | null = null;
-          let groupSession: Awaited<ReturnType<typeof loadMlsConversationGroup>> = null;
           try {
-            groupSession = await loadMlsConversationGroup(manager, conversationId);
-            if (!groupSession) throw new Error("Защищённое состояние группы на этом устройстве не найдено.");
-            await groupSession.removeMember(member.public_id, conversationId);
-            await groupSession.flushOutbox(conversationId, undefined, member.public_id);
+            await messagingApi.cancelGroupMemberInvite(conversationId, member.public_id);
           } catch (error) {
             removalError = publicError(error);
           } finally {
-            try {
-              await groupSession?.close();
-            } catch {
-              // The durable outbox remains the source of truth if the session closes unexpectedly.
-            }
             groupMemberAddBusy = false;
             await refreshGroupMembers(conversationId);
             await refreshMessenger();
-            if (removalError && groupMembersStatus) {
-              groupMembersStatus.textContent =
-                "Не удалось подтвердить удаление: " + removalError +
-                ". Операция сохранена на устройстве; повторное нажатие продолжит её без создания второго Commit.";
-            }
+            groupMembersStatus.textContent = removalError
+              ? "Не удалось удалить участника: " + removalError
+              : "Участник удалён из группы. История сообщений остальных участников сохранена.";
           }
         });
         item.append(removeButton);
@@ -5482,12 +5464,11 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       if (groupInviteLinkActions) groupInviteLinkActions.hidden = true;
       if (groupInviteLinkStatus) groupInviteLinkStatus.textContent = "";
     }
-    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice || !activeDeviceSession;
+    if (groupInviteLinkPanel) groupInviteLinkPanel.hidden = !result.isCreatorDevice;
     await refreshGroupInviteLinkInfo(conversationId);
     await refreshGroupJoinRequests(conversationId);
 
-    const canInvite = result.canInvite && result.isCreatorDevice &&
-      Boolean(mlsGroupManager && activeDeviceSession);
+    const canInvite = result.canInvite && result.isCreatorDevice;
     if (groupMemberAddForm) groupMemberAddForm.hidden = !canInvite;
     if (groupMemberAddSelect) {
       // Preserve a selection made just before this event-driven roster refresh
@@ -5575,7 +5556,7 @@ groupRenameForm?.addEventListener("submit", async (event) => {
   const conversation = activeConversation;
   const state = activeGroupMembersResult;
   if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
-      !activeDeviceSession || !groupRenameInput || groupRenameBusy) return;
+      !groupRenameInput || groupRenameBusy) return;
 
   const groupName = groupRenameInput.value.trim();
   const groupNameLength = Array.from(groupName).length;
@@ -5634,7 +5615,7 @@ groupDescriptionForm?.addEventListener("submit", async (event) => {
   const conversation = activeConversation;
   const state = activeGroupMembersResult;
   if (!conversation || conversation.kind !== "group" || !state?.canEditDetails ||
-      !activeDeviceSession || !groupDescriptionInput || groupDescriptionBusy) return;
+      !groupDescriptionInput || groupDescriptionBusy) return;
 
   const description = groupDescriptionInput.value.trim();
   if (Array.from(description).length > 280) {
@@ -5687,7 +5668,6 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const conversation = activeConversation;
   const state = activeGroupMembersResult;
-  const manager = mlsGroupManager;
   if (!conversation || conversation.kind !== "group" || !state?.canInvite ||
       !state.isCreatorDevice || !groupMemberAddSelect || groupMemberAddBusy) return;
 
