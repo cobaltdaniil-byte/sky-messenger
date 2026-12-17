@@ -2513,3 +2513,14 @@
 - Built APK SHA-256: `86d3d6cc0534b00a2119c4936de447505e697c5899c974a304f19e99d98a2e42`; artifact ID `16633870723`; this artifact used debug package suffix `.icetest2`.
 - Compared signing certificates against previous APK artifact `16628544850`: the two debug certificates differ. Android will not update one `.icetest2` install with the other, so do not ask the owner to overwrite/uninstall the existing test app or clear WebView/Keystore data.
 - The next APK test build receives a fresh isolated package suffix `.icetest3` and launcher label `SKY MESSENGER TEST`. It can install side-by-side with the previous test and production app. The separate package has separate app-local IndexedDB/Keystore namespace; user should log in normally as an additional device for MLS device-join testing.
+
+
+## 17 декабря 2026 — уточнение модели шифрования и порядка завершения продукта
+
+- Владелец уточнил: полного отказа от шифрования нет. Для веб-версии сохраняется облачная модель, аналогичная обычным Telegram Cloud Chats; сложный MLS/E2EE user-flow выводится из веб-сценария. HTTPS/TLS, шифрование содержимого при хранении и серверная возможность расшифровки остаются.
+- Проверен текущий код ветки `feature/web-bots-2026-12-17`: `src/client/main.ts` уже устанавливает `CLOUD_MESSAGE_MODE = true`; клиент отправляет гибридный envelope AES-256-GCM + RSA-OAEP-256; `src/messaging.ts` проверяет envelope, сохраняет его зашифрованным в `encrypted_messages` и расшифровывает при выдаче истории закрытым ключом VDS.
+- Следовательно, новый шифровальный протокол не изобретается. Нужно довести существующий cloud-mode до цельного пользовательского продукта, убрать MLS термины/ручные процедуры из веб-интерфейса и постепенно отключать мёртвые runtime-пути, не удаляя исторические таблицы/архивы и не затрагивая OPAQUE login.
+- Согласован порядок: сначала полностью завершить веб/PWA на собственном VDS, включая Stories и закрытое тестирование; только после этого переходить к полноценному нативному Android-приложению.
+- Создан документ `docs/WEB_COMPLETION_PLAN.md` с моделью доверия, Stories scope, безопасной аудиторией и этапами реализации.
+- Текущий VDS checkpoint остаётся `458825d866fbea197c2c08fd75e8296eeefdd298`; этот документальный коммит сам по себе не меняет опубликованную сборку.
+- Следующий кодовый шаг: реализовать Stories storage/API и тесты в текущей ветке; существующие чаты/аккаунты/база не сбрасываются. Не объявлять Stories готовыми до browser E2E и VDS deploy.
