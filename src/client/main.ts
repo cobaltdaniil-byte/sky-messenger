@@ -712,7 +712,7 @@ app.innerHTML = `
               <div class="admin-layout">
                 <aside class="admin-sidebar" aria-label="Навигация по админ-панели">
                   <div class="admin-sidebar-brand">
-                    <span class="admin-sidebar-mark" aria-hidden="true">S</span>
+                    <span class="admin-sidebar-mark" aria-hidden="true"><img src="/sky-brand-mark.svg" alt="" /></span>
                     <span class="admin-sidebar-brand-copy"><strong>SKY</strong><small>Управление</small></span>
                   </div>
                   <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Разделы администрирования">
