@@ -1,8 +1,28 @@
 export interface BotDirectoryEntry {
   botId: string;
+  username?: string | null;
   name: string;
   description: string;
   commands: string[];
+}
+
+export interface OwnedBotEntry {
+  id: string;
+  botId: string;
+  username: string;
+  name: string;
+  description: string;
+  status: "active" | "disabled" | "blocked";
+  commands: string[];
+  rateLimitPerMinute: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreatedBotResult {
+  ok: true;
+  bot: OwnedBotEntry;
+  token: string;
 }
 
 export interface BotChatSummary {
@@ -81,5 +101,27 @@ export const botsApi = {
       }),
     );
     return result.message;
+  },
+  async listMyBots(): Promise<OwnedBotEntry[]> {
+    const result = await request<{ ok: true; bots: OwnedBotEntry[] }>("/api/v1/my-bots");
+    return result.bots;
+  },
+  async createBot(input: {
+    name: string; username: string; description: string; commands: string[];
+  }): Promise<CreatedBotResult> {
+    return request<CreatedBotResult>("/api/v1/my-bots", post(input));
+  },
+  async updateBot(botId: string, changes: Partial<Pick<OwnedBotEntry, "name" | "username" | "description" | "commands" | "status">>): Promise<void> {
+    await request("/api/v1/my-bots/" + encodeURIComponent(botId), {
+      method: "PATCH",
+      body: JSON.stringify(changes),
+    });
+  },
+  async rotateBotToken(botId: string): Promise<string> {
+    const result = await request<{ ok: true; token: string }>(
+      "/api/v1/my-bots/" + encodeURIComponent(botId) + "/token/rotate",
+      post({}),
+    );
+    return result.token;
   },
 };
