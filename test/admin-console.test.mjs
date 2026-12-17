@@ -87,9 +87,9 @@ test("independent administrator bot creation does not require a messenger accoun
   assert.match(payload.token, /^[A-Za-z0-9_-]{43}$/u);
   const insert = env.writes.find(({ query }) => query.includes("INSERT INTO managed_bots"));
   assert.ok(insert, "managed bot record must be inserted");
-  assert.equal(insert.values[8], null,
+  assert.equal(insert.values[9], null,
     "independent admin identities must not be forced into the messenger accounts table");
-  assert.equal(insert.values[9], targetUuid,
+  assert.equal(insert.values[10], targetUuid,
     "created_by_admin_id must record the independent admin who actually created the bot");
   assert.ok(env.queries.some((query) => query.includes("INSERT INTO managed_bots")));
 });
