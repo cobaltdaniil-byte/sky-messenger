@@ -10,6 +10,7 @@ const css = readFileSync(join(assetsDir, cssFiles[0]), "utf8");
 const stylesSource = readFileSync(join(process.cwd(), "src/client/styles.css"), "utf8");
 const appSource = readFileSync(join(process.cwd(), "src/client/main.ts"), "utf8");
 const serviceWorkerSource = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
+const storiesSource = readFileSync(join(process.cwd(), "src/client/stories-ui.ts"), "utf8");
 const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8");
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
@@ -25,6 +26,9 @@ assert.ok(appSource.includes('id="main-search-toggle"') &&
 assert.ok(stylesSource.includes(".messenger-topbar:not(.search-open) > .messenger-search") &&
   stylesSource.includes(".messenger-topbar.search-open > .messenger-search"),
   "chat search field must stay hidden until the magnifier is pressed");
+assert.ok(storiesSource.includes('class="stories-refresh"') && storiesSource.includes('"story-create-plus"'),
+  "Stories must retain the simple refresh control and the plus-only creation affordance");
+assert.doesNotMatch(storiesSource, /обновить\s+фон/iu, "there must be no separate update-wallpaper control");
 assert.ok(appSource.includes('updateViaCache: "none"'), "PWA must bypass HTTP cache when updating the service worker");
 assert.ok(appSource.includes("registration.update()"), "PWA must check for service-worker updates on app start");
 assert.ok(serviceWorkerSource.includes("sky-static-v20"), "PWA cache generation must be bumped");
@@ -389,6 +393,8 @@ try {
             surfaces: {
               botConversation: background(".bot-conversation-preview"),
               botPrivacy: background(".bot-trust-note"),
+              botTabs: background(".bot-platform-tabs"),
+              botActiveTab: background(".bot-platform-tab.is-active"),
               botMessage: background(".bot-message"),
               botOwnMessage: background(".bot-message.is-mine"),
               botComposer: background(".bot-message-form"),
@@ -405,6 +411,7 @@ try {
               botPrivacy: color(".bot-trust-note"),
               groupTitle: color(".group-members-heading h4"),
               reportTitle: color(".user-report-panel h3"),
+              botTab: color(".bot-platform-tab.is-active"),
             },
           };
         }, theme);
