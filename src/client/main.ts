@@ -25,7 +25,7 @@ import {
 } from "./admin-console-api.js";
 import { createCoalescedAsyncRunner } from "./coalesced-async-runner.js";
 import { authApi } from "./auth-api.js";
-import { botsApi, type BotChatSummary, type BotDirectoryEntry, type BotChatMessage } from "./bots-api.js";
+import { botsApi, type BotChatSummary, type BotDirectoryEntry, type BotChatMessage, type OwnedBotEntry } from "./bots-api.js";
 import { adminAuthFlow } from "./admin-auth-flow.js";
 import { createIndexedDbAccountKeyStore } from "./account-key-store.js";
 import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-envelopes.js";
@@ -281,6 +281,40 @@ app.innerHTML = `
                 </div>
               </form>
               <p class="form-message group-create-status" id="group-create-status" role="status" aria-live="polite"></p>
+              <section class="bot-owner-studio" id="bot-owner-studio" hidden aria-label="Управление моими ботами">
+                <div class="bot-studio-heading">
+                  <div>
+                    <p class="eyebrow">BOTFATHER SKY</p>
+                    <h3>Мои боты</h3>
+                    <p>Создавай ботов, получай токен и подключай собственную программу через Bot API.</p>
+                  </div>
+                </div>
+                <form class="bot-create-form" id="bot-create-form">
+                  <label for="bot-create-name">Имя бота<input id="bot-create-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
+                  <label for="bot-create-username">Username<input id="bot-create-username" maxlength="32" pattern="[a-z][a-z0-9_]{0,28}bot" required autocomplete="off" placeholder="sky_helper_bot" /></label>
+                  <label for="bot-create-description">Описание<textarea id="bot-create-description" rows="2" maxlength="500" placeholder="Кратко расскажи, что умеет бот"></textarea></label>
+                  <label for="bot-create-commands">Команды через запятую<input id="bot-create-commands" maxlength="500" autocomplete="off" placeholder="start, help, status" /></label>
+                  <p class="privacy-note">Нужен уникальный username на латинице, который заканчивается на bot. Новый бот сразу появится в каталоге.</p>
+                  <button class="install-button" type="submit" id="bot-create-submit">Создать бота и получить токен</button>
+                </form>
+                <p class="form-message bot-owner-status" id="bot-owner-status" role="status" aria-live="polite"></p>
+                <section class="bot-token-reveal" id="bot-token-reveal" hidden aria-label="Токен бота">
+                  <strong>Токен бота — скопируй и сохрани</strong>
+                  <p>Он показывается только сейчас. SKY хранит только хеш токена. Не отправляй его другим людям и не публикуй в коде.</p>
+                  <code id="bot-token-value"></code>
+                  <div class="bot-token-actions">
+                    <button class="small-action" id="bot-token-copy" type="button">Скопировать токен</button>
+                    <button class="small-action" id="bot-token-hide" type="button">Скрыть</button>
+                  </div>
+                </section>
+                <div class="bot-owned-heading">
+                  <h4>Управление ботами</h4>
+                  <button class="small-action" id="my-bots-refresh" type="button">Обновить</button>
+                </div>
+                <div class="bot-owned-list" id="my-bots-list" aria-live="polite">
+                  <p class="empty-state">Загружаем твоих ботов…</p>
+                </div>
+              </section>
               <div id="conversation-list" class="messenger-list conversation-list" aria-live="polite">
                 <p class="empty-state">Загружаем переписки…</p>
               </div>
@@ -3328,6 +3362,20 @@ const userReportCategory = document.querySelector<HTMLSelectElement>("#user-repo
 const userReportDetails = document.querySelector<HTMLTextAreaElement>("#user-report-details");
 const userReportStatus = document.querySelector<HTMLElement>("#user-report-status");
 const conversationList = document.querySelector<HTMLElement>("#conversation-list");
+const botOwnerStudio = document.querySelector<HTMLElement>("#bot-owner-studio");
+const botCreateForm = document.querySelector<HTMLFormElement>("#bot-create-form");
+const botCreateName = document.querySelector<HTMLInputElement>("#bot-create-name");
+const botCreateUsername = document.querySelector<HTMLInputElement>("#bot-create-username");
+const botCreateDescription = document.querySelector<HTMLTextAreaElement>("#bot-create-description");
+const botCreateCommands = document.querySelector<HTMLInputElement>("#bot-create-commands");
+const botCreateSubmit = document.querySelector<HTMLButtonElement>("#bot-create-submit");
+const botOwnerStatus = document.querySelector<HTMLElement>("#bot-owner-status");
+const botTokenReveal = document.querySelector<HTMLElement>("#bot-token-reveal");
+const botTokenValue = document.querySelector<HTMLElement>("#bot-token-value");
+const botTokenCopy = document.querySelector<HTMLButtonElement>("#bot-token-copy");
+const botTokenHide = document.querySelector<HTMLButtonElement>("#bot-token-hide");
+const myBotsList = document.querySelector<HTMLElement>("#my-bots-list");
+const myBotsRefreshButton = document.querySelector<HTMLButtonElement>("#my-bots-refresh");
 const botDirectoryNote = document.querySelector<HTMLElement>("#bot-directory-note");
 const botConversationPreview = document.querySelector<HTMLElement>("#bot-conversation-preview");
 const botConversationBackButton = document.querySelector<HTMLButtonElement>("#bot-conversation-back");
@@ -3381,6 +3429,8 @@ const groupMemberAddSubmit = document.querySelector<HTMLButtonElement>("#group-m
 const chatCategoryButtons = [...document.querySelectorAll<HTMLButtonElement>("#chat-category-tabs [data-chat-category]")];
 let loadedBots: BotDirectoryEntry[] = [];
 let loadedBotChats: BotChatSummary[] = [];
+let loadedOwnedBots: OwnedBotEntry[] = [];
+let lastRevealedBotToken: string | null = null;
 let activeBotChat: BotChatSummary | null = null;
 let botMessagePollingTimer: number | null = null;
 let botDirectoryRefreshSequence = 0;
@@ -4449,6 +4499,91 @@ function renderContacts(contacts: ContactEntry[]): void {
 }
 
 
+
+function revealBotToken(token: string): void {
+  lastRevealedBotToken = token;
+  if (botTokenValue) botTokenValue.textContent = token;
+  if (botTokenReveal) {
+    botTokenReveal.hidden = false;
+    botTokenReveal.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  if (botOwnerStatus) botOwnerStatus.textContent = "Токен показан один раз. Сохрани его в менеджере секретов своей программы.";
+}
+
+function hideBotToken(): void {
+  lastRevealedBotToken = null;
+  if (botTokenValue) botTokenValue.textContent = "";
+  if (botTokenReveal) botTokenReveal.hidden = true;
+}
+
+function renderOwnedBots(bots: OwnedBotEntry[]): void {
+  if (!myBotsList) return;
+  myBotsList.replaceChildren();
+  if (bots.length === 0) {
+    appendText(myBotsList, "p", "У тебя пока нет ботов. Создай первого выше.", "empty-state");
+    return;
+  }
+  for (const bot of bots) {
+    const card = document.createElement("article");
+    card.className = "bot-owned-card";
+    const heading = document.createElement("div");
+    heading.className = "bot-owned-card-heading";
+    const identity = document.createElement("div");
+    appendText(identity, "strong", bot.name);
+    appendText(identity, "span", "@" + bot.username, "item-meta");
+    const state = appendText(
+      heading,
+      "span",
+      bot.status === "active" ? "Активен" : bot.status === "blocked" ? "Заблокирован" : "Выключен",
+      "bot-owner-state" + (bot.status === "active" ? " is-active" : ""),
+    );
+    heading.prepend(identity);
+    card.append(heading);
+    appendText(card, "p", bot.description || "Без описания.", "bot-owned-description");
+    appendText(card, "p", "ID: " + bot.botId + " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин", "item-meta");
+    if (bot.commands.length) appendText(card, "p", "Команды: " + bot.commands.map((command) => "/" + command).join(", "), "item-meta");
+    const actions = document.createElement("div");
+    actions.className = "bot-owned-actions";
+    if (bot.status !== "blocked") {
+      const toggle = appendText(
+        actions,
+        "button",
+        bot.status === "active" ? "Выключить" : "Включить",
+        "small-action",
+      ) as HTMLButtonElement;
+      toggle.type = "button";
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          await botsApi.updateBot(bot.id, { status: bot.status === "active" ? "disabled" : "active" });
+          await refreshBotSection();
+          if (botOwnerStatus) botOwnerStatus.textContent = "Статус бота обновлён.";
+        } catch (error) {
+          toggle.disabled = false;
+          if (botOwnerStatus) botOwnerStatus.textContent = publicError(error);
+        }
+      });
+      const rotate = appendText(actions, "button", "Перевыпустить токен", "small-action") as HTMLButtonElement;
+      rotate.type = "button";
+      rotate.addEventListener("click", async () => {
+        if (!window.confirm("Старый токен сразу перестанет работать. Перевыпустить токен бота?")) return;
+        rotate.disabled = true;
+        try {
+          const token = await botsApi.rotateBotToken(bot.id);
+          revealBotToken(token);
+          if (botOwnerStatus) botOwnerStatus.textContent = "Старый токен отозван. Обнови секрет в программе бота.";
+        } catch (error) {
+          if (botOwnerStatus) botOwnerStatus.textContent = publicError(error);
+        } finally {
+          rotate.disabled = false;
+        }
+      });
+    }
+    card.append(actions);
+    myBotsList.append(card);
+  }
+}
+
 async function refreshBotSection(): Promise<void> {
   if (!conversationList || !accountMasterKey || activeChatCategory !== "bots") return;
   ensureConversationListClickHandler();
@@ -4457,10 +4592,15 @@ async function refreshBotSection(): Promise<void> {
   const botListStatus = document.querySelector<HTMLElement>("#bot-list-status");
   if (botListStatus) botListStatus.textContent = "";
   try {
-    const [bots, chats] = await Promise.all([botsApi.listBots(), botsApi.listChats()]);
+    if (botOwnerStudio) botOwnerStudio.hidden = false;
+    const [bots, chats, ownedBots] = await Promise.all([
+      botsApi.listBots(), botsApi.listChats(), botsApi.listMyBots(),
+    ]);
     if (sequence !== botDirectoryRefreshSequence || activeChatCategory !== "bots") return;
     loadedBots = bots;
     loadedBotChats = chats;
+    loadedOwnedBots = ownedBots;
+    renderOwnedBots(loadedOwnedBots);
     if (bots.length === 0) {
       appendText(conversationList, "p", "Пока нет опубликованных ботов. Администратор должен создать и включить бота с правами чтения и отправки сообщений. Чтобы бот отвечал, его программа должна быть запущена.", "empty-state");
       return;
@@ -4489,9 +4629,9 @@ async function refreshBotSection(): Promise<void> {
       title.textContent = bot.name;
       const subtitle = document.createElement("span");
       subtitle.className = "item-meta";
-      subtitle.textContent = existingChat
-        ? "Бот · продолжить диалог"
-        : "Бот · начать общение";
+      subtitle.textContent = "@" + (bot.username || bot.botId) + (existingChat
+        ? " · продолжить диалог"
+        : " · начать общение");
       copy.append(title, subtitle);
       if (bot.description) {
         const description = document.createElement("span");
@@ -4509,6 +4649,46 @@ async function refreshBotSection(): Promise<void> {
     else appendText(conversationList, "p", "Не удалось загрузить каталог ботов. " + publicError(error), "empty-state");
   }
 }
+
+
+botCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!botCreateName || !botCreateUsername || !botCreateSubmit) return;
+  const name = botCreateName.value.trim();
+  const username = botCreateUsername.value.trim().replace(/^@/u, "");
+  const description = botCreateDescription?.value.trim() ?? "";
+  const commands = (botCreateCommands?.value ?? "").split(",").map((command) => command.trim()).filter(Boolean);
+  if (!name || !username) {
+    if (botOwnerStatus) botOwnerStatus.textContent = "Укажи имя и username бота.";
+    return;
+  }
+  botCreateSubmit.disabled = true;
+  if (botOwnerStatus) botOwnerStatus.textContent = "Создаём бота…";
+  try {
+    const result = await botsApi.createBot({ name, username, description, commands });
+    hideBotToken();
+    revealBotToken(result.token);
+    botCreateForm.reset();
+    await refreshBotSection();
+    if (botOwnerStatus) botOwnerStatus.textContent = "Бот @" + result.bot.username + " создан и опубликован в каталоге SKY.";
+  } catch (error) {
+    if (botOwnerStatus) botOwnerStatus.textContent = publicError(error);
+  } finally {
+    botCreateSubmit.disabled = false;
+  }
+});
+
+botTokenCopy?.addEventListener("click", async () => {
+  if (!lastRevealedBotToken) return;
+  try {
+    await navigator.clipboard.writeText(lastRevealedBotToken);
+    if (botOwnerStatus) botOwnerStatus.textContent = "Токен скопирован.";
+  } catch {
+    if (botOwnerStatus) botOwnerStatus.textContent = "Не удалось скопировать. Выдели токен и скопируй вручную.";
+  }
+});
+botTokenHide?.addEventListener("click", hideBotToken);
+myBotsRefreshButton?.addEventListener("click", () => void refreshBotSection());
 
 async function startBotConversation(botId: string): Promise<void> {
   if (!accountMasterKey) {
@@ -4669,6 +4849,7 @@ function setActiveChatCategory(category: "all" | "groups" | "bots"): void {
     groupCreateToggle?.setAttribute("aria-expanded", "false");
   }
   if (botDirectoryNote) botDirectoryNote.hidden = category !== "bots";
+  if (botOwnerStudio) botOwnerStudio.hidden = category !== "bots";
   if (category === "bots") {
     void refreshBotSection();
   } else {
