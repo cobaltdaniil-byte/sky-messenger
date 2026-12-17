@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - feature/vds-node-migration
+      - feature/web-bots-2026-12-17
     paths:
       - ".github/workflows/diagnose-vds-messaging.yml"
       - "scripts/diagnose-vds-group-list.mjs"
