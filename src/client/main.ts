@@ -3976,19 +3976,7 @@ async function refreshMessenger(): Promise<void> {
     if (activeConversation?.kind === "group" && !conversationPreview?.hidden) {
       await refreshGroupMembers(activeConversation.conversation_uuid);
     }
-    await openPendingGroupInvitesAutomatically(refreshSequence);
-    // Reconcile invitations that were already pending before this browser logged
-    // in or refreshed its chat list. The WebSocket may have opened before the
-    // device-scoped MLS manager was ready, so relying only on its "open" event
-    // leaves old creator-side invitations stuck at waiting_for_key_package.
-    // The queue skips the currently open group (handled by the active setup) and
-    // processes other groups serially without exposing MLS controls to the user.
-    if (mlsGroupManager && activeDeviceSession && groupConversationsAvailable) {
-      queueAllBackgroundGroupInvitations();
-    }
-    // Recover durable ciphertext outboxes after login/page reload. Retry timers are
-    // intentionally in-memory, but the queue itself survives in IndexedDB.
-    void retryLoadedMlsConversationOutboxes(true);
+    // Cloud group membership is account-scoped; no MLS invitation recovery runs here.
   } catch (error) {
     if (refreshSequence !== messengerRefreshSequence) return;
     if (contactList.childElementCount === 0) {
@@ -5267,32 +5255,9 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
     groupMemberAvatarVersions.set(conversationId, knownAvatarVersions);
     groupMemberVerified.set(conversationId, knownVerification);
     activeGroupRosterVerified = true;
-    const pendingInviteIsThisAccount = Boolean(
-      activeAccountPublicId && result.pendingInvite?.publicId === activeAccountPublicId,
-    );
-    activeGroupPendingRejoin = Boolean(
-      (pendingInviteIsThisAccount && !result.isJoinedDevice) ||
-      (result.isJoinedAccount && !result.isJoinedDevice),
-    );
-    if (result.isCreatorDevice) {
-      activeInvitationRole = "initiator";
-    } else if (pendingInviteIsThisAccount && result.isJoinedDevice) {
-      // An already-joined sibling device coordinates the new device's MLS leaf.
-      activeInvitationRole = "initiator";
-    } else if (pendingInviteIsThisAccount ||
-        (result.isJoinedAccount && !result.isJoinedDevice && result.pendingInvite === null)) {
-      // An invited account or an available sibling-device slot publishes its
-      // own KeyPackage. A different outstanding invite is serialized first.
-      activeInvitationRole = "recipient";
-    } else {
-      activeInvitationRole = null;
-    }
-    // The exact invitee can now queue a local draft; it becomes sendable over
-    // MLS only after the targeted Welcome updates activeMlsJoined.
-    updateMlsComposerAvailability(activeMlsJoined);
-    // Keep an unclaimed rejoin KeyPackage cached if an invite is cancelled;
-    // it remains valid until expiry and can be reused by the next invite.
-    // Successful Welcome acceptance clears this marker in the MLS sync path.
+    activeGroupPendingRejoin = false;
+    activeInvitationRole = null;
+    updateMlsComposerAvailability(true);
     if (activeConversation) activeConversation.group_name = result.groupName;
     if (conversationTitle) conversationTitle.textContent = result.groupName;
     if (conversationSubtitle) {
