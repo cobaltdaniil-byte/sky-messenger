@@ -1807,7 +1807,9 @@ async function runThreeUserPwaMessagingE2E(
       "Deleting a Story early must immediately remove it from viewers' feeds");
 
     stage.value = "publish a cropped encrypted photo Story from the gallery";
-    await pageA.locator("#stories-panel .story-create").click();
+    const ownStoryAdd = pageA.locator("#stories-rail button.story-bubble-add");
+    if (await ownStoryAdd.count()) await ownStoryAdd.click();
+    else await pageA.locator("#stories-panel .story-create").click();
     await pageA.locator(".story-composer-dialog").waitFor({ state: "visible", timeout: 10000 });
     const photoBase64 = await pageA.evaluate(() => {
       const canvas = document.createElement("canvas");
