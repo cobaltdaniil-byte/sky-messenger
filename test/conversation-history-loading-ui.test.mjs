@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
 test("cloud chat composer uses server-encrypted messages without an MLS handshake", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");

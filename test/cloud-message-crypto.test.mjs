@@ -103,7 +103,7 @@ test("cloud message envelopes reject malformed fields and unsupported keys", asy
 test("cloud messages accept the full supported length after UTF-8 and JSON expansion", async () => {
   const keys = createServerKeyPair();
   const keyId = await getCloudMessageKeyId(keys.publicKey);
-  const text = "\\u0800".repeat(12_000);
+  const text = "あ".repeat(12_000);
   const envelope = await encryptCloudMessage(
     keys.publicKey,
     keyId,
