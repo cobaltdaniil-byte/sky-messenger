@@ -110,7 +110,7 @@ const fixture = `<!doctype html>
                     <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
                   </header>
                   <main id="message-history"></main>
-                  <section id="group-members-panel" hidden></section>
+                  <section id="group-members-panel" class="group-members-panel" hidden><div class="group-members-heading"><h4>Участники группы</h4></div><div class="group-member-item"><strong>Участник</strong></div><form class="group-member-add-form"><label>Добавить участника</label></form></section>
                   <section id="mls-setup-panel" hidden></section>
                   <form id="mls-message-form">
                     <textarea id="mls-message-input" aria-label="Сообщение"></textarea>
@@ -127,10 +127,11 @@ const fixture = `<!doctype html>
                 <div class="contact-add-row"><input id="contact-sky-id"><button class="install-button" type="button">Найти</button></div>
               </form>
               <div id="contact-list" class="messenger-list contact-list"><p>Список контактов</p></div>
-              <section class="user-report-panel"><h3>Пожаловаться на пользователя</h3><p>Тестовый блок</p></section>
+              <section class="user-report-panel"><h3>Пожаловаться на пользователя</h3><p>Тестовый блок</p><form class="user-report-form"><label>Причина</label><input><textarea></textarea></form></section>
             </section>
             <section class="main-view" id="main-view-calls" data-main-view="calls" hidden>
               <div class="feature-placeholder"><h2>Звонки и конференции</h2><p>Тестовый блок</p></div>
+              <section class="calls-history-panel"><div class="call-history-item"><span class="call-history-icon">☎</span><div class="call-history-details"><strong class="call-history-name">Контакт</strong><span class="call-history-outcome">Входящий звонок</span><span class="call-history-time">12:30</span></div></div></section>
             </section>
             <section class="main-view" id="main-view-profile" data-main-view="profile" hidden>
               <div class="profile-heading"><h2>Настройки</h2></div>
@@ -138,6 +139,16 @@ const fixture = `<!doctype html>
               <section class="settings-privacy-panel"><h3>Конфиденциальность</h3></section>
               <section class="settings-session-panel"><h3>Сеанс на этом устройстве</h3></section>
             </section>
+            <section class="conversation-preview bot-conversation-preview" id="bot-conversation-preview" hidden>
+              <header class="conversation-header"><div class="conversation-heading-copy"><h3>BotFather</h3><p>Официальный помощник</p></div></header>
+              <p class="bot-trust-note">Этот чат не использует сквозное шифрование.</p>
+              <div class="bot-command-shortcuts"></div>
+              <div class="bot-message-history"><article class="bot-message"><p>Привет</p><small>BotFather</small></article><article class="bot-message is-mine"><p>Тест</p><small>Ты</small></article></div>
+              <form class="bot-message-form"></form>
+            </section>
+            <section class="sky-dialog-card" hidden><header class="sky-dialog-header"><h2>Профиль</h2></header><p class="sky-dialog-copy">Детали профиля</p></section>
+            <section class="profile-dialog-card" hidden><header class="profile-dialog-header"><h2>Профиль</h2></header></section>
+            <div class="profile-actions-menu" hidden><button type="button" class="profile-report-action">Пожаловаться</button></div>
           </div>
           <nav class="messenger-bottom-nav">
             <div class="rail-brand"><strong>SKY</strong></div>
@@ -363,20 +374,55 @@ try {
       }
       assert.equal(report.offenders.length, 0,
         `content escapes the phone viewport in ${mode} at ${width}px: ${JSON.stringify(report.offenders)}`);
-      for (const theme of ["light", "dark"]) {
+      for (const theme of ["light", "dark", "graphite"]) {
         const themeReport = await page.evaluate((selectedTheme) => {
           document.documentElement.dataset.theme = selectedTheme;
           const history = document.querySelector("#message-history");
           const send = document.querySelector(".mls-send-button");
+          const background = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
+          const color = (selector) => getComputedStyle(document.querySelector(selector)).color;
           return {
             background: getComputedStyle(history).backgroundImage,
             sendBackground: getComputedStyle(send).backgroundImage,
             dove: send.querySelector("img")?.getAttribute("src"),
             sendSize: Math.round(send.getBoundingClientRect().width),
+            surfaces: {
+              botConversation: background(".bot-conversation-preview"),
+              botPrivacy: background(".bot-trust-note"),
+              botMessage: background(".bot-message"),
+              botOwnMessage: background(".bot-message.is-mine"),
+              botComposer: background(".bot-message-form"),
+              conversationHeader: background(".conversation-header"),
+              groupMembers: background(".group-members-panel"),
+              groupMember: background(".group-member-item"),
+              calls: background(".calls-history-panel"),
+              callItem: background(".call-history-item"),
+              userReport: background(".user-report-panel"),
+              profileDialog: background(".profile-dialog-card"),
+              profileMenu: background(".profile-actions-menu"),
+            },
+            text: {
+              botPrivacy: color(".bot-trust-note"),
+              groupTitle: color(".group-members-heading h4"),
+              reportTitle: color(".user-report-panel h3"),
+            },
           };
         }, theme);
-        assert.ok(themeReport.background.includes(theme === "dark" ? "chat-bg-dark.svg" : "chat-bg-light.svg"),
-          `${theme} chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
+        if (theme === "light") {
+          assert.ok(themeReport.background.includes("chat-bg-light.svg"),
+            `light chat wallpaper is not applied at ${width}px: ${JSON.stringify(themeReport)}`);
+        } else {
+          assert.equal(themeReport.background, "none",
+            `${theme} chat history must use the solid selected palette instead of an unrelated wallpaper at ${width}px`);
+          for (const [surface, color] of Object.entries(themeReport.surfaces)) {
+            assert.notEqual(color, "rgb(255, 255, 255)",
+              `${theme} ${surface} surface is still white at ${width}px: ${JSON.stringify(themeReport)}`);
+          }
+          for (const [element, color] of Object.entries(themeReport.text)) {
+            assert.notEqual(color, "rgb(0, 0, 0)",
+              `${theme} ${element} text lost its theme contrast at ${width}px: ${JSON.stringify(themeReport)}`);
+          }
+        }
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
         assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
