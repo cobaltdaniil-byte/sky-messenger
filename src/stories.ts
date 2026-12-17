@@ -58,8 +58,12 @@ function allowedContentType(kind: unknown, contentType: unknown): contentType is
   return kind === "text" && contentType === "text/plain";
 }
 
+function hasJpegSignature(bytes: Uint8Array): boolean {
+  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
 function hasImageSignature(bytes: Uint8Array): boolean {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+  if (hasJpegSignature(bytes)) return true;
   if (bytes.length >= 8 &&
       bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
       bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return true;
@@ -118,6 +122,11 @@ async function getEligibleAudience(
       AND NOT EXISTS (
         SELECT 1 FROM admin_principals principal
         WHERE principal.opaque_user_identifier = target.account_uuid
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM story_exclusions exclusion
+        WHERE exclusion.author_account_uuid = ?
+          AND exclusion.excluded_account_uuid = target.account_uuid
       )
       AND NOT EXISTS (
         SELECT 1 FROM contact_requests blocked
@@ -454,7 +463,7 @@ export async function handleStoriesRequest(
         myReaction: row.my_reaction ?? null,
         viewerCount: row.viewer_count === null ? null : Number(row.viewer_count),
         contentUrl: "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/content",
-        thumbnailUrl: row.story_kind === "text" ? null :
+        thumbnailUrl: row.story_kind !== "video" ? null :
           "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/thumbnail",
       })),
     });
@@ -545,8 +554,8 @@ export async function handleStoriesRequest(
     if (!env.MESSAGE_ENCRYPTION_PRIVATE_KEY || !env.MESSAGE_ENCRYPTION_PUBLIC_KEY) {
       return json({ error: "story_encryption_unavailable", message: "Загрузка историй временно недоступна." }, 503);
     }
-    if (kind === "photo" && body.thumbnailEnvelope !== undefined && body.thumbnailEnvelope !== null) {
-      return json({ error: "unexpected_story_thumbnail", message: "Для фотографии миниатюра не требуется." }, 400);
+    if (kind !== "video" && body.thumbnailEnvelope !== undefined && body.thumbnailEnvelope !== null) {
+      return json({ error: "unexpected_story_thumbnail", message: "Миниатюра используется только для видео." }, 400);
     }
 
     let eligibleAudience: string[] = [];
@@ -564,6 +573,7 @@ export async function handleStoriesRequest(
     let contentBytes: Uint8Array | null = null;
     let thumbnailBytes: Uint8Array | null = null;
     let captionBytes: Uint8Array | null = null;
+    let contentByteSize = 0;
     try {
       contentBytes = await decryptCloudMedia(
         env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
@@ -571,6 +581,7 @@ export async function handleStoriesRequest(
         { storyId: body.storyId, authorAccountUuid: account.accountUuid, assetKind: "content" },
         body.contentEnvelope,
       );
+      contentByteSize = contentBytes.byteLength;
       if (kind === "photo" && !hasImageSignature(contentBytes)) {
         return json({ error: "invalid_story_media", message: "Файл не похож на поддерживаемую фотографию." }, 400);
       }
@@ -588,7 +599,7 @@ export async function handleStoriesRequest(
           { storyId: body.storyId, authorAccountUuid: account.accountUuid, assetKind: "thumbnail" },
           body.thumbnailEnvelope,
         );
-        if (!hasImageSignature(thumbnailBytes)) {
+        if (!hasJpegSignature(thumbnailBytes)) {
           return json({ error: "invalid_story_thumbnail", message: "Миниатюра истории повреждена." }, 400);
         }
       }
@@ -638,7 +649,7 @@ export async function handleStoriesRequest(
         body.thumbnailEnvelope ? JSON.stringify(body.thumbnailEnvelope) : null,
         body.captionEnvelope ? JSON.stringify(body.captionEnvelope) : null,
         audienceMode,
-        Number(body.contentEnvelope.ciphertext.length),
+        contentByteSize,
         now,
         expiresAt,
       ),
@@ -678,6 +689,27 @@ export async function handleStoriesRequest(
   const action = storyMatch[2] ?? "";
   const story = await loadAccessibleStory(env, account.accountUuid, storyId, now);
   if (!story) return json({ error: "story_not_found", message: "История недоступна или срок её действия истёк." }, 404);
+
+  if (action === "caption" && request.method === "GET") {
+    if (!story.caption_envelope_json) return json({ error: "story_caption_not_found" }, 404);
+    let bytes: Uint8Array | null = null;
+    try {
+      bytes = await decryptStoryAsset(env, story, "caption");
+      if (!bytes) return json({ error: "story_encryption_unavailable" }, 503);
+      const caption = decodeStoryText(bytes, 500);
+      if (!caption) return json({ error: "story_caption_invalid" }, 503);
+      return new Response(caption, { status: 200, headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+      } });
+    } catch {
+      return json({ error: "story_decryption_failed" }, 503);
+    } finally {
+      bytes?.fill(0);
+    }
+  }
 
   if ((action === "content" || action === "thumbnail") && request.method === "GET") {
     const assetKind = action === "content" ? "content" : "thumbnail";
@@ -756,10 +788,10 @@ export async function handleStoriesRequest(
     if (story.author_account_uuid !== account.accountUuid) {
       return json({ error: "story_delete_forbidden" }, 403);
     }
+    const audience = await getStoryAudienceAccounts(env, storyId, account.accountUuid, story.audience_mode);
     await env.DB.prepare(
       "DELETE FROM stories WHERE story_uuid = ? AND author_account_uuid = ?",
     ).bind(storyId, account.accountUuid).run();
-    const audience = await getStoryAudienceAccounts(env, storyId, account.accountUuid, story.audience_mode);
     await publishStoryChanged(env, audience, storyId, now);
     return json({ ok: true, deleted: true });
   }
