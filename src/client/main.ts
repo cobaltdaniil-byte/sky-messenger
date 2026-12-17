@@ -291,7 +291,7 @@ app.innerHTML = `
                 </div>
                 <form class="bot-create-form" id="bot-create-form">
                   <label for="bot-create-name">Имя бота<input id="bot-create-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
-                  <label for="bot-create-username">Username<input id="bot-create-username" maxlength="32" pattern="[a-z][a-z0-9_]{0,28}bot" required autocomplete="off" placeholder="sky_helper_bot" /></label>
+                  <label for="bot-create-username">Username<input id="bot-create-username" maxlength="32" pattern="[a-z][a-z0-9_]{1,28}bot" required autocomplete="off" placeholder="sky_helper_bot" /></label>
                   <label for="bot-create-description">Описание<textarea id="bot-create-description" rows="2" maxlength="500" placeholder="Кратко расскажи, что умеет бот"></textarea></label>
                   <label for="bot-create-commands">Команды через запятую<input id="bot-create-commands" maxlength="500" autocomplete="off" placeholder="start, help, status" /></label>
                   <p class="privacy-note">Нужен уникальный username на латинице, который заканчивается на bot. Новый бот сразу появится в каталоге.</p>
