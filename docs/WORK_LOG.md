@@ -2676,3 +2676,13 @@
 - Мобильный тест обновлён под утверждённые SKY, голубя v17, favicon blue-purple, общий sky-brand-mark.svg и Service Worker cache v22; его тестовая fixture использует ту же структуру шапки и rail-brand, что и реальный интерфейс.
 - Исправляющий коммит: e5d920bc28f295059e1d1b81d230ec3d007a6eab. Повторный VDS Node validation run 50142241349 создан; результат ещё ожидается.
 - VDS deployment не выполнялся до зелёного mobile regression. Ветка feature/web-bots-2026-12-17; main и Android не менялись.
+
+
+- 17 декабря 2026 — SKY branding published to VDS:
+  - Final branding/mobile validation: VDS Node validation run 50142241349 — SUCCESS on code commit e5d920bc28f295059e1d1b81d230ec3d007a6eab. Passed TypeScript, unit/PostgreSQL tests, SQLite migration checks, PostgreSQL schema/import/idempotency checks, PWA build, three-user Chromium E2E and mobile layout regression at phone widths.
+  - VDS deployment run 50142883014 — SUCCESS on application commit d5073130a572ff9b920490a505ada1a054476caa. Public URL: https://msg.cobaltinc.ru/.
+  - Before schema application, a protected PostgreSQL custom-format backup was created and verified with pg_restore --list: /var/backups/sky-messenger/pre-migration-20261217T195101Z-d5073130.dump (851133 bytes).
+  - Post-deploy database checks: MIGRATIONS=40, SECURITY_TRIGGERS=58, ACCOUNTS=5. Existing accounts and conversations were preserved; no reset, truncate or D1 import was performed.
+  - Deployment output confirmed STATIC_CACHE_POLICY_OK, TURN_AUTHENTICATED_RELAY_TEST=passed and DEPLOYMENT_OK https://msg.cobaltinc.ru/.
+  - Published SKY brand: original send-button dove silhouette adapted into the selected white-on-blue/purple identity; shared mark used in web/PWA auth, header, navigation, admin brand and send button; favicon and PWA SVG icons/manifest/cache updated.
+  - Work remained limited to web/PWA and project documentation in feature/web-bots-2026-12-17. main, Android native source, server logic and account/message data were not edited by this branding change.
