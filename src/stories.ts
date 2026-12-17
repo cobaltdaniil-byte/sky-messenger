@@ -93,6 +93,51 @@ function decodeStoryText(bytes: Uint8Array, maximumCharacters: number): string |
   return normalized;
 }
 
+/**
+ * Captions written before presentation metadata existed are plain UTF-8.
+ * New captions are versioned JSON inside the same encrypted media envelope.
+ * Return a canonical string for either form; never expose or store plaintext.
+ */
+function decodeStoryCaption(bytes: Uint8Array): string | null {
+  let value: string;
+  try {
+    value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+  const normalized = value.normalize("NFC").trim();
+  if (!normalized || normalized.length > 1_200 ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(normalized)) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(normalized);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      if (record.version === 1) {
+        if (typeof record.text !== "string" ||
+            Array.from(record.text.normalize("NFC")).length > 500 ||
+            /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(record.text) ||
+            !["top", "center", "bottom"].includes(String(record.position)) ||
+            !["small", "normal", "large"].includes(String(record.size)) ||
+            !["none", "blue", "violet", "dark", "sunset", "green"].includes(String(record.background))) {
+          return null;
+        }
+        return JSON.stringify({
+          version: 1,
+          text: record.text.normalize("NFC").trim(),
+          position: record.position,
+          size: record.size,
+          background: record.background,
+        });
+      }
+    }
+  } catch {
+    // Older captions are plain text and may contain JSON punctuation.
+  }
+
+  return Array.from(normalized).length <= 500 ? normalized : null;
+}
+
 async function consumeStoryCreateLimit(accountUuid: string, env: Env, now: number): Promise<boolean> {
   if (!env.DB) throw new Error("story_rate_limit_database_unavailable");
   const subjectHash = await sha256Base64Url("sky-story-create-v1:" + accountUuid);
@@ -649,7 +694,7 @@ export async function handleStoriesRequest(
           { storyId: body.storyId, authorPublicId: account.publicId, assetKind: "caption" },
           body.captionEnvelope,
         );
-        if (!decodeStoryText(captionBytes, 500)) {
+        if (!decodeStoryCaption(captionBytes)) {
           return json({ error: "invalid_story_caption", message: "Подпись не должна превышать 500 символов." }, 400);
         }
       }
@@ -736,7 +781,7 @@ export async function handleStoriesRequest(
     try {
       bytes = await decryptStoryAsset(env, story, "caption");
       if (!bytes) return json({ error: "story_encryption_unavailable" }, 503);
-      const caption = decodeStoryText(bytes, 500);
+      const caption = decodeStoryCaption(bytes);
       if (!caption) return json({ error: "story_caption_invalid" }, 503);
       return new Response(caption, { status: 200, headers: {
         "Content-Type": "text/plain; charset=utf-8",
