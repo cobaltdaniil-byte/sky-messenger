@@ -1114,31 +1114,18 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }, 201);
   }
 
-  const groupInviteLinksMatch = path.match(/^conversations\/([0-9a-f-]+)\/invite-links$/i);
+  const groupInviteLinksMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/invite-links$/i);
   if (groupInviteLinksMatch && validUuid(groupInviteLinksMatch[1])) {
     const conversationId = groupInviteLinksMatch[1].toLowerCase();
-    if (!account.deviceId) {
-      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
-    }
     const creator = await env.DB.prepare(`
-      SELECT 1 AS ok
+      SELECT group_info.created_by_device_uuid
       FROM conversations c
       INNER JOIN conversation_groups group_info
         ON group_info.conversation_uuid = c.conversation_uuid
-      INNER JOIN conversation_group_devices joined
-        ON joined.conversation_uuid = c.conversation_uuid
-       AND joined.account_uuid = c.created_by
-       AND joined.device_uuid = group_info.created_by_device_uuid
-      INNER JOIN account_devices device
-        ON device.device_uuid = group_info.created_by_device_uuid
-       AND device.account_uuid = c.created_by
-       AND device.revoked_at IS NULL
       WHERE c.conversation_uuid = ? AND c.kind = 'group'
-        AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-    `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>();
-    if (!creator) {
-      return json({ error: "group_creator_device_required", message: "Управлять ссылками может только исходное активное устройство создателя группы." }, 403);
-    }
+        AND c.created_by = ?
+    `).bind(conversationId, account.accountUuid).first<{ created_by_device_uuid: string }>();
+    if (!creator) return json({ error: "group_creator_required" }, 403);
     if (request.method === "GET") {
       const current = await env.DB.prepare(`
         SELECT invite_link_uuid, created_at, expires_at, uses_count, max_uses
@@ -1183,68 +1170,43 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             (invite_link_uuid, conversation_uuid, token_digest,
              created_by_account_uuid, created_by_device_uuid,
              created_at, expires_at, max_uses)
-          SELECT ?, ?, ?, ?, ?, ?, ?, 100
-          WHERE EXISTS (
-            SELECT 1 FROM conversations c
-            INNER JOIN conversation_groups group_info
-              ON group_info.conversation_uuid = c.conversation_uuid
-            INNER JOIN conversation_group_devices joined
-              ON joined.conversation_uuid = c.conversation_uuid
-             AND joined.account_uuid = c.created_by
-             AND joined.device_uuid = group_info.created_by_device_uuid
-            INNER JOIN account_devices device
-              ON device.device_uuid = group_info.created_by_device_uuid
-             AND device.account_uuid = c.created_by
-             AND device.revoked_at IS NULL
-            WHERE c.conversation_uuid = ? AND c.kind = 'group'
-              AND c.created_by = ? AND group_info.created_by_device_uuid = ?
-          )
+          SELECT ?, ?, ?, ?, group_info.created_by_device_uuid, ?, ?, 100
+          FROM conversations c
+          INNER JOIN conversation_groups group_info
+            ON group_info.conversation_uuid = c.conversation_uuid
+          WHERE c.conversation_uuid = ? AND c.kind = 'group'
+            AND c.created_by = ?
         `).bind(
           linkId, conversationId, tokenDigest,
-          account.accountUuid, account.deviceId,
-          now, expiresAt, conversationId, account.accountUuid, account.deviceId,
+          account.accountUuid, now, expiresAt,
+          conversationId, account.accountUuid,
         ),
       ]);
       if (results[1]?.meta.changes !== 1) {
         return json({ error: "group_invite_link_create_failed", message: "Не удалось создать ссылку. Обнови страницу и повтори попытку." }, 409);
       }
     } catch {
-      return json({ error: "group_invite_link_unavailable", message: "Сначала необходимо применить миграцию приглашений по ссылке." }, 503);
+      return json({ error: "group_invite_link_unavailable", message: "Не удалось создать ссылку-приглашение." }, 503);
     }
     const inviteUrl = new URL(request.url).origin + "/#join=" + token;
     return json({ ok: true, inviteLinkId: linkId, inviteUrl, expiresAt, maxUses: 100 }, 201);
   }
 
-  const groupInviteLinkRevokeMatch = path.match(/^conversations\/([0-9a-f-]+)\/invite-links\/([0-9a-f-]+)$/i);
+  const groupInviteLinkRevokeMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/invite-links\\/([0-9a-f-]+)$/i);
   if (groupInviteLinkRevokeMatch && validUuid(groupInviteLinkRevokeMatch[1]) && validUuid(groupInviteLinkRevokeMatch[2])) {
     const conversationId = groupInviteLinkRevokeMatch[1].toLowerCase();
     const inviteLinkId = groupInviteLinkRevokeMatch[2].toLowerCase();
     if (request.method !== "DELETE") return json({ error: "method_not_allowed" }, 405);
-    if (!account.deviceId || !(await member(env, conversationId, account.accountUuid))) {
-      return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
-    }
     const result = await env.DB.prepare(`
       UPDATE conversation_group_invite_links
       SET revoked_at = COALESCE(revoked_at, ?)
-      WHERE invite_link_uuid = ?
-        AND conversation_uuid = ?
-        AND revoked_at IS NULL
+      WHERE invite_link_uuid = ? AND conversation_uuid = ? AND revoked_at IS NULL
         AND EXISTS (
           SELECT 1 FROM conversations c
-          INNER JOIN conversation_groups group_info
-            ON group_info.conversation_uuid = c.conversation_uuid
-          INNER JOIN conversation_group_devices joined
-            ON joined.conversation_uuid = c.conversation_uuid
-           AND joined.account_uuid = c.created_by
-           AND joined.device_uuid = group_info.created_by_device_uuid
-          INNER JOIN account_devices device
-            ON device.device_uuid = group_info.created_by_device_uuid
-           AND device.account_uuid = c.created_by
-           AND device.revoked_at IS NULL
-          WHERE c.conversation_uuid = ? AND c.kind = 'group'
-            AND c.created_by = ? AND group_info.created_by_device_uuid = ?
+          WHERE c.conversation_uuid = conversation_group_invite_links.conversation_uuid
+            AND c.kind = 'group' AND c.created_by = ?
         )
-    `).bind(Date.now(), inviteLinkId, conversationId, conversationId, account.accountUuid, account.deviceId).run();
+    `).bind(Date.now(), inviteLinkId, conversationId, account.accountUuid).run();
     if (result.meta.changes !== 1) {
       return json({ error: "group_invite_link_not_found", message: "Активная ссылка не найдена." }, 404);
     }
