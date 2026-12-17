@@ -1270,7 +1270,6 @@ const mainSearchToggle = document.querySelector<HTMLButtonElement>("#main-search
 const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
 const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
 const botRailButton = document.querySelector<HTMLButtonElement>("[data-rail-bots]");
-const contactAddOpenButton = document.querySelector<HTMLButtonElement>("#contact-add-open");
 const chatListTitle = document.querySelector<HTMLElement>("#chat-list-title");
 const chatListSubtitle = document.querySelector<HTMLElement>("#chat-list-subtitle");
 const botCommandShortcuts = document.querySelector<HTMLElement>("#bot-command-shortcuts");
