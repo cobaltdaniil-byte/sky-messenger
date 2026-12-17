@@ -269,8 +269,10 @@ app.innerHTML = `
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
                 <button class="small-action group-create-toggle" id="group-create-toggle"
-                  type="button" aria-expanded="false" aria-controls="group-create-form"
-                  disabled hidden>Создать группу</button>
+                  type="button" aria-label="Создать группу" title="Создать группу"
+                  aria-expanded="false" aria-controls="group-create-form" disabled hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
               </div>
               <form class="group-create-form group-link-join-form" id="group-link-join-form" hidden>
                 <strong>Приглашение в группу</strong>
@@ -4164,6 +4166,27 @@ const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-messag
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 
+function bindEnterToSubmit(
+  input: HTMLTextAreaElement | null,
+  form: HTMLFormElement | null,
+): void {
+  if (!input || !form) return;
+  input.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.repeat
+    ) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
+}
+
+bindEnterToSubmit(mlsMessageInput, mlsMessageForm);
+bindEnterToSubmit(botMessageInput, botMessageForm);
+
 function setMlsMessageStatus(
   message: string,
   tone: "info" | "error" = "info",
@@ -4300,7 +4323,9 @@ function updateGroupCreationControls(): void {
   if (groupCreateToggle) {
     groupCreateToggle.disabled =
       !groupConversationsAvailable || !activeDeviceSession || groupCreationBusy;
-    groupCreateToggle.textContent = pending ? "Продолжить создание группы" : "Создать группу";
+    const label = pending ? "Продолжить создание группы" : "Создать группу";
+    groupCreateToggle.setAttribute("aria-label", label);
+    groupCreateToggle.title = label;
   }
   if (!groupCreateMember || !groupCreateSubmit) return;
 
