@@ -2667,3 +2667,12 @@
 - Кодовые коммиты: d799abe8110a0de2ffae7771fca8efd1305f4e9a, 137050361def5aeace95cfa6951e4ee034b86abb, b8db08b6c181ddb5b1f17f02bd73111618511a87, e39f26d175d6cc55b1b1c7fed2de314a6f0ab83d, 57d9878e2e212e3fa2408221e5db4f2c14d1406a.
 - На последнем этапе контрольный workflow VDS Node validation 50140386049 (head e39f26d175d6cc55b1b1c7fed2de314a6f0ab83d) успешно завершил TypeScript, unit/PostgreSQL tests, SQLite migrations, PostgreSQL migration/invariant checks, guarded import/idempotency и PWA build; трёхпользовательский E2E и mobile layout ещё выполнялись на момент записи. Проверка последнего commit с заменой знака в admin panel поставлена GitHub Actions в очередь; её результат фиксировать отдельно.
 - Deployment на VDS на момент этой записи не выполнялся. Ветка не помечена [deploy-vds]; production пока не объявлять обновлённым. Следующий шаг — дождаться полной регрессии на финальном commit, затем выполнить одобренную публикацию веб-версии и проверить DEPLOYMENT_OK/HTTPS.
+
+
+## 2026-12-17 — Актуализация mobile regression после возврата SKY
+
+- Первый полный CI на брендовом коммите подтвердил TypeScript, unit/PostgreSQL tests, SQLite migrations, PostgreSQL schema/invariants, import/idempotency, PWA build и трёхпользовательский E2E как SUCCESS.
+- Единственный failure был в scripts/test-mobile-layout.mjs: тест всё ещё ожидал KOBA, favicon K-mark, ресурс sky-send-dove-v16.svg и cache v21. Это устаревшие проверки, а не ошибка веб-интерфейса.
+- Мобильный тест обновлён под утверждённые SKY, голубя v17, favicon blue-purple, общий sky-brand-mark.svg и Service Worker cache v22; его тестовая fixture использует ту же структуру шапки и rail-brand, что и реальный интерфейс.
+- Исправляющий коммит: e5d920bc28f295059e1d1b81d230ec3d007a6eab. Повторный VDS Node validation run 50142241349 создан; результат ещё ожидается.
+- VDS deployment не выполнялся до зелёного mobile regression. Ветка feature/web-bots-2026-12-17; main и Android не менялись.
