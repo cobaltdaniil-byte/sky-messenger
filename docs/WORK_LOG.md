@@ -2563,3 +2563,6 @@
 
 
 - Расположение текущего сеанса уточнено после browser E2E: кнопка выхода показывается на первом экране аккаунта, сразу после карточки профиля; панель устройств остаётся отдельной вкладкой.
+
+
+- CI E2E aligned with settings IA: backup UI is verified after navigating Profile → «Данные и память», rather than expecting it on the profile landing page. The production backup behavior and endpoint assertions remain unchanged.
