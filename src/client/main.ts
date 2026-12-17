@@ -37,6 +37,7 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
 import { encryptCloudMessage } from "../cloud-message-crypto.js";
+import { mountStoriesUI } from "./stories-ui.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
@@ -1506,8 +1507,13 @@ function openLiveEventsSocket(): void {
     }
 
     if ((value.type !== "message.created" && value.type !== "conversation.changed" &&
-         value.type !== "receipt.updated") ||
+         value.type !== "receipt.updated" && value.type !== "stories.changed") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
+
+    if (value.type === "stories.changed") {
+      void storiesUI.refresh();
+      return;
+    }
 
     if (value.type === "receipt.updated") {
       if (typeof value.conversationId === "string" &&
@@ -1830,6 +1836,7 @@ function showAdminAccount(name: string, role: "owner" | "admin" | "moderator" | 
 }
 
 function showAccount(name: string, id: string, message: string, role: "owner" | "admin" | "moderator" | "support" | "user" = "user", verified = false): void {
+  storiesUI.setAccount(role === "user" ? id : null);
   if (tabList) tabList.hidden = true;
   for (const panel of Object.values(panels)) if (panel) panel.hidden = true;
   if (adminSetupPanel) adminSetupPanel.hidden = true;
@@ -8332,6 +8339,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   mlsGroupManager = null;
   accountMasterKey = null;
   activeAccountPublicId = null;
+  storiesUI.setAccount(null);
   activeAccountRole = "user";
   if (adminNavButton) adminNavButton.hidden = true;
   recoveryProofAllowsLocalDrafts = false;
@@ -8406,6 +8414,23 @@ window.addEventListener("pagehide", () => {
   mlsGroupManager = null;
   clearRestoredHistoryMessages();
   if (historyBackupStatus) historyBackupStatus.textContent = "";
+});
+
+const storiesUI = mountStoriesUI(storiesPanel, {
+  onReply: async (publicId, text) => {
+    const opened = await messagingApi.openDirect(publicId);
+    await refreshMessenger();
+    const conversation = loadedConversations.find((entry) =>
+      entry.kind === "direct" &&
+      entry.conversation_uuid === opened.conversationId,
+    );
+    if (!conversation) throw new Error("Не удалось открыть личный чат для ответа на историю.");
+    await openConversation(conversation);
+    if (text && mlsMessageInput) {
+      mlsMessageInput.value = text;
+      mlsMessageInput.focus();
+    }
+  },
 });
 
 void bootstrapApplication();
