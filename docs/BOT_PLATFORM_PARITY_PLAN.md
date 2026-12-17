@@ -5,7 +5,7 @@
 ## Current baseline (verified in source)
 
 - Public bot catalogue; explicit Start operation; separate bot chats.
-- Account-owned bot creation, unique username ending in `bot`, description and command-name metadata.
+- Account-owned bot creation through a guided BotFather chat (`/newbot`), private/public visibility, unique username ending in `bot`, description and command-name metadata. `/mybots`, `/help`, `/cancel`, one-time token display and copy are supported.
 - One-time bot token, token rotation, enable/disable, and owner management.
 - Bot HTTP API with long-polling updates, acknowledgements, idempotent text replies.
 - Bot chat messages stored outside ordinary private/group conversation tables.
@@ -18,7 +18,7 @@ This is a working text/polling MVP, not Telegram Bot API parity.
 | Area | Target user-visible / API capability | Current state |
 |---|---|---|
 | Discovery | Searchable catalogue, bot profile, avatar/about, command list, Start/restart | Catalogue exists; profile/search/avatar still incomplete |
-| Bot management | BotFather-style create, rename, username/about, command scope, privacy, token revoke/rotate, delete/archive, logs | Create/status/token/limited metadata update available; UX and lifecycle incomplete |
+| Bot management | BotFather-style create, rename, username/about, command scope, privacy, token revoke/rotate, delete/archive, logs | Guided `/newbot` and `/mybots` chat flow, private/public access, owner profile/command editing, enable/disable and one-time token rotation are implemented. Delete/archive, command scopes, logs and other lifecycle actions remain incomplete |
 | Bot chat | Slash-command menu, command suggestions, reply keyboards, inline keyboards, callback queries, edit/delete bot messages | Command quick-insert chips only; keyboards/callbacks/edit/delete not implemented |
 | Attachments | Photos, videos, documents, audio, voice, stickers, locations, contacts, files | Not implemented |
 | Delivery | Long polling and webhook delivery, retry/backoff, update offset, delivery diagnostics | Polling + ack; no webhook or operator diagnostics |
@@ -31,7 +31,7 @@ This is a working text/polling MVP, not Telegram Bot API parity.
 
 ## Implementation order
 
-1. **User experience foundation:** distinct Catalogue / My dialogs / My bots views, readable bot profiles, clear Start state, command presentation and a clean BotFather management area.
+1. **User experience foundation:** distinct Catalogue / My dialogs / My bots views, readable bot profiles, clear Start state, command presentation and a clean BotFather management area. The guided `/newbot` / `/mybots` conversation and curated public listing are now implemented in this branch; searchable profiles and avatars remain open.
 2. **Bot API contract v2:** typed update envelope, update offsets, long polling, optional webhooks, delivery retry and idempotency guarantees.
 3. **Interactive chat:** slash-command suggestions, reply keyboard and inline keyboard/callback query round-trip.
 4. **Media:** secure upload/download and typed media updates for photo/video/document/audio/voice/sticker/location/contact.
