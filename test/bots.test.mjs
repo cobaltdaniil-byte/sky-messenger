@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleBotRequest } from "../.test-build/src/bots.js";
+import { sha256Base64Url } from "../.test-build/src/auth/encoding.js";
 
 const ORIGIN = "https://sky.example";
 const USER_COOKIE = "__Host-sky_session=" + "U".repeat(43);
-const BOT_TOKEN = "skybot_" + "A".repeat(40);
+const BOT_TOKEN = "A".repeat(43);
 const BOT_UUID = "11111111-1111-4111-8111-111111111111";
 const USER_UUID = "22222222-2222-4222-8222-222222222222";
 const CHAT_UUID = "33333333-3333-4333-8333-333333333333";
@@ -57,19 +58,20 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             };
           }
           if (sql.includes("FROM managed_bots") && sql.includes("token_digest")) {
-            const digest = await globalThis.__testDigest(BOT_TOKEN);
+            const digest = await sha256Base64Url(BOT_TOKEN);
             return bots.find((item) => item.status === "active" && item.token_digest === digest) ?? null;
           }
           if (sql.includes("FROM managed_bots") && sql.includes("WHERE bot_id = ?")) {
             return bots.find((item) => item.bot_id === values[0] && item.status === "active") ?? null;
           }
-          if (sql.includes("FROM bot_chats") && sql.includes("WHERE bot_uuid = ? AND user_account_uuid = ?")) {
-            return chats.find((item) => item.bot_uuid === values[0] && item.user_account_uuid === values[1]) ?? null;
+          if (sql.includes("FROM bot_chats chat") && sql.includes("WHERE chat.bot_uuid = ? AND chat.user_account_uuid = ?")) {
+            const item = chats.find((row) => row.bot_uuid === values[0] && row.user_account_uuid === values[1]);
+            return item ? { chat_uuid:item.chat_uuid, bot_id:item.bot_id, bot_name:item.bot_name, bot_description:item.bot_description, bot_user_id:item.bot_user_id, created_at:item.created_at, last_message_at:item.last_message_at } : null;
           }
           if (sql.includes("FROM bot_chats") && sql.includes("WHERE chat_uuid = ? AND bot_uuid = ?")) {
             return chats.find((item) => item.chat_uuid === values[0] && item.bot_uuid === values[1]) ?? null;
           }
-          if (sql.includes("FROM bot_chats chat") && sql.includes("chat.user_account_uuid = ?")) {
+          if (sql.includes("FROM bot_chats chat") && sql.includes("WHERE chat.chat_uuid = ? AND chat.user_account_uuid = ?")) {
             const item = chats.find((row) => row.chat_uuid === values[0] && row.user_account_uuid === values[1] && row.bot_status === "active");
             return item ? { chat_uuid:item.chat_uuid, bot_uuid:item.bot_uuid, bot_user_id:item.bot_user_id } : null;
           }
@@ -103,7 +105,8 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             return {success:true,meta:{changes:1}};
           }
           if (sql.includes("INSERT INTO bot_messages")) {
-            const [id, chat, kind, clientId, text, created] = values;
+            const [id, chat, clientId, text, created] = values;
+            const kind = sql.includes("'bot'") ? "bot" : "user";
             const message={message_uuid:id,chat_uuid:chat,sender_kind:kind,client_message_id:clientId,text,created_at:created,bot_acknowledged_at:null};
             messages.push(message);
             if(kind==="user") updates.push({...message,bot_uuid:chats.find(c=>c.chat_uuid===chat)?.bot_uuid,user_id:chats.find(c=>c.chat_uuid===chat)?.bot_user_id});
@@ -147,14 +150,14 @@ test("bot API requires valid token and explicit permission", async () => {
   let response=await handleBotRequest(makeRequest("/api/v1/bot-api/updates"),new URL(ORIGIN+"/api/v1/bot-api/updates"),env);
   assert.equal(response?.status,401);
   const denied=makeEnv({permissions:["messages:send"]});
-  await denied._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  await denied._setDigest(await sha256Base64Url(BOT_TOKEN));
   response=await handleBotRequest(makeRequest("/api/v1/bot-api/updates","GET",{bot:true}),new URL(ORIGIN+"/api/v1/bot-api/updates"),denied);
   assert.equal(response?.status,403);
 });
 
 test("a user starts a bot chat; the bot receives only the explicitly sent /start and user messages", async () => {
   const env=makeEnv();
-  await env._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  await env._setDigest(await sha256Base64Url(BOT_TOKEN));
   const start=makeRequest("/api/v1/bots/skybot_abcdef123456/start","POST",{user:true,body:{}});
   const response=await handleBotRequest(start,new URL(start.url),env);
   assert.equal(response?.status,201);
@@ -174,7 +177,7 @@ test("a user starts a bot chat; the bot receives only the explicitly sent /start
 
 test("bot polls pending updates, acknowledges them and sends a reply", async () => {
   const env=makeEnv();
-  await env._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  await env._setDigest(await sha256Base64Url(BOT_TOKEN));
   const start=makeRequest("/api/v1/bots/skybot_abcdef123456/start","POST",{user:true,body:{}});
   const started=await handleBotRequest(start,new URL(start.url),env);
   const chat=await started.json();

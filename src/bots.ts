@@ -107,7 +107,7 @@ async function findActiveBot(db: D1Database, botId: string): Promise<BotIdentity
 
 async function authenticateBot(request: Request, db: D1Database): Promise<BotIdentity | null> {
   const authorization = request.headers.get("authorization") ?? "";
-  const match = authorization.match(/^Bearer (skybot_[A-Za-z0-9_-]{32,64})$/u);
+  const match = authorization.match(/^Bearer ([A-Za-z0-9_-]{43})$/u);
   if (!match) return null;
   const digest = await sha256Base64Url(match[1]!);
   const bot = await db.prepare(`
