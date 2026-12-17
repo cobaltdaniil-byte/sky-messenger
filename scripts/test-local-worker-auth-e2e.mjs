@@ -430,6 +430,10 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Chat categories must be available on the Chats home screen");
     assert.equal(await page.locator("#unread-chat-badge").isVisible(), false,
       "The global unread-chat badge must be hidden when there are no unread conversations");
+    assert.equal(await page.locator("[data-rail-stories]").count(), 0,
+      "Stories must remain in the Chats view and must not occupy a redundant sidebar item");
+    assert.equal(await page.locator(".messenger-bottom-nav > button").last().getAttribute("data-main-nav"), "profile",
+      "Settings must be the final item at the bottom of the navigation rail");
     await page.locator('[data-main-nav="contacts"]').click();
     assert.equal(await page.locator("#main-view-contacts").isVisible(), true,
       "The Contacts navigation item must open the Contacts view");
@@ -439,6 +443,33 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     await page.locator('[data-main-nav="profile"]').click();
     assert.equal(await page.locator("#main-view-profile").isVisible(), true,
       "The Profile navigation item must expose account and device controls");
+    await page.locator('[data-settings-target="chats"]').click();
+    assert.match(await page.locator('[data-settings-target="chats"]').textContent() ?? "", /Темы/u,
+      "The settings item for appearance must be called Themes, not Chats");
+    await page.locator('[data-settings-target="language"]').click();
+    assert.equal(await page.locator("#settings-language-select option").count(), 5,
+      "The language selector must offer Russian, English, German, Turkish and Simplified Chinese");
+    await page.locator("#settings-language-select").selectOption("en");
+    assert.equal((await page.locator('[data-main-nav="chats"] [data-i18n="nav.chats"]').textContent())?.trim(), "Chats",
+      "Selecting English must translate the main navigation");
+    await page.locator("#settings-language-select").selectOption("ru");
+
+    await page.locator('[data-settings-target="devices"]').click();
+    const firstCurrentDevice = page.locator("#device-management-list .device-item[data-current-device='true']");
+    await firstCurrentDevice.waitFor({ state: "visible", timeout: 15000 });
+    await firstCurrentDevice.locator(".device-name-input").fill("E2E Browser Device");
+    await firstCurrentDevice.locator(".device-name-form button").click();
+    await page.waitForFunction(() => {
+      const current = document.querySelector("#device-management-list .device-item[data-current-device='true']");
+      return current?.querySelector(".device-name-input")?.value === "E2E Browser Device";
+    }, null, { timeout: 15000 });
+
+    await page.locator('[data-rail-bots]').click();
+    await page.locator('[data-bot-view="manage"]').click();
+    await page.locator("#bot-owner-studio h3 .botfather-verified-badge").waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await page.locator("#bot-owner-studio h3").textContent()?.then(value => value?.includes("BotFather")), true,
+      "The verified BotFather helper must be the self-service bot creation and management entry point");
+    await page.locator('[data-chat-category="all"]').click();
     await page.locator('[data-main-nav="chats"]').click();
     const createdAccountText = await page.locator("#account-copy").textContent();
     assert.match(createdAccountText ?? "", /SKY ID [0-9]{9}/u);
