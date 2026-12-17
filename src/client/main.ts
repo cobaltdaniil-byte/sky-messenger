@@ -1,6 +1,6 @@
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish the CI-verified Stories, Settings and Bot navigation UI.
+// [deploy-vds] Publish consistent palette coverage for BotFather, groups, calls and profile/report screens.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
