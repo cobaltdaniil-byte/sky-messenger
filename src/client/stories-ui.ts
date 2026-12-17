@@ -75,18 +75,52 @@ function createSquareThumbnail(source: CanvasImageSource, width: number, height:
   return canvasBlob(canvas, 0.82);
 }
 
-async function preparePhoto(file: File): Promise<{ content: Blob; thumbnail: Blob }> {
+type StoryPhotoFrame = "original" | "portrait" | "square";
+
+async function preparePhoto(
+  file: File,
+  frame: StoryPhotoFrame,
+  focusX: number,
+  focusY: number,
+): Promise<{ content: Blob; thumbnail: Blob }> {
   const bitmap = await createImageBitmap(file);
   try {
-    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+    let sourceX = 0;
+    let sourceY = 0;
+    let sourceWidth = bitmap.width;
+    let sourceHeight = bitmap.height;
+    const targetRatio = frame === "portrait" ? 9 / 16 : frame === "square" ? 1 : 0;
+
+    if (targetRatio > 0) {
+      const sourceRatio = bitmap.width / bitmap.height;
+      if (sourceRatio > targetRatio) {
+        sourceWidth = bitmap.height * targetRatio;
+        sourceX = (bitmap.width - sourceWidth) * Math.max(0, Math.min(100, focusX)) / 100;
+      } else {
+        sourceHeight = bitmap.width / targetRatio;
+        sourceY = (bitmap.height - sourceHeight) * Math.max(0, Math.min(100, focusY)) / 100;
+      }
+    }
+
+    const scale = Math.min(1, 1920 / Math.max(sourceWidth, sourceHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+    canvas.height = Math.max(1, Math.round(sourceHeight * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Редактор изображений недоступен.");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    context.drawImage(
+      bitmap,
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
     const content = await canvasBlob(canvas, 0.88);
-    const thumbnail = await createSquareThumbnail(bitmap, bitmap.width, bitmap.height);
+    const thumbnail = await createSquareThumbnail(canvas, canvas.width, canvas.height);
     if (content.size > MAX_STORY_BYTES) {
       throw new Error("Фотография слишком большая даже после сжатия. Выбери другое фото.");
     }
@@ -213,10 +247,33 @@ export function mountStoriesUI(
       <div class="story-editor-preview" id="story-editor-preview">
         <span>Выбери фото или видео</span>
       </div>
-      <label class="story-file-label" id="story-file-label">
-        Добавить фото или видео
-        <input id="story-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" />
-      </label>
+      <div class="story-file-label" id="story-file-label">
+        <div class="story-media-actions">
+          <button type="button" class="story-source-button" id="story-camera-button">
+            <span aria-hidden="true">◎</span> Камера
+          </button>
+          <button type="button" class="story-source-button" id="story-gallery-button">
+            <span aria-hidden="true">▧</span> Галерея
+          </button>
+        </div>
+        <input id="story-camera-input" type="file" accept="image/*,video/*" capture="environment" hidden />
+        <input id="story-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" hidden />
+        <div class="story-photo-tools" id="story-photo-tools" hidden>
+          <label>Формат кадра
+            <select id="story-photo-frame">
+              <option value="original">Оригинал</option>
+              <option value="portrait" selected>Вертикальный 9:16</option>
+              <option value="square">Квадрат 1:1</option>
+            </select>
+          </label>
+          <label>Фокус по горизонтали
+            <input id="story-photo-focus-x" type="range" min="0" max="100" step="1" value="50" />
+          </label>
+          <label>Фокус по вертикали
+            <input id="story-photo-focus-y" type="range" min="0" max="100" step="1" value="50" />
+          </label>
+        </div>
+      </div>
       <label class="story-text-label" id="story-text-label" hidden>
         Текст истории
         <textarea id="story-text-input" maxlength="2000" rows="4" placeholder="Напиши, чем хочешь поделиться…"></textarea>
@@ -225,6 +282,32 @@ export function mountStoriesUI(
         Подпись или текст поверх фото
         <textarea id="story-caption-input" maxlength="500" rows="2" placeholder="Добавь подпись (необязательно)"></textarea>
       </label>
+      <div class="story-presentation-tools" id="story-presentation-tools">
+        <label>Расположение текста
+          <select id="story-caption-position">
+            <option value="top">Сверху</option>
+            <option value="center">По центру</option>
+            <option value="bottom" selected>Снизу</option>
+          </select>
+        </label>
+        <label>Размер текста
+          <select id="story-caption-size">
+            <option value="small">Маленький</option>
+            <option value="normal" selected>Обычный</option>
+            <option value="large">Крупный</option>
+          </select>
+        </label>
+        <label id="story-text-background-label">Фон текстовой истории
+          <select id="story-text-background">
+            <option value="blue" selected>Голубой</option>
+            <option value="violet">Фиолетовый</option>
+            <option value="dark">Тёмный</option>
+            <option value="sunset">Закат</option>
+            <option value="green">Зелёный</option>
+          </select>
+        </label>
+      </div>
+      <div class="story-editor-hint" id="story-editor-hint">Перетаскивай фокус кадра и настрой подпись перед публикацией.</div>
       <div class="story-audience-options">
         <label>Кто увидит историю
           <select id="story-audience-mode">
@@ -287,6 +370,17 @@ export function mountStoriesUI(
   document.body.append(viewer);
 
   const fileInput = composer.querySelector<HTMLInputElement>("#story-file-input")!;
+  const cameraInput = composer.querySelector<HTMLInputElement>("#story-camera-input")!;
+  const cameraButton = composer.querySelector<HTMLButtonElement>("#story-camera-button")!;
+  const galleryButton = composer.querySelector<HTMLButtonElement>("#story-gallery-button")!;
+  const photoTools = composer.querySelector<HTMLElement>("#story-photo-tools")!;
+  const photoFrame = composer.querySelector<HTMLSelectElement>("#story-photo-frame")!;
+  const photoFocusX = composer.querySelector<HTMLInputElement>("#story-photo-focus-x")!;
+  const photoFocusY = composer.querySelector<HTMLInputElement>("#story-photo-focus-y")!;
+  const captionPosition = composer.querySelector<HTMLSelectElement>("#story-caption-position")!;
+  const captionSize = composer.querySelector<HTMLSelectElement>("#story-caption-size")!;
+  const textBackground = composer.querySelector<HTMLSelectElement>("#story-text-background")!;
+  const textBackgroundLabel = composer.querySelector<HTMLElement>("#story-text-background-label")!;
   const preview = composer.querySelector<HTMLElement>("#story-editor-preview")!;
   const textInput = composer.querySelector<HTMLTextAreaElement>("#story-text-input")!;
   const captionInput = composer.querySelector<HTMLTextAreaElement>("#story-caption-input")!;
