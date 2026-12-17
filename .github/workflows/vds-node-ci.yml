@@ -153,7 +153,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 39, "all 39 migrations must be applied");
+            assert.equal(migrations.rowCount, 40, "all 40 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -193,7 +193,15 @@ jobs:
                 )
             `);
             assert.equal(deviceMetadata.rowCount, 8, "all eight browser/device metadata columns must exist");
-            console.log("PostgreSQL schema verified: 39 migrations, 58 security triggers, 32 critical tables and 8 device metadata columns.");
+            const botVisibility = await pool.query(`
+              SELECT column_name
+              FROM information_schema.columns
+              WHERE table_schema = current_schema()
+                AND table_name = 'managed_bots'
+                AND column_name IN ('visibility', 'catalog_published')
+            `);
+            assert.equal(botVisibility.rowCount, 2, "bot visibility and catalogue moderation columns must exist");
+            console.log("PostgreSQL schema verified: 40 migrations, 58 security triggers, 32 critical tables, 8 device metadata columns and 2 bot visibility columns.");
           } finally {
             await pool.end();
           }
