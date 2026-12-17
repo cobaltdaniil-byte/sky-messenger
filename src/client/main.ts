@@ -3704,6 +3704,25 @@ let activeBotChat: BotChatSummary | null = null;
 let botMessagePollingTimer: number | null = null;
 let botDirectoryRefreshSequence = 0;
 let botMessageBusy = false;
+type BotFatherFlowState =
+  | { step: "idle" }
+  | { step: "name" }
+  | { step: "username"; name: string }
+  | { step: "description"; name: string; username: string }
+  | { step: "visibility"; name: string; username: string; description: string };
+type BotFatherChatMessage = {
+  id: number;
+  sender: "user" | "bot";
+  text: string;
+  date: number;
+  token?: string;
+};
+let activeBotFather = false;
+let botFatherFlow: BotFatherFlowState = { step: "idle" };
+let botFatherMessages: BotFatherChatMessage[] = [];
+let botFatherMessageSequence = 0;
+const BOT_CHAT_PRIVACY_NOTE = "Этот диалог не является сквозно зашифрованным. Текст хранится на сервере SKY и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.";
+const BOT_FATHER_PRIVACY_NOTE = "Официальный BotFather SKY. Токен позволяет управлять твоим ботом: сохрани его в менеджере секретов и никому не пересылай. BotFather показывает новый токен только один раз.";
 function syncBotViewNavigation(): void {
   if (botPlatformTabs) botPlatformTabs.hidden = activeChatCategory !== "bots";
   for (const button of botViewButtons) {
@@ -5142,6 +5161,232 @@ botTokenCopy?.addEventListener("click", async () => {
 botTokenHide?.addEventListener("click", hideBotToken);
 myBotsRefreshButton?.addEventListener("click", () => void refreshBotSection());
 
+function renderBotFatherMessages(): void {
+  if (!botMessageHistory) return;
+  const fragment = document.createDocumentFragment();
+  for (const message of botFatherMessages) {
+    const bubble = document.createElement("article");
+    bubble.className = "bot-message" + (message.sender === "user" ? " is-mine" : "");
+    const body = document.createElement("p");
+    body.textContent = message.text;
+    const meta = document.createElement("small");
+    meta.textContent = (message.sender === "user" ? "Ты" : "BotFather") + " · " +
+      new Date(message.date).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    bubble.append(body, meta);
+    if (typeof message.token === "string") {
+      const tokenValue = message.token;
+      const tokenCode = document.createElement("code");
+      tokenCode.className = "botfather-token-code";
+      tokenCode.textContent = tokenValue;
+      const copyButton = document.createElement("button");
+      copyButton.type = "button";
+      copyButton.className = "small-action";
+      copyButton.textContent = "Скопировать токен";
+      copyButton.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(tokenValue);
+          copyButton.textContent = "Токен скопирован";
+          if (botChatStatus) botChatStatus.textContent = "Токен скопирован. Не отправляй его другим людям.";
+        } catch {
+          if (botChatStatus) botChatStatus.textContent = "Не удалось скопировать токен. Выдели его и скопируй вручную.";
+        }
+      });
+      bubble.append(tokenCode, copyButton);
+    }
+    fragment.append(bubble);
+  }
+  botMessageHistory.replaceChildren(fragment);
+  botMessageHistory.scrollTop = botMessageHistory.scrollHeight;
+}
+
+function appendBotFatherMessage(sender: "user" | "bot", text: string, token?: string): void {
+  botFatherMessages.push({
+    id: ++botFatherMessageSequence,
+    sender,
+    text,
+    date: Date.now(),
+    ...(token ? { token } : {}),
+  });
+  renderBotFatherMessages();
+}
+
+async function createBotFromBotFather(visibility: "private" | "public"): Promise<void> {
+  const flow = botFatherFlow;
+  if (flow.step !== "visibility") return;
+  botFatherFlow = { step: "idle" };
+  appendBotFatherMessage("bot", "Создаю бота и проверяю username…");
+  try {
+    const result = await botsApi.createBot({
+      name: flow.name,
+      username: flow.username,
+      description: flow.description,
+      commands: [],
+      visibility,
+    });
+    appendBotFatherMessage(
+      "bot",
+      "Готово! Бот @" + result.bot.username + " создан. Доступ: " +
+        (visibility === "private" ? "личный — только ты." : "общедоступный — его смогут запускать другие пользователи после публикации администрацией SKY.") +
+        " Токен ниже показывается один раз. Сохрани его сейчас.",
+      result.token,
+    );
+    try {
+      loadedOwnedBots = await botsApi.listMyBots();
+      renderOwnedBots(loadedOwnedBots);
+    } catch { /* the created bot and one-time token are already confirmed */ }
+    void refreshBotSection();
+  } catch (error) {
+    botFatherFlow = { step: "username", name: flow.name };
+    appendBotFatherMessage("bot", publicError(error) + " Напиши другой username, который заканчивается на bot, или отправь /cancel.");
+  }
+}
+
+async function handleBotFatherInput(rawText: string): Promise<void> {
+  if (!activeBotFather) return;
+  const text = rawText.trim();
+  if (!text) return;
+  appendBotFatherMessage("user", text);
+  const command = text.toLowerCase().split(/\s+/u)[0] ?? "";
+
+  if (command === "/start" || command === "/help") {
+    appendBotFatherMessage("bot",
+      "Я официальный BotFather SKY. Основные команды:\n/newbot — создать бота\n/mybots — список твоих ботов\n/cancel — отменить создание\n\nДля управления профилем, командами и токенами открой вкладку «Мои боты».");
+    return;
+  }
+  if (command === "/cancel") {
+    botFatherFlow = { step: "idle" };
+    appendBotFatherMessage("bot", "Создание отменено. Когда будешь готов, отправь /newbot.");
+    return;
+  }
+  if (command === "/newbot") {
+    botFatherFlow = { step: "name" };
+    appendBotFatherMessage("bot", "Создадим нового бота. Напиши его отображаемое имя (до 64 символов). Например: SKY Helper.");
+    return;
+  }
+  if (command === "/mybots") {
+    try {
+      const bots = await botsApi.listMyBots();
+      loadedOwnedBots = bots;
+      renderOwnedBots(bots);
+      if (bots.length === 0) {
+        appendBotFatherMessage("bot", "У тебя пока нет ботов. Отправь /newbot, чтобы создать первого.");
+      } else {
+        const lines = bots.slice(0, 25).map((bot, index) =>
+          (index + 1) + ". " + bot.name + " — @" + bot.username + " · " +
+          (bot.visibility === "private" ? "личный" : "общедоступный") + " · " +
+          (bot.status === "active" ? "активен" : bot.status === "disabled" ? "выключен" : "заблокирован"),
+        );
+        appendBotFatherMessage("bot", "Твои боты:\n" + lines.join("\n") +
+          "\n\nПрофиль, команды, доступ и перевыпуск токена настраиваются во вкладке «Мои боты».");
+      }
+    } catch (error) {
+      appendBotFatherMessage("bot", "Не удалось получить список ботов. " + publicError(error));
+    }
+    return;
+  }
+
+  if (botFatherFlow.step === "visibility") {
+    const choice = text.toLowerCase();
+    if (choice === "/private" || choice === "private" || choice === "личный" || choice === "1") {
+      await createBotFromBotFather("private");
+    } else if (choice === "/public" || choice === "public" || choice === "общедоступный" || choice === "2") {
+      await createBotFromBotFather("public");
+    } else {
+      appendBotFatherMessage("bot", "Выбери доступ: отправь /private для личного бота или /public для общедоступного. По умолчанию рекомендуем личный.");
+    }
+    return;
+  }
+
+  if (text.startsWith("/") && botFatherFlow.step !== "idle") {
+    appendBotFatherMessage("bot", "Сейчас заполняем данные бота. Напиши ответ на текущий вопрос или /cancel для отмены.");
+    return;
+  }
+
+  if (botFatherFlow.step === "name") {
+    if (text.length > 64) {
+      appendBotFatherMessage("bot", "Имя слишком длинное. Укажи имя не длиннее 64 символов.");
+      return;
+    }
+    botFatherFlow = { step: "username", name: text };
+    appendBotFatherMessage("bot", "Теперь придумай уникальный username. Он должен начинаться с латинской буквы и заканчиваться на bot. Например: sky_helper_bot.");
+    return;
+  }
+
+  if (botFatherFlow.step === "username") {
+    const username = text.replace(/^@/u, "").toLowerCase();
+    if (!/^[a-z][a-z0-9_]{1,28}bot$/u.test(username)) {
+      appendBotFatherMessage("bot", "Username должен содержать 5–32 символа, начинаться с латинской буквы и заканчиваться на bot. Попробуй ещё раз.");
+      return;
+    }
+    botFatherFlow = { step: "description", name: botFatherFlow.name, username };
+    appendBotFatherMessage("bot", "Добавь краткое описание бота (до 500 символов) или отправь /skip, чтобы пропустить.");
+    return;
+  }
+
+  if (botFatherFlow.step === "description") {
+    const description = command === "/skip" ? "" : text;
+    if (description.length > 500) {
+      appendBotFatherMessage("bot", "Описание должно быть не длиннее 500 символов. Сократи его или отправь /skip.");
+      return;
+    }
+    botFatherFlow = {
+      step: "visibility",
+      name: botFatherFlow.name,
+      username: botFatherFlow.username,
+      description,
+    };
+    appendBotFatherMessage("bot",
+      "Какой доступ установить?\n/private — личный, бот доступен только тебе.\n/public — общедоступный, его смогут запускать другие пользователи после одобрения и публикации в каталоге SKY.");
+    return;
+  }
+
+  appendBotFatherMessage("bot", "Я не понял команду. Отправь /help, чтобы увидеть список команд, или /newbot, чтобы создать бота.");
+}
+
+function openBotFatherConversation(): void {
+  if (!accountMasterKey) {
+    const status = document.querySelector<HTMLElement>("#bot-list-status");
+    if (status) status.textContent = "Сначала войди в аккаунт SKY.";
+    return;
+  }
+  if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
+  if (botMessagePollingTimer !== null) {
+    window.clearInterval(botMessagePollingTimer);
+    botMessagePollingTimer = null;
+  }
+  activeConversationId = null;
+  activeConversation = null;
+  activeBotChat = null;
+  activeBotFather = true;
+  botFatherFlow = { step: "idle" };
+  if (conversationPreview) conversationPreview.hidden = true;
+  delete botConversationPreview.dataset.chatId;
+  botConversationPreview.dataset.botFather = "true";
+  botConversationPreview.hidden = false;
+  if (chatEmptyPanel) chatEmptyPanel.hidden = true;
+  messengerApp?.classList.add("has-open-conversation");
+  botConversationTitle.textContent = "BotFather";
+  if (botConversationAvatar) {
+    botConversationAvatar.textContent = "✓";
+    botConversationAvatar.setAttribute("aria-label", "Официальный BotFather SKY");
+  }
+  const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
+  if (trustNote) trustNote.textContent = BOT_FATHER_PRIVACY_NOTE;
+  renderBotCommandShortcuts(["newbot", "mybots", "help"]);
+  if (botMessageInput) {
+    botMessageInput.value = "";
+    botMessageInput.placeholder = "Напиши /newbot или /help…";
+  }
+  if (botChatStatus) botChatStatus.textContent = "";
+  if (botFatherMessages.length === 0) {
+    appendBotFatherMessage("bot",
+      "Привет! Я BotFather — официальный помощник SKY. Здесь можно создать своего бота и получить токен.\n\nОтправь /newbot, чтобы начать, или /mybots, чтобы посмотреть своих ботов.");
+  } else {
+    renderBotFatherMessages();
+  }
+  botMessageInput?.focus();
+}
+
 async function startBotConversation(botId: string): Promise<void> {
   if (!accountMasterKey) {
     const status = document.querySelector<HTMLElement>("#bot-list-status");
@@ -5184,6 +5429,12 @@ function renderBotCommandShortcuts(commands: string[]): void {
 
 async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
+  activeBotFather = false;
+  botFatherFlow = { step: "idle" };
+  botFatherMessages = [];
+  delete botConversationPreview.dataset.botFather;
+  const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
+  if (trustNote) trustNote.textContent = BOT_CHAT_PRIVACY_NOTE;
   if (botMessagePollingTimer !== null) {
     window.clearInterval(botMessagePollingTimer);
     botMessagePollingTimer = null;
@@ -5222,7 +5473,15 @@ function closeBotConversation(): void {
     botMessagePollingTimer = null;
   }
   activeBotChat = null;
+  activeBotFather = false;
+  botFatherFlow = { step: "idle" };
+  botFatherMessages = [];
+  if (botMessageInput) botMessageInput.placeholder = "Сообщение боту…";
+  renderBotCommandShortcuts([]);
   if (botConversationPreview) {
+    delete botConversationPreview.dataset.botFather;
+    const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
+    if (trustNote) trustNote.textContent = BOT_CHAT_PRIVACY_NOTE;
     botConversationPreview.hidden = true;
     delete botConversationPreview.dataset.chatId;
   }
@@ -5276,8 +5535,9 @@ botConversationBackButton?.addEventListener("click", () => {
 botMessageForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const chat = activeBotChat;
+  const isBotFather = activeBotFather;
   const text = botMessageInput?.value.trim() ?? "";
-  if (!chat || !text || botMessageBusy || !botMessageSend) return;
+  if ((!chat && !isBotFather) || !text || botMessageBusy || !botMessageSend) return;
   if (text.length > 4_000) {
     if (botChatStatus) botChatStatus.textContent = "Сообщение не должно превышать 4000 символов.";
     return;
@@ -5286,6 +5546,12 @@ botMessageForm?.addEventListener("submit", async (event) => {
   botMessageSend.disabled = true;
   if (botChatStatus) botChatStatus.textContent = "";
   try {
+    if (isBotFather) {
+      await handleBotFatherInput(text);
+      if (activeBotFather && botMessageInput) botMessageInput.value = "";
+      return;
+    }
+    if (!chat) return;
     await botsApi.sendMessage(chat.chat_uuid, text);
     if (activeBotChat?.chat_uuid !== chat.chat_uuid) return;
     if (botMessageInput) botMessageInput.value = "";
@@ -5585,7 +5851,7 @@ function ensureConversationListClickHandler(): void {
     const botButton = target.closest<HTMLButtonElement>("button.bot-chat-button");
     if (botButton) {
       if (botButton.dataset.botFatherShortcut === "true") {
-        setActiveBotView("manage");
+        openBotFatherConversation();
         return;
       }
       const chatId = botButton.dataset.botChatId;
