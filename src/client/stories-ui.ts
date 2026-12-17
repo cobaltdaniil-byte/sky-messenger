@@ -18,6 +18,7 @@ export interface StoriesUIController {
 
 interface StoriesUIOptions {
   onReply(publicId: string, text: string): Promise<void> | void;
+  onAuthorsChange?(publicIds: string[]): void;
 }
 
 interface StoryGroup {
@@ -658,6 +659,7 @@ export function mountStoriesUI(
     try {
       stories = await storiesApi.list();
       groups = buildGroups(stories);
+      options.onAuthorsChange?.(groups.map((group) => group.authorPublicId));
       renderRail();
       status.textContent = "";
     } catch (error) {
@@ -1184,6 +1186,7 @@ export function mountStoriesUI(
     if (!publicId) {
       stories = [];
       groups = [];
+      options.onAuthorsChange?.([]);
       rail.replaceChildren(element("p", "stories-empty", "Войди, чтобы видеть истории."));
       if (composer.open) composer.close();
       if (viewer.open) closeViewer();
