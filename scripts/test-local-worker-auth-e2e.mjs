@@ -1835,7 +1835,7 @@ async function runThreeUserPwaMessagingE2E(
       .filter({ hasText: publishedStory.authorName });
     await peerStoryBubble.waitFor({ state: "visible", timeout: 15000 });
     await pageB.waitForFunction((conversationId) => {
-      const button = [...document.querySelectorAll<HTMLButtonElement>("#conversation-list button.conversation-button")]
+      const button = [...document.querySelectorAll("#conversation-list button.conversation-button")]
         .find((item) => item.dataset.conversationId === conversationId);
       return button?.querySelector(".conversation-avatar-wrap.has-active-story") !== null;
     }, directAB.conversationId, { timeout: 20000 });
