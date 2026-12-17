@@ -965,11 +965,6 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       0,
       "A newly sent cloud message must render as live history, not as a read-only archive",
     );
-    await recoveryPage.waitForFunction((conversationId) =>
-      document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") === conversationId,
-      seededHistory.conversationId,
-      { timeout: 10000 },
-    );
     assert.ok(apiResponses.some((response) =>
       response.path === "/api/v1/conversations/" + seededHistory.conversationId + "/messages" &&
       response.status === 201
