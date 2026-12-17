@@ -10,6 +10,7 @@ on:
       - "src/**"
       - "public/**"
       - "scripts/deploy-vds-app.sh"
+      - "scripts/test-local-worker-auth-e2e.mjs"
       - "scripts/test-turn-public.mjs"
       - "scripts/diagnose-vds-group-list.mjs"
       - "scripts/provision-vds-auth.mjs"
