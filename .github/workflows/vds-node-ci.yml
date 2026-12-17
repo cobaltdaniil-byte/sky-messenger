@@ -16,6 +16,7 @@ on:
   push:
     branches:
       - feature/vds-node-migration
+      - feature/web-bots-2026-12-17
     paths:
       - "server/**"
       - "src/**"
@@ -151,7 +152,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 34, "all 34 migrations must be applied");
+            assert.equal(migrations.rowCount, 37, "all 37 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -175,11 +176,12 @@ jobs:
                   'mls_device_rate_limits',
                   'mls_device_welcome_deliveries',
                   'mls_direct_device_memberships',
-                  'mls_direct_device_pending_invites', 'device_push_tokens'
+                  'mls_direct_device_pending_invites', 'device_push_tokens',
+                  'stories', 'story_audience', 'story_exclusions', 'story_views', 'story_reactions'
                 )
             `);
-            assert.equal(required.rowCount, 27, "critical account, MLS, backup, admin, runtime, profile, direct-device and push tables must exist");
-            console.log("PostgreSQL schema verified: 34 migrations, 58 security triggers, 27 critical tables.");
+            assert.equal(required.rowCount, 32, "critical account, MLS, backup, admin, runtime, profile, push and Stories tables must exist");
+            console.log("PostgreSQL schema verified: 37 migrations, 58 security triggers, 32 critical tables.");
           } finally {
             await pool.end();
           }
