@@ -302,7 +302,9 @@ function makeOwnerEnv() {
             })) };
           }
           if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) {
-            return { results: bots.filter((bot) => bot.status === "active").map((bot) => ({
+            return { results: bots.filter((bot) =>
+              bot.status === "active" && bot.visibility === "public" && bot.catalog_published === 1,
+            ).map((bot) => ({
               bot_id: bot.bot_id, bot_username: bot.bot_username, display_name: bot.display_name,
               description: bot.description, commands_json: bot.commands_json,
               permissions_json: bot.permissions_json,
