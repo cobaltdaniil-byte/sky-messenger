@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const client = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+
+test("the BotFather catalogue entry opens a conversation, not the management form", () => {
+  assert.match(
+    client,
+    /if \(botButton\.dataset\.botFatherShortcut === "true"\) \{\s*openBotFatherConversation\(\);\s*return;\s*\}/,
+  );
+});
+
+test("BotFather exposes create, list, help and cancel commands", () => {
+  assert.match(client, /command === "\/newbot"/);
+  assert.match(client, /command === "\/mybots"/);
+  assert.match(client, /command === "\/help"/);
+  assert.match(client, /command === "\/cancel"/);
+});
+
+test("BotFather creates a bot using the selected visibility and returns a copyable token", () => {
+  assert.match(
+    client,
+    /botsApi\.createBot\(\{\s*name: flow\.name,\s*username: flow\.username,\s*description: flow\.description,\s*commands: \[\],\s*visibility,\s*\}\)/,
+  );
+  assert.match(client, /navigator\.clipboard\.writeText\(tokenValue\)/);
+  assert.match(client, /visibility === "private"/);
+  assert.match(client, /visibility === "public"/);
+});
+
+test("BotFather supports skipping an optional description", () => {
+  assert.match(client, /botFatherFlow\.step === "description" && command === "\/skip"/);
+  assert.match(client, /command === "\/skip" \? "" : text/);
+});
