@@ -260,9 +260,30 @@ async function getStoryAudienceAccounts(
   audienceMode: "contacts" | "selected",
 ): Promise<string[]> {
   if (audienceMode === "selected") {
-    const rows = await env.DB!.prepare(
-      "SELECT viewer_account_uuid AS account_uuid FROM story_audience WHERE story_uuid = ?",
-    ).bind(storyId).all<{ account_uuid: string }>();
+    const rows = await env.DB!.prepare(`
+      SELECT audience.viewer_account_uuid AS account_uuid
+      FROM story_audience audience
+      INNER JOIN accounts target ON target.account_uuid = audience.viewer_account_uuid
+      WHERE audience.story_uuid = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_principals principal
+          WHERE principal.opaque_user_identifier = target.account_uuid
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM story_exclusions exclusion
+          WHERE exclusion.author_account_uuid = ?
+            AND exclusion.excluded_account_uuid = target.account_uuid
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM contact_requests blocked
+          WHERE blocked.status = 'blocked'
+            AND (
+              (blocked.requester_uuid = ? AND blocked.recipient_uuid = target.account_uuid)
+              OR (blocked.requester_uuid = target.account_uuid AND blocked.recipient_uuid = ?)
+            )
+        )
+    `).bind(storyId, authorAccountUuid, authorAccountUuid, authorAccountUuid)
+      .all<{ account_uuid: string }>();
     return rows.results.map((row) => row.account_uuid);
   }
   const rows = await env.DB!.prepare(`
@@ -281,6 +302,10 @@ async function getStoryAudienceAccounts(
         SELECT 1 FROM story_exclusions exclusion
         WHERE exclusion.author_account_uuid = ?
           AND exclusion.excluded_account_uuid = target.account_uuid
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM admin_principals principal
+        WHERE principal.opaque_user_identifier = target.account_uuid
       )
       AND (
         EXISTS (
@@ -562,6 +587,9 @@ export async function handleStoriesRequest(
     }
     if (kind !== "video" && body.thumbnailEnvelope !== undefined && body.thumbnailEnvelope !== null) {
       return json({ error: "unexpected_story_thumbnail", message: "Миниатюра используется только для видео." }, 400);
+    }
+    if (kind === "video" && !body.thumbnailEnvelope) {
+      return json({ error: "story_thumbnail_required", message: "Для видео нужна миниатюра первого кадра." }, 400);
     }
 
     let eligibleAudience: string[] = [];
