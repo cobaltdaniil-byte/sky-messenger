@@ -9022,3 +9022,23 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 :root[data-theme]:not([data-theme="light"]) .story-create-plus {
   color: var(--sky);
 }
+
+
+:root[data-theme]:not([data-theme="light"]) .bot-platform-tabs {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-panel);
+}
+:root[data-theme]:not([data-theme="light"]) .bot-platform-tab {
+  color: var(--muted);
+}
+:root[data-theme]:not([data-theme="light"]) .bot-platform-tab.is-active {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-active);
+  box-shadow: none;
+}
+:root[data-theme]:not([data-theme="light"]) .bot-account-badge {
+  color: var(--sky);
+  background: var(--theme-active);
+}
