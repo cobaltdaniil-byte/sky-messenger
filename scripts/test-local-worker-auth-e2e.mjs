@@ -1834,6 +1834,11 @@ async function runThreeUserPwaMessagingE2E(
     const peerStoryBubble = pageB.locator("#stories-rail button.story-bubble")
       .filter({ hasText: publishedStory.authorName });
     await peerStoryBubble.waitFor({ state: "visible", timeout: 15000 });
+    await pageB.waitForFunction((conversationId) => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>("#conversation-list button.conversation-button")]
+        .find((item) => item.dataset.conversationId === conversationId);
+      return button?.querySelector(".conversation-avatar-wrap.has-active-story") !== null;
+    }, directAB.conversationId, { timeout: 20000 });
     const excludedStories = await api(pageC, "stories");
     assert.equal(excludedStories.stories.some((story) => story.id === publishedStory.id), false,
       "An explicitly excluded contact must not receive the Story in their feed");
