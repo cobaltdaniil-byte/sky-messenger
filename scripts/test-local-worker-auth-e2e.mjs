@@ -866,17 +866,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
         .find((element) => element.getAttribute("data-device-id") === id);
       return item?.textContent?.includes("Отозвано") === true &&
         item.querySelector(".device-revoke-button") === null &&
-        item.querySelector(".device-mls-retry-button") !== null;
+        item.querySelector(".device-mls-retry-button") === null;
     }, firstDeviceId, { timeout: 20000 });
-    assert.equal(await oldDeviceItem.locator(".device-mls-retry-button").count(), 1,
-      "A revoked device must expose a safe retry action for local MLS exclusion");
-    await oldDeviceItem.locator(".device-mls-retry-button").click();
-    await recoveryPage.waitForFunction(
-      () => document.querySelector("#device-management-status")?.textContent
-        ?.includes("Проверка MLS завершена") === true,
-      null,
-      { timeout: 15000 },
-    );
     const revokedOldSessionStatus = await passwordPage.evaluate(async () =>
       (await fetch("/api/v1/auth/me", { cache: "no-store", credentials: "same-origin" })).status
     );
@@ -914,202 +905,75 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
     assert.equal(
       await recoveryPage.locator("#mls-message-form").isVisible(),
       true,
-      "A new device may prepare a draft immediately while the encrypted group connection is established",
+      "A recovered account can send through cloud chat immediately without a new MLS Welcome",
     );
     assert.equal(
       await recoveryPage.locator("#mls-setup-panel").isVisible(),
       false,
-      "A direct chat must not expose the internal device/key setup panel",
+      "A chat must not expose internal MLS device/key setup",
+    );
+    assert.equal(
+      await recoveryPage.locator("#mls-message-input").isEnabled(),
+      true,
+      "The cloud chat composer must be enabled as soon as the conversation opens",
     );
     assert.equal(
       await recoveryPage.locator("#mls-message-send").isEnabled(),
       true,
-      "A direct chat must let the user queue Send while the app completes its automatic secure setup",
+      "The cloud chat Send action must not wait for KeyPackage or Welcome",
     );
-    const queuedPwaMessage = "PWA message queued before the peer opens the chat";
-    await recoveryPage.locator("#mls-message-input").fill(queuedPwaMessage);
+
+    const cloudPwaMessage = "PWA cloud message from a recovered device";
+    await recoveryPage.locator("#mls-message-input").fill(cloudPwaMessage);
     await recoveryPage.locator("#mls-message-send").click();
+    const cloudArticle = recoveryPage.locator("#message-history article")
+      .filter({ hasText: cloudPwaMessage });
+    await cloudArticle.waitFor({ state: "visible", timeout: 20000 });
     await recoveryPage.waitForFunction(
-      () => document.querySelector("#mls-message-send")?.disabled === true,
+      () => document.querySelector("#mls-message-input")?.value === "",
       null,
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     assert.equal(
-      await recoveryPage.locator("#mls-message-input").inputValue(),
-      queuedPwaMessage,
-      "A message clicked before Welcome acceptance must remain in the composer until automatic send",
-    );
-
-    assert.equal(seededHistory.accountPublicId, accountId,
-      "The peer invitation must target the recovered PWA account");
-    assert.equal(
-      await recoveryPage.locator("#mls-publish-key-package").isVisible(),
-      false,
-      "A recovered device must publish its MLS KeyPackage automatically without exposing a manual action",
-    );
-
-    const invitation = await seededHistory.inviteFreshDevice(accountId, currentDeviceId);
-    assert.equal(invitation.queued, 2,
-      "A second account must deliver both the Commit and the Welcome to the fresh PWA device");
-    assert.equal(invitation.deviceId, currentDeviceId,
-      "Commit and Welcome must target the exact current device registered by the clean recovery browser");
-    assert.ok(invitation.packageId && invitation.deviceId,
-      "The Welcome must target the published KeyPackage and its registered device");
-
-    // The PWA receives the durable inbox notification through its device-scoped
-    // WebSocket. The database inbox remains authoritative; no periodic D1 poll
-    // is added for this recovery path.
-    const queuedArticle = recoveryPage.locator("#message-history article")
-      .filter({ hasText: queuedPwaMessage });
-    try {
-      await queuedArticle.waitFor({ state: "visible", timeout: 30000 });
-    } catch (error) {
-      const diagnostics = await recoveryPage.evaluate(() => ({
-        setupStatus: document.querySelector("#mls-setup-status")?.textContent ?? null,
-        messageStatus: document.querySelector("#mls-message-status")?.textContent ?? null,
-        composerText: document.querySelector("#mls-message-input") instanceof HTMLTextAreaElement
-          ? document.querySelector("#mls-message-input").value
-          : document.querySelector("#mls-message-input") instanceof HTMLInputElement
-            ? document.querySelector("#mls-message-input").value
-            : null,
-        sendDisabled: document.querySelector("#mls-message-send") instanceof HTMLButtonElement
-          ? document.querySelector("#mls-message-send").disabled
-          : null,
-        currentConversationId: document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") ?? null,
-        historyText: document.querySelector("#message-history")?.textContent?.slice(-500) ?? null,
-      }));
-      const relevantResponses = apiResponses.filter((response) =>
-        response.path.includes("/mls/deliveries") ||
-        response.path.includes("/mls/key-packages") ||
-        response.path.includes("/mls/group-invitations")
-      ).slice(-30);
-      throw new Error(
-        "Queued PWA message was not sent after the exact device accepted Commit/Welcome: " +
-        (error instanceof Error ? error.message : "unknown wait error") +
-        "; deviceId=" + currentDeviceId +
-        "; diagnostics=" + JSON.stringify(diagnostics) +
-        "; deliveryResponses=" + JSON.stringify(relevantResponses) +
-        "; liveEvents=" + JSON.stringify(recoveryLiveEvents) +
-        "; pageErrors=" + JSON.stringify(pageErrors),
-      );
-    }
-    assert.equal(
-      await recoveryPage.locator("#mls-message-input").inputValue(),
-      "",
-      "The queued composer text must clear only after the joined MLS session accepts the message locally",
-    );
-    assert.equal(
-      await recoveryPage.locator("#mls-setup-panel").isVisible(),
-      false,
-      "Direct-chat key setup must stay invisible after Welcome acceptance",
-    );
-    await recoveryPage.waitForFunction(
-      () => {
-        const form = document.querySelector("#mls-message-form");
-        const input = document.querySelector("#mls-message-input");
-        const send = document.querySelector("#mls-message-send");
-        return form !== null && !form.hidden &&
-          input !== null && !input.disabled &&
-          send !== null && !send.disabled;
-      },
-      null,
-      { timeout: 30000 },
-    );
-
-    assert.equal(
-      await restoredArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
-      1,
-      "Accepting the fresh Welcome must leave restored messages in the read-only archive",
-    );
-    // A background inbox refresh must not flicker or disable the user's
-    // Send control. Hold the next MLS delivery request until the composer is
-    // inspected, then await the route handler before removing the interception.
-    let releaseHeldSync;
-    let markHeldSyncStarted;
-    let markHeldSyncFinished;
-    const heldSyncStarted = new Promise((resolve) => { markHeldSyncStarted = resolve; });
-    const heldSyncHandlerFinished = new Promise((resolve) => { markHeldSyncFinished = resolve; });
-    const heldSyncGate = new Promise((resolve) => { releaseHeldSync = resolve; });
-    let heldSyncRequest = false;
-    const deliveryRoute = "**/api/v1/conversations/*/mls/deliveries*";
-    await recoveryPage.route(deliveryRoute, async (route) => {
-      if (!heldSyncRequest && route.request().method() === "GET") {
-        heldSyncRequest = true;
-        markHeldSyncStarted();
-        await heldSyncGate;
-        try {
-          await route.continue();
-        } finally {
-          markHeldSyncFinished();
-        }
-        return;
-      }
-      await route.continue();
-    });
-    try {
-      await recoveryPage.evaluate(() => {
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await Promise.race([
-        heldSyncStarted,
-        new Promise((_, reject) => setTimeout(
-          () => reject(new Error("The forced background MLS sync did not start")),
-          10000,
-        )),
-      ]);
-      assert.equal(
-        await recoveryPage.locator("#mls-message-send").isEnabled(),
-        true,
-        "Background MLS synchronization must not disable the Send button",
-      );
-    } finally {
-      releaseHeldSync();
-      if (heldSyncRequest) await heldSyncHandlerFinished;
-      await recoveryPage.unroute(deliveryRoute);
-    }
-
-    const livePwaMessage = "PWA live message after accepting a targeted MLS Welcome";
-    await recoveryPage.locator("#mls-message-input").fill(livePwaMessage);
-    await recoveryPage.locator("#mls-message-send").click();
-    const liveArticle = recoveryPage.locator("#message-history article")
-      .filter({ hasText: livePwaMessage });
-    await liveArticle.waitFor({ state: "visible", timeout: 20000 });
-    assert.equal(
-      await liveArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
+      await cloudArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
       0,
-      "A new post-Welcome message must be rendered as live MLS content, not archived history",
+      "A newly sent cloud message must render as live history, not as a read-only archive",
     );
-    await recoveryPage.waitForFunction(
-      () => {
-        const send = document.querySelector("#mls-message-send");
-        return send !== null && !send.disabled;
-      },
-      null,
-      { timeout: 20000 },
+    await recoveryPage.waitForFunction((conversationId) =>
+      document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") === conversationId,
+      seededHistory.conversationId,
+      { timeout: 10000 },
     );
-
-    let peerReceivedLiveMessage = false;
-    const peerMessageDeadline = Date.now() + 15000;
-    while (!peerReceivedLiveMessage && Date.now() < peerMessageDeadline) {
-      peerReceivedLiveMessage = await seededHistory.peerReceivedMessage(livePwaMessage);
-      if (!peerReceivedLiveMessage) {
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
-      }
-    }
-    assert.equal(
-      peerReceivedLiveMessage,
-      true,
-      "The second account must decrypt the live message sent through the newly unlocked PWA composer",
-    );
+    assert.ok(apiResponses.some((response) =>
+      response.path === "/api/v1/conversations/" + seededHistory.conversationId + "/messages" &&
+      response.status === 201
+    ), "The recovered device must write a cloud-encrypted message to the server");
+    assert.ok(apiResponses.some((response) =>
+      response.path === "/api/v1/conversations/" + seededHistory.conversationId + "/messages" &&
+      response.status === 200
+    ), "The client must reload cloud message history after sending");
     assert.equal(
       requestBodies.join("\\n").includes(seededHistory.messageText),
       false,
       "Archived message plaintext must not be sent in browser API request bodies",
     );
     assert.equal(
-      requestBodies.join("\\n").includes(livePwaMessage),
+      requestBodies.join("\\n").includes(cloudPwaMessage),
       false,
-      "Live MLS plaintext must not be sent in browser API request bodies",
+      "Cloud message plaintext must not be sent in browser API request bodies",
+    );
+    let peerReceivedCloudMessage = false;
+    const peerMessageDeadline = Date.now() + 15000;
+    while (!peerReceivedCloudMessage && Date.now() < peerMessageDeadline) {
+      peerReceivedCloudMessage = await seededHistory.peerReceivedMessage(cloudPwaMessage);
+      if (!peerReceivedCloudMessage) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
+      }
+    }
+    assert.equal(
+      peerReceivedCloudMessage,
+      true,
+      "The other authenticated account must receive the server-decrypted cloud message",
     );
 
     const recoveredCookies = await recoveryContext.cookies(baseUrl);
@@ -1907,18 +1771,17 @@ async function seedHistoryArchiveForFreshPwaDevice(input) {
         };
       },
       async peerReceivedMessage(expectedText) {
-        if (!peerSecondaryManager) throw new Error("Current peer MLS device is already disposed");
-        const synced = await syncMlsConversation(peerSecondaryManager, conversationId);
-        try {
-          return synced.joined && synced.messages.some((item) =>
-            item.direction === "inbound" && decoder.decode(item.message) === expectedText
-          );
-        } finally {
-          for (const item of synced.messages) {
-            item.message.fill(0);
-            item.authenticatedData.fill(0);
-          }
+        const response = await peerSecondaryClient.network.fetcher(
+          "/api/v1/conversations/" + conversationId + "/messages",
+          { method: "GET", headers: { Accept: "application/json" } },
+        );
+        if (!response.ok) {
+          throw new Error("Peer cloud-message history failed: HTTP " + response.status);
         }
+        const body = await response.json();
+        return Array.isArray(body.messages) && body.messages.some((item) =>
+          item && item.text === expectedText && Number(item.sender_is_self) === 0
+        );
       },
       async disposePeer() {
         peerManager = null;
