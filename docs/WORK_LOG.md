@@ -2575,3 +2575,6 @@
 
 
 - CI E2E second clean-recovery browser now also selects Profile → «Устройства» before the visibility assertion for the newly registered current device. All test access to the device-management list now uses the dedicated tab.
+
+
+- Deployment marker commit prepared after CI 804 passed (TypeScript, PostgreSQL and migration checks, PWA build, three-user browser E2E, mobile layout). No database schema changes are part of this UI publication.

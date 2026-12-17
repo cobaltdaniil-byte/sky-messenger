@@ -1,4 +1,5 @@
 import "./styles.css";
+// [deploy-vds] Publish the CI-verified Stories, Settings and Bot navigation UI.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark";
