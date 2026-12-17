@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleBotRequest } from "../.test-build/src/bots.js";
+
+const ORIGIN = "https://sky.example";
+const USER_COOKIE = "__Host-sky_session=" + "U".repeat(43);
+const BOT_TOKEN = "skybot_" + "A".repeat(40);
+const BOT_UUID = "11111111-1111-4111-8111-111111111111";
+const USER_UUID = "22222222-2222-4222-8222-222222222222";
+const CHAT_UUID = "33333333-3333-4333-8333-333333333333";
+
+function makeRequest(path, method = "GET", options = {}) {
+  const headers = {
+    Origin: ORIGIN,
+    ...(options.user ? { Cookie: USER_COOKIE } : {}),
+    ...(options.bot ? { Authorization: "Bearer " + BOT_TOKEN } : {}),
+    ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+  };
+  return new Request(ORIGIN + path, {
+    method,
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
+}
+
+function makeEnv({ active = true, permissions = ["messages:read", "messages:send"] } = {}) {
+  const bots = [{
+    bot_uuid: BOT_UUID,
+    bot_id: "skybot_abcdef123456",
+    display_name: "SKY Helper",
+    description: "Помощник",
+    status: active ? "active" : "disabled",
+    permissions_json: JSON.stringify(permissions),
+  }];
+  const chats = [];
+  const messages = [];
+  const updates = [];
+  const rateLimits = new Map();
+  const queries = [];
+  let accountLookups = 0;
+
+  const DB = {
+    prepare(sql) {
+      queries.push(sql);
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (sql.includes("FROM sessions s INNER JOIN accounts a")) {
+            accountLookups += 1;
+            return {
+              account_uuid: USER_UUID,
+              public_id: "123456789",
+              display_name: "Member",
+              role: "user",
+              device_uuid: null,
+            };
+          }
+          if (sql.includes("FROM managed_bots") && sql.includes("token_digest")) {
+            const digest = await globalThis.__testDigest(BOT_TOKEN);
+            return bots.find((item) => item.status === "active" && item.token_digest === digest) ?? null;
+          }
+          if (sql.includes("FROM managed_bots") && sql.includes("WHERE bot_id = ?")) {
+            return bots.find((item) => item.bot_id === values[0] && item.status === "active") ?? null;
+          }
+          if (sql.includes("FROM bot_chats") && sql.includes("WHERE bot_uuid = ? AND user_account_uuid = ?")) {
+            return chats.find((item) => item.bot_uuid === values[0] && item.user_account_uuid === values[1]) ?? null;
+          }
+          if (sql.includes("FROM bot_chats") && sql.includes("WHERE chat_uuid = ? AND bot_uuid = ?")) {
+            return chats.find((item) => item.chat_uuid === values[0] && item.bot_uuid === values[1]) ?? null;
+          }
+          if (sql.includes("FROM bot_chats chat") && sql.includes("chat.user_account_uuid = ?")) {
+            const item = chats.find((row) => row.chat_uuid === values[0] && row.user_account_uuid === values[1] && row.bot_status === "active");
+            return item ? { chat_uuid:item.chat_uuid, bot_uuid:item.bot_uuid, bot_user_id:item.bot_user_id } : null;
+          }
+          if (sql.includes("FROM bot_messages") && sql.includes("client_message_id = ?")) {
+            return messages.find((row) => row.chat_uuid === values[0] && row.sender_kind === "user" && row.client_message_id === values[1]) ?? null;
+          }
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) return { results: bots.filter(b=>b.status==="active").map(b=>({bot_id:b.bot_id,display_name:b.display_name,description:b.description,commands_json:"[]"})) };
+          if (sql.includes("FROM bot_chats chat") && sql.includes("chat.user_account_uuid = ?")) return { results: chats.filter(c=>c.user_account_uuid===values[0]) };
+          if (sql.includes("FROM bot_messages message")) return { results: updates.filter(u=>u.bot_uuid===values[0] && !u.bot_acknowledged_at).map(u=>({update_id:u.message_uuid,chat_id:u.chat_uuid,user_id:u.user_id,text:u.text,created_at:u.created_at})) };
+          if (sql.includes("FROM bot_messages") && sql.includes("WHERE chat_uuid = ?")) return { results: messages.filter(m=>m.chat_uuid===values[0]).sort((a,b)=>a.created_at-b.created_at) };
+          return { results: [] };
+        },
+        async run() {
+          if (sql.includes("INSERT INTO auth_rate_limits")) {
+            const key = values.slice(0,3).join(":");
+            const [hash, action, time, max] = values;
+            const key2=[hash,action,time].join(":");
+            const current=rateLimits.get(key2)??0;
+            if(current>=max) return {success:true,meta:{changes:0}};
+            rateLimits.set(key2,current+1);
+            return {success:true,meta:{changes:1}};
+          }
+          if (sql.includes("INSERT INTO bot_chats")) {
+            if(chats.some(c=>c.bot_uuid===values[1]&&c.user_account_uuid===values[2])) return {success:true,meta:{changes:0}};
+            const bot=bots.find(b=>b.bot_uuid===values[6]&&b.status==="active");
+            if(!bot) return {success:true,meta:{changes:0}};
+            chats.push({chat_uuid:values[0],bot_uuid:values[1],user_account_uuid:values[2],bot_user_id:values[3],created_at:values[4],last_message_at:values[5],bot_id:bot.bot_id,bot_name:bot.display_name,bot_description:bot.description,bot_status:bot.status});
+            return {success:true,meta:{changes:1}};
+          }
+          if (sql.includes("INSERT INTO bot_messages")) {
+            const [id, chat, kind, clientId, text, created] = values;
+            const message={message_uuid:id,chat_uuid:chat,sender_kind:kind,client_message_id:clientId,text,created_at:created,bot_acknowledged_at:null};
+            messages.push(message);
+            if(kind==="user") updates.push({...message,bot_uuid:chats.find(c=>c.chat_uuid===chat)?.bot_uuid,user_id:chats.find(c=>c.chat_uuid===chat)?.bot_user_id});
+            return {success:true,meta:{changes:1}};
+          }
+          if (sql.includes("UPDATE bot_messages")) {
+            for(const msg of messages) if(msg.message_uuid===values[1] && chats.find(c=>c.chat_uuid===msg.chat_uuid)?.bot_uuid===values[2]) msg.bot_acknowledged_at=values[0];
+            return {success:true,meta:{changes:1}};
+          }
+          if (sql.includes("UPDATE bot_chats")) {
+            const chat=chats.find(c=>c.chat_uuid===values[1]); if(chat) chat.last_message_at=values[0];
+            return {success:true,meta:{changes:1}};
+          }
+          return {success:true,meta:{changes:1}};
+        },
+      };
+      return statement;
+    },
+    async batch(statements) { const result=[]; for(const item of statements) result.push(await item.run()); return result; },
+  };
+
+  bots[0].token_digest = null;
+  const env = {
+    DB,
+    async _setDigest(digest) { bots[0].token_digest = digest; },
+    get counts() { return { accountLookups, chats:chats.length, messages:messages.length, updates:updates.length }; },
+  };
+  return env;
+}
+
+test("user bot APIs require authenticated same-origin user sessions", async () => {
+  const env=makeEnv();
+  let response=await handleBotRequest(makeRequest("/api/v1/bots"),new URL(ORIGIN+"/api/v1/bots"),env);
+  assert.equal(response?.status,401);
+  response=await handleBotRequest(new Request("https://sky.example/api/v1/bots",{headers:{Origin:"https://evil.example",Cookie:USER_COOKIE}}),new URL(ORIGIN+"/api/v1/bots"),env);
+  assert.equal(response?.status,403);
+});
+
+test("bot API requires valid token and explicit permission", async () => {
+  const env=makeEnv();
+  let response=await handleBotRequest(makeRequest("/api/v1/bot-api/updates"),new URL(ORIGIN+"/api/v1/bot-api/updates"),env);
+  assert.equal(response?.status,401);
+  const denied=makeEnv({permissions:["messages:send"]});
+  await denied._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  response=await handleBotRequest(makeRequest("/api/v1/bot-api/updates","GET",{bot:true}),new URL(ORIGIN+"/api/v1/bot-api/updates"),denied);
+  assert.equal(response?.status,403);
+});
+
+test("a user starts a bot chat; the bot receives only the explicitly sent /start and user messages", async () => {
+  const env=makeEnv();
+  await env._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  const start=makeRequest("/api/v1/bots/skybot_abcdef123456/start","POST",{user:true,body:{}});
+  const response=await handleBotRequest(start,new URL(start.url),env);
+  assert.equal(response?.status,201);
+  const payload=await response.json();
+  assert.equal(payload.chat.bot_name,"SKY Helper");
+  assert.equal(env.counts.chats,1);
+  assert.equal(env.counts.updates,1);
+
+  const send=makeRequest("/api/v1/bot-chats/"+CHAT_UUID+"/messages","POST",{user:true,body:{text:"Hello",clientMessageId:"client-msg-0001"}});
+  // Use the ID returned by the start endpoint.
+  const chatSend=makeRequest("/api/v1/bot-chats/"+payload.chat.chat_uuid+"/messages","POST",{user:true,body:{text:"Hello",clientMessageId:"client-msg-0001"}});
+  const sent=await handleBotRequest(chatSend,new URL(chatSend.url),env);
+  assert.equal(sent?.status,201);
+  assert.equal(env.counts.updates,2);
+  assert.equal(send.method,"POST");
+});
+
+test("bot polls pending updates, acknowledges them and sends a reply", async () => {
+  const env=makeEnv();
+  await env._setDigest(await globalThis.__testDigest(BOT_TOKEN));
+  const start=makeRequest("/api/v1/bots/skybot_abcdef123456/start","POST",{user:true,body:{}});
+  const started=await handleBotRequest(start,new URL(start.url),env);
+  const chat=await started.json();
+
+  const poll=makeRequest("/api/v1/bot-api/updates?limit=10","GET",{bot:true});
+  const updates=await handleBotRequest(poll,new URL(poll.url),env);
+  assert.equal(updates?.status,200);
+  const updateBody=await updates.json();
+  assert.equal(updateBody.updates.length,1);
+  assert.equal(updateBody.updates[0].message.text,"/start");
+
+  const ack=makeRequest("/api/v1/bot-api/updates/ack","POST",{bot:true,body:{updateIds:[updateBody.updates[0].updateId]}});
+  const acked=await handleBotRequest(ack,new URL(ack.url),env);
+  assert.equal(acked?.status,200);
+
+  const reply=makeRequest("/api/v1/bot-api/messages","POST",{bot:true,body:{chatId:chat.chat.chat_uuid,text:"Hello from bot"}});
+  const replied=await handleBotRequest(reply,new URL(reply.url),env);
+  assert.equal(replied?.status,201);
+
+  const history=makeRequest("/api/v1/bot-chats/"+chat.chat.chat_uuid+"/messages","GET",{user:true});
+  const messages=await handleBotRequest(history,new URL(history.url),env);
+  assert.equal(messages?.status,200);
+  const historyBody=await messages.json();
+  assert.ok(historyBody.messages.some(m=>m.sender==="bot"&&m.text==="Hello from bot"));
+});

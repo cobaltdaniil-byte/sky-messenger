@@ -8,6 +8,7 @@ import { handleAdminRequest } from "./admin.js";
 import { handleAdminConsoleRequest } from "./admin-console.js";
 import { handleAdminAuthRequest } from "./admin-auth.js";
 import { handleMlsHistoryBackupRequest } from "./mls/history-backup-handlers.js";
+import { handleBotRequest } from "./bots.js";
 import {
   authenticationConfigured,
   handleAuthRequest,
@@ -137,6 +138,9 @@ export default {
 
     const mlsResponse = await handleMlsRequest(request, url, env);
     if (mlsResponse) return mlsResponse;
+
+    const botResponse = await handleBotRequest(request, url, env);
+    if (botResponse) return botResponse;
 
     const messagingResponse = await handleMessagingRequest(request, url, env);
     if (messagingResponse) return messagingResponse;
