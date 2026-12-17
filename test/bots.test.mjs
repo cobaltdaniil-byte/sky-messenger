@@ -106,7 +106,10 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             return {success:true,meta:{changes:1}};
           }
           if (sql.includes("INSERT INTO bot_messages")) {
-            const [id, chat, clientId, text, created] = values;
+            const isStartMessage = sql.includes("'/start'");
+            const [id, chat, clientId, insertedText, insertedAt] = values;
+            const text = isStartMessage ? "/start" : insertedText;
+            const created = isStartMessage ? insertedAt : values[4];
             const kind = sql.includes("'bot'") ? "bot" : "user";
             if (messages.some((item) => item.chat_uuid === chat &&
                 item.sender_kind === kind && item.client_message_id === clientId)) {
@@ -207,7 +210,8 @@ test("a user starts a bot chat; the bot receives only the explicitly sent /start
   const sent=await handleBotRequest(chatSend,new URL(chatSend.url),env);
   assert.equal(sent?.status,201);
   assert.equal(env.counts.updates,2);
-  const retry=await handleBotRequest(chatSend,new URL(chatSend.url),env);
+  const retryRequest=makeRequest("/api/v1/bot-chats/"+payload.chat.chat_uuid+"/messages","POST",{user:true,body:{text:"Hello",clientMessageId:"client-msg-0001"}});
+  const retry=await handleBotRequest(retryRequest,new URL(retryRequest.url),env);
   assert.equal(retry?.status,200);
   assert.equal((await retry.json()).duplicate,true);
   assert.equal(env.counts.updates,2);
