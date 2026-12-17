@@ -265,7 +265,7 @@ app.innerHTML = `
                   <p id="chat-list-subtitle" data-i18n="chatList.subtitle">Личные и групповые переписки</p>
                 </div>
                 <button class="add-contact-button" id="contact-add-open" type="button"
-                  aria-label="Найти контакт по KOBA ID" title="Добавить контакт">
+                  aria-label="Найти контакт по SKY ID" title="Добавить контакт">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
                 <button class="small-action group-create-toggle" id="group-create-toggle"
@@ -519,13 +519,13 @@ app.innerHTML = `
               <div class="main-view-heading">
                 <div>
                   <h2>Контакты</h2>
-                  <p>Находи людей по публичному KOBA ID</p>
+                  <p>Находи людей по публичному SKY ID</p>
                 </div>
               </div>
               <form class="contact-add-form" id="contact-add-form">
-                <label for="contact-sky-id">Добавить контакт по KOBA ID</label>
+                <label for="contact-sky-id">Добавить контакт по SKY ID</label>
                 <div class="contact-add-row">
-                  <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="KOBA ID" required />
+                  <input id="contact-sky-id" inputmode="numeric" autocomplete="off" placeholder="SKY ID" required />
                   <button class="install-button" type="submit">Найти</button>
                 </div>
                 <p class="form-message" id="contact-message" role="status" aria-live="polite"></p>
@@ -537,7 +537,7 @@ app.innerHTML = `
                 <h3 id="user-report-title">Пожаловаться на пользователя</h3>
                 <p>Жалоба отправляется модераторам. Не прикладывай секретные ключи или содержимое личной переписки.</p>
                 <form id="user-report-form" class="user-report-form">
-                  <label for="user-report-sky-id">KOBA ID пользователя</label>
+                  <label for="user-report-sky-id">SKY ID пользователя</label>
                   <input id="user-report-sky-id" inputmode="numeric" maxlength="9" required placeholder="123456789" />
                   <label for="user-report-category">Причина</label>
                   <select id="user-report-category" required>
@@ -592,12 +592,12 @@ app.innerHTML = `
     </div>
     <div class="settings-profile-details">
       <p class="eyebrow">МОЙ АККАУНТ</p><h3 id="settings-account-name">—</h3>
-      <p class="settings-profile-id">KOBA ID <strong id="settings-account-id">—</strong></p>
+      <p class="settings-profile-id">SKY ID <strong id="settings-account-id">—</strong></p>
       <div class="settings-profile-actions">
         <input id="profile-avatar-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
         <button class="settings-photo-trigger" type="button">Сменить фотографию</button>
         <button class="small-action" id="profile-avatar-remove" type="button" hidden>Удалить фото</button>
-        <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать KOBA ID</button>
+        <button class="small-action" id="settings-copy-sky-id" type="button" disabled>Скопировать SKY ID</button>
       </div>
       <p class="form-message settings-copy-status" id="settings-copy-status" role="status" aria-live="polite"></p>
     </div>
@@ -764,7 +764,7 @@ app.innerHTML = `
 
               <section class="admin-console-panel" data-admin-content="users" id="admin-console-users" hidden>
                 <div class="admin-section-heading">
-                  <div><h3>Пользователи KOBA</h3><p>Поиск по KOBA ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
+                  <div><h3>Пользователи KOBA</h3><p>Поиск по SKY ID, отображаемому имени или внутреннему ID аккаунта.</p></div>
                   <button class="small-action" id="admin-users-refresh" type="button">Обновить</button>
                 </div>
                 <div class="admin-table-toolbar">
@@ -815,13 +815,13 @@ app.innerHTML = `
                 <div class="admin-section-heading"><div><h3>Роли и разрешения</h3><p>Владелец имеет полный доступ. Административные роли назначаются только владельцем.</p></div></div>
                 <div class="admin-role-grid">
                   <article><strong>Владелец</strong><p>Полный доступ, назначение ролей, настройки безопасности, аудит и управление всеми разделами.</p></article>
-                  <article><strong>Администратор</strong><p>Пользователи, KOBA ID, верификация, блокировки, устройства, жалобы, статистика, боты и аудит. Не может назначать владельцев или других администраторов.</p></article>
+                  <article><strong>Администратор</strong><p>Пользователи, SKY ID, верификация, блокировки, устройства, жалобы, статистика, боты и аудит. Не может назначать владельцев или других администраторов.</p></article>
                   <article><strong>Модератор</strong><p>Просмотр пользователей, проверка аккаунтов, обработка жалоб, статистика и журнал действий.</p></article>
                   <article><strong>Поддержка</strong><p>Просмотр аккаунтов, зарегистрированных устройств и обращений. Без блокировок и изменения идентификаторов.</p></article>
                 </div>
                 <section id="admin-role-management" hidden>
                   <div class="admin-section-heading">
-                    <div><h3>Отдельные административные учётные записи</h3><p>Приглашённые сотрудники создаются в отдельной системе управления — без KOBA ID, пользовательских чатов и устройств.</p></div>
+                    <div><h3>Отдельные административные учётные записи</h3><p>Приглашённые сотрудники создаются в отдельной системе управления — без SKY ID, пользовательских чатов и устройств.</p></div>
                   </div>
                   <form class="admin-bot-form" id="admin-role-invite-form">
                     <label for="admin-role-invite-name">Имя сотрудника</label>
@@ -1066,11 +1066,11 @@ contactSearchDialog.className = "sky-dialog contact-search-dialog";
 contactSearchDialog.innerHTML = `
   <form id="contact-search-form" class="sky-dialog-card">
     <header class="sky-dialog-header">
-      <div><p class="eyebrow">НОВЫЙ КОНТАКТ</p><h2>Найти по KOBA ID</h2></div>
+      <div><p class="eyebrow">НОВЫЙ КОНТАКТ</p><h2>Найти по SKY ID</h2></div>
       <button class="dialog-close-button" type="button" data-close-search aria-label="Закрыть">×</button>
     </header>
-    <p class="sky-dialog-copy">Введи девятизначный KOBA ID пользователя. Номер телефона и имя для поиска не нужны.</p>
-    <label for="contact-search-public-id">KOBA ID</label>
+    <p class="sky-dialog-copy">Введи девятизначный SKY ID пользователя. Номер телефона и имя для поиска не нужны.</p>
+    <label for="contact-search-public-id">SKY ID</label>
     <div class="contact-search-row">
       <input id="contact-search-public-id" inputmode="numeric" maxlength="9"
         autocomplete="off" placeholder="Например, 123456789" required />
@@ -1103,7 +1103,7 @@ contactProfileDialog.innerHTML = `
     <div class="profile-identity">
       <div class="profile-large-avatar" id="contact-profile-avatar" aria-hidden="true">SK</div>
       <h2 id="contact-profile-name">Пользователь KOBA</h2>
-      <p class="profile-id-line">KOBA ID <strong id="contact-profile-id"></strong></p>
+      <p class="profile-id-line">SKY ID <strong id="contact-profile-id"></strong></p>
       <span class="profile-verified" id="contact-profile-verified" hidden>✓ Подтверждённый аккаунт</span>
       <p class="profile-alias-note" id="contact-profile-alias-note" hidden>Имя контакта задано тобой на этом устройстве</p>
     </div>
@@ -1127,7 +1127,7 @@ contactProfileDialog.innerHTML = `
     </div>
     <section class="profile-detail-section">
       <div class="profile-id-copy">
-        <div><span class="profile-detail-caption">KOBA ID</span><strong id="contact-profile-id-copy"></strong></div>
+        <div><span class="profile-detail-caption">SKY ID</span><strong id="contact-profile-id-copy"></strong></div>
         <button type="button" class="profile-copy-button" id="contact-profile-copy-id">Копировать</button>
       </div>
       <div class="profile-qr-panel">
@@ -1940,7 +1940,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (accountPanel) accountPanel.hidden = false;
   if (accountHeading) accountHeading.textContent = translateSkyText("settings.title", activeSkyLanguage);
   if (accountCopy) {
-    accountCopy.replaceChildren(document.createTextNode(`${name} · KOBA ID ${id} · Управляй данными аккаунта и его защитой.`));
+    accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`));
     if (verified) accountCopy.append(createVerifiedBadge());
   }
   if (settingsAccountName) {
@@ -1955,7 +1955,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
     if (verified) topAccountName.append(createVerifiedBadge());
   }
   if (topAccountId) {
-    topAccountId.textContent = "KOBA ID " + id;
+    topAccountId.textContent = "SKY ID " + id;
     topAccountId.hidden = false;
   }
   if (logoutButton) logoutButton.hidden = false;
@@ -2203,7 +2203,7 @@ function renderAdminUsers(users: AdminUser[]): void {
     const name = document.createElement("strong");
     name.textContent = user.displayName;
     const skyId = document.createElement("span");
-    skyId.textContent = user.role === "user" ? "KOBA ID " + user.skyId : "Отдельная административная учётная запись";
+    skyId.textContent = user.role === "user" ? "SKY ID " + user.skyId : "Отдельная административная учётная запись";
     identity.append(name, skyId);
     const state = document.createElement("span");
     state.className = "admin-status-chip";
@@ -2245,8 +2245,8 @@ function renderAdminUsers(users: AdminUser[]): void {
       idInput.inputMode = "numeric";
       idInput.maxLength = 9;
       idInput.value = user.skyId;
-      idInput.setAttribute("aria-label", "Новый KOBA ID для " + user.displayName);
-      actions.append(idInput, adminActionButton("Сменить KOBA ID", async () => {
+      idInput.setAttribute("aria-label", "Новый SKY ID для " + user.displayName);
+      actions.append(idInput, adminActionButton("Сменить SKY ID", async () => {
         await updateAdminUser(user.id, { skyId: idInput.value.trim() });
       }));
       const reasonInput = document.createElement("input");
@@ -2316,7 +2316,7 @@ function renderAdminReports(reports: AdminReport[]): void {
     const heading = document.createElement("div");
     heading.className = "admin-user-heading";
     const title = document.createElement("strong");
-    title.textContent = report.category + " · " + report.target.displayName + " (KOBA ID " + report.target.skyId + ")";
+    title.textContent = report.category + " · " + report.target.displayName + " (SKY ID " + report.target.skyId + ")";
     const status = document.createElement("span");
     status.className = "admin-status-chip";
     status.textContent = report.status;
@@ -3178,10 +3178,10 @@ settingsCopySkyIdButton?.addEventListener("click", async () => {
   settingsCopySkyIdButton.disabled = true;
   try {
     await navigator.clipboard.writeText(skyId);
-    if (settingsCopyStatus) settingsCopyStatus.textContent = "KOBA ID скопирован.";
+    if (settingsCopyStatus) settingsCopyStatus.textContent = "SKY ID скопирован.";
   } catch {
     if (settingsCopyStatus) settingsCopyStatus.textContent =
-      "Не удалось скопировать автоматически. Выдели KOBA ID выше и скопируй вручную.";
+      "Не удалось скопировать автоматически. Выдели SKY ID выше и скопируй вручную.";
   } finally {
     settingsCopySkyIdButton.disabled = false;
   }
@@ -3394,7 +3394,7 @@ function prepareAdminLoginPortal(): void {
   const description = panels.login?.querySelector(".section-copy");
   if (heading) heading.textContent = "Отдельный вход администратора";
   if (description) description.textContent =
-    "Эта учётная запись не является аккаунтом мессенджера. Здесь нет KOBA ID, устройств и переписок.";
+    "Эта учётная запись не является аккаунтом мессенджера. Здесь нет SKY ID, устройств и переписок.";
   const loginLabel = panels.login?.querySelector<HTMLLabelElement>('label[for="login-identifier"]');
   const loginInput = panels.login?.querySelector<HTMLInputElement>("#login-identifier");
   if (loginLabel) loginLabel.textContent = "Логин администратора";
@@ -3471,7 +3471,7 @@ async function prepareAdminInvitationPortal(): Promise<void> {
   const description = adminSetupPanel?.querySelector<HTMLElement>(".section-copy");
   if (heading) heading.textContent = "Регистрация административной учётной записи";
   if (description) description.textContent =
-    "Это отдельный вход в систему управления KOBA. Пользовательский аккаунт, KOBA ID, устройство и переписки не создаются.";
+    "Это отдельный вход в систему управления KOBA. Пользовательский аккаунт, SKY ID, устройство и переписки не создаются.";
   if (adminSetupSubmit) adminSetupSubmit.textContent = "Создать административную учётную запись";
 
   if (!suppliedToken || !adminBootstrapTokenInput || !adminSetupForm ||
@@ -4347,7 +4347,7 @@ function updateGroupCreationControls(): void {
     const option = document.createElement("option");
     option.value = contact.other_public_id;
     option.textContent = (contact.other_display_name || "Пользователь KOBA") +
-      " · KOBA ID " + contact.other_public_id;
+      " · SKY ID " + contact.other_public_id;
     groupCreateMember.append(option);
   }
   const preferredSelection = pending?.memberPublicId ?? previousSelection;
@@ -4548,7 +4548,7 @@ function renderContactProfile(profile: ContactProfile): void {
 }
 
 async function showContactProfile(publicId: string): Promise<void> {
-  if (!/^(1|[0-9]{9})$/.test(publicId)) throw new Error("KOBA ID должен содержать 9 цифр.");
+  if (!/^(1|[0-9]{9})$/.test(publicId)) throw new Error("SKY ID должен содержать 9 цифр.");
   if (contactProfileStatus) contactProfileStatus.textContent = "Ищем пользователя…";
   const profile = await messagingApi.profile(publicId);
   activeContactProfile = profile;
@@ -4679,7 +4679,7 @@ contactSearchForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const publicId = contactSearchInput?.value.trim() ?? "";
   if (!/^(1|[0-9]{9})$/.test(publicId)) {
-    if (contactSearchStatus) contactSearchStatus.textContent = "Введи KOBA ID из 9 цифр.";
+    if (contactSearchStatus) contactSearchStatus.textContent = "Введи SKY ID из 9 цифр.";
     return;
   }
   if (contactSearchSubmit) contactSearchSubmit.disabled = true;
@@ -4727,7 +4727,7 @@ profileActionsMenu?.addEventListener("click", async (event) => {
     if (action === "share") {
       const url = new URL(window.location.origin + "/");
       url.searchParams.set("sky", profile.publicId);
-      const text = "Добавь меня в KOBA. Мой KOBA ID: " + profile.publicId;
+      const text = "Добавь меня в KOBA. Мой SKY ID: " + profile.publicId;
       if (navigator.share) {
         try {
           await navigator.share({ title: "Контакт KOBA", text, url: url.toString() });
@@ -4785,7 +4785,7 @@ profileActionsMenu?.addEventListener("click", async (event) => {
       if (contactProfileStatus) contactProfileStatus.textContent = "Контакт удалён. История переписки сохранена.";
     } else if (action === "report") {
       if (userReportSkyId) userReportSkyId.value = profile.publicId;
-      if (userReportDetails) userReportDetails.value = "Прошу проверить профиль пользователя KOBA ID " + profile.publicId + ".";
+      if (userReportDetails) userReportDetails.value = "Прошу проверить профиль пользователя SKY ID " + profile.publicId + ".";
       if (userReportCategory) userReportCategory.value = "other";
       contactProfileDialog.close();
       showMainView("contacts");
@@ -4818,7 +4818,7 @@ function renderContacts(contacts: ContactEntry[]): void {
     const name = getContactDisplayName(contact.other_public_id, contact.other_display_name || "Пользователь KOBA");
     const nameElement = appendText(item, "strong", name);
     if (Number(contact.other_verified) === 1) nameElement.append(createVerifiedBadge());
-    appendText(item, "span", `KOBA ID ${contact.other_public_id}`, "item-meta");
+    appendText(item, "span", `SKY ID ${contact.other_public_id}`, "item-meta");
     const addAction = (
       label: string,
       action: () => Promise<unknown>,
@@ -5943,10 +5943,10 @@ function renderConversations(conversations: ConversationEntry[]): void {
     const isGroup = conversation.kind === "group";
     const title = isGroup
       ? conversation.group_name || "Группа"
-      : getContactDisplayName(conversation.other_public_id, conversation.other_display_name || `KOBA ID ${conversation.other_public_id ?? "контакт"}`);
+      : getContactDisplayName(conversation.other_public_id, conversation.other_display_name || `SKY ID ${conversation.other_public_id ?? "контакт"}`);
     const subtitle = isGroup
       ? `Группа · участников: ${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0}`
-      : conversation.other_public_id ? `KOBA ID ${conversation.other_public_id}` : "Защищённая переписка";
+      : conversation.other_public_id ? `SKY ID ${conversation.other_public_id}` : "Защищённая переписка";
 
     let button = existingById.get(conversation.conversation_uuid);
     if (!button) {
@@ -6422,7 +6422,7 @@ async function refreshGroupJoinRequests(conversationId: string): Promise<void> {
       const item = document.createElement("div");
       item.className = "messenger-item group-join-request-item";
       appendText(item, "strong", joinRequest.display_name || "Пользователь KOBA");
-      appendText(item, "span", "KOBA ID " + joinRequest.public_id, "item-meta");
+      appendText(item, "span", "SKY ID " + joinRequest.public_id, "item-meta");
       const actions = document.createElement("div");
       actions.className = "group-create-actions";
       const approve = document.createElement("button");
@@ -6564,7 +6564,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       item.className = "messenger-item group-member-item";
       const memberName = appendText(item, "strong", member.display_name || "Пользователь KOBA");
       if (Number(member.is_verified) === 1) memberName.append(createVerifiedBadge());
-      appendText(item, "span", "KOBA ID " + member.public_id, "item-meta");
+      appendText(item, "span", "SKY ID " + member.public_id, "item-meta");
       const roleText = member.role === "owner"
         ? "Создатель группы"
         : member.role === "admin" ? "Администратор" : "Участник";
@@ -6718,7 +6718,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         const option = document.createElement("option");
         option.value = contact.other_public_id;
         option.textContent = (contact.other_display_name || "Пользователь KOBA") +
-          " · KOBA ID " + contact.other_public_id;
+          " · SKY ID " + contact.other_public_id;
         groupMemberAddSelect.append(option);
       }
       if (availableContacts.some((contact) =>
@@ -7332,7 +7332,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
     }
 
     // The server exposes one serialized pending member. Invite only a package
-    // belonging to that exact KOBA ID; never offer an arbitrary device picker.
+    // belonging to that exact SKY ID; never offer an arbitrary device picker.
     const inviteePackage = packages.find((item) =>
       item.ownerPublicId === pendingInvite.publicId);
     if (!inviteePackage) {
@@ -8666,7 +8666,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     conversationSubtitle.textContent = conversation.kind === "group"
       ? `${Number.isSafeInteger(conversation.member_count) ? conversation.member_count : 0} участников`
       : conversation.other_public_id
-        ? `KOBA ID ${conversation.other_public_id}`
+        ? `SKY ID ${conversation.other_public_id}`
         : "";
   }
   for (const button of conversationList?.querySelectorAll<HTMLButtonElement>(".conversation-button") ?? []) {
@@ -8752,7 +8752,7 @@ contactForm?.addEventListener("submit", async (event) => {
   if (!accountMasterKey || !contactInput) return;
   const publicId = contactInput.value.trim();
   if (!/^(1|[0-9]{9})$/.test(publicId)) {
-    if (contactMessage) contactMessage.textContent = "KOBA ID должен содержать 9 цифр.";
+    if (contactMessage) contactMessage.textContent = "SKY ID должен содержать 9 цифр.";
     return;
   }
   try {
@@ -8771,7 +8771,7 @@ userReportForm?.addEventListener("submit", async (event) => {
   const category = userReportCategory.value as
     "spam" | "harassment" | "impersonation" | "scam" | "inappropriate" | "other";
   if (!/^[0-9]{9}$/u.test(targetSkyId) || details.length < 10 || details.length > 2000) {
-    userReportStatus.textContent = "Проверь KOBA ID и описание жалобы (10–2000 символов).";
+    userReportStatus.textContent = "Проверь SKY ID и описание жалобы (10–2000 символов).";
     return;
   }
   busy = true;
@@ -9026,7 +9026,7 @@ adminSetupForm?.addEventListener("submit", async (event) => {
     showAdminAccount(admin.displayName, admin.role);
     setStatus(
       invitationRegistration
-        ? "Приглашение принято. Отдельная административная учётная запись создана; пользовательский аккаунт, KOBA ID, устройства и переписки не создавались."
+        ? "Приглашение принято. Отдельная административная учётная запись создана; пользовательский аккаунт, SKY ID, устройства и переписки не создавались."
         : "Первичная настройка завершена. Отдельная административная система готова; пользовательский аккаунт, ключи и переписки не создавались.",
       "online",
     );

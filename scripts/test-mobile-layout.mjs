@@ -67,7 +67,7 @@ assert.ok(stylesSource.includes(".bot-message-history {\n  display: flex;\n  fle
   "incoming and outgoing bot messages must use one fixed vertical gap");
 assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"') &&
   appSource.includes('(avatarWrap ?? button).append(badge)'),
-  "unread count must be attached to the avatar, not appended after the KOBA ID");
+  "unread count must be attached to the avatar, not appended after the SKY ID");
 assert.ok(stylesSource.includes(".conversation-button .conversation-avatar-wrap > .unread-count"),
   "unread count must overlay the avatar without affecting the identity row");
 const settingsStart = appSource.indexOf('<button class="bottom-nav-item settings-nav-bottom" type="button" data-main-nav="profile"');
@@ -114,7 +114,7 @@ const fixture = `<!doctype html>
           <header class="messenger-topbar">
             <div class="messenger-brand"><span class="messenger-brand-mark">K</span><span class="messenger-brand-copy"><strong>KOBA</strong><span>Messenger</span></span><button id="main-search-toggle" class="messenger-search-toggle" type="button" aria-label="Открыть поиск" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button></div>
             <label class="messenger-search" id="main-search-field"><span class="visually-hidden">Поиск</span><input id="main-search" type="search" placeholder="Поиск"></label>
-            <div class="messenger-account-chip"><span class="messenger-account-avatar">K</span><span class="messenger-account-meta"><strong>Тест</strong><span>KOBA ID</span></span></div>
+            <div class="messenger-account-chip"><span class="messenger-account-avatar">K</span><span class="messenger-account-meta"><strong>Тест</strong><span>SKY ID</span></span></div>
           </header>
           <div class="messenger-main-area">
             <section class="main-view" id="main-view-chats" data-main-view="chats">
@@ -124,7 +124,7 @@ const fixture = `<!doctype html>
                   <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
                   <nav class="bot-platform-tabs"><button class="bot-platform-tab is-active" type="button">Каталог</button><button class="bot-platform-tab" type="button">Мои диалоги</button><button class="bot-platform-tab" type="button">BotFather</button></nav>
                   <div class="main-view-heading"><div><h2>Чаты</h2></div><button class="add-contact-button" type="button" aria-label="Добавить контакт"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="small-action group-create-toggle" type="button" aria-label="Создать группу"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
-                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">KOBA ID 123456789</span></span></button></div>
+                  <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
                 <section class="chat-empty-panel" id="chat-empty-panel"><div class="chat-empty-content"><span class="chat-empty-icon"><svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/></span><h3>Выбери переписку</h3><p>Открой чат слева, чтобы продолжить общение.</p></div></section>
                 <section class="conversation-preview" id="conversation-preview" hidden>
@@ -133,7 +133,7 @@ const fixture = `<!doctype html>
                     <button class="conversation-avatar" type="button">A</button>
                     <div class="conversation-heading-copy">
                       <h3 id="conversation-title">Контакт</h3>
-                      <p id="conversation-subtitle">KOBA ID 123456789</p>
+                      <p id="conversation-subtitle">SKY ID 123456789</p>
                     </div>
                     <div class="conversation-header-actions"><button class="chat-header-action" type="button">⋯</button></div>
                   </header>
@@ -151,7 +151,7 @@ const fixture = `<!doctype html>
             <section class="main-view" id="main-view-contacts" data-main-view="contacts" hidden>
               <div class="main-view-heading"><div><h2>Контакты</h2><p>Находи людей</p></div></div>
               <form class="contact-add-form">
-                <label>Добавить контакт по KOBA ID</label>
+                <label>Добавить контакт по SKY ID</label>
                 <div class="contact-add-row"><input id="contact-sky-id"><button class="install-button" type="button">Найти</button></div>
               </form>
               <div id="contact-list" class="messenger-list contact-list"><p>Список контактов</p></div>
@@ -379,7 +379,7 @@ try {
         assert.ok(Number.parseFloat(report.listNameFontSize) >= 16,
           `chat list display name must be enlarged at ${width}px: ${report.listNameFontSize}`);
         assert.equal(report.listMetaAlign, "right",
-          `chat list KOBA ID must be aligned right at ${width}px`);
+          `chat list SKY ID must be aligned right at ${width}px`);
         assert.ok(report.unreadBadgePlacement &&
           Math.abs(report.unreadBadgePlacement.right) <= 8 &&
           Math.abs(report.unreadBadgePlacement.bottom) <= 8,
@@ -422,7 +422,7 @@ try {
         assert.notEqual(report.headerAvatarDisplay, "none",
           `conversation header avatar is hidden at ${width}px`);
         assert.equal(report.headerSubtitleAlign, "left",
-          `personal-chat KOBA ID should stay under the name on the left at ${width}px`);
+          `personal-chat SKY ID should stay under the name on the left at ${width}px`);
         assert.ok(report.headerTitleWidth >= report.headerCopyWidth - 1,
           `contact name should span the heading width at ${width}px: ${JSON.stringify(report)}`);
       }
