@@ -3,12 +3,23 @@ import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyTex
 // [deploy-vds] Publish the CI-verified Stories, Settings and Bot navigation UI.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
-type SkyTheme = "light" | "dark";
+type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
+const SKY_THEMES: Record<SkyTheme, { color: string; colorScheme: "light" | "dark"; background: string }> = {
+  light: { color: "#f4faff", colorScheme: "light", background: "#f4faff" },
+  dark: { color: "#081a31", colorScheme: "dark", background: "#081a31" },
+  ocean: { color: "#eaf7f7", colorScheme: "light", background: "#eaf7f7" },
+  amethyst: { color: "#f3efff", colorScheme: "light", background: "#f3efff" },
+  sunset: { color: "#fff3ec", colorScheme: "light", background: "#fff3ec" },
+  graphite: { color: "#171b24", colorScheme: "dark", background: "#171b24" },
+};
 const CLOUD_MESSAGE_MODE = true;
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
 function readSavedSkyTheme(): SkyTheme {
   try {
-    return localStorage.getItem(SKY_THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+    const saved = localStorage.getItem(SKY_THEME_STORAGE_KEY);
+    return saved && Object.prototype.hasOwnProperty.call(SKY_THEMES, saved)
+      ? saved as SkyTheme
+      : "light";
   } catch {
     return "light";
   }
@@ -600,11 +611,27 @@ app.innerHTML = `
                 <div class="settings-theme-options" role="group" aria-label="Тема приложения">
                   <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
                     <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Светлая</strong><small>Небесная</small></span>
+                    <span><strong data-i18n="theme.name.light">Светлая</strong><small data-i18n="theme.desc.light">Небесная · чистая и воздушная</small></span>
                   </button>
                   <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
                     <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
+                    <span><strong data-i18n="theme.name.dark">Тёмная</strong><small data-i18n="theme.desc.dark">Звёздная · глубокий синий</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="ocean" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-ocean" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong data-i18n="theme.name.ocean">Океан</strong><small data-i18n="theme.desc.ocean">Бирюзовая · спокойная</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="amethyst" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-amethyst" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong data-i18n="theme.name.amethyst">Аметист</strong><small data-i18n="theme.desc.amethyst">Лавандовая · мягкая</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="sunset" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-sunset" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong data-i18n="theme.name.sunset">Закат</strong><small data-i18n="theme.desc.sunset">Тёплая · персиковая</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="graphite" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-graphite" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong data-i18n="theme.name.graphite">Графит</strong><small data-i18n="theme.desc.graphite">Тёмная · минималистичная</small></span>
                   </button>
                 </div>
                 <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
@@ -1104,6 +1131,7 @@ app.append(contactSearchDialog, contactProfileDialog);
 const themeChoiceButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")];
 const themeStatus = document.querySelector<HTMLElement>("#settings-theme-status");
 function applySkyTheme(theme: SkyTheme, persist = true): void {
+  const palette = SKY_THEMES[theme];
   document.documentElement.dataset.theme = theme;
   themeChoiceButtons.forEach((button) => {
     const selected = button.dataset.themeChoice === theme;
@@ -1111,23 +1139,25 @@ function applySkyTheme(theme: SkyTheme, persist = true): void {
     button.setAttribute("aria-pressed", String(selected));
   });
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (themeColor) themeColor.content = theme === "dark" ? "#081a31" : "#f4faff";
+  if (themeColor) themeColor.content = palette.color;
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  if (colorScheme) colorScheme.content = theme;
-  document.documentElement.style.colorScheme = theme;
-  document.documentElement.style.backgroundColor = theme === "dark" ? "#081a31" : "#f4faff";
-  document.body.style.backgroundColor = theme === "dark" ? "#081a31" : "#f4faff";
+  if (colorScheme) colorScheme.content = palette.colorScheme;
+  document.documentElement.style.colorScheme = palette.colorScheme;
+  document.documentElement.style.backgroundColor = palette.background;
+  document.body.style.backgroundColor = palette.background;
   const appleStatus = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
-  if (appleStatus) appleStatus.content = theme === "dark" ? "black-translucent" : "default";
+  if (appleStatus) appleStatus.content = palette.colorScheme === "dark" ? "black-translucent" : "default";
   if (persist) {
     try { localStorage.setItem(SKY_THEME_STORAGE_KEY, theme); } catch { /* Theme still applies for this session. */ }
   }
-  if (themeStatus) themeStatus.textContent = theme === "dark" ? "Включена тёмная тема." : "Включена светлая тема.";
+  if (themeStatus) themeStatus.textContent = translateSkyText("theme.status." + theme, activeSkyLanguage);
 }
 themeChoiceButtons.forEach((button) => {
   button.addEventListener("click", () => {
-    const theme = button.dataset.themeChoice;
-    if (theme === "light" || theme === "dark") applySkyTheme(theme);
+    const candidate = button.dataset.themeChoice;
+    if (candidate && Object.prototype.hasOwnProperty.call(SKY_THEMES, candidate)) {
+      applySkyTheme(candidate as SkyTheme);
+    }
   });
 });
 applySkyTheme(readSavedSkyTheme(), false);
