@@ -247,3 +247,204 @@ test("bot polls pending updates, acknowledges them and sends a reply", async () 
   const historyBody=await messages.json();
   assert.ok(historyBody.messages.some(m=>m.sender==="bot"&&m.text==="Hello from bot"));
 });
+
+
+function makeOwnerEnv() {
+  const bots = [];
+  const limits = new Map();
+  const DB = {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (sql.includes("FROM sessions s INNER JOIN accounts a")) {
+            return {
+              account_uuid: USER_UUID,
+              public_id: "123456789",
+              display_name: "Member",
+              role: "user",
+              device_uuid: null,
+            };
+          }
+          if (sql.includes("FROM managed_bots") && sql.includes("bot_username = ?")) {
+            return bots.find((bot) => bot.bot_username === values[0]) ?? null;
+          }
+          if (sql.includes("FROM managed_bots") &&
+              sql.includes("bot_uuid = ?") && sql.includes("created_by_account_uuid = ?")) {
+            return bots.find((bot) => bot.bot_uuid === values[0] &&
+              bot.created_by_account_uuid === values[1]) ?? null;
+          }
+          if (sql.includes("FROM managed_bots") && sql.includes("token_digest = ?")) {
+            return bots.find((bot) => bot.token_digest === values[0] && bot.status === "active") ?? null;
+          }
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM managed_bots") && sql.includes("created_by_account_uuid = ?")) {
+            return { results: bots.filter((bot) => bot.created_by_account_uuid === values[0]).map((bot) => ({
+              bot_uuid: bot.bot_uuid, bot_id: bot.bot_id, bot_username: bot.bot_username,
+              display_name: bot.display_name, description: bot.description, status: bot.status,
+              commands_json: bot.commands_json, rate_limit_per_minute: bot.rate_limit_per_minute,
+              created_at: bot.created_at, updated_at: bot.updated_at,
+            })) };
+          }
+          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) {
+            return { results: bots.filter((bot) => bot.status === "active").map((bot) => ({
+              bot_id: bot.bot_id, bot_username: bot.bot_username, display_name: bot.display_name,
+              description: bot.description, commands_json: bot.commands_json,
+              permissions_json: bot.permissions_json,
+            })) };
+          }
+          if (sql.includes("FROM bot_messages message")) return { results: [] };
+          return { results: [] };
+        },
+        async run() {
+          if (sql.includes("INSERT INTO auth_rate_limits")) {
+            let hash, action, windowStart, maximum;
+            if (sql.includes("'create-bot'")) {
+              [hash, windowStart, maximum] = values;
+              action = "create-bot";
+            } else {
+              [hash, action, windowStart, maximum] = values;
+            }
+            const key = [hash, action, windowStart].join(":");
+            const current = limits.get(key) ?? 0;
+            if (current >= maximum) return { success: true, meta: { changes: 0 } };
+            limits.set(key, current + 1);
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes("INSERT INTO managed_bots")) {
+            const [bot_uuid, bot_id, bot_username, display_name, description, token_digest,
+              commands_json, permissions_json, created_by_account_uuid, created_at, updated_at] = values;
+            if (bots.some((bot) => bot.bot_username === bot_username)) {
+              throw new Error("unique username");
+            }
+            bots.push({
+              bot_uuid, bot_id, bot_username, display_name, description, status: "active",
+              token_digest, commands_json, permissions_json, rate_limit_per_minute: 30,
+              created_by_account_uuid, created_at, updated_at,
+            });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes("UPDATE managed_bots SET token_digest = ?")) {
+            const bot = bots.find((item) => item.bot_uuid === values[2] &&
+              item.created_by_account_uuid === values[3]);
+            if (!bot) return { success: true, meta: { changes: 0 } };
+            bot.token_digest = values[0];
+            bot.updated_at = values[1];
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+  };
+  return { DB, bots };
+}
+
+function makeOwnerRequest(path, method = "GET", body) {
+  return new Request(ORIGIN + path, {
+    method,
+    headers: {
+      Origin: ORIGIN,
+      Cookie: USER_COOKIE,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function makeBotTokenRequest(path, token) {
+  return new Request(ORIGIN + path, {
+    headers: { Authorization: "Bearer " + token },
+  });
+}
+
+test("a user can create a public bot and receive a one-time token", async () => {
+  const env = makeOwnerEnv();
+  const create = makeOwnerRequest("/api/v1/my-bots", "POST", {
+    name: "My Helper",
+    username: "my_helper_bot",
+    description: "Test bot",
+    commands: ["start", "help"],
+  });
+  const response = await handleBotRequest(create, new URL(create.url), env);
+  assert.equal(response?.status, 201);
+  const payload = await response.json();
+  assert.equal(payload.bot.username, "my_helper_bot");
+  assert.equal(payload.bot.status, "active");
+  assert.equal(payload.bot.commands.length, 2);
+  assert.equal(typeof payload.token, "string");
+  assert.equal(payload.token.length, 43);
+  assert.equal(env.bots.length, 1);
+  assert.notEqual(env.bots[0].token_digest, payload.token);
+  assert.equal(env.bots[0].created_by_account_uuid, USER_UUID);
+
+  const mine = makeOwnerRequest("/api/v1/my-bots");
+  const mineResponse = await handleBotRequest(mine, new URL(mine.url), env);
+  assert.equal(mineResponse?.status, 200);
+  assert.equal((await mineResponse.json()).bots[0].username, "my_helper_bot");
+
+  const directory = makeOwnerRequest("/api/v1/bots");
+  const directoryResponse = await handleBotRequest(directory, new URL(directory.url), env);
+  assert.equal(directoryResponse?.status, 200);
+  assert.equal((await directoryResponse.json()).bots[0].username, "my_helper_bot");
+});
+
+test("rotating a bot token invalidates the previous token immediately", async () => {
+  const env = makeOwnerEnv();
+  const create = makeOwnerRequest("/api/v1/my-bots", "POST", {
+    name: "Token Test",
+    username: "token_test_bot",
+  });
+  const created = await handleBotRequest(create, new URL(create.url), env);
+  const payload = await created.json();
+  const oldToken = payload.token;
+
+  const oldPoll = makeBotTokenRequest("/api/v1/bot-api/updates", oldToken);
+  const before = await handleBotRequest(oldPoll, new URL(oldPoll.url), env);
+  assert.equal(before?.status, 200);
+
+  const rotate = makeOwnerRequest(
+    "/api/v1/my-bots/" + payload.bot.id + "/token/rotate",
+    "POST",
+    {},
+  );
+  const rotated = await handleBotRequest(rotate, new URL(rotate.url), env);
+  assert.equal(rotated?.status, 200);
+  const newToken = (await rotated.json()).token;
+  assert.notEqual(newToken, oldToken);
+
+  const oldAgain = makeBotTokenRequest("/api/v1/bot-api/updates", oldToken);
+  const rejected = await handleBotRequest(oldAgain, new URL(oldAgain.url), env);
+  assert.equal(rejected?.status, 401);
+
+  const newPoll = makeBotTokenRequest("/api/v1/bot-api/updates", newToken);
+  const accepted = await handleBotRequest(newPoll, new URL(newPoll.url), env);
+  assert.equal(accepted?.status, 200);
+});
+
+test("bot usernames are unique and validated", async () => {
+  const env = makeOwnerEnv();
+  const bad = makeOwnerRequest("/api/v1/my-bots", "POST", {
+    name: "Invalid",
+    username: "not-valid",
+  });
+  const badResponse = await handleBotRequest(bad, new URL(bad.url), env);
+  assert.equal(badResponse?.status, 400);
+
+  const first = makeOwnerRequest("/api/v1/my-bots", "POST", {
+    name: "First",
+    username: "unique_bot",
+  });
+  assert.equal((await handleBotRequest(first, new URL(first.url), env))?.status, 201);
+
+  const duplicate = makeOwnerRequest("/api/v1/my-bots", "POST", {
+    name: "Second",
+    username: "unique_bot",
+  });
+  const duplicateResponse = await handleBotRequest(duplicate, new URL(duplicate.url), env);
+  assert.equal(duplicateResponse?.status, 409);
+});
