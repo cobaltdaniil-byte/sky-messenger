@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/vds-node-migration
+      - feature/web-bots-2026-12-17
     paths:
       - "server/**"
       - "src/**"
