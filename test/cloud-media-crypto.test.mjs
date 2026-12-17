@@ -4,9 +4,9 @@ import { generateKeyPairSync, webcrypto } from "node:crypto";
 import {
   decryptCloudMedia,
   encryptCloudMedia,
-  getCloudMessageKeyId,
   isCloudMediaEnvelope,
 } from "../.test-build/src/cloud-media-crypto.js";
+import { getCloudMessageKeyId } from "../.test-build/src/cloud-message-crypto.js";
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
