@@ -9067,11 +9067,11 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 .add-contact-button,
 .chat-sidebar .group-create-toggle {
   display: grid;
-  flex: 0 0 38px;
-  width: 38px;
-  min-width: 38px;
-  height: 38px;
-  min-height: 38px;
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   margin: 0 0 0 auto;
   padding: 0;
   place-items: center;
@@ -9132,9 +9132,9 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 /* Transparent refresh action with a brief hover turn and a full spin while loading. */
 .stories-heading .stories-refresh {
   display: grid;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   margin: 0;
   padding: 0;
   place-items: center;
@@ -9185,4 +9185,15 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .stories-heading .stories-refresh.is-refreshing .stories-refresh-icon {
     animation-duration: 2.4s;
   }
+}
+
+
+/* Keep the primary send action comfortably touch-sized on every viewport. */
+#mls-message-send.install-button.mls-send-button {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
 }
