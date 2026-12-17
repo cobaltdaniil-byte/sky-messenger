@@ -9283,11 +9283,19 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   display: block;
   width: 66px;
   height: 66px;
+  padding: 7px;
+  border-radius: 21px;
   object-fit: contain;
-  filter: drop-shadow(0 4px 9px rgba(30, 101, 190, .2));
+  background: linear-gradient(145deg, #168dff 0%, #0758df 54%, #5630d7 100%);
+  box-shadow: 0 8px 18px rgba(35, 91, 207, .22), inset 0 1px 0 rgba(255,255,255,.32);
+  filter: drop-shadow(0 2px 3px rgba(0, 40, 120, .16));
 }
 
 
+.admin-sidebar-mark {
+  background: linear-gradient(145deg, #168dff 0%, #0758df 54%, #5630d7 100%);
+  box-shadow: 0 5px 12px rgba(35, 91, 207, .2), inset 0 1px 0 rgba(255,255,255,.28);
+}
 .admin-sidebar-mark img {
   display: block;
   width: 100%;
