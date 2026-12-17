@@ -251,6 +251,8 @@ async function start(): Promise<void> {
   const ownerBootstrapToken = readSecretEnvironment("OWNER_BOOTSTRAP_TOKEN");
   const turnSharedSecret = readSecretEnvironment("TURN_SHARED_SECRET");
   const pushTokenEncryptionKey = readSecretEnvironment("PUSH_TOKEN_ENCRYPTION_KEY");
+  const messageEncryptionPublicKey = readSecretEnvironment("MESSAGE_ENCRYPTION_PUBLIC_KEY");
+  const messageEncryptionPrivateKey = readSecretEnvironment("MESSAGE_ENCRYPTION_PRIVATE_KEY");
   const fcmServiceAccountPrivateKey = readSecretEnvironment("FCM_SERVICE_ACCOUNT_PRIVATE_KEY");
   const fcmServiceAccountEmail = process.env.FCM_SERVICE_ACCOUNT_EMAIL;
   const fcmProjectId = process.env.FCM_PROJECT_ID;
@@ -267,6 +269,8 @@ async function start(): Promise<void> {
     ...(authIndexSecret !== undefined ? { AUTH_INDEX_SECRET: authIndexSecret } : {}),
     ...(ownerBootstrapToken !== undefined ? { OWNER_BOOTSTRAP_TOKEN: ownerBootstrapToken } : {}),
     ...(pushTokenEncryptionKey !== undefined ? { PUSH_TOKEN_ENCRYPTION_KEY: pushTokenEncryptionKey } : {}),
+    ...(messageEncryptionPublicKey !== undefined ? { MESSAGE_ENCRYPTION_PUBLIC_KEY: messageEncryptionPublicKey } : {}),
+    ...(messageEncryptionPrivateKey !== undefined ? { MESSAGE_ENCRYPTION_PRIVATE_KEY: messageEncryptionPrivateKey } : {}),
     ...(fcmServiceAccountPrivateKey !== undefined ? { FCM_SERVICE_ACCOUNT_PRIVATE_KEY: fcmServiceAccountPrivateKey } : {}),
     ...(fcmServiceAccountEmail !== undefined ? { FCM_SERVICE_ACCOUNT_EMAIL: fcmServiceAccountEmail } : {}),
     ...(fcmProjectId !== undefined ? { FCM_PROJECT_ID: fcmProjectId } : {}),

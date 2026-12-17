@@ -1,6 +1,11 @@
 import type { Env } from "./env.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
-import { isEncryptedEnvelope, readJsonObject } from "./auth/validation.js";
+import { readJsonObject } from "./auth/validation.js";
+import {
+  decryptCloudMessage,
+  getCloudMessageKeyId,
+  isCloudMessageEnvelope,
+} from "./cloud-message-crypto.js";
 import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
 import { publishLiveEvent } from "./live-events.js";
 import { sendMessagePushToAccounts } from "./push.js";
@@ -191,6 +196,19 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
   if (!account) return json({ error: "not_authenticated", message: "Войди в аккаунт." }, 401);
 
   const path = url.pathname.slice(API.length);
+  if (path === "messages/crypto-config") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    if (!env.MESSAGE_ENCRYPTION_PUBLIC_KEY) {
+      return json({ error: "message_encryption_unavailable" }, 503);
+    }
+    const keyId = await getCloudMessageKeyId(env.MESSAGE_ENCRYPTION_PUBLIC_KEY);
+    return json({
+      version: 1,
+      algorithm: "RSA-OAEP-256+A256GCM",
+      keyId,
+      publicKey: env.MESSAGE_ENCRYPTION_PUBLIC_KEY,
+    });
+  }
   if (path === "contacts/me") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const profile = await env.DB.prepare(`
@@ -2637,7 +2655,46 @@ WHERE conversation_uuid = ?
         ORDER BY created_at DESC LIMIT ?
       `).bind(account.accountUuid, conversationId, cursor, limit)
         .all<Record<string, unknown>>();
-      return json({ messages: rows.results.reverse() });
+      const keyId = env.MESSAGE_ENCRYPTION_PUBLIC_KEY
+        ? await getCloudMessageKeyId(env.MESSAGE_ENCRYPTION_PUBLIC_KEY)
+        : null;
+      const messages = [];
+      for (const row of rows.results.reverse()) {
+        let envelope: unknown = null;
+        try {
+          envelope = JSON.parse(String(row.envelope_json));
+        } catch {
+          return json({ error: "stored_message_invalid" }, 503);
+        }
+        if (!isCloudMessageEnvelope(envelope)) {
+          // Keep older opaque records visible in history without deleting or
+          // attempting to reinterpret their previous account-key encryption.
+          messages.push({ ...row, text: null, legacy_encrypted: true });
+          continue;
+        }
+        if (!env.MESSAGE_ENCRYPTION_PRIVATE_KEY || !keyId) {
+          return json({ error: "message_encryption_unavailable" }, 503);
+        }
+        let text: string;
+        try {
+          text = await decryptCloudMessage(
+            env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
+            keyId,
+            {
+              conversationId,
+              clientMessageId: String(row.client_message_id),
+              senderPublicId: Number(row.sender_is_self) === 1
+                ? account.publicId
+                : await messageSenderPublicId(env, String(row.message_uuid)),
+            },
+            envelope,
+          );
+        } catch {
+          return json({ error: "message_decryption_failed" }, 503);
+        }
+        messages.push({ ...row, text, legacy_encrypted: false });
+      }
+      return json({ messages });
     }
     if (request.method === "POST") {
       if (await isDirectConversationBlocked(env.DB, conversationId, account.accountUuid)) {
@@ -2646,7 +2703,23 @@ WHERE conversation_uuid = ?
       const body = await readJsonObject(request, 128 * 1024);
       if (!body || typeof body.clientMessageId !== "string" ||
         !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId) ||
-        !isEncryptedEnvelope(body.envelope)) return json({ error: "invalid_encrypted_message" }, 400);
+        !isCloudMessageEnvelope(body.envelope)) return json({ error: "invalid_encrypted_message" }, 400);
+      if (!env.MESSAGE_ENCRYPTION_PRIVATE_KEY || !env.MESSAGE_ENCRYPTION_PUBLIC_KEY) {
+        return json({ error: "message_encryption_unavailable" }, 503);
+      }
+      const keyId = await getCloudMessageKeyId(env.MESSAGE_ENCRYPTION_PUBLIC_KEY);
+      try {
+        // Validate the client envelope before storing it. Plaintext is held only
+        // in memory; PostgreSQL receives only the encrypted envelope.
+        await decryptCloudMessage(
+          env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
+          keyId,
+          { conversationId, clientMessageId: body.clientMessageId, senderPublicId: account.publicId },
+          body.envelope,
+        );
+      } catch {
+        return json({ error: "invalid_encrypted_message" }, 400);
+      }
       const messageId = uuid();
       const now = Date.now();
       try {
