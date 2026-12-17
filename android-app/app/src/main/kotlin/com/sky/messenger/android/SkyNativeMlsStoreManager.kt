@@ -29,6 +29,36 @@ internal class SkyNativeMlsStoreManager(context: Context) {
     private val deviceRegistration = SkyNativeDeviceRegistrationRepository(app)
     private val deviceKeys = SkyDeviceSigningKeyStore()
 
+    /**
+     * Read-only existence check for legacy local history. Unlike ensureReady(),
+     * this never creates a directory/database, derives a storage key, or opens
+     * an AndroidKeyStore alias. Cloud-only accounts therefore stay cloud-only.
+     */
+    @Synchronized
+    fun hasExistingStore(accountPublicId: String): Boolean {
+        require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
+            "native_mls_account_public_id_invalid"
+        }
+        val identity = identities.read(accountPublicId) ?: return false
+        val directory = File(app.noBackupFilesDir, "sky-mls-state-v1")
+        if (!directory.exists() || !directory.isDirectory) return false
+
+        val accountHash = MessageDigest.getInstance("SHA-256")
+            .digest(accountPublicId.toByteArray(Charsets.UTF_8))
+            .let { digest ->
+                try {
+                    JavaBase64.getUrlEncoder().withoutPadding().encodeToString(digest)
+                } finally {
+                    digest.fill(0)
+                }
+            }
+        val database = File(directory, "$accountHash-${identity.deviceId}.db")
+        require(database.canonicalFile.parentFile == directory.canonicalFile) {
+            "native_mls_database_path_invalid"
+        }
+        return database.isFile && database.length() > 0L
+    }
+
     @Synchronized
     fun ensureReady(accountPublicId: String): SkyNativeMlsStoreStatus {
         require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
