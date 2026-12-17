@@ -2619,3 +2619,13 @@
   - scripts/test-mobile-layout.mjs получил настоящую разметку пустого экрана и проверки computed styles для панели, значка, заголовка и описания в dark/graphite.
   - VDS deploy run 50113541803 завершился SUCCESS на commit d992c5ff09a85ea2a8eca962273d3e266e4f6f89; DEPLOYMENT_OK https://msg.cobaltinc.ru/, STATIC_CACHE_POLICY_OK, внешний TURN relay test passed. Backup перед deploy: /var/backups/sky-messenger/pre-migration-20261217T172554Z-d992c5f.dump (850801 bytes; SHA-256 7940ba82f03b091fc0b7158f9362b8e523c5be2bb912f898572c697d7b882f95). PostgreSQL: 40 migrations, 58 triggers, 5 сохранённых аккаунтов.
   - Validation run 50113541668 на момент записи проходит установку Chromium для завершающего mobile layout regression; typecheck, unit/PostgreSQL tests и SQLite migration checks уже SUCCESS.
+
+- 17 декабря 2026 — Enter для отправки сообщений, минималистичные кнопки «+» и анимация обновления Stories:
+  - В текстовом поле обычного чата Enter отправляет сообщение через тот же submit handler, что и кнопка отправки; Shift+Enter вставляет перенос строки. Учтены IME/composition и повторное срабатывание удерживаемой клавиши.
+  - Та же клавиатурная логика подключена к BotFather и обычным бот-чатам.
+  - Browser E2E отправляет сообщения через Enter, а первое прямое сообщение содержит строку, добавленную через Shift+Enter. Трёхпользовательский E2E прошёл успешно.
+  - Кнопки добавления контакта и создания группы отображаются как одиночный знак «+» без подложки, рамки и тени. Плюс создания истории также без круга/заливки. Все элементы имеют 44×44 px область нажатия; кнопка отправки сообщения также увеличена до 44×44 px.
+  - Обновление Stories переведено на SVG: прозрачная кнопка без рамки и тени, лёгкий поворот при наведении и вращение иконки во время загрузки. Учитывается prefers-reduced-motion.
+  - Полный VDS Node validation run 50116093317 завершился SUCCESS на code commit 178fbcb46e7ddd0563b8733f6a752ea249528c61: TypeScript, unit/PostgreSQL tests, migrations, safe import, PWA build, three-user browser E2E и mobile layout. Перед публикацией был добавлен только deploy-marker комментарий.
+  - VDS deploy run 50116835051 завершился SUCCESS на commit bc660d4bde931ddd6c2a0377e21724e9febe222f. Backup: /var/backups/sky-messenger/pre-migration-20261217T174152Z-bc660d4.dump (850880 bytes; SHA-256 a0edc36dbc09274c70ce26284d26e4fd8c1129e1acc139612c0f21c48fbf3a24). PostgreSQL: 40 migrations, 58 triggers, 5 сохранённых аккаунтов.
+  - Приложение собрано и перезапущено; STATIC_CACHE_POLICY_OK, TURN_AUTHENTICATED_RELAY_TEST=passed, DEPLOYMENT_OK https://msg.cobaltinc.ru/. Validation run 50116834934 на deployment commit ещё выполняется; кодовый прогон до deploy-marker уже SUCCESS.
