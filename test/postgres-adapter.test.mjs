@@ -108,7 +108,7 @@ test("all 40 checked-in D1 migrations convert without dropping unsupported SQL",
   const names = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  assert.equal(names.length, 39);
+  assert.equal(names.length, 40);
   for (const name of names) {
     const source = await readFile(new URL("../migrations/" + name, import.meta.url), "utf8");
     const converted = convertSqliteMigrationToPostgres(source);
