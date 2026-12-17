@@ -126,8 +126,8 @@ test("admin reports list uses a PostgreSQL-typable empty status filter", async (
   assert.equal(response?.status, 200);
   const query = env.queries.find((sql) => sql.includes("FROM abuse_reports report"));
   assert.ok(query, "the reports query must be executed");
-  assert.match(query, /COALESCE\\(\\?, ''\\) = '' OR report\\.status = \\?/u);
-  assert.doesNotMatch(query, /\\?\\s+IS\\s+NULL/u,
+  assert.match(query, /COALESCE\(\?, ''\) = '' OR report\.status = \?/u);
+  assert.doesNotMatch(query, /\?\s+IS\s+NULL/u,
     "PostgreSQL must be able to infer the first parameter type");
 });
 
