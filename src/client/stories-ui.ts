@@ -226,7 +226,12 @@ export function mountStoriesUI(
         <h2>Истории</h2>
         <p>Фото, видео и короткие моменты от контактов</p>
       </div>
-      <button class="stories-refresh" type="button" aria-label="Обновить истории" title="Обновить истории">↻</button>
+      <button class="stories-refresh" type="button" aria-label="Обновить истории" title="Обновить истории">
+        <svg class="stories-refresh-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 7v5h-5M4 17v-5h5"/>
+          <path d="M5.5 9A7 7 0 0 1 17.2 6.8L20 12M4 12l2.8 5.2A7 7 0 0 0 18.5 15"/>
+        </svg>
+      </button>
     </div>
     <div class="stories-rail" id="stories-rail">
       <p class="stories-empty">Истории появятся здесь</p>
@@ -656,6 +661,8 @@ export function mountStoriesUI(
       return;
     }
     refreshButton.disabled = true;
+    refreshButton.classList.add("is-refreshing");
+    refreshButton.setAttribute("aria-busy", "true");
     try {
       stories = await storiesApi.list();
       groups = buildGroups(stories);
@@ -666,6 +673,8 @@ export function mountStoriesUI(
       status.textContent = error instanceof Error ? error.message : "Не удалось загрузить истории.";
     } finally {
       refreshButton.disabled = false;
+      refreshButton.classList.remove("is-refreshing");
+      refreshButton.removeAttribute("aria-busy");
     }
   }
 
