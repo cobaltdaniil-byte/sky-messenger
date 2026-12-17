@@ -2592,3 +2592,14 @@
 
 
 - VDS deployment для UI checkpoint завершён SUCCESS: workflow `50097293074`, application commit `a1d04671e101f8d5e0727ec3b26e65d89e6f3672`. До DDL создан и проверен backup `/var/backups/sky-messenger/pre-migration-20261217T161042Z-a1d0467.dump` (807462 bytes, SHA-256 `4f39494a8732cb53239f4f8fe80fd953e970900b114bbf3813486b11eeb1bca9`). На VDS применены все 39 миграций, после проверки сохранены 5 аккаунтов; D1 snapshot не импортировался, PostgreSQL данные не сбрасывались. Приложение собрано и перезапущено, внешний `TURN_AUTHENTICATED_RELAY_TEST=passed`, `DEPLOYMENT_OK https://msg.cobaltinc.ru/`. Внешняя проверка страницы через web preview недоступна, поэтому факт публикации подтверждается deployment logs, а не браузерным preview.
+
+
+
+
+- 17 декабря 2026 — BotFather как диалоговый помощник и публикация на рабочем VDS:
+  - В разделе «Боты → Каталог» официальный BotFather теперь открывается как отдельный чат, а не как прямой переход в форму управления. Поддержаны команды `/newbot`, `/mybots`, `/help`, `/cancel`; мастер последовательно спрашивает отображаемое имя, уникальный username, необязательное описание и тип доступа.
+  - Бот по умолчанию личный. Владелец может выбрать `/private` или `/public`; общедоступный бот всё равно не появляется в каталоге автоматически — нужна отдельная публикация администрацией. Личные боты не попадают в общий каталог. Токен показывается один раз в чате с кнопкой копирования.
+  - Исправлены фикстуры Bot API и ожидания PostgreSQL CI после миграции 0040; добавлены проверки UI BotFather, сохранения чернового диалога в рамках сессии, private-default и curator-only каталога.
+  - VDS deploy workflow `50107907745` завершился SUCCESS на commit `7f1742e0e1eadee6964e4518e2df92d7a61b0f78`. До DDL проверен backup `/var/backups/sky-messenger/pre-migration-20261217T165950Z-7f1742e.dump` (808534 bytes, SHA-256 `b51e1c42be84b685c7f6e0d4a27b9de56565b424da31fc12afa7a7a49d9acb27`). PostgreSQL: 40 миграций, 58 активных защитных триггеров, 5 сохранённых аккаунтов. Удаления или сброса аккаунтов/переписок не было.
+  - Приложение собрано и перезапущено на `https://msg.cobaltinc.ru/`; deploy log подтвердил `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed` и `DEPLOYMENT_OK`. Кодовый build commit: `7f1742e`.
+  - Полный VDS Node regression run `50107907577` на момент записи ещё выполняется; не считать полный unit/PostgreSQL/browser E2E набор завершённым до его итогового статуса.
