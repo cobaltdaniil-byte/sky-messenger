@@ -97,10 +97,10 @@ const fixture = `<!doctype html>
             <section class="main-view" id="main-view-chats" data-main-view="chats">
               <div class="chat-workspace">
                 <aside class="chat-sidebar" id="chat-sidebar">
-                  <section class="stories-panel" id="stories-panel"></section>
+                  <section class="stories-panel" id="stories-panel"><div class="stories-heading"><div><h2>Истории</h2></div><button class="stories-refresh" type="button" aria-label="Обновить истории"><svg class="stories-refresh-icon" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/></svg></button></div><div class="stories-rail"><button class="story-create" type="button"><span class="story-create-circle"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span>Моя история</span></button></div></section>
                   <nav class="chat-category-tabs" id="chat-category-tabs"><button class="chat-category is-active">Общие</button><button class="chat-category">Группы</button><button class="chat-category">Боты</button></nav>
                   <nav class="bot-platform-tabs"><button class="bot-platform-tab is-active" type="button">Каталог</button><button class="bot-platform-tab" type="button">Мои диалоги</button><button class="bot-platform-tab" type="button">BotFather</button></nav>
-                  <div class="main-view-heading"><h2>Чаты</h2></div>
+                  <div class="main-view-heading"><div><h2>Чаты</h2></div><button class="add-contact-button" type="button" aria-label="Добавить контакт"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="small-action group-create-toggle" type="button" aria-label="Создать группу"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
                   <div class="conversation-list"><button class="conversation-button"><span class="conversation-avatar-wrap"><span class="conversation-list-avatar">A</span><span class="unread-count" aria-label="1 непрочитанное сообщение">1</span></span><span class="conversation-copy"><strong>Контакт</strong><span class="item-meta">SKY ID 123456789</span></span></button></div>
                 </aside>
                 <section class="chat-empty-panel" id="chat-empty-panel"><div class="chat-empty-content"><span class="chat-empty-icon"><svg viewBox="0 0 48 48"><path d="M8 11.5A5.5 5.5 0 0 1 13.5 6h21A5.5 5.5 0 0 1 40 11.5v15a5.5 5.5 0 0 1-5.5 5.5H22l-9 7v-7.5a5.5 5.5 0 0 1-5-5.5Z"/></span><h3>Выбери переписку</h3><p>Открой чат слева, чтобы продолжить общение.</p></div></section>
@@ -391,6 +391,23 @@ try {
             sendBackground: getComputedStyle(send).backgroundImage,
             dove: send.querySelector("img")?.getAttribute("src"),
             sendSize: Math.round(send.getBoundingClientRect().width),
+            plusControls: {
+              addContactBackground: background(".add-contact-button"),
+              addContactBorder: getComputedStyle(document.querySelector(".add-contact-button")).borderTopWidth,
+              addContactShadow: getComputedStyle(document.querySelector(".add-contact-button")).boxShadow,
+              groupCreateBackground: background(".group-create-toggle"),
+              groupCreateBorder: getComputedStyle(document.querySelector(".group-create-toggle")).borderTopWidth,
+              storyPlusBackground: background(".story-create-circle"),
+              storyPlusBorder: getComputedStyle(document.querySelector(".story-create-circle")).borderTopWidth,
+              storyRefreshBackground: background(".stories-refresh"),
+              storyRefreshBorder: getComputedStyle(document.querySelector(".stories-refresh")).borderTopWidth,
+              storyRefreshShadow: getComputedStyle(document.querySelector(".stories-refresh")).boxShadow,
+              storyRefreshAnimation: (() => {
+                const button = document.querySelector(".stories-refresh");
+                button.classList.add("is-refreshing");
+                return getComputedStyle(button.querySelector(".stories-refresh-icon")).animationName;
+              })(),
+            },
             surfaces: {
               botConversation: background(".bot-conversation-preview"),
               chatEmptyPanel: background(".chat-empty-panel"),
@@ -435,6 +452,18 @@ try {
               `${theme} ${element} text lost its theme contrast at ${width}px: ${JSON.stringify(themeReport)}`);
           }
         }
+        for (const control of ["addContact", "groupCreate", "storyPlus", "storyRefresh"]) {
+          assert.equal(themeReport.plusControls[control + "Background"], "rgba(0, 0, 0, 0)",
+            `${theme} ${control} must have a transparent background at ${width}px`);
+          assert.equal(themeReport.plusControls[control + "Border"], "0px",
+            `${theme} ${control} must not have a border at ${width}px`);
+        }
+        assert.equal(themeReport.plusControls.addContactShadow, "none",
+          "the add-contact plus must not have a shadow");
+        assert.equal(themeReport.plusControls.storyRefreshShadow, "none",
+          "the Stories refresh control must not have a shadow");
+        assert.equal(themeReport.plusControls.storyRefreshAnimation, "stories-refresh-spin",
+          "Stories refresh must animate while refreshing");
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
         assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
