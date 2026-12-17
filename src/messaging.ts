@@ -785,8 +785,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             AND invited.account_uuid = ?) AS has_invited_member,
         (SELECT COUNT(*) FROM conversation_members members
           WHERE members.conversation_uuid = c.conversation_uuid) AS member_count,
-        (SELECT COUNT(DISTINCT devices.account_uuid) FROM conversation_group_devices devices
-          WHERE devices.conversation_uuid = c.conversation_uuid) AS joined_account_count,
+        (SELECT COUNT(*) FROM conversation_members members
+          WHERE members.conversation_uuid = c.conversation_uuid) AS joined_account_count,
         (SELECT COUNT(*) FROM conversation_group_pending_invites pending
           WHERE pending.conversation_uuid = c.conversation_uuid) AS pending_invite_count
       FROM conversations c
@@ -856,8 +856,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
 
     const now = Date.now();
     try {
-      // D1 batch keeps the conversation, account-level invitation, exact creator
-      // device membership and serialized pending invite in one transaction.
+      // One transaction creates the group and grants both accepted contacts
+      // account-level access immediately. No per-device Welcome is required.
       await env.DB.batch([
         env.DB.prepare(`
           INSERT INTO conversations
@@ -937,18 +937,6 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           conversationId, account.accountUuid, account.deviceId, now,
           conversationId, account.deviceId,
         ),
-        env.DB.prepare(`
-          INSERT INTO conversation_group_pending_invites
-            (conversation_uuid, account_uuid, created_at)
-          SELECT ?, ?, ?
-          WHERE EXISTS (
-            SELECT 1 FROM conversation_members
-            WHERE conversation_uuid = ? AND account_uuid = ?
-          )
-        `).bind(
-          conversationId, invitee.account_uuid, now,
-          conversationId, invitee.account_uuid,
-        ),
       ]);
     } catch {
       let raced: ExistingGroupCreation | null = null;
@@ -973,8 +961,8 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     const created = await findExistingGroup();
     if (!created || !matchesExisting(created) ||
         created.member_count !== 2 ||
-        created.joined_account_count !== 1 ||
-        created.pending_invite_count !== 1) {
+        created.joined_account_count !== 2 ||
+        created.pending_invite_count !== 0) {
       return json({ error: "group_creation_incomplete" }, 503);
     }
     await publishLiveEvent(env, [invitee.account_uuid], {
