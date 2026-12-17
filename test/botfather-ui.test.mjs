@@ -46,3 +46,17 @@ test("new user bots default to private and public bots require curator publicati
     /if \(body\.visibility === "private"\) sets\.push\("catalog_published = 0"\)/,
   );
 });
+
+test("closing and reopening BotFather preserves the in-session dialogue and creation step", () => {
+  const closeStart = client.indexOf("function closeBotConversation(): void");
+  const closeEnd = client.indexOf("async function loadBotMessages", closeStart);
+  const closeBody = client.slice(closeStart, closeEnd);
+  const openStart = client.indexOf("function openBotFatherConversation(): void");
+  const openEnd = client.indexOf("async function openBotConversation", openStart);
+  const openBody = client.slice(openStart, openEnd);
+
+  assert.doesNotMatch(closeBody, /botFatherMessages\s*=\s*\[\]/);
+  assert.doesNotMatch(closeBody, /botFatherFlow\s*=\s*\{\s*step:\s*"idle"\s*\}/);
+  assert.doesNotMatch(openBody, /botFatherFlow\s*=\s*\{\s*step:\s*"idle"\s*\}/);
+  assert.match(openBody, /if \(botFatherMessages\.length === 0\)/);
+});
