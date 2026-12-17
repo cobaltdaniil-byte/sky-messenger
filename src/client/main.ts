@@ -6219,45 +6219,16 @@ async function publishActiveMlsKeyPackage(): Promise<void> {
 
 
 function updateMlsComposerAvailability(joined: boolean): void {
+  // Retained under the legacy name while old archive/device tools are phased
+  // out. Cloud chats are account-scoped and do not wait for MLS membership.
   activeMlsJoined = joined;
-  // A device with an existing group state may legitimately have no invitation
-  // role (for example, a sibling device of the creator). Joined membership,
-  // not the invitation role, grants the right to compose/send.
-  // A restored encrypted history archive is strictly read-only until this
-  // device accepts a fresh targeted Welcome. Do not expose the composer merely
-  // because this account originally initiated/received the direct conversation.
-  const hasReadOnlyArchivedHistory = Boolean(
-    activeConversationId &&
-    (restoredHistoryMessages.get(activeConversationId)?.length ?? 0) > 0,
-  );
-  const archiveAllowsDraft = !hasReadOnlyArchivedHistory || recoveryProofAllowsLocalDrafts;
-  const canQueueDirectMessage = canQueueDirectConversationMessage();
-  const canQueueGroupMessage = canQueuePendingGroupMessage();
-  // Keep the composer visible and the Send button clickable in every open
-  // group during development. The submit handler still enforces MLS membership
-  // and reports the exact reason instead of sending without a valid group state.
-  const canTypeGroupDraft = activeConversation?.kind === "group";
-  const canTypeDraft = Boolean(
-    activeConversation &&
-    (canTypeGroupDraft || ((joined || activeInvitationRole !== null) && archiveAllowsDraft)),
-  );
-  if (mlsMessageForm) mlsMessageForm.hidden = !canTypeDraft;
+  const canCompose = Boolean(activeConversation);
+  if (mlsMessageForm) mlsMessageForm.hidden = !canCompose;
   if (mlsMessageInput) {
-    mlsMessageInput.disabled = !canTypeDraft;
+    mlsMessageInput.disabled = !canCompose;
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
-  if (mlsMessageSend) {
-    // Groups remain clickable even before this device is joined so the user can
-    // see a concrete diagnostic. The submit handler never creates/sends MLS
-    // ciphertext until the exact device has a valid joined group state.
-    mlsMessageSend.disabled = activeConversation?.kind === "group"
-      ? false
-      : !canEnableMlsMessageSend({
-          joined,
-          canQueueDraft: canQueueDirectMessage || canQueueGroupMessage,
-          busy: isMlsSendBusy(activeConversationId) || isMlsInvitationBusy(activeConversationId),
-        }) || pendingMlsDraftSendConversationId === activeConversationId;
-  }
+  if (mlsMessageSend) mlsMessageSend.disabled = !canCompose || cloudMessageActionInFlight;
 }
 
 function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
