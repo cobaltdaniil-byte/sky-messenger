@@ -10,17 +10,17 @@ Ordinary user-to-user conversations are not routed through this API and are not 
 
 ## Creating and managing a bot
 
-Any signed-in SKY user can open **Боты → Мои боты** and create a bot, similar to Telegram's BotFather flow:
-1. Enter a display name, a unique public username ending in `bot`, a description, and optional command names.
-2. SKY creates the bot immediately and returns a random 43-character token once.
-3. Copy the token into the bot application's environment or secret manager. It is never stored in plaintext by SKY.
-4. Start the bot program using the Bot API below. The bot is visible in the public directory while its status is active.
+Any signed-in SKY user can open **Боты → Каталог → BotFather** and create a bot through a Telegram-like conversation:
+1. Send `/newbot`; BotFather asks for a display name, a unique public username ending in `bot`, and an optional description.
+2. Choose access: `/private` (the default and recommended choice; only the owner can start it) or `/public` (other users can start it).
+3. SKY creates the bot and returns a random 43-character token once. Copy it into the bot application's environment or secret manager. SKY stores only the token hash.
+4. Use `/mybots` to see your bots. Open **Мои боты** to edit the profile and commands, enable or disable a bot, or rotate its token.
 
-The owner can list their bots, enable or disable them, and rotate a token. Rotating a token revokes the previous one immediately and reveals the replacement only once. A blocked bot can only be restored by an administrator. A user may create at most five bots per hour.
+A public bot is **not automatically listed**: only an administrator can publish an active public bot into the shared catalogue. Private bots cannot be published and remain restricted to their owner. Changing a public bot to private removes it from the catalogue. Rotating a token revokes the previous one immediately and reveals the replacement only once. A blocked bot can only be restored by an administrator. A user may create at most five bots per hour.
 
 Owner endpoints use the existing SKY session cookie and same-origin checks:
 - `GET /api/v1/my-bots` — list bots owned by the current account.
-- `POST /api/v1/my-bots` — create a bot. JSON: `{ "name": "SKY Helper", "username": "sky_helper_bot", "description": "Help in SKY", "commands": ["start", "help"] }`.
+- `POST /api/v1/my-bots` — create a bot. JSON: `{ "name": "SKY Helper", "username": "sky_helper_bot", "description": "Help in SKY", "commands": ["start", "help"], "visibility": "private" }`. Omit `visibility` only for older clients; the server defaults it to `private`.
 - `PATCH /api/v1/my-bots/:botUuid` — update name, username, description, commands, or active/disabled status.
 - `POST /api/v1/my-bots/:botUuid/token/rotate` — revoke the old token and issue a new one.
 
@@ -61,7 +61,7 @@ Text is limited to 4,000 characters. A bot can send only to one of its own exist
 ## User-facing endpoints
 
 These endpoints use the existing SKY secure session cookie and same-origin checks:
-- `GET /api/v1/bots` — active bot directory.
+- `GET /api/v1/bots` — active, administrator-published public bot directory.
 - `GET /api/v1/bot-chats` — chats started by the current account.
 - `POST /api/v1/bots/:botId/start` — explicitly start a chat and enqueue `/start`.
 - `GET /api/v1/bot-chats/:chatId/messages` — chat history.
@@ -84,7 +84,7 @@ SKY_BOT_TOKEN="<paste-the-one-time-token>" \
 node examples/sky-echo-bot.mjs
 ```
 
-Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place it in browser JavaScript or commit it to Git. User-created bots receive `messages:read` and `messages:send` automatically and are active immediately. Bots created by an administrator may still require explicit activation in the administration console. This example only works after the bot platform has been deployed to the target SKY server.
+Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place it in browser JavaScript or commit it to Git. User-created bots receive `messages:read` and `messages:send` automatically and are active immediately. That does not automatically publish a public bot in the directory. Bots created by an administrator may still require explicit activation in the administration console. This example only works after the bot platform has been deployed to the target SKY server.
 
 
 The intended broader platform scope and remaining capability gaps are tracked in [BOT_PLATFORM_PARITY_PLAN.md](./BOT_PLATFORM_PARITY_PLAN.md). The user-facing web area now separates **Каталог / Мои диалоги / Мои боты**, but these navigation improvements do not imply that missing API capabilities (keyboards, media, webhooks, group bots, Mini Apps, inline mode and deep links) have already been implemented.
