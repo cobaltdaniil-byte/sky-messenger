@@ -568,8 +568,11 @@ export async function handleStoriesRequest(
     const kind = body.kind as "photo" | "video" | "text";
     const contentType = body.contentType as string;
     const audienceMode = (body.audienceMode ?? "contacts") as "contacts" | "selected";
-    const selectedPublicIds = body.audienceMode === "selected"
+    const selectedPublicIdsValue = body.audienceMode === "selected"
       ? body.audiencePublicIds
+      : [];
+    const selectedPublicIds = Array.isArray(selectedPublicIdsValue)
+      ? selectedPublicIdsValue as string[]
       : [];
     if (audienceMode === "selected" &&
         (!Array.isArray(selectedPublicIds) || selectedPublicIds.length < 1 ||
@@ -594,7 +597,7 @@ export async function handleStoriesRequest(
 
     let eligibleAudience: string[] = [];
     if (audienceMode === "selected") {
-      eligibleAudience = await getEligibleAudience(env, account.accountUuid, selectedPublicIds as string[]);
+      eligibleAudience = await getEligibleAudience(env, account.accountUuid, selectedPublicIds);
       if (eligibleAudience.length !== selectedPublicIds.length) {
         return json({
           error: "invalid_story_audience",
@@ -675,7 +678,7 @@ export async function handleStoriesRequest(
           audience_mode, byte_size, created_at, expires_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
-        body.storyId,
+        body.storyId as string,
         account.accountUuid,
         kind,
         contentType,
@@ -691,7 +694,7 @@ export async function handleStoriesRequest(
         INSERT INTO story_audience (story_uuid, viewer_account_uuid, added_at)
         VALUES (?, ?, ?)
         ON CONFLICT(story_uuid, viewer_account_uuid) DO NOTHING
-      `).bind(body.storyId, viewerUuid, now)),
+      `).bind(body.storyId as string, viewerUuid, now)),
     ];
     try {
       await env.DB.batch(statements);
