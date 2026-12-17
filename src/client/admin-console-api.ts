@@ -94,6 +94,8 @@ export interface AdminBot {
   name: string;
   description: string;
   status: AdminBotStatus;
+  visibility: "private" | "public";
+  catalogPublished: boolean;
   commands: string[];
   permissions: string[];
   rateLimitPerMinute: number;
@@ -103,7 +105,7 @@ export interface AdminBot {
 }
 export interface AdminBotCreated {
   ok: true;
-  bot: { id: string; botId: string; username?: string; name: string; status: "disabled" };
+  bot: { id: string; botId: string; username?: string; name: string; status: "disabled"; visibility: "private" | "public" };
   token: string;
 }
 
@@ -210,8 +212,8 @@ export const adminConsoleApi = {
     root + "/admin-principals/" + encodeURIComponent(id), patch(changes),
   ),
   bots: () => request<{ ok: true; bots: AdminBot[] }>(root + "/bots"),
-  createBot: (body: { name: string; description: string; commands: string[]; permissions: string[] }) =>
+  createBot: (body: { name: string; description: string; commands: string[]; permissions: string[]; visibility: "private" | "public" }) =>
     request<AdminBotCreated>(root + "/bots", post(body)),
-  updateBot: (botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status">>) =>
+  updateBot: (botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status" | "catalogPublished">>) =>
     request<{ ok: true; changed: string[] }>(root + "/bots/" + encodeURIComponent(botId), patch(changes)),
 };

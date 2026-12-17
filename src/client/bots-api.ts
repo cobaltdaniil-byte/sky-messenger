@@ -13,6 +13,7 @@ export interface OwnedBotEntry {
   name: string;
   description: string;
   status: "active" | "disabled" | "blocked";
+  visibility: "private" | "public";
   commands: string[];
   rateLimitPerMinute: number;
   createdAt: number;
@@ -108,10 +109,11 @@ export const botsApi = {
   },
   async createBot(input: {
     name: string; username: string; description: string; commands: string[];
+    visibility: "private" | "public";
   }): Promise<CreatedBotResult> {
     return request<CreatedBotResult>("/api/v1/my-bots", post(input));
   },
-  async updateBot(botId: string, changes: Partial<Pick<OwnedBotEntry, "name" | "username" | "description" | "commands" | "status">>): Promise<void> {
+  async updateBot(botId: string, changes: Partial<Pick<OwnedBotEntry, "name" | "username" | "description" | "commands" | "status" | "visibility">>): Promise<void> {
     await request("/api/v1/my-bots/" + encodeURIComponent(botId), {
       method: "PATCH",
       body: JSON.stringify(changes),

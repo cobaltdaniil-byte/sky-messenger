@@ -8691,3 +8691,204 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 @media (max-width: 760px) {
   .settings-theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* Complete theme coverage for the messenger shell, stories, conversations and settings. */
+:root[data-theme="dark"] {
+  --sky: #4aaeea;
+  --sky-dark: #2588c1;
+  --theme-page: #081a31;
+  --theme-panel: #10243b;
+  --theme-soft: #122b46;
+  --theme-input: #0b2036;
+  --theme-active: #1a3b59;
+  --theme-bubble: #173a57;
+}
+:root[data-theme="graphite"] {
+  --theme-page: #171b24;
+  --theme-panel: #202632;
+  --theme-soft: #252d3b;
+  --theme-input: #1b222d;
+  --theme-active: #303e50;
+  --theme-bubble: #293746;
+}
+:root[data-theme]:not([data-theme="light"]) body,
+:root[data-theme]:not([data-theme="light"]) #app,
+:root[data-theme]:not([data-theme="light"]) .page-shell,
+:root[data-theme]:not([data-theme="light"]) .messenger-app {
+  color: var(--ink);
+  background: var(--theme-page);
+}
+:root[data-theme]:not([data-theme="light"]) .stories-panel,
+:root[data-theme]:not([data-theme="light"]) .main-view,
+:root[data-theme]:not([data-theme="light"]) .chat-workspace,
+:root[data-theme]:not([data-theme="light"]) .chat-sidebar,
+:root[data-theme]:not([data-theme="light"]) .messenger-topbar,
+:root[data-theme]:not([data-theme="light"]) .messenger-bottom-nav,
+:root[data-theme]:not([data-theme="light"]) .messenger-main-area,
+:root[data-theme]:not([data-theme="light"]) #main-view-chats,
+:root[data-theme]:not([data-theme="light"]) .conversation-preview,
+:root[data-theme]:not([data-theme="light"]) #mls-message-form,
+:root[data-theme]:not([data-theme="light"]) .settings-nav,
+:root[data-theme]:not([data-theme="light"]) .settings-page,
+:root[data-theme]:not([data-theme="light"]) .settings-session-panel,
+:root[data-theme]:not([data-theme="light"]) .settings-profile-hero,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-panel,
+:root[data-theme]:not([data-theme="light"]) .settings-info-panel,
+:root[data-theme]:not([data-theme="light"]) .settings-privacy-panel,
+:root[data-theme]:not([data-theme="light"]) .device-management-panel,
+:root[data-theme]:not([data-theme="light"]) .history-backup-panel,
+:root[data-theme]:not([data-theme="light"]) .settings-language-control,
+:root[data-theme]:not([data-theme="light"]) .bot-owner-studio,
+:root[data-theme]:not([data-theme="light"]) .bot-owned-card,
+:root[data-theme]:not([data-theme="light"]) .admin-console-panel {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-panel);
+}
+:root[data-theme]:not([data-theme="light"]) #message-history,
+:root[data-theme]:not([data-theme="light"]) .bot-message-history {
+  color: var(--ink);
+  background: var(--theme-soft);
+  background-image: none;
+}
+:root[data-theme]:not([data-theme="light"]) .stories-rail,
+:root[data-theme]:not([data-theme="light"]) .conversation-button,
+:root[data-theme]:not([data-theme="light"]) .messenger-item,
+:root[data-theme]:not([data-theme="light"]) .message-placeholder:not(.is-mine),
+:root[data-theme]:not([data-theme="light"]) .contact-add-form,
+:root[data-theme]:not([data-theme="light"]) .settings-nav-item,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option,
+:root[data-theme]:not([data-theme="light"]) .bot-owned-edit-details {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme]:not([data-theme="light"]) .conversation-button:hover,
+:root[data-theme]:not([data-theme="light"]) .settings-nav-item:hover,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option:hover {
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .conversation-button.is-active,
+:root[data-theme]:not([data-theme="light"]) .bottom-nav-item.is-active,
+:root[data-theme]:not([data-theme="light"]) .settings-nav-item.is-active,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option.is-selected {
+  color: var(--ink);
+  border-color: var(--sky);
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .message-placeholder.is-mine {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-bubble);
+}
+:root[data-theme]:not([data-theme="light"]) .messenger-app input:not([type="checkbox"]):not([type="radio"]),
+:root[data-theme]:not([data-theme="light"]) .messenger-app textarea,
+:root[data-theme]:not([data-theme="light"]) .messenger-app select,
+:root[data-theme]:not([data-theme="light"]) .settings-view input,
+:root[data-theme]:not([data-theme="light"]) .settings-view textarea,
+:root[data-theme]:not([data-theme="light"]) .settings-view select,
+:root[data-theme]:not([data-theme="light"]) .bot-owner-studio input,
+:root[data-theme]:not([data-theme="light"]) .bot-owner-studio textarea,
+:root[data-theme]:not([data-theme="light"]) .bot-owner-studio select {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-input);
+}
+:root[data-theme="dark"] .messenger-app select,
+:root[data-theme="dark"] .settings-view select,
+:root[data-theme="dark"] .bot-owner-studio select,
+:root[data-theme="graphite"] .messenger-app select,
+:root[data-theme="graphite"] .settings-view select,
+:root[data-theme="graphite"] .bot-owner-studio select {
+  color-scheme: dark;
+}
+:root[data-theme]:not([data-theme="light"]) .stories-heading h2,
+:root[data-theme]:not([data-theme="light"]) .main-view-heading h2,
+:root[data-theme]:not([data-theme="light"]) .chat-sidebar .main-view-heading h2,
+:root[data-theme]:not([data-theme="light"]) .profile-heading h2,
+:root[data-theme]:not([data-theme="light"]) .conversation-copy strong,
+:root[data-theme]:not([data-theme="light"]) .messenger-brand-copy strong,
+:root[data-theme]:not([data-theme="light"]) .conversation-heading-copy h3,
+:root[data-theme]:not([data-theme="light"]) .message-body,
+:root[data-theme]:not([data-theme="light"]) .settings-view h3,
+:root[data-theme]:not([data-theme="light"]) .settings-view h4,
+:root[data-theme]:not([data-theme="light"]) .settings-nav-item,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option,
+:root[data-theme]:not([data-theme="light"]) .settings-session-panel,
+:root[data-theme]:not([data-theme="light"]) .bot-studio-heading h3,
+:root[data-theme]:not([data-theme="light"]) .bot-owned-card strong {
+  color: var(--ink);
+}
+:root[data-theme]:not([data-theme="light"]) .item-meta,
+:root[data-theme]:not([data-theme="light"]) .feature-note,
+:root[data-theme]:not([data-theme="light"]) .stories-empty,
+:root[data-theme]:not([data-theme="light"]) .stories-heading p,
+:root[data-theme]:not([data-theme="light"]) .main-view-heading p,
+:root[data-theme]:not([data-theme="light"]) .conversation-heading-copy p,
+:root[data-theme]:not([data-theme="light"]) .settings-view .section-copy,
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option small,
+:root[data-theme]:not([data-theme="light"]) .privacy-note,
+:root[data-theme]:not([data-theme="light"]) .bot-visibility-state {
+  color: var(--muted);
+}
+:root[data-theme]:not([data-theme="light"]) .story-create,
+:root[data-theme]:not([data-theme="light"]) .story-create-circle,
+:root[data-theme]:not([data-theme="light"]) .messenger-search {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme]:not([data-theme="light"]) .story-create-circle {
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .messenger-search input {
+  color: var(--ink);
+  background: transparent;
+}
+:root[data-theme]:not([data-theme="light"]) .botfather-catalog-entry {
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .botfather-catalog-avatar {
+  color: var(--ink);
+  background: var(--theme-panel);
+  border: 1px solid var(--sky);
+}
+:root[data-theme]:not([data-theme="light"]) .bot-owned-edit-summary {
+  color: var(--ink);
+}
+:root[data-theme]:not([data-theme="light"]) .small-action,
+:root[data-theme]:not([data-theme="light"]) .install-button {
+  border-color: transparent;
+}
+:root[data-theme="dark"] .small-action,
+:root[data-theme="dark"] .install-button {
+  color: #071a2c;
+}
+:root[data-theme="graphite"] .small-action,
+:root[data-theme="graphite"] .install-button {
+  color: #14202d;
+}
+:root[data-theme]:not([data-theme="light"]) .settings-theme-option {
+  box-shadow: none;
+}
+:root[data-theme]:not([data-theme="light"]) .settings-theme-preview {
+  border-color: var(--line);
+}
+:root[data-theme]:not([data-theme="light"]) .botfather-verified-badge {
+  color: #fff;
+}
+.bot-visibility-state {
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 650;
+}
+.botfather-catalog-entry { border: 1px solid var(--line); }
+.botfather-catalog-avatar { display: grid; place-items: center; font-weight: 800; }
+.admin-bot-visibility { display: block; margin-top: 6px; color: var(--muted); }

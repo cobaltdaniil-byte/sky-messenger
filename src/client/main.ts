@@ -315,7 +315,13 @@ app.innerHTML = `
                   <label for="bot-create-username">Username<input id="bot-create-username" maxlength="32" pattern="[a-z][a-z0-9_]{1,28}bot" required autocomplete="off" placeholder="sky_helper_bot" /></label>
                   <label for="bot-create-description">Описание<textarea id="bot-create-description" rows="2" maxlength="500" placeholder="Кратко расскажи, что умеет бот"></textarea></label>
                   <label for="bot-create-commands">Команды через запятую<input id="bot-create-commands" maxlength="500" autocomplete="off" placeholder="start, help, status" /></label>
-                  <p class="privacy-note">Нужен уникальный username на латинице, который заканчивается на bot. Новый бот сразу появится в каталоге.</p>
+                  <label for="bot-create-visibility">Доступ к боту
+                    <select id="bot-create-visibility">
+                      <option value="private" selected>Личный — только ты</option>
+                      <option value="public">Общедоступный — открыт другим пользователям</option>
+                    </select>
+                  </label>
+                  <p class="privacy-note">Личный бот виден только тебе. Общедоступный сможет использовать любой пользователь; в каталог его отдельно публикует администрация SKY.</p>
                   <button class="install-button" type="submit" id="bot-create-submit">Создать бота и получить токен</button>
                 </form>
                 <p class="form-message bot-owner-status" id="bot-owner-status" role="status" aria-live="polite"></p>
@@ -777,11 +783,17 @@ app.innerHTML = `
               </section>
 
               <section class="admin-console-panel" data-admin-content="bots" id="admin-console-bots" hidden>
-                <div class="admin-section-heading"><div><h3>Каталог ботов</h3><p>Создание и модерация ботов. Новые боты по умолчанию выключены.</p></div></div>
+                <div class="admin-section-heading"><div><h3>Каталог ботов</h3><p>Публикуй только активные общедоступные боты. Личные боты остаются скрытыми и не могут попасть в каталог.</p></div></div>
                 <form class="admin-bot-form" id="admin-bot-form">
                   <label>Название бота<input id="admin-bot-name" maxlength="64" required placeholder="Например, SKY Helper" /></label>
                   <label>Описание<input id="admin-bot-description" maxlength="500" placeholder="Что умеет этот бот" /></label>
                   <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
+                  <label for="admin-bot-visibility">Доступ к боту
+                    <select id="admin-bot-visibility">
+                      <option value="public" selected>Общедоступный</option>
+                      <option value="private">Личный</option>
+                    </select>
+                  </label>
                   <label>Разрешения
                     <select id="admin-bot-permissions" multiple size="2" aria-label="Разрешения бота">
                       <option value="messages:read" selected>Получение сообщений</option>
@@ -1358,6 +1370,7 @@ const adminBotForm = document.querySelector<HTMLFormElement>("#admin-bot-form");
 const adminBotName = document.querySelector<HTMLInputElement>("#admin-bot-name");
 const adminBotDescription = document.querySelector<HTMLInputElement>("#admin-bot-description");
 const adminBotCommands = document.querySelector<HTMLInputElement>("#admin-bot-commands");
+const adminBotVisibility = document.querySelector<HTMLSelectElement>("#admin-bot-visibility");
 const adminBotPermissions = document.querySelector<HTMLSelectElement>("#admin-bot-permissions");
 const adminBotStatus = document.querySelector<HTMLElement>("#admin-bot-status");
 const adminBotToken = document.querySelector<HTMLElement>("#admin-bot-token");
@@ -2400,7 +2413,11 @@ function renderAdminBots(bots: AdminBot[]): void {
     const meta = document.createElement("small");
     meta.textContent = "Команды: " + (bot.commands.length ? bot.commands.join(", ") : "не заданы") +
       " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин · Создан: " + adminDate(bot.createdAt) + " · Автор: " + bot.createdByName;
-    card.append(heading, description, meta);
+    const visibility = document.createElement("small");
+    visibility.className = "admin-bot-visibility";
+    visibility.textContent = (bot.visibility === "public" ? "Общедоступный" : "Личный") +
+      " · В каталоге: " + (bot.catalogPublished ? "опубликован" : "не опубликован");
+    card.append(heading, description, meta, visibility);
     if (activeAccountRole === "owner" || activeAccountRole === "admin") {
       const actions = document.createElement("div");
       actions.className = "admin-user-actions";
@@ -2415,13 +2432,26 @@ function renderAdminBots(bots: AdminBot[]): void {
           await updateAdminBot(bot.id, { status: "blocked" });
         }, "small-action danger-action"));
       }
+      if (bot.visibility === "public" && bot.status === "active") {
+        actions.append(adminActionButton(
+          bot.catalogPublished ? "Снять с каталога" : "Опубликовать в каталог",
+          async () => {
+            await updateAdminBot(bot.id, { catalogPublished: !bot.catalogPublished });
+          },
+        ));
+      } else if (bot.visibility === "private") {
+        const privateNote = document.createElement("small");
+        privateNote.className = "item-meta";
+        privateNote.textContent = "Не публикуется: владелец выбрал личный доступ.";
+        card.append(privateNote);
+      }
       card.append(actions);
     }
     adminBotsList.append(card);
   }
 }
 
-async function updateAdminBot(botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status">>): Promise<void> {
+async function updateAdminBot(botId: string, changes: Partial<Pick<AdminBot, "name" | "description" | "status" | "catalogPublished">>): Promise<void> {
   try {
     await adminConsoleApi.updateBot(botId, changes);
     adminSetStatus("Настройки бота сохранены.");
@@ -2753,18 +2783,19 @@ adminRoleInviteCopy?.addEventListener("click", async () => {
 
 adminBotForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions) return;
+  if (!adminBotName || !adminBotDescription || !adminBotCommands || !adminBotPermissions || !adminBotVisibility) return;
   if (activeAccountRole !== "owner" && activeAccountRole !== "admin") return;
   const name = adminBotName.value.trim();
   const description = adminBotDescription.value.trim();
   const commands = adminBotCommands.value.split(",").map((value) => value.trim()).filter(Boolean);
   const permissions = [...adminBotPermissions.selectedOptions].map((option) => option.value);
+  const visibility = adminBotVisibility.value === "private" ? "private" : "public";
   const submit = adminBotForm.querySelector<HTMLButtonElement>('[type="submit"]');
   if (submit) submit.disabled = true;
   if (adminBotStatus) adminBotStatus.textContent = "Создаём бота…";
   if (adminBotToken) adminBotToken.hidden = true;
   try {
-    const result = await adminConsoleApi.createBot({ name, description, commands, permissions });
+    const result = await adminConsoleApi.createBot({ name, description, commands, permissions, visibility });
     if (adminBotStatus) adminBotStatus.textContent = "Бот создан и выключен. Токен показывается только один раз.";
     if (adminBotToken) {
       adminBotToken.replaceChildren();
@@ -3605,6 +3636,7 @@ const botCreateName = document.querySelector<HTMLInputElement>("#bot-create-name
 const botCreateUsername = document.querySelector<HTMLInputElement>("#bot-create-username");
 const botCreateDescription = document.querySelector<HTMLTextAreaElement>("#bot-create-description");
 const botCreateCommands = document.querySelector<HTMLInputElement>("#bot-create-commands");
+const botCreateVisibility = document.querySelector<HTMLSelectElement>("#bot-create-visibility");
 const botCreateSubmit = document.querySelector<HTMLButtonElement>("#bot-create-submit");
 const botOwnerStatus = document.querySelector<HTMLElement>("#bot-owner-status");
 const botTokenReveal = document.querySelector<HTMLElement>("#bot-token-reveal");
@@ -4816,6 +4848,9 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     card.append(heading);
     appendText(card, "p", bot.description || "Без описания.", "bot-owned-description");
     appendText(card, "p", "ID: " + bot.botId + " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин", "item-meta");
+    appendText(card, "p", bot.visibility === "public"
+      ? "Общедоступный · готов к публикации после проверки"
+      : "Личный · доступен только тебе", "bot-visibility-state");
     if (bot.commands.length) appendText(card, "p", "Команды: " + bot.commands.map((command) => "/" + command).join(", "), "item-meta");
 
     const editDetails = document.createElement("details");
@@ -4847,8 +4882,16 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     editDescription.rows = 3;
     const editCommands = addEditField("Команды через запятую", bot.commands.join(", "), "input", 1400) as HTMLInputElement;
     editCommands.placeholder = "start, help, settings";
+    const visibilityLabel = document.createElement("label");
+    visibilityLabel.textContent = "Доступ к боту";
+    const editVisibility = document.createElement("select");
+    editVisibility.add(new Option("Личный — только ты", "private"));
+    editVisibility.add(new Option("Общедоступный — открыт другим пользователям", "public"));
+    editVisibility.value = bot.visibility;
+    visibilityLabel.append(editVisibility);
+    editForm.append(visibilityLabel);
     const editHint = appendText(editForm, "p",
-      "Username должен начинаться с латинской буквы и заканчиваться на bot. Команды — латиницей, до 32 символов каждая.",
+      "Личный бот доступен только тебе. Общедоступный можно предложить для публикации в каталоге; решение о публикации принимает администрация SKY.",
       "privacy-note");
     editHint.setAttribute("aria-live", "polite");
     const editSave = appendText(editForm, "button", "Сохранить изменения", "install-button") as HTMLButtonElement;
@@ -4870,6 +4913,7 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
           username: editUsername.value.trim().replace(/^@/u, "").toLowerCase(),
           description: editDescription.value.trim(),
           commands,
+          visibility: editVisibility.value as "private" | "public",
         });
         if (botOwnerStatus) botOwnerStatus.textContent = "Профиль и команды бота обновлены.";
         await refreshBotSection();
@@ -4976,8 +5020,33 @@ async function refreshBotSection(): Promise<void> {
       }
       return;
     }
+    const botFatherButton = document.createElement("button");
+    botFatherButton.type = "button";
+    botFatherButton.className = "conversation-button bot-chat-button botfather-catalog-entry";
+    botFatherButton.dataset.botFatherShortcut = "true";
+    const botFatherAvatarWrap = document.createElement("span");
+    botFatherAvatarWrap.className = "conversation-avatar-wrap";
+    const botFatherAvatar = document.createElement("span");
+    botFatherAvatar.className = "conversation-list-avatar botfather-catalog-avatar";
+    botFatherAvatar.setAttribute("aria-hidden", "true");
+    botFatherAvatar.textContent = "✓";
+    botFatherAvatarWrap.append(botFatherAvatar);
+    const botFatherCopy = document.createElement("span");
+    botFatherCopy.className = "conversation-copy";
+    const botFatherTitle = document.createElement("strong");
+    botFatherTitle.textContent = "BotFather";
+    const botFatherVerified = document.createElement("span");
+    botFatherVerified.className = "botfather-verified-badge";
+    botFatherVerified.textContent = "✓";
+    botFatherVerified.setAttribute("aria-label", "Официальный BotFather SKY");
+    botFatherTitle.append(" ", botFatherVerified);
+    appendText(botFatherCopy, "span", "Официальный помощник SKY · создать бота и получить токен", "item-meta");
+    botFatherCopy.prepend(botFatherTitle);
+    botFatherButton.append(botFatherAvatarWrap, botFatherCopy);
+    conversationList.append(botFatherButton);
+
     if (bots.length === 0) {
-      appendText(conversationList, "p", "Пока нет активных ботов. Загляни в «Мои боты», чтобы создать своего, или вернись позже.", "empty-state");
+      appendText(conversationList, "p", "Пока нет опубликованных общедоступных ботов. Создай своего в BotFather или загляни позже.", "empty-state");
       return;
     }
     const chatsByBot = new Map(chats.map((chat) => [chat.bot_id, chat]));
@@ -5037,6 +5106,7 @@ botCreateForm?.addEventListener("submit", async (event) => {
   const name = botCreateName.value.trim();
   const username = botCreateUsername.value.trim().replace(/^@/u, "");
   const description = botCreateDescription?.value.trim() ?? "";
+  const visibility = botCreateVisibility?.value === "public" ? "public" : "private";
   const commands = (botCreateCommands?.value ?? "").split(",").map((command) => command.trim()).filter(Boolean);
   if (!name || !username) {
     if (botOwnerStatus) botOwnerStatus.textContent = "Укажи имя и username бота.";
@@ -5045,12 +5115,14 @@ botCreateForm?.addEventListener("submit", async (event) => {
   botCreateSubmit.disabled = true;
   if (botOwnerStatus) botOwnerStatus.textContent = "Создаём бота…";
   try {
-    const result = await botsApi.createBot({ name, username, description, commands });
+    const result = await botsApi.createBot({ name, username, description, commands, visibility });
     hideBotToken();
     revealBotToken(result.token);
     botCreateForm.reset();
     await refreshBotSection();
-    if (botOwnerStatus) botOwnerStatus.textContent = "Бот @" + result.bot.username + " создан и опубликован в каталоге SKY.";
+    if (botOwnerStatus) botOwnerStatus.textContent = visibility === "public"
+      ? "Бот @" + result.bot.username + " создан как общедоступный. Для каталога потребуется публикация администрацией SKY."
+      : "Личный бот @" + result.bot.username + " создан. Он доступен только тебе; токен выдан.";
   } catch (error) {
     if (botOwnerStatus) botOwnerStatus.textContent = publicError(error);
   } finally {
@@ -5512,6 +5584,10 @@ function ensureConversationListClickHandler(): void {
     if (!(target instanceof Element)) return;
     const botButton = target.closest<HTMLButtonElement>("button.bot-chat-button");
     if (botButton) {
+      if (botButton.dataset.botFatherShortcut === "true") {
+        setActiveBotView("manage");
+        return;
+      }
       const chatId = botButton.dataset.botChatId;
       if (chatId) {
         const chat = loadedBotChats.find((item) => item.chat_uuid === chatId);
