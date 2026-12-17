@@ -102,3 +102,13 @@ UX:
 - Никогда не публиковать private keys, bot tokens, database credentials и auth secrets.
 - Каждый существенный законченный блок фиксировать коммитом и записывать в `docs/WORK_LOG.md`.
 - Не заявлять проверку или публикацию до реального зелёного CI/deploy и соответствующих smoke/E2E результатов.
+
+
+## 7. Checkpoint после первой публикации Stories — 17 декабря 2026 г.
+
+- Тестовый commit: f4b2c65b3d321a2d9c7d054fd5915a7f14630f99; VDS Node CI run 50070766871 (#783) — SUCCESS. Пройдены TypeScript, unit tests, SQLite/D1 migrations, PostgreSQL migration/invariant checks, PWA build, трёхпользовательский Chromium E2E для Stories/cloud chats/groups и mobile layout.
+- VDS deployment run 50071544960 — SUCCESS; опубликованный application/deploy commit: 89ac03e39aaeb4a32017e719093fbc3aab5383ea. Подтверждён DEPLOYMENT_OK https://msg.cobaltinc.ru/ и внешний TURN_AUTHENTICATED_RELAY_TEST=passed.
+- На сервере применены миграции 0037 и 0038; итоговая PostgreSQL схема содержит 38 migrations, 58 security triggers; сохранены 5 аккаунтов. До DDL создан и проверен backup /var/backups/sky-messenger/pre-migration-20261217T140725Z-89ac03e.dump (805153 bytes; SHA-256 ba0ae3f4b48c73754610eea65d4123fcc13befecc0124e982b1a9a100e3359b7).
+- Автоматически подтверждены Stories: зашифрованная текстовая публикация, доступ разрешённому direct-contact, отказ исключённому пользователю, просмотр, реакция, список зрителей и досрочное удаление. TTL 24h и systemd cleanup timer включены на VDS.
+- Не считать блок Stories полностью закрытым по всем UX критериям до ручной проверки photo/video на реальном Chrome/Safari и до доведения редактора: отдельные быстрые действия камера/галерея, управляемое кадрирование, позиция/размер текста поверх медиа и финальный предпросмотр. Текущая автоматическая Stories E2E покрывает текстовую публикацию; она не заменяет проверку фото/видео на телефоне.
+- Следующее действие: проверить опубликованный сайт на реальном устройстве, затем закончить editor controls и медиа acceptance tests; только после этого закрывать Stories как готовую функцию. После Stories продолжить веб-этапы 18–21 и не начинать Android APK до их закрытия.
