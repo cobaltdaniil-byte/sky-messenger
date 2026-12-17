@@ -1544,7 +1544,7 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
   try {
     const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-after-welcome");
     assert.equal(pending.length, 1);
-    assert.equal(requestedAfter, undefined,
+    assert.equal(requestedAfter, null,
       "a targeted Welcome must be polled without the ordinary cursor even when that cursor is newer");
 
     group = await createMlsConversationGroup(manager, conversationId);
