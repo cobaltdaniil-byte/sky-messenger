@@ -1747,9 +1747,14 @@ async function runThreeUserPwaMessagingE2E(
     await api(pageA, "story-exclusions", "PUT", { publicId: accountCId });
     await pageA.locator("#stories-panel .story-create").click();
     await pageA.locator(".story-composer-dialog").waitFor({ state: "visible", timeout: 10000 });
+    await pageA.locator("#story-camera-button").waitFor({ state: "visible", timeout: 5000 });
+    await pageA.locator("#story-gallery-button").waitFor({ state: "visible", timeout: 5000 });
     await pageA.locator('[data-story-kind="text"]').click();
     const storyText = "SKY Stories encrypted cloud text E2E";
     await pageA.locator("#story-text-input").fill(storyText);
+    await pageA.locator("#story-caption-position").selectOption("top");
+    await pageA.locator("#story-caption-size").selectOption("large");
+    await pageA.locator("#story-text-background").selectOption("violet");
     await pageA.locator("#story-publish-button").click();
     await pageA.locator(".story-composer-dialog").waitFor({ state: "hidden", timeout: 15000 });
     const authorStories = await api(pageA, "stories");
@@ -1776,6 +1781,16 @@ async function runThreeUserPwaMessagingE2E(
     await pageB.locator(".story-viewer-dialog").waitFor({ state: "visible", timeout: 10000 });
     await pageB.locator(".story-viewer-text").filter({ hasText: storyText })
       .waitFor({ state: "visible", timeout: 10000 });
+    const textPresentation = await pageB.locator(".story-viewer-text").evaluate((node) => ({
+      position: node.getAttribute("data-position"),
+      size: node.getAttribute("data-size"),
+      background: node.getAttribute("data-background"),
+    }));
+    assert.deepEqual(textPresentation, {
+      position: "top",
+      size: "large",
+      background: "violet",
+    }, "Encrypted text-story presentation settings must survive publication and viewing");
     await pageB.locator(".story-reaction-button").filter({ hasText: "❤️" }).click();
     await pageB.locator("#story-viewer-close").click();
     const reactedStories = await api(pageA, "stories");
@@ -1790,6 +1805,77 @@ async function runThreeUserPwaMessagingE2E(
     const remainingStories = await api(pageB, "stories");
     assert.equal(remainingStories.stories.some((story) => story.id === publishedStory.id), false,
       "Deleting a Story early must immediately remove it from viewers' feeds");
+
+    stage.value = "publish a cropped encrypted photo Story from the gallery";
+    await pageA.locator("#stories-panel .story-create").click();
+    await pageA.locator(".story-composer-dialog").waitFor({ state: "visible", timeout: 10000 });
+    const photoBase64 = await pageA.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 120;
+      canvas.height = 200;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is unavailable in the Stories E2E browser.");
+      const gradient = context.createLinearGradient(0, 0, canvas.width, canvas.height);
+      gradient.addColorStop(0, "#287fb0");
+      gradient.addColorStop(1, "#b36b94");
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "#ffffff";
+      context.fillRect(28, 42, 64, 116);
+      return canvas.toDataURL("image/jpeg", 0.9).split(",")[1] ?? "";
+    });
+    assert.ok(photoBase64.length > 100, "The browser must create a non-empty image fixture");
+    await pageA.locator("#story-file-input").setInputFiles({
+      name: "sky-story-e2e.jpg",
+      mimeType: "image/jpeg",
+      buffer: Buffer.from(photoBase64, "base64"),
+    });
+    await pageA.locator("#story-photo-tools").waitFor({ state: "visible", timeout: 5000 });
+    await pageA.locator("#story-photo-frame").selectOption("square");
+    await pageA.locator("#story-photo-focus-x").evaluate((node) => {
+      node.value = "70";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pageA.locator("#story-photo-focus-y").evaluate((node) => {
+      node.value = "35";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pageA.locator("#story-caption-input").fill("SKY cropped image caption");
+    await pageA.locator("#story-caption-position").selectOption("center");
+    await pageA.locator("#story-caption-size").selectOption("small");
+    await pageA.locator("#story-text-background").selectOption("blue");
+    await pageA.locator("#story-publish-button").click();
+    await pageA.locator(".story-composer-dialog").waitFor({ state: "hidden", timeout: 15000 });
+    const photoStories = await api(pageA, "stories");
+    const publishedPhotoStory = photoStories.stories.find((story) =>
+      story.authorPublicId === accountAId && story.kind === "photo");
+    assert.ok(publishedPhotoStory?.id, "The cropped photo Story must be saved by the server");
+
+    await pageB.locator("#stories-panel .stories-refresh").click();
+    const peerPhotoStories = await api(pageB, "stories");
+    assert.ok(peerPhotoStories.stories.some((story) => story.id === publishedPhotoStory.id),
+      "The allowed contact must receive the encrypted photo Story");
+    const photoStoryBubble = pageB.locator("#stories-rail button.story-bubble")
+      .filter({ hasText: publishedPhotoStory.authorName });
+    await photoStoryBubble.waitFor({ state: "visible", timeout: 10000 });
+    await photoStoryBubble.click();
+    await pageB.locator(".story-viewer-dialog").waitFor({ state: "visible", timeout: 10000 });
+    await pageB.locator(".story-viewer-image").waitFor({ state: "visible", timeout: 10000 });
+    await pageB.locator(".story-viewer-caption")
+      .filter({ hasText: "SKY cropped image caption" })
+      .waitFor({ state: "visible", timeout: 10000 });
+    const photoPresentation = await pageB.locator(".story-viewer-caption").evaluate((node) => ({
+      position: node.getAttribute("data-position"),
+      size: node.getAttribute("data-size"),
+      background: node.getAttribute("data-background"),
+    }));
+    assert.deepEqual(photoPresentation, {
+      position: "center",
+      size: "small",
+      background: "blue",
+    }, "Encrypted photo-caption presentation settings must survive publication and viewing");
+    await pageB.locator("#story-viewer-close").click();
+    await api(pageA, "stories/" + publishedPhotoStory.id, "DELETE");
 
     stage.value = "create a three-member cloud group";
     const groupId = randomUUID();
