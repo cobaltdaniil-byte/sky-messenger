@@ -1,22 +1,22 @@
 test("cloud chat composer uses server-encrypted messages without an MLS handshake", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
-  assert.match(styles, /#mls-setup-panel,\\s*#mls-setup-status\\s*\\{\\s*display: none !important;\\s*\\}/);
-  assert.match(styles, /#mls-message-status:not\\(:empty\\)\\s*\\{[\\s\\S]*?display: block !important;/);
-  assert.doesNotMatch(styles, /#mls-setup-panel,[\\s\\S]{0,100}#mls-message-status\\s*\\{/);
-  assert.match(source, /function sendCloudMessageFromComposer\\(\\): Promise<void>/);
-  assert.match(source, /encryptCloudMessage\\(/);
-  assert.match(source, /messagingApi\\.messageEncryptionConfig\\(\\)/);
-  assert.match(source, /messagingApi\\.sendEncryptedMessage\\(/);
-  assert.match(source, /async function refreshCloudMessages\\(conversationId: string\\)/);
-  assert.match(source, /await refreshCloudMessages\\(conversation\\.conversation_uuid\\)/);
-  assert.match(source, /function updateMlsComposerAvailability\\(joined: boolean\\)[\\s\\S]*?const canCompose = Boolean\\(activeConversation\\)/);
+  assert.match(styles, /#mls-setup-panel,\s*#mls-setup-status\s*\{\s*display: none !important;\s*\}/);
+  assert.match(styles, /#mls-message-status:not\(:empty\)\s*\{[\s\S]*?display: block !important;/);
+  assert.doesNotMatch(styles, /#mls-setup-panel,[\s\S]{0,100}#mls-message-status\s*\{/);
+  assert.match(source, /function sendCloudMessageFromComposer\(\): Promise<void>/);
+  assert.match(source, /encryptCloudMessage\(/);
+  assert.match(source, /messagingApi\.messageEncryptionConfig\(\)/);
+  assert.match(source, /messagingApi\.sendEncryptedMessage\(/);
+  assert.match(source, /async function refreshCloudMessages\(conversationId: string\)/);
+  assert.match(source, /await refreshCloudMessages\(conversation\.conversation_uuid\)/);
+  assert.match(source, /function updateMlsComposerAvailability\(joined: boolean\)[\s\S]*?const canCompose = Boolean\(activeConversation\)/);
   assert.doesNotMatch(source, /ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME/);
   const openStart = source.indexOf("async function openConversation(");
   const openEnd = source.indexOf("document.addEventListener", openStart);
   const openBlock = source.slice(openStart, openEnd);
   assert.ok(openStart >= 0 && openEnd > openStart, "openConversation block must be present");
-  assert.match(openBlock, /await refreshCloudMessages\\(conversation\\.conversation_uuid\\)/);
+  assert.match(openBlock, /await refreshCloudMessages\(conversation\.conversation_uuid\)/);
   assert.doesNotMatch(openBlock, /runAutomaticMlsConversationSetup/);
 });
 
