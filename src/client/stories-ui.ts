@@ -3,6 +3,10 @@ import {
   storyAudienceCandidates,
   type StoryEntry,
   type StoryExclusionEntry,
+  type StoryPresentation,
+  type StoryTextBackground,
+  type StoryTextPosition,
+  type StoryTextSize,
 } from "./stories-api.js";
 import { messagingApi } from "./messaging-api.js";
 
@@ -455,6 +459,62 @@ export function mountStoriesUI(
     editorStatus.dataset.state = error ? "error" : "normal";
   }
 
+  function currentPresentation(): StoryPresentation {
+    return {
+      position: captionPosition.value as StoryTextPosition,
+      size: captionSize.value as StoryTextSize,
+      background: (selectedKind === "text" ? textBackground.value : textBackground.value) as StoryTextBackground,
+    };
+  }
+
+  function updatePresentationPreview(): void {
+    const presentation = currentPresentation();
+    preview.dataset.position = presentation.position;
+    preview.dataset.size = presentation.size;
+    preview.dataset.background = presentation.background;
+
+    const mainText = preview.querySelector<HTMLElement>(".story-editor-text-preview");
+    if (mainText) {
+      mainText.dataset.position = presentation.position;
+      mainText.dataset.size = presentation.size;
+      mainText.dataset.background = presentation.background;
+    }
+
+    let overlay = preview.querySelector<HTMLElement>(".story-editor-caption-preview");
+    const caption = captionInput.value.trim();
+    if (selectedKind === "media" && caption) {
+      if (!overlay) {
+        overlay = element("span", "story-editor-caption-preview");
+        preview.append(overlay);
+      }
+      overlay.textContent = caption;
+      overlay.dataset.position = presentation.position;
+      overlay.dataset.size = presentation.size;
+      overlay.dataset.background = presentation.background;
+    } else {
+      overlay?.remove();
+    }
+  }
+
+  function renderTextPreview(): void {
+    preview.replaceChildren(
+      element("span", "story-editor-text-preview", textInput.value.trim() || "Твоя текстовая история"),
+    );
+    preview.classList.add("is-text");
+    photoTools.hidden = true;
+    updatePresentationPreview();
+    publishButton.disabled = !textInput.value.trim();
+  }
+
+  function updatePhotoCropPreview(): void {
+    const image = preview.querySelector<HTMLImageElement>(".story-editor-image");
+    if (!image || !selectedFile?.type.startsWith("image/")) return;
+    const frame = photoFrame.value as StoryPhotoFrame;
+    preview.dataset.frame = frame;
+    image.style.objectPosition = photoFocusX.value + "% " + photoFocusY.value + "%";
+    image.style.objectFit = frame === "original" ? "contain" : "cover";
+  }
+
   function setKind(kind: "media" | "text"): void {
     selectedKind = kind;
     for (const button of composer.querySelectorAll<HTMLButtonElement>("[data-story-kind]")) {
@@ -464,15 +524,21 @@ export function mountStoriesUI(
     textLabel.hidden = kind !== "text";
     preview.classList.toggle("is-text", kind === "text");
     preview.replaceChildren();
+    delete preview.dataset.frame;
     revokePreview();
     selectedFile = null;
     fileInput.value = "";
+    cameraInput.value = "";
+    photoTools.hidden = true;
     if (kind === "text") {
-      const content = element("span", "story-editor-text-preview", textInput.value || "Твоя текстовая история");
-      preview.append(content);
-      publishButton.disabled = !textInput.value.trim();
+      textBackgroundLabel.hidden = false;
+      if (textBackground.value === "none") textBackground.value = "blue";
+      renderTextPreview();
     } else {
+      textBackgroundLabel.hidden = false;
+      if (textBackground.value === "blue" && captionInput.value.trim() === "") textBackground.value = "none";
       preview.append(element("span", "", "Выбери фото или видео"));
+      updatePresentationPreview();
       publishButton.disabled = true;
     }
   }
@@ -531,6 +597,13 @@ export function mountStoriesUI(
     setKind("media");
     textInput.value = "";
     captionInput.value = "";
+    photoFrame.value = "portrait";
+    photoFocusX.value = "50";
+    photoFocusY.value = "50";
+    captionPosition.value = "bottom";
+    captionSize.value = "normal";
+    textBackground.value = "none";
+    photoTools.hidden = true;
     audienceMode.value = "contacts";
     setEditorStatus("");
     try {
