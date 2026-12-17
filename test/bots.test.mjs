@@ -75,12 +75,14 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
             return item ? { chat_uuid:item.chat_uuid, bot_uuid:item.bot_uuid, bot_user_id:item.bot_user_id } : null;
           }
           if (sql.includes("FROM bot_messages") && sql.includes("client_message_id = ?")) {
-            return messages.find((row) => row.chat_uuid === values[0] && row.sender_kind === "user" && row.client_message_id === values[1]) ?? null;
+            const senderKind = sql.includes("sender_kind = 'bot'") ? "bot" : "user";
+            return messages.find((row) => row.chat_uuid === values[0] &&
+              row.sender_kind === senderKind && row.client_message_id === values[1]) ?? null;
           }
           return null;
         },
         async all() {
-          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) return { results: bots.filter(b=>b.status==="active").map(b=>({bot_id:b.bot_id,display_name:b.display_name,description:b.description,commands_json:"[]"})) };
+          if (sql.includes("FROM managed_bots") && sql.includes("WHERE status = 'active'")) return { results: bots.filter(b=>b.status==="active").map(b=>({bot_id:b.bot_id,display_name:b.display_name,description:b.description,commands_json:"[]",permissions_json:b.permissions_json})) };
           if (sql.includes("FROM bot_chats chat") && sql.includes("chat.user_account_uuid = ?")) return { results: chats.filter(c=>c.user_account_uuid===values[0]) };
           if (sql.includes("FROM bot_messages message")) return { results: updates.filter(u=>u.bot_uuid===values[0] && !u.bot_acknowledged_at).map(u=>({update_id:u.message_uuid,chat_id:u.chat_uuid,user_id:u.user_id,text:u.text,created_at:u.created_at})) };
           if (sql.includes("FROM bot_messages") && sql.includes("WHERE chat_uuid = ?")) return { results: messages.filter(m=>m.chat_uuid===values[0]).sort((a,b)=>a.created_at-b.created_at) };
@@ -106,14 +108,26 @@ function makeEnv({ active = true, permissions = ["messages:read", "messages:send
           if (sql.includes("INSERT INTO bot_messages")) {
             const [id, chat, clientId, text, created] = values;
             const kind = sql.includes("'bot'") ? "bot" : "user";
+            if (messages.some((item) => item.chat_uuid === chat &&
+                item.sender_kind === kind && item.client_message_id === clientId)) {
+              return {success:true,meta:{changes:0}};
+            }
             const message={message_uuid:id,chat_uuid:chat,sender_kind:kind,client_message_id:clientId,text,created_at:created,bot_acknowledged_at:null};
             messages.push(message);
             if(kind==="user") updates.push({...message,bot_uuid:chats.find(c=>c.chat_uuid===chat)?.bot_uuid,user_id:chats.find(c=>c.chat_uuid===chat)?.bot_user_id});
             return {success:true,meta:{changes:1}};
           }
           if (sql.includes("UPDATE bot_messages")) {
-            for(const msg of messages) if(msg.message_uuid===values[1] && chats.find(c=>c.chat_uuid===msg.chat_uuid)?.bot_uuid===values[2]) msg.bot_acknowledged_at=values[0];
-            return {success:true,meta:{changes:1}};
+            let changed=0;
+            for(const msg of messages) {
+              if(msg.message_uuid===values[1] && msg.sender_kind==="user" &&
+                msg.bot_acknowledged_at===null &&
+                chats.find(c=>c.chat_uuid===msg.chat_uuid)?.bot_uuid===values[2]) {
+                msg.bot_acknowledged_at=values[0];
+                changed=1;
+              }
+            }
+            return {success:true,meta:{changes:changed}};
           }
           if (sql.includes("UPDATE bot_chats")) {
             const chat=chats.find(c=>c.chat_uuid===values[1]); if(chat) chat.last_message_at=values[0];
@@ -154,6 +168,22 @@ test("bot API requires valid token and explicit permission", async () => {
   assert.equal(response?.status,403);
 });
 
+test("a bot without messages:send permission cannot be started", async () => {
+  const env = makeEnv({ permissions: ["messages:read"] });
+  const start = makeRequest("/api/v1/bots/skybot_abcdef123456/start", "POST", { user: true, body: {} });
+  const response = await handleBotRequest(start, new URL(start.url), env);
+  assert.equal(response?.status, 409);
+  assert.equal((await response.json()).error, "bot_not_ready");
+});
+
+test("the public bot directory hides bots that cannot both receive and reply", async () => {
+  const env = makeEnv({ permissions: ["messages:read"] });
+  const req = makeRequest("/api/v1/bots", "GET", { user: true });
+  const response = await handleBotRequest(req, new URL(req.url), env);
+  assert.equal(response?.status, 200);
+  assert.deepEqual((await response.json()).bots, []);
+});
+
 test("a bot without messages:read permission cannot be started", async () => {
   const env = makeEnv({ permissions: ["messages:send"] });
   const start = makeRequest("/api/v1/bots/skybot_abcdef123456/start", "POST", { user: true, body: {} });
@@ -177,6 +207,10 @@ test("a user starts a bot chat; the bot receives only the explicitly sent /start
   const sent=await handleBotRequest(chatSend,new URL(chatSend.url),env);
   assert.equal(sent?.status,201);
   assert.equal(env.counts.updates,2);
+  const retry=await handleBotRequest(chatSend,new URL(chatSend.url),env);
+  assert.equal(retry?.status,200);
+  assert.equal((await retry.json()).duplicate,true);
+  assert.equal(env.counts.updates,2);
 });
 
 test("bot polls pending updates, acknowledges them and sends a reply", async () => {
@@ -196,10 +230,16 @@ test("bot polls pending updates, acknowledges them and sends a reply", async () 
   const ack=makeRequest("/api/v1/bot-api/updates/ack","POST",{bot:true,body:{updateIds:[updateBody.updates[0].updateId]}});
   const acked=await handleBotRequest(ack,new URL(ack.url),env);
   assert.equal(acked?.status,200);
+  const ackAgain=await handleBotRequest(ack,new URL(ack.url),env);
+  assert.equal(ackAgain?.status,200);
+  assert.equal((await ackAgain.json()).acknowledged,0);
 
-  const reply=makeRequest("/api/v1/bot-api/messages","POST",{bot:true,body:{chatId:chat.chat.chat_uuid,text:"Hello from bot"}});
+  const reply=makeRequest("/api/v1/bot-api/messages","POST",{bot:true,body:{chatId:chat.chat.chat_uuid,text:"Hello from bot",clientMessageId:"bot-reply-0001"}});
   const replied=await handleBotRequest(reply,new URL(reply.url),env);
   assert.equal(replied?.status,201);
+  const retryReply=await handleBotRequest(reply,new URL(reply.url),env);
+  assert.equal(retryReply?.status,200);
+  assert.equal((await retryReply.json()).duplicate,true);
 
   const history=makeRequest("/api/v1/bot-chats/"+chat.chat.chat_uuid+"/messages","GET",{user:true});
   const messages=await handleBotRequest(history,new URL(history.url),env);

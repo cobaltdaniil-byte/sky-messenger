@@ -235,8 +235,9 @@ app.innerHTML = `
                 <button class="chat-category" type="button" data-chat-category="bots">Боты</button>
                 </nav>
                 <p class="bot-directory-note" id="bot-directory-note" hidden>
-                  Важно: сообщения, которые ты отправляешь боту, доступны самому боту и могут обрабатываться его владельцем.
+                  Бот-чаты не используют сквозное шифрование: текст хранится на сервере SKY и доступен боту, его владельцу и операторам сервиса с доступом к серверным данным.
                 </p>
+                <p class="form-message bot-list-status" id="bot-list-status" role="status" aria-live="polite"></p>
                   <div class="main-view-heading">
                 <div>
                   <h2>Чаты</h2>
@@ -428,7 +429,7 @@ app.innerHTML = `
                     </div>
                     <span class="bot-account-badge">БОТ</span>
                   </header>
-                  <p class="bot-trust-note">Это автоматизированный сервис. Сообщения в этом диалоге получает бот, и их может обрабатывать его владелец. Не отправляй пароли, коды подтверждения и другие секретные данные.</p>
+                  <p class="bot-trust-note">Этот диалог не является сквозно зашифрованным. Текст хранится на сервере SKY и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.</p>
                   <div class="message-history bot-message-history" id="bot-message-history"
                     aria-live="polite" aria-label="Сообщения бота">
                     <p class="empty-state">Загружаем переписку…</p>
@@ -703,12 +704,11 @@ app.innerHTML = `
                   <label>Описание<input id="admin-bot-description" maxlength="500" placeholder="Что умеет этот бот" /></label>
                   <label>Команды через запятую<input id="admin-bot-commands" maxlength="500" placeholder="start, help, status" /></label>
                   <label>Разрешения
-                    <select id="admin-bot-permissions" multiple size="4" aria-label="Разрешения бота">
-                      <option value="messages:read" selected>Чтение сообщений</option>
-                      <option value="messages:send" selected>Отправка сообщений</option>
-                      <option value="groups:read">Просмотр групп</option>
-                      <option value="contacts:read">Просмотр контактов</option>
+                    <select id="admin-bot-permissions" multiple size="2" aria-label="Разрешения бота">
+                      <option value="messages:read" selected>Получение сообщений</option>
+                      <option value="messages:send" selected>Отправка ответов</option>
                     </select>
+                    <small class="item-meta">Группы и контакты боту пока не доступны.</small>
                   </label>
                   <button class="small-action" type="submit" id="admin-bot-create">Создать выключенного бота</button>
                 </form>
@@ -4446,8 +4446,11 @@ function renderContacts(contacts: ContactEntry[]): void {
 
 async function refreshBotSection(): Promise<void> {
   if (!conversationList || !accountMasterKey || activeChatCategory !== "bots") return;
+  ensureConversationListClickHandler();
   const sequence = ++botDirectoryRefreshSequence;
   conversationList.replaceChildren();
+  const botListStatus = document.querySelector<HTMLElement>("#bot-list-status");
+  if (botListStatus) botListStatus.textContent = "";
   try {
     const [bots, chats] = await Promise.all([botsApi.listBots(), botsApi.listChats()]);
     if (sequence !== botDirectoryRefreshSequence || activeChatCategory !== "bots") return;
@@ -4497,7 +4500,8 @@ async function refreshBotSection(): Promise<void> {
     filterMessengerLists(mainSearchInput?.value ?? "");
   } catch (error) {
     if (sequence !== botDirectoryRefreshSequence) return;
-    appendText(conversationList, "p", "Не удалось загрузить каталог ботов. " + publicError(error), "empty-state");
+    if (botListStatus) botListStatus.textContent = publicError(error);
+    else appendText(conversationList, "p", "Не удалось загрузить каталог ботов. " + publicError(error), "empty-state");
   }
 }
 
@@ -4515,7 +4519,9 @@ async function startBotConversation(botId: string): Promise<void> {
     await openBotConversation(chat);
     void refreshBotSection();
   } catch (error) {
-    if (botChatStatus) botChatStatus.textContent = publicError(error);
+    const botListStatus = document.querySelector<HTMLElement>("#bot-list-status");
+    if (botListStatus) botListStatus.textContent = publicError(error);
+    else if (botChatStatus) botChatStatus.textContent = publicError(error);
   }
 }
 
@@ -4899,36 +4905,39 @@ groupInviteLinkRevoke?.addEventListener("click", async () => {
 
 let conversationListClickHandlerAttached = false;
 
+function ensureConversationListClickHandler(): void {
+  if (!conversationList || conversationListClickHandlerAttached) return;
+  conversationList.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const botButton = target.closest<HTMLButtonElement>("button.bot-chat-button");
+    if (botButton) {
+      const chatId = botButton.dataset.botChatId;
+      if (chatId) {
+        const chat = loadedBotChats.find((item) => item.chat_uuid === chatId);
+        if (chat) void openBotConversation(chat);
+      } else if (botButton.dataset.botId) {
+        void startBotConversation(botButton.dataset.botId);
+      }
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>("button.conversation-button");
+    const conversationId = button?.dataset.conversationId;
+    if (!conversationId) return;
+    const conversation = loadedConversations.find(
+      (item) => item.conversation_uuid === conversationId,
+    );
+    if (conversation) void openConversation(conversation);
+  });
+  conversationListClickHandlerAttached = true;
+}
+
 function renderConversations(conversations: ConversationEntry[]): void {
   if (!conversationList) return;
+  ensureConversationListClickHandler();
   if (activeChatCategory === "bots") {
     void refreshBotSection();
     return;
-  }
-  if (!conversationListClickHandlerAttached) {
-    conversationList.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const botButton = target.closest<HTMLButtonElement>("button.bot-chat-button");
-      if (botButton) {
-        const chatId = botButton.dataset.botChatId;
-        if (chatId) {
-          const chat = loadedBotChats.find((item) => item.chat_uuid === chatId);
-          if (chat) void openBotConversation(chat);
-        } else if (botButton.dataset.botId) {
-          void startBotConversation(botButton.dataset.botId);
-        }
-        return;
-      }
-      const button = target.closest<HTMLButtonElement>("button.conversation-button");
-      const conversationId = button?.dataset.conversationId;
-      if (!conversationId) return;
-      const conversation = loadedConversations.find(
-        (item) => item.conversation_uuid === conversationId,
-      );
-      if (conversation) void openConversation(conversation);
-    });
-    conversationListClickHandlerAttached = true;
   }
 
   const visible = activeChatCategory === "groups"

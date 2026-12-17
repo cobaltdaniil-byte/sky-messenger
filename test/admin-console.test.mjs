@@ -70,7 +70,7 @@ async function call(req, env) {
   return handleAdminConsoleRequest(req, new URL(req.url), env);
 }
 
-test("independent administrator bot creation uses the owner shadow only for the legacy account FK", async () => {
+test("independent administrator bot creation does not require a messenger account row", async () => {
   const env = envFor("admin", "moderator", targetUuid);
   const response = await call(
     request("/api/v1/admin/console/bots", "POST", {
@@ -87,15 +87,11 @@ test("independent administrator bot creation uses the owner shadow only for the 
   assert.match(payload.token, /^[A-Za-z0-9_-]{43}$/u);
   const insert = env.writes.find(({ query }) => query.includes("INSERT INTO managed_bots"));
   assert.ok(insert, "managed bot record must be inserted");
-  assert.equal(insert.values[8], ownerUuid,
-    "legacy created_by_account_uuid must reference the preserved owner account shadow");
+  assert.equal(insert.values[8], null,
+    "independent admin identities must not be forced into the messenger accounts table");
   assert.equal(insert.values[9], targetUuid,
     "created_by_admin_id must record the independent admin who actually created the bot");
-  assert.ok(env.queries.some((query) =>
-    query.includes("SELECT opaque_user_identifier") &&
-    query.includes("role = 'owner'") &&
-    query.includes("disabled_at IS NULL"),
-  ));
+  assert.ok(env.queries.some((query) => query.includes("INSERT INTO managed_bots")));
 });
 
 test("admin console rejects missing authentication", async () => {

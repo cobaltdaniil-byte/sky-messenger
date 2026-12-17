@@ -817,19 +817,9 @@ async function createBot(
   if (permissions.length > 10 || permissions.some((item) => typeof item !== "string" || !allowedPermissions.has(item))) {
     return fail(400, "invalid_bot_permissions", "Запрошено неподдерживаемое разрешение бота.");
   }
-  // managed_bots.created_by_account_uuid is a legacy NOT NULL FK retained for
-  // compatibility with historical rows. Independent admin accounts do not have
-  // messenger-account rows, so anchor that legacy field to the existing owner
-  // account and store the actual creator only in created_by_admin_id.
-  const ownerAccount = await db.prepare(`
-    SELECT opaque_user_identifier
-    FROM admin_principals
-    WHERE role = 'owner' AND disabled_at IS NULL
-    LIMIT 1
-  `).first<{ opaque_user_identifier: string }>();
-  if (!ownerAccount?.opaque_user_identifier) {
-    return fail(503, "bot_owner_reference_unavailable", "Не удалось проверить владельца сервиса для создания бота.");
-  }
+  // New administrative identities are independent from messenger accounts.
+  // The legacy account creator reference is nullable after migration 0035; the
+  // authoritative creator is the separate admin principal ID.
   const botUuid = crypto.randomUUID();
   const botId = "skybot_" + crypto.randomUUID().replace(/-/gu, "").slice(0, 12);
   const token = randomToken();
@@ -845,7 +835,7 @@ async function createBot(
     botUuid, botId, name, description, tokenDigest,
     JSON.stringify([...new Set(commands)]),
     JSON.stringify([...new Set(permissions)]),
-    ownerAccount.opaque_user_identifier, actor.adminId, now, now,
+    null, actor.adminId, now, now,
   ).run();
   await audit(db, actor, "bot.created", "bot", botUuid, { botId, name });
   // The token is returned once and never stored or listed in plaintext.

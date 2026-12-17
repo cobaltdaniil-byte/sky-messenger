@@ -10,7 +10,7 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const USER_MESSAGES_PER_MINUTE = 30;
 const BOT_API_PER_MINUTE = 120;
 
-type BotPermission = "messages:read" | "messages:send" | "groups:read" | "contacts:read";
+type BotPermission = "messages:read" | "messages:send";
 
 interface BotIdentity {
   bot_uuid: string;
@@ -190,8 +190,9 @@ async function botApiRequest(request: Request, url: URL, env: Env): Promise<Resp
         AND bot_acknowledged_at IS NULL
         AND chat_uuid IN (SELECT chat_uuid FROM bot_chats WHERE bot_uuid = ?)
     `).bind(Date.now(), id, authorized.bot.bot_uuid));
-    await env.DB.batch(statements);
-    return json({ ok: true, acknowledged: ids.length });
+    const results = await env.DB.batch(statements);
+    const acknowledged = results.reduce((sum, result) => sum + result.meta.changes, 0);
+    return json({ ok: true, acknowledged });
   }
 
   if (url.pathname === BOT_API + "messages" && request.method === "POST") {
@@ -202,19 +203,53 @@ async function botApiRequest(request: Request, url: URL, env: Env): Promise<Resp
       return fail(400, "invalid_bot_chat", "Укажи корректный ID диалога с ботом.");
     }
     const text = normalizeMessage(body.text);
-    if (!text) return fail(400, "invalid_bot_message", "Сообщение должно содержать от 1 до 4000 символов.");
+    const clientMessageId = typeof body.clientMessageId === "string" &&
+      /^[A-Za-z0-9_-]{8,80}$/u.test(body.clientMessageId) ? body.clientMessageId : null;
+    if (!text || !clientMessageId) {
+      return fail(400, "invalid_bot_message", "Укажи уникальный clientMessageId и текст до 4000 символов.");
+    }
     const chat = await env.DB.prepare(`
       SELECT chat_uuid FROM bot_chats
       WHERE chat_uuid = ? AND bot_uuid = ? LIMIT 1
     `).bind(body.chatId, authorized.bot.bot_uuid).first<{ chat_uuid: string }>();
     if (!chat) return fail(404, "bot_chat_not_found", "Диалог не найден.");
+    const existing = await env.DB.prepare(`
+      SELECT message_uuid, text, created_at
+      FROM bot_messages
+      WHERE chat_uuid = ? AND sender_kind = 'bot' AND client_message_id = ?
+      LIMIT 1
+    `).bind(chat.chat_uuid, clientMessageId).first<{
+      message_uuid: string; text: string; created_at: number;
+    }>();
+    if (existing) {
+      return json({
+        ok: true, duplicate: true,
+        message: { id: existing.message_uuid, sender: "bot", text: existing.text, date: existing.created_at },
+      });
+    }
     const messageId = uuid();
     const now = Date.now();
-    await env.DB.prepare(`
+    const inserted = await env.DB.prepare(`
       INSERT INTO bot_messages (
         message_uuid, chat_uuid, sender_kind, client_message_id, text, created_at
       ) VALUES (?, ?, 'bot', ?, ?, ?)
-    `).bind(messageId, chat.chat_uuid, messageId, text, now).run();
+      ON CONFLICT(chat_uuid, sender_kind, client_message_id) DO NOTHING
+    `).bind(messageId, chat.chat_uuid, clientMessageId, text, now).run();
+    if (inserted.meta.changes === 0) {
+      const duplicate = await env.DB.prepare(`
+        SELECT message_uuid, text, created_at
+        FROM bot_messages
+        WHERE chat_uuid = ? AND sender_kind = 'bot' AND client_message_id = ?
+        LIMIT 1
+      `).bind(chat.chat_uuid, clientMessageId).first<{
+        message_uuid: string; text: string; created_at: number;
+      }>();
+      if (!duplicate) return fail(409, "bot_message_conflict", "Не удалось подтвердить результат отправки.");
+      return json({
+        ok: true, duplicate: true,
+        message: { id: duplicate.message_uuid, sender: "bot", text: duplicate.text, date: duplicate.created_at },
+      });
+    }
     await env.DB.prepare(
       "UPDATE bot_chats SET last_message_at = ? WHERE chat_uuid = ?",
     ).bind(now, chat.chat_uuid).run();
@@ -237,15 +272,18 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
 
   if (url.pathname === USER_API + "bots" && request.method === "GET") {
     const result = await env.DB.prepare(`
-      SELECT bot_id, display_name, description, commands_json
+      SELECT bot_id, display_name, description, commands_json, permissions_json
       FROM managed_bots
       WHERE status = 'active'
       ORDER BY display_name ASC
       LIMIT 100
-    `).all<{ bot_id: string; display_name: string; description: string; commands_json: string }>();
+    `).all<{ bot_id: string; display_name: string; description: string; commands_json: string; permissions_json: string }>();
     return json({
       ok: true,
-      bots: (result.results ?? []).map((bot) => {
+      bots: (result.results ?? []).filter((bot) => {
+        const permissions = parsePermissions(bot.permissions_json);
+        return permissions.has("messages:read") && permissions.has("messages:send");
+      }).map((bot) => {
         let commands: string[] = [];
         try {
           const value: unknown = JSON.parse(bot.commands_json);
@@ -274,8 +312,8 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
   if (startMatch && request.method === "POST") {
     const bot = await findActiveBot(env.DB, startMatch[1]!);
     if (!bot) return fail(404, "bot_not_found", "Активный бот не найден.");
-    if (!hasPermission(bot, "messages:read")) {
-      return fail(409, "bot_not_ready", "Этот бот пока не настроен на приём сообщений.");
+    if (!hasPermission(bot, "messages:read") || !hasPermission(bot, "messages:send")) {
+      return fail(409, "bot_not_ready", "Этот бот пока не настроен на приём и отправку сообщений.");
     }
     if (!(await consumeRateLimit(env.DB, account.accountUuid, "start-bot-chat", USER_MESSAGES_PER_MINUTE))) {
       return fail(429, "bot_chat_rate_limited", "Слишком часто запускаются диалоги с ботами.");
@@ -386,11 +424,25 @@ async function userBotRequest(request: Request, url: URL, env: Env): Promise<Res
       }
       const messageId = uuid();
       const now = Date.now();
-      await env.DB.prepare(`
+      const inserted = await env.DB.prepare(`
         INSERT INTO bot_messages (
           message_uuid, chat_uuid, sender_kind, client_message_id, text, created_at
         ) VALUES (?, ?, 'user', ?, ?, ?)
+        ON CONFLICT(chat_uuid, sender_kind, client_message_id) DO NOTHING
       `).bind(messageId, chatId, clientMessageId, text, now).run();
+      if (inserted.meta.changes === 0) {
+        const duplicate = await env.DB.prepare(`
+          SELECT message_uuid, sender_kind, text, created_at
+          FROM bot_messages
+          WHERE chat_uuid = ? AND sender_kind = 'user' AND client_message_id = ?
+          LIMIT 1
+        `).bind(chatId, clientMessageId).first<BotMessageRow>();
+        if (!duplicate) return fail(409, "bot_message_conflict", "Не удалось подтвердить результат отправки.");
+        return json({
+          ok: true, duplicate: true,
+          message: { id: duplicate.message_uuid, sender: "user", text: duplicate.text, date: duplicate.created_at },
+        });
+      }
       await env.DB.prepare(
         "UPDATE bot_chats SET last_message_at = ? WHERE chat_uuid = ?",
       ).bind(now, chatId).run();
