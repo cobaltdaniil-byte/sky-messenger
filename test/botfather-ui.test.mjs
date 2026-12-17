@@ -32,3 +32,17 @@ test("BotFather supports skipping an optional description", () => {
   assert.match(client, /botFatherFlow\.step === "description" && command === "\/skip"/);
   assert.match(client, /command === "\/skip" \? "" : text/);
 });
+
+const server = await readFile(new URL("../src/bots.ts", import.meta.url), "utf8");
+
+test("new user bots default to private and public bots require curator publication", () => {
+  assert.match(server, /body\.visibility === undefined \? "private" : body\.visibility/);
+  assert.match(
+    server,
+    /WHERE status = 'active' AND visibility = 'public' AND catalog_published = 1/,
+  );
+  assert.match(
+    server,
+    /if \(body\.visibility === "private"\) sets\.push\("catalog_published = 0"\)/,
+  );
+});
