@@ -1806,6 +1806,15 @@ async function runThreeUserPwaMessagingE2E(
     const directAC = await api(pageC, "contacts/accept", "POST", { publicId: accountAId });
     assert.ok(typeof directAC.conversationId === "string", "The second direct conversation must be created");
 
+    // This setup accepts contacts through the test API rather than the UI.
+    // Reload B so the normal initial conversation fetch includes the new direct chat.
+    await pageB.reload();
+    await pageB.locator("#stories-rail").waitFor({ state: "visible", timeout: 30000 });
+    await pageB.waitForFunction((conversationId) =>
+      [...document.querySelectorAll("#conversation-list button.conversation-button")]
+        .some((button) => button.dataset.conversationId === conversationId),
+    directAB.conversationId, { timeout: 20000 });
+
     stage.value = "publish encrypted contact-only text Story and enforce an exclusion";
     await api(pageA, "story-exclusions", "PUT", { publicId: accountCId });
     await pageA.locator("#stories-panel .story-create").click();
