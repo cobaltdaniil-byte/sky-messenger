@@ -8429,6 +8429,7 @@ const storiesUI = mountStoriesUI(storiesPanel, {
     if (text && mlsMessageInput) {
       mlsMessageInput.value = text;
       mlsMessageInput.focus();
+      mlsMessageForm?.requestSubmit();
     }
   },
 });
