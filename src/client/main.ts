@@ -7024,7 +7024,10 @@ async function fileToProfileAvatarBase64(file: File): Promise<string> {
 }
 
 function closeConversation(): void {
-  if (conversationPreview) conversationPreview.hidden = true;
+  if (conversationPreview) {
+    conversationPreview.hidden = true;
+    delete conversationPreview.dataset.conversationId;
+  }
   if (chatEmptyPanel) chatEmptyPanel.hidden = false;
   messengerApp?.classList.remove("has-open-conversation");
   if (conversationBackButton) conversationBackButton.blur();
@@ -7320,6 +7323,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     setMlsMessageStatus("");
   }
   activeConversationId = conversation.conversation_uuid;
+  conversationPreview.dataset.conversationId = conversation.conversation_uuid;
   pendingMlsDraftSendConversationId = null;
   activeMlsReadReceiptFingerprint = "";
   activeMlsRenderedFingerprint = "__loading__";
