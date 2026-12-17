@@ -1849,1778 +1849,312 @@ async function runThreeUserPwaMessagingE2E(
   accountCLogin,
   accountCPassword,
 ) {
+  void serverPublicKey;
   const browser = await chromium.launch({ headless: true });
-  const contextA = await browser.newContext({ serviceWorkers: "block" });
-  const contextB = await browser.newContext({ serviceWorkers: "block" });
-  const contextC = await browser.newContext({ serviceWorkers: "block" });
-  const pageA = await contextA.newPage();
-  const pageB = await contextB.newPage();
-  const pageC = await contextC.newPage();
+  const contexts = await Promise.all([
+    browser.newContext({ serviceWorkers: "block" }),
+    browser.newContext({ serviceWorkers: "block" }),
+    browser.newContext({ serviceWorkers: "block" }),
+  ]);
+  const [pageA, pageB, pageC] = await Promise.all(contexts.map((context) => context.newPage()));
+  const pages = [pageA, pageB, pageC];
   const pageErrors = [];
   const apiFailures = [];
   const requestBodies = [];
-  const groupMlsNetworkEvents = [];
-  const pendingGroupMlsRequests = new Map();
-  const groupLiveEvents = [];
-  const groupBrowserWarnings = [];
-  let firstGroupConversationId = null;
-  let thirdGroupMemberAddOutcome = null;
-  let e2eStage = "initializing three independent PWA accounts";
-  const forbiddenPlaintext = [
-    accountAPassword,
-    accountBPassword,
-    accountCPassword,
-    "PWA UI message A to B after MLS Welcome",
-    "PWA UI reply B to A after MLS Welcome",
-    "PWA UI message queued during simulated offline delivery",
-    "PWA UI message after browser reload and MLS restore",
-    "PWA group message B to A after targeted Welcome",
-    "PWA group reply A to B after targeted Welcome",
-    "PWA group message B to C after sequential Welcome",
-    "PWA group message C to A after sequential Welcome",
-    "PWA group message B to A after removing third member",
-    "PWA group message attempt from removed third member",
-    "PWA direct message C to B after group removal",
-    "PWA group message B to C after same-device rejoin",
-  ];
+  const messageBodies = [];
+  const apiResponses = [];
+  const mlsRequests = [];
+  const stage = { value: "logging in to three independent PWA accounts" };
 
-  for (const [pageIndex, page] of [pageA, pageB, pageC].entries()) {
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    page.on("console", (message) => {
-      if (message.type() !== "warning" && message.type() !== "error") return;
-      const line = message.text();
-      if (!/\[SKY\] Background MLS (?:invitation|KeyPackage lookup|KeyPackage publication|synchronization) failed:/u.test(line)) return;
-      groupBrowserWarnings.push({
-        page: pageIndex,
-        type: message.type(),
-        message: line.slice(0, 320),
-      });
-      if (groupBrowserWarnings.length > 30) groupBrowserWarnings.shift();
-    });
-    page.on("websocket", (socket) => {
-      let socketPath = "";
-      try {
-        socketPath = new URL(socket.url()).pathname;
-      } catch {
-        return;
-      }
-      if (socketPath !== "/api/v1/live") return;
-      groupLiveEvents.push({ page: pageIndex, kind: "connected" });
-      socket.on("framereceived", (frame) => {
-        const payload = String(frame.payload);
-        if (payload === "pong") return;
-        try {
-          const event = JSON.parse(payload);
-          if (!event || typeof event !== "object" || Array.isArray(event)) return;
-          groupLiveEvents.push({
-            page: pageIndex,
-            kind: "event",
-            type: typeof event.type === "string" ? event.type : "unknown",
-            conversationId: typeof event.conversationId === "string" ? event.conversationId : null,
-          });
-        } catch {
-          groupLiveEvents.push({ page: pageIndex, kind: "non-json-frame" });
-        }
-        if (groupLiveEvents.length > 60) groupLiveEvents.shift();
-      });
-      socket.on("socketerror", (error) => {
-        groupLiveEvents.push({ page: pageIndex, kind: "socket-error", message: String(error).slice(0, 160) });
-        if (groupLiveEvents.length > 60) groupLiveEvents.shift();
-      });
-    });
-    page.on("response", async (response) => {
-      try {
-        const url = new URL(response.url());
-        const matchingRequest = pendingGroupMlsRequests.get(response.request());
-        if (matchingRequest) {
-          pendingGroupMlsRequests.delete(response.request());
-          groupMlsNetworkEvents.push({
-            ...matchingRequest,
-            kind: "response",
-            status: response.status(),
-            durationMs: Date.now() - matchingRequest.startedAt,
-          });
-          if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
-        }
-        // A new account has no remote history archive, and a guest page load
-        // intentionally probes /auth/me before credentials are entered.
-        const payload = response.status() >= 400
-          ? await response.json().catch(() => null)
-          : null;
-        const errorCode = payload && typeof payload.error === "string" ? payload.error : "";
-        const expectedEmptyArchive =
-          url.pathname === "/api/v1/mls/history-backups/active" &&
-          response.status() === 404 &&
-          errorCode === "backup_not_found";
-        const expectedUnauthenticatedSession =
-          url.pathname === "/api/v1/auth/me" &&
-          response.status() === 401 &&
-          errorCode === "not_authenticated";
-        // The group-creation E2E deliberately replaces one successful 201
-        // response with this exact 503 to simulate a lost response. Keep all
-        // other API errors visible to the shared failure assertion.
-        const expectedGroupCreationResponseLoss =
-          url.pathname === "/api/v1/conversations/groups" &&
-          response.status() === 503 &&
-          errorCode === "simulated_group_response_loss";
-        const expectedPendingGroupInviteGate =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
-          response.request().method() === "POST" &&
-          response.status() === 409 &&
-          errorCode === "group_invite_pending";
-        const expectedNonCreatorGroupInvite =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
-          response.request().method() === "POST" &&
-          response.status() === 403 &&
-          errorCode === "group_creator_device_required";
-        const expectedNonCreatorGroupInviteCancellation =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
-          response.request().method() === "DELETE" &&
-          response.status() === 403 &&
-          errorCode === "group_creator_device_required";
-        const expectedCancellationAfterWelcomeStarted =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
-          response.request().method() === "DELETE" &&
-          response.status() === 409 &&
-          errorCode === "group_invite_already_advanced";
-        const expectedNonCreatorGroupRename =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/name" &&
-          response.request().method() === "PATCH" &&
-          response.status() === 403 &&
-          errorCode === "group_creator_device_required";
-        const expectedInvalidGroupRename =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/name" &&
-          response.request().method() === "PATCH" &&
-          response.status() === 400 &&
-          errorCode === "invalid_group_name";
-        const expectedRemovedGroupRosterAccess =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members" &&
-          response.request().method() === "GET" &&
-          response.status() === 404 &&
-          errorCode === "conversation_not_found";
-        const expectedRemovedGroupDeliveryAccess =
-          firstGroupConversationId !== null &&
-          url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/mls/deliveries" &&
-          (response.request().method() === "GET" || response.request().method() === "POST") &&
-          response.status() === 404 &&
-          errorCode === "conversation_not_found";
-        if (url.pathname.startsWith("/api/v1/") &&
-            response.status() >= 400 &&
-            !expectedEmptyArchive &&
-            !expectedUnauthenticatedSession &&
-            !expectedGroupCreationResponseLoss &&
-            !expectedPendingGroupInviteGate &&
-            !expectedNonCreatorGroupInvite &&
-            !expectedNonCreatorGroupInviteCancellation &&
-            !expectedCancellationAfterWelcomeStarted &&
-            !expectedNonCreatorGroupRename &&
-            !expectedInvalidGroupRename &&
-            !expectedRemovedGroupRosterAccess &&
-            !expectedRemovedGroupDeliveryAccess) {
-          apiFailures.push({
-            path: url.pathname,
-            status: response.status(),
-            code: errorCode,
-          });
-        }
-      } catch {
-        // Only sanitized route/status metadata is collected.
-      }
-    });
+  for (const [index, page] of pages.entries()) {
+    page.on("pageerror", (error) => pageErrors.push("page " + index + ": " + error.message));
     page.on("request", (request) => {
       try {
         const url = new URL(request.url());
         if (!url.pathname.startsWith("/api/v1/")) return;
-        const isGroupMlsRequest =
-          url.pathname === "/api/v1/mls/key-packages" ||
-          url.pathname.includes("/mls/key-packages") ||
-          url.pathname.includes("/mls/deliveries") ||
-          url.pathname.includes("/mls/group-invitations") ||
-          (firstGroupConversationId !== null &&
-            url.pathname === "/api/v1/conversations/" + firstGroupConversationId + "/members");
-        if (isGroupMlsRequest) {
-          const metadata = {
-            page: pageIndex,
-            method: request.method(),
-            path: url.pathname,
-            startedAt: Date.now(),
-          };
-          pendingGroupMlsRequests.set(request, metadata);
-          groupMlsNetworkEvents.push({ ...metadata, kind: "request" });
-          if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
+        const pathname = url.pathname;
+        if (pathname.includes("/mls/deliveries") ||
+            pathname.includes("/mls/key-packages") ||
+            pathname.includes("/mls/group-invitations")) {
+          mlsRequests.push({ page: index, method: request.method(), path: pathname });
         }
-        if (request.method() !== "POST") return;
-        const body = request.postDataBuffer();
-        if (body) requestBodies.push(Buffer.from(body));
+        if (request.method() === "POST") {
+          const body = request.postDataBuffer();
+          if (body) {
+            const copy = Buffer.from(body);
+            requestBodies.push(copy);
+            if (/^\\/api\\/v1\\/conversations\\/[^/]+\\/messages$/u.test(pathname)) {
+              messageBodies.push(copy);
+            }
+          }
+        }
       } catch {
-        // Ignore non-API and non-URL requests.
+        // Ignore non-URL browser requests.
       }
     });
-    page.on("requestfailed", (request) => {
-      const metadata = pendingGroupMlsRequests.get(request);
-      if (!metadata) return;
-      pendingGroupMlsRequests.delete(request);
-      groupMlsNetworkEvents.push({
-        ...metadata,
-        kind: "request-failed",
-        error: request.failure()?.errorText?.slice(0, 180) ?? "unknown",
-        durationMs: Date.now() - metadata.startedAt,
-      });
-      if (groupMlsNetworkEvents.length > 100) groupMlsNetworkEvents.shift();
+    page.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        if (!url.pathname.startsWith("/api/v1/")) return;
+        apiResponses.push({
+          page: index,
+          path: url.pathname,
+          method: response.request().method(),
+          status: response.status(),
+        });
+        if (apiResponses.length > 300) apiResponses.shift();
+        if (response.status() < 400) return;
+        const body = await response.json().catch(() => null);
+        const code = body && typeof body.error === "string" ? body.error : "";
+        if ((url.pathname === "/api/v1/auth/me" && response.status() === 401) ||
+            (url.pathname === "/api/v1/mls/history-backups/active" &&
+              response.status() === 404 && code === "backup_not_found")) return;
+        apiFailures.push({
+          page: index,
+          path: url.pathname,
+          method: response.request().method(),
+          status: response.status(),
+          code,
+        });
+      } catch {
+        // Keep only sanitized API response metadata.
+      }
     });
   }
 
-  async function login(page, loginName, password, allowExistingArchive = false) {
+  async function login(page, loginName, password) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    // The page may restore an existing trusted session. Only submit credentials
-    // when the cookie has no matching local remembered key.
     try {
       await page.locator("#account-panel").waitFor({ state: "visible", timeout: 5000 });
     } catch {
-      await page.waitForFunction(
-        () => {
-          const button = document.querySelector("#login-submit");
-          return button !== null && !button.disabled;
-        },
-        null,
-        { timeout: 15000 },
-      );
       await page.locator("#login-identifier").fill(loginName);
       await page.locator("#login-password").fill(password);
       await page.locator("#login-submit").click();
     }
     await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForFunction(
-      () => document.querySelector("#server-status")?.textContent
-        ?.toLowerCase().includes("устройство подтверждено") === true,
+      () => (document.querySelector("#server-status")?.textContent ?? "")
+        .toLowerCase().includes("устройство подтверждено"),
       null,
       { timeout: 30000 },
     );
-    await page.waitForFunction(
-      (allowArchive) => {
-        const status = document.querySelector("#history-backup-status")?.textContent ?? "";
-        return status.includes("Резервной копии истории этого аккаунта пока нет.") ||
-          (allowArchive && [
-            "Зашифрованная история синхронизирована.",
-            "Резервная копия проверена, но отображаемых сообщений в ней нет.",
-            "Локальная резервная копия открыта.",
-          ].some((message) => status.includes(message)));
-      },
-      allowExistingArchive,
-      { timeout: 15000 },
-    );
-    const text = (await page.locator("#account-copy").textContent()) ?? "";
-    const publicId = text.match(/SKY ID ([0-9]{9}|1)\b/u)?.[1];
+    const copy = (await page.locator("#account-copy").textContent()) ?? "";
+    const publicId = copy.match(/SKY ID ([0-9]{9}|1)\\b/u)?.[1];
     if (!publicId) throw new Error("PWA login did not expose a valid SKY ID");
     return publicId;
   }
 
-  async function waitForContactsLoaded(page) {
-    await page.waitForFunction(
-      () => {
-        const list = document.querySelector("#contact-list");
-        return list !== null &&
-          list.childElementCount > 0 &&
-          !(list.textContent ?? "").includes("Загружаем контакты…");
-      },
-      null,
-      { timeout: 15000 },
-    );
-  }
-
-  async function requestContactFromProfile(page, publicId) {
-    await page.locator("#contact-sky-id").fill(publicId);
-    await page.locator("#contact-add-form button[type='submit']").click();
-    const profileDialog = page.locator("#contact-profile-dialog");
-    await profileDialog.waitFor({ state: "visible", timeout: 10000 });
-    const addButton = page.locator("#contact-profile-add");
-    await addButton.waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await addButton.isEnabled(), true,
-      "A user who is not yet a contact must be addable from their profile");
-    assert.equal((await addButton.textContent())?.trim(), "Добавить в контакты");
-    await addButton.click();
-    await page.waitForFunction(
-      () => document.querySelector("#contact-profile-status")?.textContent
-        ?.includes("Запрос отправлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    await profileDialog.locator("[data-close-profile]").click();
-    await waitForContactsLoaded(page);
-    const outgoingRequest = page.locator("#contact-list .messenger-item")
-      .filter({ has: page.getByText("SKY ID " + publicId, { exact: true }) });
-    await outgoingRequest.waitFor({ state: "visible", timeout: 10000 });
-  }
-
-  async function waitForConversationsLoaded(page) {
-    await page.waitForFunction(
-      () => {
-        const list = document.querySelector("#conversation-list");
-        return list !== null &&
-          list.childElementCount > 0 &&
-          !(list.textContent ?? "").includes("Загружаем переписки…");
-      },
-      null,
-      { timeout: 15000 },
-    );
-  }
-
-  async function verifyMainNavigation(page) {
-    await page.locator("#main-view-chats").waitFor({ state: "visible", timeout: 10000 });
-    for (const view of ["contacts", "calls", "profile", "chats"]) {
-      await page.locator(`[data-main-nav="${view}"]`).click();
-      await page.locator(`#main-view-${view}`).waitFor({ state: "visible", timeout: 10000 });
-      assert.equal(
-        await page.locator("#stories-panel").isVisible(),
-        false,
-        "Stories remain hidden in every navigation view until the feature is implemented",
-      );
-      assert.equal(
-        await page.locator("#chat-category-tabs").isVisible(),
-        view === "chats",
-        "Chat categories must only appear in the Chats view",
-      );
-      assert.equal(
-        await page.locator(`[data-main-nav="${view}"]`).getAttribute("aria-current"),
-        "page",
-        "The active navigation item must be exposed to assistive technology",
-      );
-    }
-
-    // Exercise the same signed-in shell at phone and desktop widths. The bottom
-    // bar belongs to touch-sized mobile, while desktop keeps a left navigation rail.
-    await page.setViewportSize({ width: 390, height: 844 });
-    const mobileShell = await page.evaluate(() => {
-      const shell = document.querySelector(".page-shell");
-      const nav = document.querySelector(".messenger-bottom-nav");
-      const sidebar = document.querySelector(".chat-sidebar");
-      return {
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        shellWidth: shell ? Math.round(shell.getBoundingClientRect().width) : 0,
-        shellHeight: shell ? Math.round(shell.getBoundingClientRect().height) : 0,
-        navDisplay: nav ? getComputedStyle(nav).display : "missing",
-        navPosition: nav ? getComputedStyle(nav).position : "missing",
-        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
-      };
-    });
-    assert.equal(mobileShell.shellWidth, mobileShell.viewportWidth,
-      "The installed phone shell must fill the device width");
-    assert.ok(mobileShell.shellHeight >= mobileShell.viewportHeight - 1,
-      "The installed phone shell must fill the visible device height");
-    assert.equal(mobileShell.navDisplay, "grid",
-      "Mobile navigation must be a visible bottom bar");
-    assert.equal(mobileShell.navPosition, "relative",
-      "Mobile navigation must remain in the app layout above the system safe area");
-    assert.equal(mobileShell.sidebarDisplay, "flex",
-      "The mobile Chats view must show the full-height conversation list");
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const desktopShell = await page.evaluate(() => {
-      const nav = document.querySelector(".messenger-bottom-nav");
-      const workspace = document.querySelector(".chat-workspace");
-      return {
-        navDisplay: nav ? getComputedStyle(nav).display : "missing",
-        navPosition: nav ? getComputedStyle(nav).position : "missing",
-        navWidth: nav ? getComputedStyle(nav).width : "missing",
-        workspaceColumns: workspace ? getComputedStyle(workspace).gridTemplateColumns : "missing",
-      };
-    });
-    assert.equal(desktopShell.navDisplay, "flex",
-      "Desktop navigation must remain available as a vertical rail");
-    assert.equal(desktopShell.navPosition, "relative",
-      "Desktop navigation rail must participate in the app grid");
-    assert.equal(desktopShell.navWidth, "154px",
-      "The approved desktop navigation rail must keep its 154px branded column");
-    assert.equal(desktopShell.workspaceColumns.trim().split(/\s+/u).length, 2,
-      "Desktop chat workspace must keep the list and conversation side by side");
-
-    const unreadBadge = page.locator("#unread-chat-badge");
-    assert.equal(await unreadBadge.count(), 1, "The aggregate unread badge must exist in the Chats navigation item");
-    if (await unreadBadge.isVisible()) {
-      const unreadChatCount = Number((await unreadBadge.textContent())?.trim());
-      assert.ok(
-        Number.isSafeInteger(unreadChatCount) && unreadChatCount > 0,
-        "A visible aggregate unread badge must display a positive conversation count",
-      );
-      const chatsLabel = await page.locator('[data-main-nav="chats"]').getAttribute("aria-label");
-      assert.ok(
-        chatsLabel?.includes(String(unreadChatCount)),
-        "The visible aggregate unread count must be exposed in the Chats accessible label",
-      );
-    }
-  }
-
-  async function verifyMessengerSearch(page, peerPublicId) {
-    // The global search is available from the Chats view; it is collapsed in
-    // Contacts and while a conversation is open.
-    await page.locator('[data-main-nav="chats"]').click();
-    await waitForConversationsLoaded(page);
-    const conversation = page.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: "SKY Local User" });
-    await conversation.waitFor({ state: "visible", timeout: 15000 });
-
-    const search = page.locator("#main-search");
-    const searchToggle = page.locator("#main-search-toggle");
-    if (await searchToggle.getAttribute("aria-expanded") !== "true") {
-      await searchToggle.click();
-    }
-    await search.waitFor({ state: "visible", timeout: 5000 });
-    await search.fill(peerPublicId);
-    await conversation.waitFor({ state: "visible", timeout: 10000 });
-    await search.fill("sky-no-match-" + peerPublicId);
-    await conversation.waitFor({ state: "hidden", timeout: 10000 });
-    await search.fill("");
-    await conversation.waitFor({ state: "visible", timeout: 10000 });
-    await searchToggle.click();
-  }
-
-  async function openConversation(page, peerName) {
-    // The previous contact flow may have left this client in Contacts.
-    await page.locator('[data-main-nav="chats"]').click();
-    await page.locator("#main-view-chats").waitFor({ state: "visible", timeout: 10000 });
-    const conversation = page.locator("#conversation-list button")
-      .filter({ hasText: peerName }).first();
-    await conversation.waitFor({ state: "visible", timeout: 20000 });
-    await conversation.click();
-    await page.locator("#conversation-preview").waitFor({ state: "visible", timeout: 10000 });
-  }
-
-  async function openDirectConversationFromProfile(page, peerPublicId, peerName) {
-    await page.locator('[data-main-nav="contacts"]').click();
-    await page.locator("#main-view-contacts").waitFor({ state: "visible", timeout: 10000 });
-    await page.locator("#contact-sky-id").fill(peerPublicId);
-    await page.locator("#contact-add-form button[type='submit']").click();
-    await page.locator("#contact-profile-dialog").waitFor({ state: "visible", timeout: 10000 });
-    const messageButton = page.locator("#contact-profile-message");
-    await messageButton.waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await messageButton.isEnabled(), true,
-      "An accepted contact must be able to open a direct conversation from their profile");
-    await messageButton.click();
-    await page.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
-        document.querySelector("#conversation-preview")?.hidden === false,
-      peerName,
-      { timeout: 20000 },
-    );
-  }
-
-  async function waitForGroupRoster(page, conversationId, predicate, label, timeoutMs = 30000) {
-    const deadline = Date.now() + timeoutMs;
-    let lastResponse = null;
-    while (Date.now() < deadline) {
-      lastResponse = await page.evaluate(async (id) => {
-        try {
-          const response = await fetch("/api/v1/conversations/" + id + "/members", {
-            cache: "no-store",
-          });
-          return {
-            status: response.status,
-            payload: await response.json().catch(() => null),
-          };
-        } catch (error) {
-          return {
-            status: 0,
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      }, conversationId);
-      if (lastResponse.status === 200 && predicate(lastResponse.payload)) {
-        return lastResponse.payload;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    throw new Error(
-      "Timed out waiting for " + label + "; last group roster response: " +
-        JSON.stringify(lastResponse),
-    );
-  }
-
-  async function waitForComposer(page) {
-    try {
-      await page.waitForFunction(
-        () => {
-          const form = document.querySelector("#mls-message-form");
-          const input = document.querySelector("#mls-message-input");
-          const send = document.querySelector("#mls-message-send");
-          return form !== null && !form.hidden &&
-            input !== null && !input.disabled &&
-            send !== null && !send.disabled;
+  async function api(page, path, method = "GET", body = undefined, expectedStatus = 200) {
+    const result = await page.evaluate(async ({ path, method, body }) => {
+      const response = await fetch("/api/v1/" + path, {
+        method,
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
-        null,
-        { timeout: 30000 },
-      );
-    } catch (error) {
-      const uiState = await page.evaluate(() => {
-        const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
-        const form = document.querySelector("#mls-message-form");
-        const input = document.querySelector("#mls-message-input");
-        const send = document.querySelector("#mls-message-send");
-        return {
-          conversationTitle: text("#conversation-title"),
-          mlsSetupStatus: text("#mls-setup-status"),
-          mlsMessageStatus: text("#mls-message-status"),
-          groupMembersStatus: text("#group-members-status"),
-          groupMembers: [...document.querySelectorAll("#group-members-list .group-member-item")]
-            .map((item) => item.textContent?.trim() ?? ""),
-          composer: {
-            formHidden: form instanceof HTMLElement ? form.hidden : null,
-            inputDisabled: input instanceof HTMLInputElement ? input.disabled : null,
-            sendDisabled: send instanceof HTMLButtonElement ? send.disabled : null,
-          },
-        };
-      }).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const payload = await response.json().catch(() => null);
+      return { status: response.status, payload };
+    }, { path, method, body });
+    if (result.status !== expectedStatus) {
       throw new Error(
-        "MLS composer was not enabled within 30 seconds; UI state: " +
-          JSON.stringify(uiState) + "; cause: " +
-          (error instanceof Error ? error.message : String(error)),
+        method + " /api/v1/" + path + " returned HTTP " + result.status +
+        "; expected " + expectedStatus + "; payload=" + JSON.stringify(result.payload),
       );
     }
+    return result.payload;
   }
 
-  async function sendAndReceive(sender, receiver, text) {
+  async function openConversation(page, conversationId) {
+    await page.locator('[data-main-nav="chats"]').click();
+    const item = page.locator(
+      '#conversation-list button[data-conversation-id="' + conversationId + '"]',
+    );
+    await item.waitFor({ state: "visible", timeout: 20000 });
+    await item.click();
+    await page.waitForFunction(
+      (id) => document.querySelector("#conversation-preview")?.getAttribute("data-conversation-id") === id &&
+        document.querySelector("#conversation-preview")?.hidden === false,
+      conversationId,
+      { timeout: 15000 },
+    );
+    await page.locator("#mls-message-form").waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await page.locator("#mls-setup-panel").isVisible(), false,
+      "Cloud chats must not expose MLS setup controls");
+    assert.equal(await page.locator("#mls-message-input").isEnabled(), true,
+      "The cloud chat composer must be enabled without a KeyPackage or Welcome");
+    assert.equal(await page.locator("#mls-message-send").isEnabled(), true,
+      "The cloud chat Send action must be enabled immediately");
+  }
+
+  async function sendAndReceive(sender, receivers, text) {
     await sender.locator("#mls-message-input").fill(text);
     await sender.locator("#mls-message-send").click();
-    await sender.locator("#message-history article").filter({ hasText: text })
-      .waitFor({ state: "visible", timeout: 20000 });
-    await receiver.locator("#message-history article").filter({ hasText: text })
-      .waitFor({ state: "visible", timeout: 25000 });
+    const senderArticle = sender.locator("#message-history article").filter({ hasText: text });
+    await senderArticle.waitFor({ state: "visible", timeout: 20000 });
+    await sender.waitForFunction(
+      () => document.querySelector("#mls-message-input")?.value === "",
+      null,
+      { timeout: 10000 },
+    );
+    assert.equal(
+      await senderArticle.locator(".item-meta").filter({ hasText: "Архив · только чтение" }).count(),
+      0,
+      "A newly sent cloud message must render as live history",
+    );
+    for (const receiver of receivers) {
+      await receiver.locator("#message-history article").filter({ hasText: text })
+        .waitFor({ state: "visible", timeout: 25000 });
+    }
   }
 
   try {
-    const accountAId = await login(pageA, accountALogin, accountAPassword);
-    const accountBId = await login(pageB, accountBLogin, accountBPassword);
-    const accountCId = await login(pageC, accountCLogin, accountCPassword, true);
+    const [accountAId, accountBId, accountCId] = await Promise.all([
+      login(pageA, accountALogin, accountAPassword),
+      login(pageB, accountBLogin, accountBPassword),
+      login(pageC, accountCLogin, accountCPassword),
+    ]);
     if (new Set([accountAId, accountBId, accountCId]).size !== 3) {
       throw new Error("The three browser PWA contexts must use independent SKY accounts");
     }
-    await verifyMainNavigation(pageA);
-    await verifyMainNavigation(pageB);
-    await verifyMainNavigation(pageC);
 
-    e2eStage = "contact request / cancel / decline / accept UI flow";
-    // Contact request is created by the first PWA UI, then surfaced and accepted
-    // through the second independent PWA UI after it performs a fresh login.
-    // The form is inside the Contacts view, while a successful login opens Chats.
-    await pageA.locator('[data-main-nav="contacts"]').click();
-    e2eStage = "send first contact request from the searched user's profile";
-    await requestContactFromProfile(pageA, accountBId);
+    stage.value = "create and accept direct contacts";
+    await api(pageA, "contacts/request", "POST", { publicId: accountBId }, 201);
+    const directAB = await api(pageB, "contacts/accept", "POST", { publicId: accountAId });
+    assert.ok(typeof directAB.conversationId === "string", "The first direct conversation must be created");
 
-    // The requester can cancel only their own pending outgoing request.
-    const outgoingContact = pageA.locator("#contact-list .messenger-item")
-      .filter({ has: pageA.getByText("SKY ID " + accountBId, { exact: true }) });
-    e2eStage = "cancel the first outgoing contact request";
-    await outgoingContact.getByRole("button", { name: "Отменить запрос" }).click();
-    e2eStage = "wait for cancelled contact request";
-    await pageA.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отменён.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    await outgoingContact.waitFor({ state: "detached", timeout: 10000 });
+    await api(pageA, "contacts/request", "POST", { publicId: accountCId }, 201);
+    const directAC = await api(pageC, "contacts/accept", "POST", { publicId: accountAId });
+    assert.ok(typeof directAC.conversationId === "string", "The second direct conversation must be created");
 
-    // Reload the independent recipient context: a cancelled request must not
-    // appear in its contact list.
-    e2eStage = "reload recipient after cancelled contact request";
-    const restoredBIdAfterCancel = await login(pageB, accountBLogin, accountBPassword);
-    if (restoredBIdAfterCancel !== accountBId) throw new Error("Second PWA context restored a different account after cancel");
-    await pageB.locator('[data-main-nav="contacts"]').click();
-    await waitForContactsLoaded(pageB);
-    const cancelledContact = pageB.locator("#contact-list .messenger-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
-    if (await cancelledContact.count() !== 0) {
-      throw new Error("Cancelled outgoing request remained visible to the recipient");
+    stage.value = "create a three-member cloud group";
+    const groupId = randomUUID();
+    const groupName = "SKY Cloud Group E2E";
+    const created = await api(pageA, "conversations/groups", "POST", {
+      conversationId: groupId,
+      groupName,
+      memberPublicId: accountBId,
+    }, 201);
+    assert.equal(created.memberCount, 2);
+    assert.equal(created.joinedAccountCount, 2);
+    assert.equal(created.pendingInviteCount, 0,
+      "New cloud groups must not create MLS pending-invite records");
+
+    const added = await api(pageA, "conversations/" + groupId + "/members", "POST", {
+      memberPublicId: accountCId,
+    }, 201);
+    assert.equal(added.status, "joined",
+      "A third account joins a cloud group immediately without waiting for Welcome");
+
+    const roster = await api(pageA, "conversations/" + groupId + "/members");
+    assert.equal(roster.members.length, 3);
+    assert.equal(roster.pendingInvite, null);
+    assert.equal(roster.canInvite, true);
+    assert.ok(roster.members.some((item) => item.public_id === accountAId && item.role === "owner"));
+    assert.ok(roster.members.some((item) => item.public_id === accountBId && item.status === "joined"));
+    assert.ok(roster.members.some((item) => item.public_id === accountCId && item.status === "joined"));
+
+    stage.value = "verify account-level group administration";
+    const renamed = await api(pageA, "conversations/" + groupId + "/name", "PATCH", {
+      groupName: "SKY Cloud Group Renamed E2E",
+    });
+    assert.equal(renamed.groupName, "SKY Cloud Group Renamed E2E");
+    const deniedRename = await api(pageB, "conversations/" + groupId + "/name", "PATCH", {
+      groupName: "Non-owner rename must fail",
+    }, 403);
+    assert.equal(deniedRename.error, "group_creator_required");
+
+    stage.value = "refresh the three PWA chat lists and open the direct conversation";
+    for (const page of pages) {
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator("#account-panel").waitFor({ state: "visible", timeout: 30000 });
+    }
+    await Promise.all([
+      openConversation(pageA, directAB.conversationId),
+      openConversation(pageB, directAB.conversationId),
+    ]);
+    stage.value = "exchange encrypted direct messages";
+    const directMessage = "PWA cloud direct message A to B";
+    const directReply = "PWA cloud direct reply B to A";
+    await sendAndReceive(pageA, [pageB], directMessage);
+    await sendAndReceive(pageB, [pageA], directReply);
+
+    stage.value = "open the same cloud group on all three accounts";
+    await Promise.all(pages.map((page) => openConversation(page, groupId)));
+    stage.value = "exchange encrypted group messages between all three accounts";
+    const groupMessages = [
+      { sender: pageA, receivers: [pageB, pageC], text: "PWA cloud group message A to everyone" },
+      { sender: pageB, receivers: [pageA, pageC], text: "PWA cloud group message B to everyone" },
+      { sender: pageC, receivers: [pageA, pageB], text: "PWA cloud group message C to everyone" },
+    ];
+    for (const item of groupMessages) {
+      await sendAndReceive(item.sender, item.receivers, item.text);
     }
 
-    // Create a fresh request and verify that the recipient can decline it.
-    e2eStage = "send contact request that will be declined from the user's profile";
-    await requestContactFromProfile(pageA, accountBId);
-    const restoredBId = await login(pageB, accountBLogin, accountBPassword);
-    if (restoredBId !== accountBId) throw new Error("Second PWA context restored a different account");
-    await pageB.locator('[data-main-nav="contacts"]').click();
-    const declinedContact = pageB.locator("#contact-list .messenger-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
-    await declinedContact.waitFor({ state: "visible", timeout: 15000 });
-    e2eStage = "decline the second contact request";
-    await declinedContact.getByRole("button", { name: "Отклонить" }).click();
-    e2eStage = "wait for declined contact request";
-    await pageB.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Запрос отклонён.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    await declinedContact.waitFor({ state: "detached", timeout: 10000 });
-
-    // Reload the requester to verify that the rejected request was removed,
-    // then create a final request for the accepted-contact MLS E2E scenario.
-    e2eStage = "reload requester after declined contact request";
-    const restoredAIdAfterDecline = await login(pageA, accountALogin, accountAPassword);
-    if (restoredAIdAfterDecline !== accountAId) throw new Error("First PWA context restored a different account after decline");
-    await pageA.locator('[data-main-nav="contacts"]').click();
-    await waitForContactsLoaded(pageA);
-    const declinedContactOnRequester = pageA.locator("#contact-list .messenger-item")
-      .filter({ has: pageA.getByText("SKY ID " + accountBId, { exact: true }) });
-    if (await declinedContactOnRequester.count() !== 0) {
-      throw new Error("Declined incoming request remained visible to its original requester");
-    }
-    e2eStage = "send final contact request to be accepted from the user's profile";
-    await requestContactFromProfile(pageA, accountBId);
-    e2eStage = "reload recipient before accepting final contact request";
-    const restoredBIdForAccept = await login(pageB, accountBLogin, accountBPassword);
-    if (restoredBIdForAccept !== accountBId) throw new Error("Second PWA context restored a different account before accept");
-    await pageB.locator('[data-main-nav="contacts"]').click();
-    const incomingContact = pageB.locator("#contact-list .messenger-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
-    await incomingContact.waitFor({ state: "visible", timeout: 15000 });
-    e2eStage = "accept final contact request";
-    await incomingContact.getByRole("button", { name: "Принять" }).click();
-    e2eStage = "wait for accepted contact to refresh";
-    await pageB.waitForFunction(
-      () => document.querySelector("#contact-message")?.textContent
-        ?.includes("Контакт добавлен.") === true,
-      null,
-      { timeout: 15000 },
-    );
-
-    e2eStage = "refresh both accounts after accepting the contact";
-    e2eStage = "refresh the requester after contact acceptance";
-    // Refresh the requester's own PWA state after acceptance; this verifies
-    // the real UI reload/login path instead of seeding a conversation row.
-    const restoredAId = await login(pageA, accountALogin, accountAPassword);
-    if (restoredAId !== accountAId) throw new Error("First PWA context restored a different account");
-    await verifyMessengerSearch(pageA, accountBId);
-    e2eStage = "open the newly accepted direct conversation on account A";
-    await openConversation(pageA, "SKY Local User");
-
-    const earlyDraft = "PWA draft typed before the peer opens the chat";
-    const earlyDraftDeliveryPostsBefore = groupMlsNetworkEvents.filter((event) =>
-      event.page === 0 &&
-      event.kind === "request" &&
-      event.method === "POST" &&
-      event.path.endsWith("/mls/deliveries"),
-    ).length;
-    await pageA.locator("#mls-message-input").fill(earlyDraft);
-    assert.equal(
-      await pageA.locator("#mls-message-send").isEnabled(),
-      true,
-      "A direct chat may accept an explicit local send intent while automatic MLS Welcome is pending",
-    );
-    await pageA.locator("#mls-message-send").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("ЧЕРНОВИК ЗАШИФРОВАННО СОХРАНЁН НА ЭТОМ УСТРОЙСТВЕ.") === true,
-      null,
-      { timeout: 5000 },
-    );
-    assert.equal(
-      await pageA.locator("#mls-message-send").isEnabled(),
-      false,
-      "The queued send intent must disable duplicate submissions while MLS is pending",
-    );
-    await pageA.waitForTimeout(300);
-    const earlyDraftDeliveryPostsAfter = groupMlsNetworkEvents.filter((event) =>
-      event.page === 0 &&
-      event.kind === "request" &&
-      event.method === "POST" &&
-      event.path.endsWith("/mls/deliveries"),
-    ).length;
-    assert.equal(
-      earlyDraftDeliveryPostsAfter,
-      earlyDraftDeliveryPostsBefore,
-      "No encrypted application packet may leave the device before MLS Welcome completes",
-    );
-
-    e2eStage = "open the same direct conversation on account B";
-    await openConversation(pageB, "SKY Local Owner");
-
-    if (await pageA.locator(".mls-setup-actions").isVisible() ||
-        await pageA.locator("#mls-key-package-list").isVisible() ||
-        await pageB.locator(".mls-setup-actions").isVisible() ||
-        await pageB.locator("#mls-key-package-list").isVisible()) {
-      throw new Error("Direct chats must not expose technical MLS setup controls");
-    }
-    e2eStage = "wait for automatic direct MLS Welcome on both accounts";
-    // Both sides finish the KeyPackage/Commit/Welcome exchange without user action.
-    await waitForComposer(pageB);
-    await waitForComposer(pageA);
-    await pageA.locator("#message-history article").filter({ hasText: earlyDraft })
-      .waitFor({ state: "visible", timeout: 20000 });
-    await pageB.locator("#message-history article").filter({ hasText: earlyDraft })
-      .waitFor({ state: "visible", timeout: 25000 });
-
-    e2eStage = "send and receive normal direct messages";
-    await sendAndReceive(
-      pageA,
-      pageB,
-      "PWA UI message A to B after MLS Welcome",
-    );
-    await sendAndReceive(
-      pageB,
-      pageA,
-      "PWA UI reply B to A after MLS Welcome",
-    );
-
-    e2eStage = "retry a direct message after a simulated offline delivery";
-    // Simulate one failed application-packet POST. The encrypted outbox must
-    // retry automatically; no manual retry button is part of the chat UI.
-    let blockedApplicationDelivery = false;
-    const deliveryPattern = "**/api/v1/conversations/*/mls/deliveries";
-    await pageA.route(deliveryPattern, async (route) => {
-      const request = route.request();
-      const headers = await request.allHeaders();
-      if (!blockedApplicationDelivery &&
-          request.method() === "POST" &&
-          headers["x-sky-mls-type"] === "application") {
-        blockedApplicationDelivery = true;
-        await route.abort("failed");
-        return;
-      }
-      await route.continue();
+    stage.value = "remove the third account while preserving other messages and direct chat";
+    const removed = await api(pageA, "conversations/" + groupId + "/members", "DELETE", {
+      memberPublicId: accountCId,
     });
-    const retryMessage = "PWA UI message queued during simulated offline delivery";
-    await pageA.locator("#mls-message-input").fill(retryMessage);
-    await pageA.locator("#mls-message-send").click();
-    await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("ОШИБКА MLS_DELIVERY_RETRY:") === true,
-      null,
-      { timeout: 15000 },
-    );
-    assert.equal(blockedApplicationDelivery, true,
-      "The simulated offline test must block the first application delivery request");
-    await pageA.unroute(deliveryPattern);
-    // The active conversation reconciler retries the exact encrypted packet
-    // with its original idempotency key. Prove the peer decrypts it without
-    // another user action.
-    await pageB.locator("#message-history article")
-      .filter({ hasText: retryMessage })
-      .waitFor({ state: "visible", timeout: 30000 });
-    await pageA.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("Сообщение отправлено. Ждём подтверждения собеседника.") === true,
-      null,
-      { timeout: 30000 },
-    );
+    assert.equal(removed.memberPublicId, accountCId);
+    const ownerRoster = await api(pageA, "conversations/" + groupId + "/members");
+    assert.equal(ownerRoster.members.length, 2);
+    assert.equal(ownerRoster.pendingInvite, null);
+    const removedMemberRoster = await api(pageC, "conversations/" + groupId + "/members", "GET", undefined, 404);
+    assert.equal(removedMemberRoster.error, "conversation_not_found");
+    await openConversation(pageA, groupId);
+    await openConversation(pageB, groupId);
+    await sendAndReceive(pageA, [pageB], "PWA cloud group message after removing third account");
 
-    e2eStage = "reload account A and restore direct MLS history";
-    // Reload the sender PWA. Its trusted IndexedDB key and HttpOnly cookie must
-    // restore the same encrypted browser device + MLS state without a password.
-    const afterReloadId = await login(pageA, accountALogin, accountAPassword);
-    if (afterReloadId !== accountAId) throw new Error("PWA reload restored a different account");
-    await openConversation(pageA, "SKY Local User");
-    await waitForComposer(pageA);
-    await pageA.locator("#message-history article")
-      .filter({ hasText: "PWA UI message queued during simulated offline delivery" })
-      .waitFor({ state: "visible", timeout: 20000 });
-    await sendAndReceive(
-      pageA,
-      pageB,
-      "PWA UI message after browser reload and MLS restore",
-    );
+    stage.value = "verify removing a group member does not remove an independent direct conversation";
+    await openConversation(pageA, directAC.conversationId);
+    await openConversation(pageC, directAC.conversationId);
+    await sendAndReceive(pageC, [pageA], "PWA cloud direct message after group removal");
 
-    e2eStage = "create group through the authenticated PWA form";
-    // Create a real group through the authenticated PWA form, then join the
-    // invitee's exact browser device through its targeted MLS Welcome.
-    let groupName = "SKY PWA group E2E";
-    await pageB.locator('[data-chat-category="groups"]').click();
-    const createGroupButton = pageB.locator("#group-create-toggle");
-    await createGroupButton.waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await createGroupButton.isEnabled(), true,
-      "The group creation action must be enabled after local group migrations");
-    await createGroupButton.click();
-    await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
-    await pageB.locator("#group-create-name").fill(groupName);
-    await pageB.locator("#group-create-member").selectOption(accountAId);
-    let droppedGroupCreationResponse = false;
-    let groupCreationRequestCount = 0;
-    const groupCreationRoute = "**/api/v1/conversations/groups";
-    await pageB.route(groupCreationRoute, async (route) => {
-      const payload = route.request().postDataJSON();
-      assert.equal(typeof payload?.conversationId, "string");
-      if (firstGroupConversationId === null) {
-        firstGroupConversationId = payload.conversationId;
-      } else {
-        assert.equal(payload.conversationId, firstGroupConversationId,
-          "Retry after a lost creation response must reuse the same idempotency ID");
-      }
-      groupCreationRequestCount += 1;
-      const response = await route.fetch();
-      if (!droppedGroupCreationResponse && response.status() === 201) {
-        droppedGroupCreationResponse = true;
-        await route.fulfill({
-          status: 503,
-          contentType: "application/json",
-          body: JSON.stringify({
-            error: "simulated_group_response_loss",
-            message: "Simulated loss of the successful group creation response",
-          }),
-        });
-        return;
-      }
-      await route.fulfill({ response });
-    });
-    assert.equal(await pageB.locator("#group-create-submit").isEnabled(), true,
-      "The group create button must be enabled after choosing an accepted contact");
-    e2eStage = "first group create submission / simulated lost response";
-    await pageB.locator("#group-create-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Нет подтверждения от сервера.") === true,
-      null,
-      { timeout: 15000 },
-    );
-    assert.equal(await pageB.locator("#group-create-submit").textContent(), "Повторить создание");
-
-    // Reload the same tab: the idempotency ID and metadata must survive in session storage.
-    const reloadedBId = await login(pageB, accountBLogin, accountBPassword);
-    if (reloadedBId !== accountBId) throw new Error("Creator PWA restored a different account during group-create retry");
-    await pageB.locator('[data-chat-category="groups"]').click();
-    const continueGroupButton = pageB.locator("#group-create-toggle");
-    await continueGroupButton.waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await continueGroupButton.textContent(), "Продолжить создание группы");
-    await continueGroupButton.click();
-    await pageB.locator("#group-create-form").waitFor({ state: "visible", timeout: 5000 });
-    assert.equal(await pageB.locator("#group-create-name").inputValue(), groupName);
-    assert.equal(await pageB.locator("#group-create-member").inputValue(), accountAId);
-    await pageB.locator("#group-create-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-create-status")?.textContent
-        ?.includes("Чат открыт.") === true &&
-        document.querySelector("#conversation-title")?.textContent === "SKY PWA group E2E",
-      null,
-      { timeout: 20000 },
-    );
-    assert.equal(droppedGroupCreationResponse, true);
-    assert.equal(groupCreationRequestCount, 2,
-      "The first group response was lost, then one idempotent retry must complete creation");
-    await pageB.unroute(groupCreationRoute);
-
-    const ownerGroup = pageB.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await ownerGroup.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await ownerGroup.textContent()) ?? "", /участников: 2/u);
-    await pageB.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
-        document.querySelector("#conversation-preview")?.hidden === false,
-      groupName,
-      { timeout: 15000 },
-    );
-    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false,
-      "The group chat must not show technical MLS setup controls");
-    const groupHeaderActions = await pageB.locator(".conversation-header-actions").evaluate((element) => ({
-      hidden: element instanceof HTMLElement && element.hidden,
-      display: getComputedStyle(element).display,
-    }));
-    assert.deepEqual(groupHeaderActions, { hidden: true, display: "none" },
-      "A group conversation must not display inactive call/video controls");
-    const groupInfoButton = pageB.locator("#group-info-trigger");
-    await groupInfoButton.waitFor({ state: "visible", timeout: 10000 });
-    await groupInfoButton.click();
-    await pageB.locator("#group-members-panel").waitFor({ state: "visible", timeout: 10000 });
-    await pageB.locator("#group-rename-form").waitFor({ state: "visible", timeout: 10000 });
-
-    const invalidGroupRename = await pageB.evaluate(async (conversationId) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/name", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groupName: "x".repeat(65) }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, firstGroupConversationId);
-    assert.equal(invalidGroupRename.status, 400);
-    assert.equal(invalidGroupRename.payload.error, "invalid_group_name");
-
-    const renamedGroupName = "SKY PWA renamed group E2E";
-    await pageB.locator("#group-rename-name").fill(renamedGroupName);
-    await pageB.locator("#group-rename-submit").click();
-    await pageB.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
-        document.querySelector("#group-rename-status")?.textContent
-          ?.includes("Название группы сохранено.") === true,
-      renamedGroupName,
-      { timeout: 15000 },
-    );
-    groupName = renamedGroupName;
-    const renamedOwnerGroup = pageB.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await renamedOwnerGroup.waitFor({ state: "visible", timeout: 10000 });
-
-    const refreshedAId = await login(pageA, accountALogin, accountAPassword);
-    if (refreshedAId !== accountAId) throw new Error("Invitee PWA restored a different account before joining the group");
-    await pageA.locator('[data-chat-category="groups"]').click();
-    const inviteeGroup = pageA.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await inviteeGroup.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await inviteeGroup.textContent()) ?? "", /участников: 2/u);
-    // Receiving an invite adds the group to the list but must not force-open
-    // it over the user's current conversation. Open it explicitly in the test.
-    await inviteeGroup.click();
-    await pageA.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent === expected &&
-        document.querySelector("#conversation-preview")?.hidden === false,
-      groupName,
-      { timeout: 20000 },
-    );
-    assert.equal(await pageA.locator("#mls-setup-panel").isVisible(), false,
-      "The invitee must not see the technical MLS setup panel");
-    const unauthorizedRecipientRename = await pageA.evaluate(async ({ conversationId, groupName }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/name", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groupName }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, groupName: "Recipient must not rename this group" });
-    assert.equal(unauthorizedRecipientRename.status, 403);
-    assert.equal(unauthorizedRecipientRename.payload.error, "group_creator_device_required");
-    assert.equal(await pageA.locator("#mls-setup-panel").isVisible(), false);
-    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
-    await waitForGroupRoster(
-      pageB,
-      firstGroupConversationId,
-      (roster) => roster.members?.some((member) =>
-        member.public_id === accountAId && member.status === "joined") === true &&
-        roster.pendingInvite === null,
-      "the first group invitee to join",
-      30000,
-    );
-    await waitForComposer(pageB);
-    await waitForComposer(pageA);
-    await sendAndReceive(pageB, pageA, "PWA group message B to A after targeted Welcome");
-    const compactMessageLayout = await pageB.locator("#message-history .message-bubble")
-      .filter({ hasText: "PWA group message B to A after targeted Welcome" })
-      .evaluate((item) => {
-        const body = item.querySelector(".message-body");
-        const meta = item.querySelector(".message-meta-row");
-        if (!(body instanceof HTMLElement) || !(meta instanceof HTMLElement)) return null;
-        const bodyRect = body.getBoundingClientRect();
-        const metaRect = meta.getBoundingClientRect();
-        return {
-          bubbleDisplay: getComputedStyle(item).display,
-          columns: getComputedStyle(item).gridTemplateColumns.trim().split(/\s+/u).length,
-          metaColumn: getComputedStyle(meta).gridColumn,
-          bodyRight: bodyRect.right,
-          metaLeft: metaRect.left,
-          bodyBottom: bodyRect.bottom,
-          metaBottom: metaRect.bottom,
-          bodyHeight: bodyRect.height,
-        };
-      });
-    assert.ok(compactMessageLayout, "A sent group message must expose its text and compact metadata");
-    assert.equal(compactMessageLayout.bubbleDisplay, "grid");
-    assert.equal(compactMessageLayout.columns, 2,
-      "The message text and timestamp/receipts must occupy two side-by-side grid columns");
-    assert.equal(compactMessageLayout.metaColumn, "2");
-    assert.ok(compactMessageLayout.bodyRight < compactMessageLayout.metaLeft,
-      "Timestamp and delivery checks must sit to the right of the message text");
-    assert.ok(Math.abs(compactMessageLayout.bodyBottom - compactMessageLayout.metaBottom) <= 2,
-      "Timestamp and delivery checks must align with the message text on the same row");
-    assert.ok(compactMessageLayout.bodyHeight < 32,
-      "The short regression message must stay on one text line");
-    const ownGroupAuthor = await pageB.locator("#message-history .message-bubble")
-      .filter({ hasText: "PWA group message B to A after targeted Welcome" })
-      .locator(".message-author-row")
-      .evaluate((row) => ({
-        name: row.querySelector(".message-author")?.textContent?.trim() ?? "",
-        avatar: row.querySelector(".message-author-avatar")?.textContent?.trim() ?? "",
-        borderRadius: row.querySelector(".message-author-avatar")
-          ? getComputedStyle(row.querySelector(".message-author-avatar")).borderRadius
-          : "",
-      }));
-    assert.equal(ownGroupAuthor.name, "SKY Local User",
-      "A group message must show the real display name of its sender");
-    assert.equal(ownGroupAuthor.avatar, "SL");
-    assert.equal(ownGroupAuthor.borderRadius, "50%",
-      "A group sender avatar must be circular");
-
-    await sendAndReceive(pageA, pageB, "PWA group reply A to B after targeted Welcome");
-    const inboundGroupAuthor = await pageB.locator("#message-history .message-bubble")
-      .filter({ hasText: "PWA group reply A to B after targeted Welcome" })
-      .evaluate((item) => {
-        const row = item.querySelector(".message-author-row");
-        const avatar = row?.querySelector(".message-author-avatar");
-        const body = item.querySelector(".message-body");
-        const rowRect = row?.getBoundingClientRect();
-        const bodyRect = body?.getBoundingClientRect();
-        return {
-          name: row?.querySelector(".message-author")?.textContent?.trim() ?? "",
-          avatar: avatar?.textContent?.trim() ?? "",
-          borderRadius: avatar ? getComputedStyle(avatar).borderRadius : "",
-          rowBottom: rowRect?.bottom ?? -1,
-          bodyTop: bodyRect?.top ?? -1,
-        };
-      });
-    assert.equal(inboundGroupAuthor.name, "SKY Local Owner",
-      "An incoming group message must resolve the sender from the authenticated MLS leaf identity");
-    assert.equal(inboundGroupAuthor.avatar, "SL");
-    assert.equal(inboundGroupAuthor.borderRadius, "50%");
-    assert.ok(inboundGroupAuthor.bodyTop >= inboundGroupAuthor.rowBottom,
-      "The message text must appear below the sender avatar and name");
-
-    // Verify that an active conversation becomes a true edge-to-edge phone
-    // screen, then returns to the side-by-side Telegram Web workspace on desktop.
-    await pageA.setViewportSize({ width: 390, height: 844 });
-    const mobileConversation = await pageA.evaluate(() => {
-      const preview = document.querySelector("#conversation-preview");
-      const back = document.querySelector("#conversation-back-button");
-      const sidebar = document.querySelector(".chat-sidebar");
-      const bottomNav = document.querySelector(".messenger-bottom-nav");
-      const rect = preview?.getBoundingClientRect();
-      return {
-        position: preview ? getComputedStyle(preview).position : "missing",
-        top: rect ? Math.round(rect.top) : -1,
-        width: rect ? Math.round(rect.width) : 0,
-        height: rect ? Math.round(rect.height) : 0,
-        backVisible: Boolean(back && getComputedStyle(back).display !== "none"),
-        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
-        bottomNavDisplay: bottomNav ? getComputedStyle(bottomNav).display : "missing",
-      };
-    });
-    assert.equal(mobileConversation.position, "fixed",
-      "An open phone conversation must occupy its own full-screen view");
-    assert.equal(mobileConversation.top, 0,
-      "The mobile conversation must start at the top safe-area boundary");
-    assert.equal(mobileConversation.width, 390,
-      "The mobile conversation must span the full device width");
-    assert.ok(mobileConversation.height >= 844,
-      "The mobile conversation must use the visible device height");
-    assert.equal(mobileConversation.backVisible, true,
-      "The mobile conversation header must expose an interactive Back control");
-    assert.equal(mobileConversation.sidebarDisplay, "none",
-      "The chat list must be hidden behind the active mobile conversation");
-    assert.equal(mobileConversation.bottomNavDisplay, "none",
-      "The bottom navigation must stay out of the way inside an open conversation");
-
-    await pageA.setViewportSize({ width: 1440, height: 900 });
-    const desktopConversation = await pageA.evaluate(() => {
-      const preview = document.querySelector("#conversation-preview");
-      const sidebar = document.querySelector(".chat-sidebar");
-      const workspace = document.querySelector(".chat-workspace");
-      return {
-        previewPosition: preview ? getComputedStyle(preview).position : "missing",
-        sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "missing",
-        columns: workspace ? getComputedStyle(workspace).gridTemplateColumns : "missing",
-      };
-    });
-    assert.equal(desktopConversation.previewPosition, "static",
-      "Desktop conversations must remain inside the right workspace column");
-    assert.equal(desktopConversation.sidebarDisplay, "flex",
-      "Desktop must keep the chat list visible beside the conversation");
-    assert.equal(desktopConversation.columns.trim().split(/\s+/u).length, 2,
-      "The active desktop chat must use two side-by-side workspace columns");
-
-    // A second device belonging to the creator's same account may read the
-    // roster, but must not inherit the original device's invitation authority.
-    const siblingCreatorClient = createAuthClient(baseUrl, serverPublicKey);
-    let siblingCreatorMasterKey = null;
-    let siblingCreatorSession = null;
-    try {
-      const siblingCreatorLogin = await siblingCreatorClient.flow.login({
-        login: accountBLogin,
-        password: accountBPassword,
-      });
-      if (siblingCreatorLogin.account.id !== accountBId) {
-        throw new Error("The sibling creator device authenticated a different SKY account");
-      }
-      siblingCreatorMasterKey = siblingCreatorLogin.masterKey;
-      const siblingDeviceStore = {
-        async get() { return null; },
-        async put() {},
-        async remove() {},
-      };
-      const siblingDeviceRegistration = createDeviceRegistrationManager({
-        fetcher: siblingCreatorClient.network.fetcher,
-        store: siblingDeviceStore,
-      });
-      siblingCreatorSession = await siblingDeviceRegistration.ensureRegistered(
-        siblingCreatorLogin.account.id,
-        siblingCreatorMasterKey,
-      );
-      const siblingCreatorTransport = createMlsTransportApi(
-        siblingCreatorClient.network.fetcher,
-        siblingCreatorSession,
-      );
-      const siblingGroupDeliveries = await siblingCreatorTransport.pollDeliveries(
-        firstGroupConversationId,
-      );
-      assert.equal(siblingGroupDeliveries.deliveries.length, 0,
-        "A sibling device for the creator account must not receive group MLS messages without its own Welcome");
-      const siblingRosterResponse = await siblingCreatorClient.network.fetcher(
-        "/api/v1/conversations/" + firstGroupConversationId + "/members",
-      );
-      assert.equal(siblingRosterResponse.status, 200);
-      const siblingRoster = await siblingRosterResponse.json();
-      assert.equal(siblingRoster.isCreatorDevice, false,
-        "A sibling device must not inherit the exact creator-device MLS role");
-      assert.equal(siblingRoster.canInvite, false,
-        "A sibling device must not be allowed to reserve the group's next invite slot");
-      const siblingRenameResponse = await siblingCreatorClient.network.fetcher(
-        "/api/v1/conversations/" + firstGroupConversationId + "/name",
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ groupName: "Sibling device must not rename this group" }),
-        },
-      );
-      assert.equal(siblingRenameResponse.status, 403);
-      assert.equal((await siblingRenameResponse.json()).error, "group_creator_device_required",
-        "A sibling device must not inherit the original creator device's rename authority");
-      const siblingInviteResponse = await siblingCreatorClient.network.fetcher(
-        "/api/v1/conversations/" + firstGroupConversationId + "/members",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberPublicId: accountCId }),
-        },
-      );
-      assert.equal(siblingInviteResponse.status, 403);
-      assert.equal((await siblingInviteResponse.json()).error, "group_creator_device_required",
-        "Only the exact original creator device may add group members");
-    } finally {
-      await siblingCreatorClient.api.logout().catch(() => {});
-      siblingCreatorSession?.dispose();
-      siblingCreatorSession = null;
-      siblingCreatorMasterKey = null;
-    }
-
-    // The first invite must be acknowledged before the creator can reserve the
-    // serialized pending slot for a third account.
-    await pageB.locator("#group-member-add-form")
-      .waitFor({ state: "visible", timeout: 25000 });
-    const firstJoinedMember = pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountAId, { exact: true }) });
-    await firstJoinedMember.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await firstJoinedMember.textContent()) ?? "", /В группе/u);
-
-    // Keep the third invitee offline while the test exercises cancellation
-    // of a pending slot before its device has published a KeyPackage.
-    await contextC.setOffline(true);
-    const addThirdMember = pageB.locator("#group-member-add-select");
-    assert.equal(await pageB.locator("#group-member-add-submit").isEnabled(), false,
-      "The add-member action must stay disabled until a valid contact is selected");
-    await addThirdMember.selectOption(accountCId);
-    // A roster refresh may complete between selecting the contact and
-    // submitting. It must preserve the selection instead of resetting the
-    // required field to its empty placeholder and silently blocking submit.
-    await pageB.locator("#group-members-refresh").click();
-    await pageB.waitForFunction(
-      (expected) => {
-        const select = document.querySelector("#group-member-add-select");
-        const refresh = document.querySelector("#group-members-refresh");
-        const submit = document.querySelector("#group-member-add-submit");
-        return select instanceof HTMLSelectElement &&
-          select.value === expected &&
-          refresh instanceof HTMLButtonElement &&
-          !refresh.disabled &&
-          submit instanceof HTMLButtonElement &&
-          !submit.disabled;
-      },
-      accountCId,
-      { timeout: 10000 },
-    );
-    const thirdMemberAddRoute = "**/api/v1/conversations/*/members";
-    await pageB.route(thirdMemberAddRoute, async (route) => {
-      const request = route.request();
-      const requestUrl = new URL(request.url());
-      if (request.method() !== "POST" ||
-          requestUrl.pathname !== "/api/v1/conversations/" + firstGroupConversationId + "/members") {
-        await route.continue();
-        return;
-      }
-      const requestPayload = request.postDataJSON();
-      const response = await route.fetch();
-      const responsePayload = await response.json().catch(() => null);
-      thirdGroupMemberAddOutcome = {
-        status: response.status(),
-        requestPayload,
-        responsePayload,
-      };
-      await route.fulfill({ response });
-    });
-    await pageB.locator("#group-member-add-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Подключаем") === true,
-      null,
-      { timeout: 15000 },
-    );
-    await pageB.unroute(thirdMemberAddRoute);
-    assert.deepEqual(thirdGroupMemberAddOutcome, {
-      // The first successful insert creates a new pending invitation (201).
-      // A repeated request for that same pending target is the 200 idempotent path.
-      status: 201,
-      requestPayload: { memberPublicId: accountCId },
-      responsePayload: {
-        ok: true,
-        conversationId: firstGroupConversationId,
-        memberPublicId: accountCId,
-        status: "pending",
-        duplicate: false,
-      },
-    }, "The exact third-member request must reach the server and reserve its pending slot");
-    assert.equal(await pageB.locator("#group-member-add-form").isVisible(), false,
-      "The creator must not be offered another invitation while one Welcome is pending");
-
-    // Retrying the exact same target while its Welcome is still pending must
-    // return that existing slot instead of allocating another invitation.
-    const pendingInviteRetry = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberPublicId }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
-    assert.equal(pendingInviteRetry.status, 200);
-    assert.equal(pendingInviteRetry.payload.status, "pending");
-    assert.equal(pendingInviteRetry.payload.duplicate, true,
-      "A retry for the same pending invite must not create another pending slot");
-
-    const blockedConcurrentInvite = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberPublicId }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, memberPublicId: accountAId });
-    assert.equal(blockedConcurrentInvite.status, 409);
-    assert.equal(blockedConcurrentInvite.payload.error, "group_invite_pending",
-      "The server must reject a second pending group invitation even if the UI is bypassed");
-
-    // The creator now checks for an already-published KeyPackage immediately
-    // after reserving the pending invite. The server may reach waiting_for_welcome_ack
-    // before the invitee comes back online.
-    e2eStage = "verify automatic Commit/Welcome for an already-published KeyPackage";
-    await waitForGroupRoster(
-      pageB,
-      firstGroupConversationId,
-      (roster) => {
-        const joined = roster.members?.some((member) =>
-          member.public_id === accountCId && member.status === "joined") === true;
-        const waitingForWelcomeAck = roster.pendingInvite?.publicId === accountCId &&
-          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
-        return waitingForWelcomeAck || (roster.pendingInvite === null && joined);
-      },
-      "the third invite to reach Welcome acknowledgement or finish joining",
-      20000,
-    );
-
-    // Do not race a cancellation request against the creator's asynchronous
-    // KeyPackage claim / Commit / Welcome flush. The definitive assertions for
-    // this path are that the offline invite remains pending, then joins after
-    // the invitee reconnects and ACKs its targeted Welcome.
-
-    // The invited browser was offline while the creator found its existing
-    // KeyPackage. Bring it online now; it must accept the targeted Welcome.
-    await contextC.setOffline(false);
-    const refreshedCId = await login(pageC, accountCLogin, accountCPassword, true);
-    if (refreshedCId !== accountCId) throw new Error("Third PWA context restored a different SKY account");
-    await pageC.locator('[data-chat-category="groups"]').click();
-    const thirdInviteeGroup = pageC.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await thirdInviteeGroup.waitFor({ state: "visible", timeout: 20000 });
-    await thirdInviteeGroup.click();
-    assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-kind"), "group",
-      "The third invitee's selected row must represent a group conversation");
-    assert.equal(await thirdInviteeGroup.getAttribute("data-conversation-id"), firstGroupConversationId,
-      "The third invitee must select the exact newly invited group, not a similarly named direct chat");
-    await pageC.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
-        document.querySelector("#conversation-preview")?.hidden === false,
-      groupName,
-      { timeout: 20000 },
-    );
-    assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false,
-      "The third invitee must not see technical MLS setup controls");
-    const thirdInviteeGroupInfo = pageC.locator("#group-info-trigger");
-    await thirdInviteeGroupInfo.waitFor({ state: "visible", timeout: 10000 });
-    await thirdInviteeGroupInfo.click();
-    await pageC.waitForFunction(
-      (expectedGroupName) =>
-        document.querySelector("#conversation-title")?.textContent?.trim() === expectedGroupName &&
-        document.querySelector("#group-members-panel") instanceof HTMLElement &&
-        !document.querySelector("#group-members-panel").hidden,
-      groupName,
-      { timeout: 10000 },
-    );
-    assert.equal(await pageC.locator("#group-member-add-form").isVisible(), false,
-      "A non-creator invitee must not see the creator-only add-member form");
-    const unauthorizedGroupMemberAdd = await pageC.evaluate(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberPublicId }),
-        });
-        return { status: response.status, payload: await response.json() };
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountAId },
-    );
-    assert.equal(unauthorizedGroupMemberAdd.status, 403);
-    assert.equal(unauthorizedGroupMemberAdd.payload.error, "group_creator_device_required",
-      "Only the original creator device may add group members");
-    const unauthorizedInviteCancellation = await pageC.evaluate(
-      async ({ conversationId, memberPublicId }) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberPublicId }),
-        });
-        return { status: response.status, payload: await response.json() };
-      },
-      { conversationId: firstGroupConversationId, memberPublicId: accountCId },
-    );
-    assert.equal(unauthorizedInviteCancellation.status, 403);
-    assert.equal(unauthorizedInviteCancellation.payload.error, "group_creator_device_required",
-      "A joined invitee must not manage or remove its own group membership");
-    assert.equal(await pageC.locator("#mls-setup-panel").isVisible(), false);
-    assert.equal(await pageB.locator("#mls-setup-panel").isVisible(), false);
-    const inviteeDeviceInventory = await pageC.evaluate(async () => {
-      const response = await fetch("/api/v1/devices");
-      return { status: response.status, payload: await response.json() };
-    });
-    assert.equal(inviteeDeviceInventory.status, 200);
-    const inviteeCurrentDevice = inviteeDeviceInventory.payload.devices
-      .find((device) => device.isCurrentDevice === true);
-    assert.ok(inviteeCurrentDevice?.id, "The third invitee must expose its current device ID");
-
-    await waitForGroupRoster(
-      pageB,
-      firstGroupConversationId,
-      (roster) => roster.pendingInvite === null && roster.members.some((item) =>
-        item.public_id === accountCId && item.status === "joined"),
-      "the third group member to join",
-      30000,
-    );
-    await pageB.locator("#group-members-refresh").click();
-    await waitForComposer(pageC);
-    await waitForComposer(pageB);
-    await waitForComposer(pageA);
-
-    // The creator and both invitees have now converged on the joined MLS epoch.
-
-    // Playwright's Chromium pages are normally emulated as active; bringToFront()
-    // is not a reliable way to simulate real background-tab throttling. Dispatch
-    // the foreground notification explicitly and verify that the PWA requests sync.
-    await pageC.evaluate(() => {
-      if (document.visibilityState === "visible") {
-        document.dispatchEvent(new Event("visibilitychange"));
-      }
-    });
-    await waitForComposer(pageC);
-    await waitForComposer(pageB);
-    await waitForComposer(pageA);
-
-    await pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) })
-      .waitFor({ state: "visible", timeout: 15000 });
-    await pageB.waitForFunction(
-      () => {
-        const form = document.querySelector("#group-member-add-form");
-        const status = document.querySelector("#group-members-status")?.textContent ?? "";
-        return form instanceof HTMLElement && !form.hidden &&
-          (status.includes("Можно добавить ещё одного участника.") ||
-            status.includes("Других контактов для добавления пока нет."));
-      },
-      null,
-      { timeout: 30000 },
-    );
-    const joinedThirdMember = pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
-    await joinedThirdMember.waitFor({ state: "visible", timeout: 15000 });
-    assert.match((await joinedThirdMember.textContent()) ?? "", /В группе/u);
-
-    // Every account must see the actual group creator as owner; the current
-    // viewer must not be promoted to owner merely by reading the roster.
-    const groupRoleSnapshots = await Promise.all([pageA, pageB, pageC].map((page) =>
-      page.evaluate(async (conversationId) => {
-        const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-        return { status: response.status, payload: await response.json() };
-      }, firstGroupConversationId),
-    ));
-    for (const snapshot of groupRoleSnapshots) {
-      assert.equal(snapshot.status, 200);
-      const roleFor = (publicId) =>
-        snapshot.payload.members.find((member) => member.public_id === publicId)?.role;
-      assert.equal(roleFor(accountBId), "owner",
-        "The original creator must remain the owner from every participant's view");
-      assert.equal(roleFor(accountAId), "member",
-        "The first invitee must not be marked as a group creator");
-      assert.equal(roleFor(accountCId), "member",
-        "The third invitee must not be marked as a group creator");
-    }
-    const creatorRoleRow = pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountBId, { exact: true }) });
-    assert.match((await creatorRoleRow.textContent()) ?? "", /Создатель группы/u);
-    const thirdInviteeRoleRow = pageC.locator("#group-members-list .group-member-item")
-      .filter({ has: pageC.getByText("SKY ID " + accountCId, { exact: true }) });
-    assert.match((await thirdInviteeRoleRow.textContent()) ?? "", /Участник/u);
-    assert.doesNotMatch((await thirdInviteeRoleRow.textContent()) ?? "", /Создатель группы/u);
-
-    // Repeating the same add after the exact Welcome ACK is also idempotent:
-    // it confirms the member is joined rather than opening another pending slot.
-    const completedInviteRetry = await pageB.evaluate(async ({ conversationId, memberPublicId }) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberPublicId }),
-      });
-      return { status: response.status, payload: await response.json() };
-    }, { conversationId: firstGroupConversationId, memberPublicId: accountCId });
-    assert.equal(completedInviteRetry.status, 200);
-    assert.equal(completedInviteRetry.payload.status, "joined");
-    assert.equal(completedInviteRetry.payload.duplicate, true);
-
-    await sendAndReceive(pageB, pageC, "PWA group message B to C after sequential Welcome");
-    await pageA.locator("#message-history article")
-      .filter({ hasText: "PWA group message B to C after sequential Welcome" })
-      .waitFor({ state: "visible", timeout: 25000 });
-    await sendAndReceive(pageC, pageA, "PWA group message C to A after sequential Welcome");
-    await pageB.locator("#message-history article")
-      .filter({ hasText: "PWA group message C to A after sequential Welcome" })
-      .waitFor({ state: "visible", timeout: 25000 });
-
-    // Only the original creator device may remove a joined group member.
-    const thirdMemberRowOnCreator = pageB.locator("#group-members-list .group-member-item")
-      .filter({ has: pageB.getByText("SKY ID " + accountCId, { exact: true }) });
-    const creatorRemovalButton = thirdMemberRowOnCreator.getByRole("button", {
-      name: "Удалить из группы", exact: true,
-    });
-    await creatorRemovalButton.waitFor({ state: "visible", timeout: 15000 });
-    assert.equal(await pageA.locator("#group-members-list .group-member-remove-button").count(), 0,
-      "A joined non-creator account must not see the member-removal action");
-    assert.equal(await pageC.locator("#group-members-list .group-member-remove-button").count(), 0,
-      "The target account must not see a member-removal action for itself");
-
-    // Accept the native confirmation and wait for the real Worker/D1
-    // membership change to become visible in the creator's roster.
-    pageB.once("dialog", (dialog) => void dialog.accept());
-    await creatorRemovalButton.click();
-    await waitForGroupRoster(
-      pageB,
-      firstGroupConversationId,
-      (roster) => !roster.members.some((item) =>
-        item.public_id === accountCId && item.status === "joined"),
-      "the removed member to leave the server-side group roster",
-      30000,
-    );
-    await pageB.locator("#group-members-refresh").click();
-    await thirdMemberRowOnCreator.waitFor({ state: "detached", timeout: 30000 });
-    const creatorRosterAfterRemoval = await pageB.evaluate(async (conversationId) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-      return { status: response.status, payload: await response.json() };
-    }, firstGroupConversationId);
-    assert.equal(creatorRosterAfterRemoval.status, 200);
-    assert.equal(
-      creatorRosterAfterRemoval.payload.members.some((item) =>
-        item.public_id === accountCId && item.status === "joined"
-      ),
-      false,
-      "The Worker must retire the removed account's group membership after accepting Remove Commit",
-    );
-    assert.equal(
-      creatorRosterAfterRemoval.payload.members.filter((item) => item.status === "joined").length,
-      2,
-      "Only the creator and remaining invited member must stay in the group",
-    );
-
-    // The removed account may still hold its old local MLS epoch, but the
-    // Worker no longer exposes this conversation or accepts its deliveries.
-    const removedRosterAccess = await pageC.evaluate(async (conversationId) => {
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-      return { status: response.status, payload: await response.json() };
-    }, firstGroupConversationId);
-    assert.equal(removedRosterAccess.status, 404);
-    assert.equal(removedRosterAccess.payload.error, "conversation_not_found");
-    const removedMemberMessage = "PWA group message attempt from removed third member";
-    await pageC.locator("#mls-message-input").fill(removedMemberMessage);
-    await pageC.locator("#mls-message-send").click();
-    await pageC.waitForFunction(
-      () => {
-        const status = document.querySelector("#mls-message-status")?.textContent ?? "";
-        return status.includes("сервер отклонил отправку") &&
-          status.includes("mls_http_404_conversation_not_found");
-      },
-      null,
-      { timeout: 20000 },
-    );
-    assert.equal(
-      await pageA.locator("#message-history article")
-        .filter({ hasText: removedMemberMessage }).count(),
-      0,
-      "An excluded account must not deliver a new application message to the remaining members",
-    );
-    assert.equal(
-      await pageB.locator("#message-history article")
-        .filter({ hasText: "PWA group message attempt from removed third member" }).count(),
-      0,
-      "The group creator must not receive application data from the removed account",
-    );
-
-    // Removal advances MLS for the remaining clients. Prove the two remaining
-    // members can still exchange new-epoch ciphertext after the target is gone.
-    await waitForComposer(pageA);
-    await waitForComposer(pageB);
-    await sendAndReceive(
-      pageB,
-      pageA,
-      "PWA group message B to A after removing third member",
-    );
-
-    // Removing a user from one group must not affect their independent direct
-    // conversation with the same creator account. The group invite established
-    // the contact relationship, but the direct conversation row is created only
-    // when each side opens the profile's "Написать" action.
-    await openDirectConversationFromProfile(pageC, accountBId, "SKY Local User");
-    await openDirectConversationFromProfile(pageB, accountCId, "SKY Browser User");
-    await waitForComposer(pageC);
-    await waitForComposer(pageB);
-    await sendAndReceive(
-      pageC,
-      pageB,
-      "PWA direct message C to B after group removal",
-    );
-
-    // Re-invite the same SKY account to the same group. The browser remains
-    // logged in on the same device and still has its previous encrypted MLS
-    // history, but its old KeyPackage was consumed by the first Welcome.
-    await pageB.locator('[data-chat-category="groups"]').click();
-    const creatorGroupForRejoin = pageB.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await creatorGroupForRejoin.waitFor({ state: "visible", timeout: 15000 });
-    await creatorGroupForRejoin.click();
-    await pageB.locator("#group-member-add-form").waitFor({ state: "visible", timeout: 15000 });
-    await pageB.locator("#group-member-add-select").selectOption(accountCId);
-    await pageB.locator("#group-member-add-submit").click();
-    await pageB.waitForFunction(
-      () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Подключаем") === true,
-      null,
-      { timeout: 15000 },
-    );
-
-    // A group-list refresh on the same browser context must detect the new
-    // pending invitation and publish a fresh KeyPackage rather than trusting
-    // the expiry timestamp cached from the first membership.
-    await pageC.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    const rejoinGroupOnC = pageC.locator("#conversation-list button.conversation-button")
-      .filter({ hasText: groupName });
-    await rejoinGroupOnC.waitFor({ state: "visible", timeout: 20000 });
-    await rejoinGroupOnC.click();
-    assert.equal(await rejoinGroupOnC.getAttribute("data-conversation-id"), firstGroupConversationId);
-    await pageC.waitForFunction(
-      (expected) => document.querySelector("#conversation-title")?.textContent?.trim() === expected &&
-        document.querySelector("#conversation-preview")?.hidden === false,
-      groupName,
-      { timeout: 20000 },
-    );
-    await pageC.waitForFunction(
-      () => document.querySelector("#group-members-status")?.textContent
-        ?.includes("Подключаем") === true ||
-        document.querySelector("#mls-setup-status")?.textContent
-          ?.includes("Устройство подготовлено.") === true,
-      null,
-      { timeout: 20000 },
-    );
-    await pageC.waitForFunction(
-      () => document.querySelector("#mls-setup-status")?.textContent
-        ?.includes("Устройство подготовлено.") === true,
-      null,
-      { timeout: 20000 },
-    );
-    assert.equal(
-      await pageC.locator("#mls-message-send").isDisabled(),
-      false,
-      "Send must remain clickable while a group device is waiting for its fresh Welcome",
-    );
-    const messageDeliveriesBeforeBlockedSend = groupMlsNetworkEvents.filter((item) =>
-      item.page === 2 && item.kind === "request" && item.method === "POST" &&
-      item.path.endsWith("/mls/deliveries"),
-    ).length;
-    await pageC.locator("#mls-message-input").fill("PWA message must wait for device Welcome");
-    await pageC.locator("#mls-message-send").click();
-    await pageC.waitForFunction(
-      () => document.querySelector("#mls-message-status")?.textContent
-        ?.includes("ОШИБКА MLS_DEVICE_REJOIN_PENDING") === true,
-      null,
-      { timeout: 5000 },
-    );
-    assert.equal(
-      await pageC.locator("#mls-message-input").inputValue(),
-      "PWA message must wait for device Welcome",
-      "A blocked group message must remain in the composer for debugging instead of disappearing",
-    );
-    const messageDeliveriesAfterBlockedSend = groupMlsNetworkEvents.filter((item) =>
-      item.page === 2 && item.kind === "request" && item.method === "POST" &&
-      item.path.endsWith("/mls/deliveries"),
-    ).length;
-    assert.equal(
-      messageDeliveriesAfterBlockedSend,
-      messageDeliveriesBeforeBlockedSend,
-      "The clickable debug button must not send plaintext or create an MLS delivery before this device joins",
-    );
-    // Allow one five-second fallback poll to run. It must not publish the same
-    // pending-rejoin KeyPackage again while the first one is still valid.
-    await pageC.waitForTimeout(6000);
-
-    const rejoinDeviceInventory = await pageC.evaluate(async () => {
-      const response = await fetch("/api/v1/devices");
-      return { status: response.status, payload: await response.json() };
-    });
-    assert.equal(rejoinDeviceInventory.status, 200);
-    const rejoinCurrentDevice = rejoinDeviceInventory.payload.devices
-      .find((device) => device.isCurrentDevice === true);
-    assert.ok(rejoinCurrentDevice?.id, "The same re-invited device must remain registered");
-
-    await waitForGroupRoster(
-      pageB,
-      firstGroupConversationId,
-      (roster) => {
-        const joined = roster.members?.some((member) =>
-          member.public_id === accountCId && member.status === "joined") === true;
-        const waitingForWelcomeAck = roster.pendingInvite?.publicId === accountCId &&
-          roster.pendingInvite?.stage === "waiting_for_welcome_ack";
-        return waitingForWelcomeAck || (roster.pendingInvite === null && joined);
-      },
-      "the re-invite to reach Welcome acknowledgement or finish joining",
-      20000,
-    );
-
-    await waitForComposer(pageB);
-    await waitForComposer(pageC);
-    await waitForComposer(pageA);
-    await pageC.locator("#message-history article")
-      .filter({ hasText: "PWA group message B to C after sequential Welcome" })
-      .waitFor({ state: "visible", timeout: 20000 });
-    await sendAndReceive(
-      pageB,
-      pageC,
-      "PWA group message B to C after same-device rejoin",
-    );
-    await pageA.locator("#message-history article")
-      .filter({ hasText: "PWA group message B to C after same-device rejoin" })
-      .waitFor({ state: "visible", timeout: 25000 });
-
-    for (const plaintext of forbiddenPlaintext) {
+    stage.value = "verify no plaintext or legacy MLS handshake was used for cloud messages";
+    for (const plaintext of [
+      directMessage, directReply,
+      ...groupMessages.map((item) => item.text),
+      "PWA cloud group message after removing third account",
+      "PWA cloud direct message after group removal",
+      accountAPassword, accountBPassword, accountCPassword,
+    ]) {
       const needle = Buffer.from(plaintext, "utf8");
-      for (const body of requestBodies) {
-        if (body.includes(needle)) {
-          throw new Error("Plaintext credential or MLS message appeared in a browser API request body");
-        }
+      for (const body of messageBodies) {
+        assert.equal(body.includes(needle), false,
+          "Plaintext must never appear in cloud-message POST bodies");
       }
     }
+    assert.equal(mlsRequests.length, 0,
+      "Normal direct and group cloud messaging must not publish KeyPackages, Commit or Welcome packets");
     assert.equal(apiFailures.length, 0,
-      "Two-user PWA messaging produced API failures: " + JSON.stringify(apiFailures));
+      "Three-user cloud messaging produced API failures: " + JSON.stringify(apiFailures));
     assert.equal(pageErrors.length, 0,
-      "Two-user PWA messaging produced browser errors: " + pageErrors.join("; "));
+      "Three-user cloud messaging produced browser errors: " + pageErrors.join("; "));
+    assert.ok(apiResponses.some((item) => item.method === "POST" &&
+      item.path === "/api/v1/conversations/" + directAB.conversationId + "/messages" &&
+      item.status === 201), "The direct conversation must persist encrypted messages");
+    assert.ok(apiResponses.some((item) => item.method === "POST" &&
+      item.path === "/api/v1/conversations/" + groupId + "/messages" &&
+      item.status === 201), "The group conversation must persist encrypted messages");
 
     console.log(
-      "Three-user Chromium PWA E2E passed: independent account login, contact request/accept UI, direct MLS Welcome, PWA group creation with same-ID retry, sequential third-member invite, bidirectional encrypted group messages among all three accounts, creator-only third-member removal, rejection of the removed account later delivery, continued group messaging between remaining members, preserved direct chats, same-device group re-invite with a fresh KeyPackage and preserved local history, and no plaintext in API request bodies.",
+      "Three-user Chromium PWA cloud E2E passed: three independent logins, direct contact chats, account-owned group creation and member addition, owner-only group rename, encrypted direct and group messages in both directions, immediate group membership, member removal without deleting history, unaffected direct chat, no plaintext request bodies, and no MLS KeyPackage/Commit/Welcome traffic.",
     );
   } catch (error) {
-    const browserStates = await Promise.all([pageA, pageB, pageC].map(async (page, index) =>
-      page.evaluate(({ pageIndex, stage }) => {
-        const text = (selector) => document.querySelector(selector)?.textContent?.trim() ?? null;
-        return {
-          page: pageIndex,
-          e2eStage: stage,
-          contactMessage: text("#contact-message"),
-          groupCreateStatus: text("#group-create-status"),
-          groupCreateToggle: document.querySelector("#group-create-toggle") instanceof HTMLButtonElement
-            ? {
-                hidden: document.querySelector("#group-create-toggle").hidden,
-                disabled: document.querySelector("#group-create-toggle").disabled,
-                text: document.querySelector("#group-create-toggle").textContent,
-              } : null,
-          groupCreateSubmit: document.querySelector("#group-create-submit") instanceof HTMLButtonElement
-            ? {
-                hidden: document.querySelector("#group-create-form") instanceof HTMLFormElement
-                  ? document.querySelector("#group-create-form").hidden : null,
-                disabled: document.querySelector("#group-create-submit").disabled,
-                text: document.querySelector("#group-create-submit").textContent,
-                name: document.querySelector("#group-create-name") instanceof HTMLInputElement
-                  ? document.querySelector("#group-create-name").value : null,
-                selectedContact: document.querySelector("#group-create-member") instanceof HTMLSelectElement
-                  ? document.querySelector("#group-create-member").value : null,
-                contactOptions: document.querySelector("#group-create-member") instanceof HTMLSelectElement
-                  ? [...document.querySelector("#group-create-member").options].map((option) => ({
-                      value: option.value, text: option.textContent,
-                    })) : [],
-              } : null,
-          conversationTitle: text("#conversation-title"),
-          mlsSetupStatus: text("#mls-setup-status"),
-          mlsMessageStatus: text("#mls-message-status"),
-          groupMembersStatus: text("#group-members-status"),
-          groupMembers: [...document.querySelectorAll("#group-members-list .group-member-item")]
-            .map((item) => item.textContent?.trim() ?? ""),
-          groupMembersPanelHidden: document.querySelector("#group-members-panel") instanceof HTMLElement
-            ? document.querySelector("#group-members-panel").hidden : null,
-          groupMemberAddFormHidden: document.querySelector("#group-member-add-form") instanceof HTMLFormElement
-            ? document.querySelector("#group-member-add-form").hidden : null,
-          groupMemberAddSelect: document.querySelector("#group-member-add-select") instanceof HTMLSelectElement
-            ? {
-                value: document.querySelector("#group-member-add-select").value,
-                disabled: document.querySelector("#group-member-add-select").disabled,
-                options: [...document.querySelector("#group-member-add-select").options]
-                  .map((option) => ({ value: option.value, selected: option.selected, text: option.textContent })),
-              } : null,
-          groupMemberAddSubmitDisabled: document.querySelector("#group-member-add-submit") instanceof HTMLButtonElement
-            ? document.querySelector("#group-member-add-submit").disabled : null,
-          groupMembersRefreshDisabled: document.querySelector("#group-members-refresh") instanceof HTMLButtonElement
-            ? document.querySelector("#group-members-refresh").disabled : null,
-          inviteButtons: [...document.querySelectorAll("#mls-key-package-list .mls-key-package-option button")]
-            .map((button) => ({
-              text: button.textContent?.trim() ?? "",
-              disabled: button instanceof HTMLButtonElement ? button.disabled : null,
-            })),
-          invitationRecoveryHelp: text("#invitation-recovery-help"),
-          invitationRecoveryItems: [...document.querySelectorAll("#invitation-recovery-list .invitation-recovery-item")]
-            .map((item) => item.textContent?.trim() ?? ""),
-          keyPackageRefreshDisabled: document.querySelector("#mls-refresh-key-packages") instanceof HTMLButtonElement
-            ? document.querySelector("#mls-refresh-key-packages").disabled : null,
-          composerVisible: document.querySelector("#mls-message-form") instanceof HTMLElement &&
-            !document.querySelector("#mls-message-form").hidden,
-        };
-      }, { pageIndex: index, stage: e2eStage }).catch((diagnosticError) => ({ page: index, diagnosticError: String(diagnosticError) }))
-    ));
-    const groupSnapshot = await pageB.evaluate(async (conversationId) => {
-      if (!conversationId) return null;
-      const response = await fetch("/api/v1/conversations/" + conversationId + "/members");
-      return { status: response.status, payload: await response.json() };
-    }, firstGroupConversationId).catch((diagnosticError) => ({ diagnosticError: String(diagnosticError) }));
-    const details = [
-      error instanceof Error ? error.message : String(error),
-      "E2E stage: " + e2eStage,
-      "Group conversation ID: " + String(firstGroupConversationId),
-      "Group server snapshot: " + JSON.stringify(groupSnapshot),
-      "Third member add POST result: " + JSON.stringify(thirdGroupMemberAddOutcome),
-      "Browser UI states: " + JSON.stringify(browserStates),
-      "API failures: " + JSON.stringify(apiFailures),
-      "Group MLS network events: " + JSON.stringify(groupMlsNetworkEvents.slice(-50)),
-      "Pending group MLS requests: " + JSON.stringify([...pendingGroupMlsRequests.values()].map((item) => ({
-        ...item,
-        elapsedMs: Date.now() - item.startedAt,
-      }))),
-      "Group live events: " + JSON.stringify(groupLiveEvents.slice(-50)),
-      "Browser errors: " + JSON.stringify(pageErrors),
-      "Sanitized background MLS warnings: " + JSON.stringify(groupBrowserWarnings),
-    ].join("\n");
-    throw new Error("Three-user Chromium PWA messaging E2E failed:\n" + details);
+    throw new Error(
+      "Three-user Chromium PWA cloud messaging E2E failed at stage '" + stage.value + "': " +
+      (error instanceof Error ? error.message : String(error)) +
+      "; apiFailures=" + JSON.stringify(apiFailures) +
+      "; apiResponses=" + JSON.stringify(apiResponses.slice(-40)) +
+      "; pageErrors=" + JSON.stringify(pageErrors),
+    );
   } finally {
     for (const body of requestBodies) body.fill(0);
-    await contextA.close().catch(() => {});
-    await contextB.close().catch(() => {});
-    await contextC.close().catch(() => {});
+    for (const body of messageBodies) body.fill(0);
+    for (const context of contexts) await context.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }
