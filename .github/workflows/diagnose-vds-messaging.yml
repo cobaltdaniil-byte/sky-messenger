@@ -1,7 +1,7 @@
 name: Diagnose SKY VDS message delivery
 
 # Read-only live MLS queue and session diagnostics; no message bodies or private account data are queried.
-# Fresh snapshot requested after the reported one-grey-check direct-message delivery issue.
+# Re-run read-only snapshot after the 2026-12-17 admin and group-form fixes were deployed.
 # Includes per-group same-account rejoin, active source-device and Welcome acknowledgement progress.
 
 on:
