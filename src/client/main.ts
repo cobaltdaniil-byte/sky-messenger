@@ -4825,7 +4825,7 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     editForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const commands = editCommands.value.split(",")
-        .map((command) => command.trim().replace(/^\\/+/, "").toLowerCase())
+        .map((command) => { const trimmed = command.trim(); return (trimmed.startsWith("/") ? trimmed.slice(1) : trimmed).toLowerCase(); })
         .filter(Boolean);
       if (commands.length > 40 || commands.some((command) => !/^[a-z0-9_]{1,32}$/u.test(command))) {
         editHint.textContent = "Проверь список команд: допустимо до 40 команд, каждая — латинские буквы, цифры и подчёркивание, до 32 символов.";
