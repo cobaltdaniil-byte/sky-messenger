@@ -5359,7 +5359,6 @@ function openBotFatherConversation(): void {
   activeConversation = null;
   activeBotChat = null;
   activeBotFather = true;
-  botFatherFlow = { step: "idle" };
   if (conversationPreview) conversationPreview.hidden = true;
   delete botConversationPreview.dataset.chatId;
   botConversationPreview.dataset.botFather = "true";
@@ -5432,7 +5431,6 @@ async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
   activeBotFather = false;
   botFatherFlow = { step: "idle" };
-  botFatherMessages = [];
   delete botConversationPreview.dataset.botFather;
   const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
   if (trustNote) trustNote.textContent = BOT_CHAT_PRIVACY_NOTE;
@@ -5476,8 +5474,6 @@ function closeBotConversation(): void {
   }
   activeBotChat = null;
   activeBotFather = false;
-  botFatherFlow = { step: "idle" };
-  botFatherMessages = [];
   if (botMessageInput) botMessageInput.placeholder = "Сообщение боту…";
   renderBotCommandShortcuts([]);
   if (botConversationPreview) {
