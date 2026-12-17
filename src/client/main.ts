@@ -1,6 +1,6 @@
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish aligned BotFather bubbles and the shared blue dove send button in every theme.
+// [deploy-vds] Publish KOBA branding, premium navigation icons, full-bleed avatar and Chats reset.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
