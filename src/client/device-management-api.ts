@@ -5,14 +5,14 @@ export interface ManagedDevice {
   lastSeenAt: number;
   revokedAt: number | null;
   isCurrentDevice: boolean;
-  deviceName?: string;
-  browser?: string;
-  platform?: string;
-  timezone?: string;
-  ipAddress?: string | null;
-  locationLatitude?: number | null;
-  locationLongitude?: number | null;
-  locationUpdatedAt?: number | null;
+  deviceName?: string | undefined;
+  browser?: string | undefined;
+  platform?: string | undefined;
+  timezone?: string | undefined;
+  ipAddress?: string | null | undefined;
+  locationLatitude?: number | null | undefined;
+  locationLongitude?: number | null | undefined;
+  locationUpdatedAt?: number | null | undefined;
 }
 
 export interface DeviceRevocationResult {
