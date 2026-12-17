@@ -5732,12 +5732,6 @@ groupMemberAddForm?.addEventListener("submit", async (event) => {
       // and skip an already-published KeyPackage. The final refresh below is
       // still retained to display the resulting Welcome-ack stage.
       await refreshGroupMembers(conversation.conversation_uuid);
-      if (activeConversationId === conversation.conversation_uuid &&
-          activeConversation?.conversation_uuid === conversation.conversation_uuid &&
-          activeGroupRosterVerified &&
-          activeGroupMembersResult?.conversationId === conversation.conversation_uuid) {
-        await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
-      }
     }
   } catch (error) {
     if (groupMembersStatus) groupMembersStatus.textContent = publicError(error);
@@ -7275,7 +7269,7 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
     const isLegacy = row.legacy_encrypted || row.text === null;
     const body = isLegacy
       ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
-      : row.text;
+      : (row.text ?? "");
     messages.push({
       deliveryId: row.client_message_id,
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
@@ -7531,11 +7525,7 @@ document.addEventListener("visibilitychange", () => {
     // A one-time resume reconciliation covers messages missed while the OS
     // suspended the page, without adding a periodic D1 poll.
     void refreshMessenger().then(() => {
-      syncBackgroundMlsConversations();
-      if (activeConversation) {
-        void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
-      }
-      retryDueMlsConversationSyncs();
+      if (activeConversationId) void refreshCloudMessages(activeConversationId);
     });
   } else {
     openLiveEventsSocket();
@@ -7552,9 +7542,8 @@ window.addEventListener("offline", () => {
 });
 
 window.addEventListener("online", () => {
-  // The WebSocket open handler performs one catch-up sync after reconnect.
+  // The WebSocket open handler performs one cloud-chat catch-up after reconnect.
   openLiveEventsSocket();
-  retryDueMlsConversationSyncs();
 });
 
 window.addEventListener("pagehide", () => {
