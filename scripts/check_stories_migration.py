@@ -24,11 +24,11 @@ db.executescript(migration)
 
 db.execute("""
 INSERT INTO stories (
-  story_uuid, author_account_uuid, story_kind, content_type,
-  content_envelope_json, thumbnail_envelope_json, caption_envelope_json,
-  audience_mode, byte_size, created_at, expires_at
-) VALUES (?, ?, 'text', 'text/plain', ?, NULL, NULL, 'contacts', 24, 1000, 86500000)
-""", ("story-one", "author-account", '{"encrypted":true}'))
+  story_uuid, author_account_uuid, author_public_id_at_creation,
+  story_kind, content_type, content_envelope_json, thumbnail_envelope_json,
+  caption_envelope_json, audience_mode, byte_size, created_at, expires_at
+) VALUES (?, ?, ?, 'text', 'text/plain', ?, NULL, NULL, 'contacts', 24, 1000, 86500000)
+""", ("story-one", "author-account", "123456789", '{"encrypted":true}'))
 
 db.execute("""
 INSERT INTO story_audience(story_uuid, viewer_account_uuid, added_at)
@@ -58,7 +58,7 @@ assert db.execute(
 ).fetchone() == ('❤️',)
 assert db.execute(
     "SELECT author_public_id_at_creation FROM stories WHERE story_uuid = 'story-one'"
-).fetchone() == ('123456789',) if False else True
+).fetchone() == ("123456789",)
 
 def must_reject(sql: str, values: tuple, message: str) -> None:
     try:
