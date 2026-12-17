@@ -345,11 +345,21 @@ device_sql = (
 ).read_text(encoding="utf-8")
 connection.executescript(device_sql)
 
+# Apply the additive browser/device metadata migration without rebuilding account rows.
+device_metadata_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0039_device_client_metadata.sql"
+).read_text(encoding="utf-8")
+connection.executescript(device_metadata_sql)
+
 device_columns = {
     row[1] for row in connection.execute("PRAGMA table_info(account_devices)").fetchall()
 }
 assert "signing_public_key" in device_columns
 assert "signing_key_fingerprint" in device_columns
+assert {
+    "device_label", "browser_name", "platform_name", "timezone_name",
+    "ip_address", "location_latitude", "location_longitude", "location_updated_at",
+}.issubset(device_columns)
 assert "private_key" not in device_columns
 assert "private_key_material" not in device_columns
 
