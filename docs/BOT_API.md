@@ -8,15 +8,23 @@ A bot is an automated recipient, not a human conversation. A user must explicitl
 
 Ordinary user-to-user conversations are not routed through this API and are not exposed to bots. There is no implicit group membership or group-message access in this MVP. Bot permissions are enforced server-side.
 
-## Creating and enabling a bot
+## Creating and managing a bot
 
-An owner or administrator creates the bot in the administration console. The server returns a random token once; it is not shown again and is stored only as a SHA-256 digest. Store it in the bot application's secret manager. Do not put it in browser code, source control, error messages, or logs.
+Any signed-in SKY user can open **Боты → Мои боты** and create a bot, similar to Telegram's BotFather flow:
+1. Enter a display name, a unique public username ending in `bot`, a description, and optional command names.
+2. SKY creates the bot immediately and returns a random 43-character token once.
+3. Copy the token into the bot application's environment or secret manager. It is never stored in plaintext by SKY.
+4. Start the bot program using the Bot API below. The bot is visible in the public directory while its status is active.
 
-A bot is created disabled. It must be explicitly enabled by an administrator. For the first version, select both available permissions:
-- `messages:read` — receive user messages using polling.
-- `messages:send` — send replies into a bot chat.
+The owner can list their bots, enable or disable them, and rotate a token. Rotating a token revokes the previous one immediately and reveals the replacement only once. A blocked bot can only be restored by an administrator. A user may create at most five bots per hour.
 
-Group and contacts scopes are intentionally not offered; bots cannot inspect group conversations or contact lists.
+Owner endpoints use the existing SKY session cookie and same-origin checks:
+- `GET /api/v1/my-bots` — list bots owned by the current account.
+- `POST /api/v1/my-bots` — create a bot. JSON: `{ "name": "SKY Helper", "username": "sky_helper_bot", "description": "Help in SKY", "commands": ["start", "help"] }`.
+- `PATCH /api/v1/my-bots/:botUuid` — update name, username, description, commands, or active/disabled status.
+- `POST /api/v1/my-bots/:botUuid/token/rotate` — revoke the old token and issue a new one.
+
+Bot usernames are unique and contain 5–32 lowercase Latin letters, digits or underscores; they start with a letter and end in `bot`. Every user-created bot gets the `messages:read` and `messages:send` scopes. Group and contacts scopes are deliberately not granted.
 
 ## Bot HTTP API
 
