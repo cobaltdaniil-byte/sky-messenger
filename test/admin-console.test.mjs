@@ -19,8 +19,8 @@ function request(path, method = "GET", body, origin = "https://sky.example") {
   });
 }
 
-function envFor(role = "owner", targetAdminRole = "moderator") {
-  const admin = { adminId: ownerUuid, displayName: "Owner", role };
+function envFor(role = "owner", targetAdminRole = "moderator", actorId = ownerUuid) {
+  const admin = { adminId: actorId, displayName: "Owner", role };
   const target = {
     account_uuid: targetUuid,
     public_id: "123456789",
@@ -34,14 +34,19 @@ function envFor(role = "owner", targetAdminRole = "moderator") {
     disabled_at: null,
   };
   const queries = [];
+  const writes = [];
   const env = {
     AUTH_INDEX_SECRET: "test-admin-index-secret",
     DB: {
       prepare(query) {
         queries.push(query);
+        let values = [];
         const statement = {
-          bind() { return statement; },
+          bind(...args) { values = args; return statement; },
           async first() {
+            if (query.includes("SELECT opaque_user_identifier") && query.includes("FROM admin_principals")) {
+              return { opaque_user_identifier: ownerUuid };
+            }
             if (query.includes("FROM admin_sessions session")) return admin;
             if (query.includes("SELECT admin_id, display_name, role, disabled_at")) return targetAdmin;
             if (query.includes("FROM accounts account")) return target;
@@ -50,19 +55,48 @@ function envFor(role = "owner", targetAdminRole = "moderator") {
             return { count: 0 };
           },
           async all() { return { results: [] }; },
-          async run() { return { success: true, meta: { changes: 1 } }; },
+          async run() { writes.push({ query, values }); return { success: true, meta: { changes: 1 } }; },
         };
         return statement;
       },
     },
   };
   env.queries = queries;
+  env.writes = writes;
   return env;
 }
 
 async function call(req, env) {
   return handleAdminConsoleRequest(req, new URL(req.url), env);
 }
+
+test("independent administrator bot creation uses the owner shadow only for the legacy account FK", async () => {
+  const env = envFor("admin", "moderator", targetUuid);
+  const response = await call(
+    request("/api/v1/admin/console/bots", "POST", {
+      name: "SKY Helper",
+      description: "Test bot",
+      commands: ["start", "help"],
+      permissions: ["messages:read", "messages:send"],
+    }),
+    env,
+  );
+  assert.equal(response?.status, 201);
+  const payload = await response.json();
+  assert.equal(payload.bot.status, "disabled");
+  assert.match(payload.token, /^[A-Za-z0-9_-]{43}$/u);
+  const insert = env.writes.find(({ query }) => query.includes("INSERT INTO managed_bots"));
+  assert.ok(insert, "managed bot record must be inserted");
+  assert.equal(insert.values[8], ownerUuid,
+    "legacy created_by_account_uuid must reference the preserved owner account shadow");
+  assert.equal(insert.values[9], targetUuid,
+    "created_by_admin_id must record the independent admin who actually created the bot");
+  assert.ok(env.queries.some((query) =>
+    query.includes("SELECT opaque_user_identifier") &&
+    query.includes("role = 'owner'") &&
+    query.includes("disabled_at IS NULL"),
+  ));
+});
 
 test("admin console rejects missing authentication", async () => {
   const req = new Request("https://sky.example/api/v1/admin/console/overview");
