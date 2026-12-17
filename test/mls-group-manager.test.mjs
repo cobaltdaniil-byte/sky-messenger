@@ -569,10 +569,10 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       createdAt: welcomeCreatedAt,
       expiresAt: welcomeCreatedAt + 60_000,
     };
-    const welcomeCursor = `${String(welcomeCreatedAt - 1)}:323e4567-e89b-42d3-a456-426614174007`;
+    const welcomeCursor = `${String(welcomeCreatedAt + 1)}:ffffffff-ffff-4fff-8fff-ffffffffffff`;
     const pendingWelcomes = await managerB.listPendingWelcomes(conversationId, 50, welcomeCursor);
-    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
-      "pending Welcome metadata must be read from the active inbox cursor");
+    assert.equal(deliveryPollCursors.at(-1), undefined,
+      "pending Welcome metadata must be polled even when the ordinary inbox cursor is already newer");
     assert.deepEqual(pendingWelcomes, [{
       deliveryId: welcomeDeliveryId,
       senderPublicId: accountA,
@@ -600,8 +600,8 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       /simulated ACK failure before server commit/u,
       "a lost Welcome ACK must not undo the locally committed group state",
     );
-    assert.equal(deliveryPollCursors.at(-1), welcomeCursor,
-      "the first Welcome payload lookup must reuse the metadata page cursor");
+    assert.equal(deliveryPollCursors.at(-1), undefined,
+      "the exact Welcome payload lookup must ignore an already-advanced ordinary inbox cursor");
     const pollsAfterCommittedAckResponseLoss = deliveryPollCursors.length;
     const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor);
     assert.equal(deliveryPollCursors.length, pollsAfterCommittedAckResponseLoss,
@@ -1542,18 +1542,20 @@ test("a same-account device without the targeted KeyPackage leaves Welcome unack
 
   let group;
   try {
-    const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-before-welcome");
+    const pending = await manager.listPendingWelcomes(conversationId, 10, "cursor-after-welcome");
     assert.equal(pending.length, 1);
-    assert.equal(requestedAfter, "cursor-before-welcome",
-      "Welcome lookup must use the same pagination cursor as normal inbox sync");
+    assert.equal(requestedAfter, undefined,
+      "a targeted Welcome must be polled without the ordinary cursor even when that cursor is newer");
 
     group = await createMlsConversationGroup(manager, conversationId);
-    const inbox = await group.syncInbox(conversationId, "cursor-before-welcome", 10);
+    const inbox = await group.syncInbox(conversationId, "cursor-after-welcome", 10);
+    assert.equal(requestedAfter, "cursor-after-welcome",
+      "ordinary application history must continue using its own pagination cursor");
     assert.deepEqual(inbox, {
       processed: 0,
       acknowledged: 0,
-      nextCursor: "cursor-before-welcome",
-    }, "an unacknowledged Welcome must pin the cursor so the target can discover it on the next sync");
+      nextCursor: "cursor-after-welcome",
+    }, "Welcome acceptance is retried independently; ordinary inbox history keeps its own cursor");
     await group.close();
     group = null;
 

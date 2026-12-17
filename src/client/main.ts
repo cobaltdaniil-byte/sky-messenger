@@ -6865,10 +6865,9 @@ async function runAutomaticMlsConversationSetup(conversationId: string): Promise
         activeInvitationRole = "recipient";
         sameAccountJoinPending = true;
         setMlsMessageStatus(
-          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_WELCOME: это устройство ждёт Welcome от другого устройства аккаунта. Подробность сервера: " +
+          "ОЖИДАНИЕ MLS_DIRECT_DEVICE_SLOT: другое устройство этого аккаунта уже подключается к этой личной переписке. Не создаём второе приглашение; после подтверждения первого устройство подключится автоматически. Подробность сервера: " +
           formatMlsDiagnosticError(error),
         );
-        await publishActiveMlsKeyPackage();
         scheduleMlsConversationSyncRetry(conversationId);
       } else {
         joinCheckFailed = true;

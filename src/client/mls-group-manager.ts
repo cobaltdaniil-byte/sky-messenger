@@ -1832,14 +1832,17 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       }
     },
 
-    async listPendingWelcomes(conversationId, limit = 50, after) {
+    async listPendingWelcomes(conversationId, limit = 50, _after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
         throw new Error("Invalid MLS conversation ID");
       }
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
         throw new Error("Invalid MLS Welcome page size");
       }
-      const batch = await transport.pollDeliveries(conversationId, after, limit);
+      // A targeted Welcome stays pending until this exact device accepts it.
+      // Do not filter it by the ordinary inbox cursor: a previous sync may have
+      // advanced that cursor past an unacknowledged Welcome.
+      const batch = await transport.pollDeliveries(conversationId, undefined, limit);
       try {
         return batch.deliveries
           .filter((delivery) => delivery.type === "welcome" && delivery.keyPackageId !== null)
@@ -1936,7 +1939,7 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
       };
     },
 
-    async acceptWelcomeDelivery(conversationId, deliveryId, after) {
+    async acceptWelcomeDelivery(conversationId, deliveryId, _after) {
       if (!CONVERSATION_ID_PATTERN.test(conversationId) || !DELIVERY_ID_PATTERN.test(deliveryId)) {
         throw new Error("Invalid MLS Welcome delivery identity");
       }
@@ -1996,7 +1999,9 @@ export function createMlsGroupManager(options: MlsGroupManagerOptions): MlsGroup
 
         // No local commit marker exists, so the exact targeted Welcome must still
         // be available from the server and is required to perform the MLS join.
-        const batch = await transport.pollDeliveries(conversationId, after, 50);
+        // Fetch the exact target device's still-pending Welcome independently
+        // of the normal history cursor, which may already be newer.
+        const batch = await transport.pollDeliveries(conversationId, undefined, 50);
         batchBytes = batch.deliveries.map((delivery) => delivery.bytes);
         const delivery = batch.deliveries.find((item) => item.deliveryId === deliveryId);
         if (!delivery) throw new Error("MLS Welcome delivery was not found in the current inbox page");
