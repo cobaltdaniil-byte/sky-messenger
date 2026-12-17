@@ -1303,6 +1303,10 @@ function scheduleMlsKeyPackagePoolRetry(
   session: ActiveDeviceSession,
   manager: MlsGroupManager,
 ): void {
+  if (CLOUD_MESSAGE_MODE) {
+    clearMlsKeyPackagePoolRetry();
+    return;
+  }
   if (mlsKeyPackagePoolRetryTimer !== null) window.clearTimeout(mlsKeyPackagePoolRetryTimer);
   const delay = mlsKeyPackagePoolRetryDelay;
   mlsKeyPackagePoolRetryDelay = Math.min(mlsKeyPackagePoolRetryDelay * 2, 60_000);
@@ -1314,6 +1318,10 @@ function scheduleMlsKeyPackagePoolRetry(
 }
 
 async function replenishMlsKeyPackagePool(): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) {
+    clearMlsKeyPackagePoolRetry();
+    return;
+  }
   const session = activeDeviceSession;
   const manager = mlsGroupManager;
   const transport = activeMlsReceiptTransport;
@@ -1346,7 +1354,7 @@ async function replenishMlsKeyPackagePool(): Promise<void> {
     mlsKeyPackagePoolBusy = false;
     if (mlsKeyPackagePoolRefreshPending) {
       mlsKeyPackagePoolRefreshPending = false;
-      void replenishMlsKeyPackagePool();
+      if (!CLOUD_MESSAGE_MODE) void replenishMlsKeyPackagePool();
     }
   }
 }
