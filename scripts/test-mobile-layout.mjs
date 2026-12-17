@@ -494,8 +494,8 @@ try {
           "BotFather send button must use the same 44px dimensions");
         assert.equal(themeReport.botMessageGap, "8px",
           "incoming and outgoing BotFather messages must have the same 8px vertical gap");
-        assert.equal(themeReport.botIncomingAlign, "flex-start",
-          "BotFather replies must align consistently to the left");
+        assert.equal(themeReport.botIncomingAlign, "flow-start",
+          "BotFather replies must align consistently to the left in the layout flow");
         assert.equal(themeReport.botOutgoingAlign, "flex-end",
           "user messages must align consistently to the right");
         if (mode === "open-chat") {
