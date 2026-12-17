@@ -917,6 +917,7 @@ app.innerHTML = `
     </section>
   </main>
 `;
+applySkyLanguage(activeSkyLanguage);
 
 const callDialog = document.createElement("dialog");
 callDialog.id = "sky-call-dialog";
