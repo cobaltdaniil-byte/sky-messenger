@@ -395,7 +395,10 @@ async function createOwnedBot(
   // The token is returned once and never stored in plaintext.
   return json({
     ok: true,
-    bot: { id: botUuid, botId, username, name, description, status: "active", commands },
+    bot: {
+      id: botUuid, botId, username, name, description, status: "active", commands,
+      rateLimitPerMinute: 30, createdAt: now, updatedAt: now,
+    },
     token,
   }, 201);
 }
