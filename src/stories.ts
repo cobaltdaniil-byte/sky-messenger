@@ -388,11 +388,15 @@ function binaryResponse(bytes: Uint8Array, contentType: string): Response {
 
 async function markStoryViewed(env: Env, story: StoryRow, viewerAccountUuid: string): Promise<void> {
   if (story.author_account_uuid === viewerAccountUuid) return;
-  await env.DB!.prepare(`
+  const viewedAt = Date.now();
+  const inserted = await env.DB!.prepare(`
     INSERT INTO story_views (story_uuid, viewer_account_uuid, viewed_at)
     VALUES (?, ?, ?)
     ON CONFLICT(story_uuid, viewer_account_uuid) DO NOTHING
-  `).bind(story.story_uuid, viewerAccountUuid, Date.now()).run();
+  `).bind(story.story_uuid, viewerAccountUuid, viewedAt).run();
+  if (inserted.meta.changes > 0) {
+    await publishStoryChanged(env, [story.author_account_uuid], story.story_uuid, viewedAt);
+  }
 }
 
 async function publishStoryChanged(
