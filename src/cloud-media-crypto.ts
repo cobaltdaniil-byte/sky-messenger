@@ -1,4 +1,5 @@
 const ENCODER = new TextEncoder();
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEDIA_ALGORITHM = "RSA-OAEP-256+A256GCM";
 const MAX_MEDIA_BYTES = 6 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES = 256 * 1024;
