@@ -408,7 +408,7 @@ app.innerHTML = `
                     </button>
                   </div>
                 </form>
-                  <p class="privacy-note conversation-privacy-note">Сообщения в SKY защищены сквозным шифрованием.</p>
+                  <p class="privacy-note conversation-privacy-note">Сообщения передаются по защищённому соединению и хранятся на сервере в зашифрованном виде.</p>
                 </section>
               </div>
             </section>
