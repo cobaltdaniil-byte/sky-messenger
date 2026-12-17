@@ -1436,7 +1436,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, requestId, decision: "approved" }, 201);
   }
 
-  const groupAdminsMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/admins$/i);
+  const groupAdminsMatch = path.match(/^conversations\/([0-9a-f-]+)\/admins$/i);
   if (groupAdminsMatch && validUuid(groupAdminsMatch[1])) {
     const conversationId = groupAdminsMatch[1].toLowerCase();
     if (request.method !== "PUT") return json({ error: "method_not_allowed" }, 405);
@@ -1493,7 +1493,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, memberPublicId: body.memberPublicId, role: body.role });
   }
 
-  const groupNameMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/name$/i);
+  const groupNameMatch = path.match(/^conversations\/([0-9a-f-]+)\/name$/i);
   if (groupNameMatch && validUuid(groupNameMatch[1])) {
     const conversationId = groupNameMatch[1].toLowerCase();
     if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
@@ -1556,7 +1556,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, groupName });
   }
 
-  const groupDescriptionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/description$/i);
+  const groupDescriptionMatch = path.match(/^conversations\/([0-9a-f-]+)\/description$/i);
   if (groupDescriptionMatch && validUuid(groupDescriptionMatch[1])) {
     const conversationId = groupDescriptionMatch[1].toLowerCase();
     if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
@@ -1618,7 +1618,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, description });
   }
 
-  const groupMembersMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/members$/i);
+  const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
   if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
     const conversationId = groupMembersMatch[1].toLowerCase();
     let accountIsMember = await member(env, conversationId, account.accountUuid);
