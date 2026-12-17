@@ -1781,7 +1781,7 @@ async function runThreeUserPwaMessagingE2E(
 
   async function sendAndReceive(sender, receivers, text) {
     const composer = sender.locator("#mls-message-input");
-    const lines = text.split("\\n");
+    const lines = text.split(String.fromCharCode(10));
     await composer.fill(lines[0] ?? "");
     for (const line of lines.slice(1)) {
       await composer.press("Shift+Enter");
