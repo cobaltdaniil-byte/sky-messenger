@@ -74,8 +74,11 @@ const settingsEnd = appSource.indexOf("</button>", settingsStart);
 const settingsNav = settingsStart >= 0 && settingsEnd >= 0
   ? appSource.slice(settingsStart, settingsEnd + "</button>".length)
   : "";
-assert.ok(settingsNav.includes('fill-rule="evenodd"') && settingsNav.includes('fill="currentColor"'),
-  "settings must use the full-size recognizable gear glyph");
+assert.ok(settingsNav.includes('data-nav-icon="settings"') &&
+  settingsNav.includes('viewBox="0 0 32 32"') &&
+  settingsNav.includes('<circle cx="16" cy="13.8" r="3.3"') &&
+  settingsNav.includes('class="nav-icon-accent"'),
+  "settings must use the premium outlined gear glyph with its gold accent");
 assert.ok(stylesSource.includes(".messenger-app:has(#main-view-calls:not([hidden])) .messenger-search") &&
   stylesSource.includes(".messenger-app:has(#main-view-profile:not([hidden])) .messenger-search") &&
   stylesSource.includes(".messenger-app:has(#main-view-contacts:not([hidden])) .messenger-search"),
