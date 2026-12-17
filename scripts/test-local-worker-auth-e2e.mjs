@@ -1755,7 +1755,14 @@ async function runThreeUserPwaMessagingE2E(
     await pageA.locator("#group-members-panel").waitFor({ state: "visible", timeout: 10000 });
     await pageA.locator("#group-member-add-form").waitFor({ state: "visible", timeout: 10000 });
     await pageA.locator("#group-member-add-select").selectOption(accountCId);
-    await pageA.locator("#group-member-add-submit").waitFor({ state: "enabled", timeout: 10000 });
+    await pageA.waitForFunction(
+      () => {
+        const button = document.querySelector("#group-member-add-submit");
+        return button instanceof HTMLButtonElement && !button.disabled;
+      },
+      null,
+      { timeout: 10000 },
+    );
     await pageA.locator("#group-member-add-submit").click();
     await pageA.waitForFunction(
       (publicId) => {
