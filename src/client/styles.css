@@ -8397,3 +8397,297 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .device-name-form .small-action,
   .device-location-button { width: 100%; }
 }
+
+
+/* Additional SKY palettes — the selection is local to this browser/device. */
+.settings-theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-theme-option { min-height: 84px; }
+.settings-theme-preview-ocean { color: #0c8f89; background: linear-gradient(135deg,#d2f3ed,#fbffff 75%); }
+.settings-theme-preview-amethyst { color: #8062ca; background: linear-gradient(135deg,#e4d9ff,#fffaff 75%); }
+.settings-theme-preview-sunset { color: #d66b50; background: linear-gradient(135deg,#ffe0ce,#fffaf4 75%); }
+.settings-theme-preview-graphite { color: #b6c4d7; background: radial-gradient(circle at 75% 15%,#59687e,#202733 78%); }
+
+:root[data-theme="ocean"] {
+  color-scheme: light;
+  --sky: #0c958d;
+  --sky-dark: #087a74;
+  --ink: #17494d;
+  --muted: #64878a;
+  --line: #cfe7e4;
+  --theme-page: #eaf7f7;
+  --theme-panel: #fbffff;
+  --theme-soft: #f0faf9;
+  --theme-input: #ffffff;
+  --theme-active: #ddf3ef;
+  --theme-bubble: #e2f5f1;
+  color: var(--ink);
+  background: var(--theme-page);
+}
+:root[data-theme="amethyst"] {
+  color-scheme: light;
+  --sky: #8566d2;
+  --sky-dark: #6d4fb8;
+  --ink: #40375f;
+  --muted: #8980aa;
+  --line: #e3dcf4;
+  --theme-page: #f3efff;
+  --theme-panel: #fff;
+  --theme-soft: #f8f5ff;
+  --theme-input: #fff;
+  --theme-active: #eee7ff;
+  --theme-bubble: #f0eaff;
+  color: var(--ink);
+  background: var(--theme-page);
+}
+:root[data-theme="sunset"] {
+  color-scheme: light;
+  --sky: #e77b5d;
+  --sky-dark: #ca6248;
+  --ink: #5b403b;
+  --muted: #a17d75;
+  --line: #f0ddd5;
+  --theme-page: #fff3ec;
+  --theme-panel: #fffdfb;
+  --theme-soft: #fff7f2;
+  --theme-input: #fff;
+  --theme-active: #ffe8de;
+  --theme-bubble: #fff0e8;
+  color: var(--ink);
+  background: var(--theme-page);
+}
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+  --sky: #91a9c5;
+  --sky-dark: #6f89a6;
+  --ink: #edf1f7;
+  --muted: #a5b0c1;
+  --line: rgba(192,205,224,.17);
+  --theme-page: #171b24;
+  --theme-panel: #202632;
+  --theme-soft: #252d3b;
+  --theme-input: #1b222d;
+  --theme-active: #303e50;
+  --theme-bubble: #293746;
+  color: var(--ink);
+  background: var(--theme-page);
+}
+
+:root[data-theme="ocean"] body,
+:root[data-theme="ocean"] #app,
+:root[data-theme="ocean"] .messenger-app,
+:root[data-theme="amethyst"] body,
+:root[data-theme="amethyst"] #app,
+:root[data-theme="amethyst"] .messenger-app,
+:root[data-theme="sunset"] body,
+:root[data-theme="sunset"] #app,
+:root[data-theme="sunset"] .messenger-app,
+:root[data-theme="graphite"] body,
+:root[data-theme="graphite"] #app,
+:root[data-theme="graphite"] .messenger-app {
+  color: var(--ink);
+  background: var(--theme-page);
+}
+
+:root[data-theme="ocean"] .messenger-bottom-nav,
+:root[data-theme="ocean"] .chat-sidebar,
+:root[data-theme="ocean"] .messenger-topbar,
+:root[data-theme="ocean"] .chat-category-tabs,
+:root[data-theme="ocean"] .messenger-main-area,
+:root[data-theme="ocean"] #main-view-chats,
+:root[data-theme="ocean"] .conversation-preview,
+:root[data-theme="ocean"] #mls-message-form,
+:root[data-theme="ocean"] .settings-theme-panel,
+:root[data-theme="ocean"] .settings-info-panel,
+:root[data-theme="ocean"] .settings-privacy-panel,
+:root[data-theme="ocean"] .device-management-panel,
+:root[data-theme="ocean"] .history-backup-panel,
+:root[data-theme="amethyst"] .messenger-bottom-nav,
+:root[data-theme="amethyst"] .chat-sidebar,
+:root[data-theme="amethyst"] .messenger-topbar,
+:root[data-theme="amethyst"] .chat-category-tabs,
+:root[data-theme="amethyst"] .messenger-main-area,
+:root[data-theme="amethyst"] #main-view-chats,
+:root[data-theme="amethyst"] .conversation-preview,
+:root[data-theme="amethyst"] #mls-message-form,
+:root[data-theme="amethyst"] .settings-theme-panel,
+:root[data-theme="amethyst"] .settings-info-panel,
+:root[data-theme="amethyst"] .settings-privacy-panel,
+:root[data-theme="amethyst"] .device-management-panel,
+:root[data-theme="amethyst"] .history-backup-panel,
+:root[data-theme="sunset"] .messenger-bottom-nav,
+:root[data-theme="sunset"] .chat-sidebar,
+:root[data-theme="sunset"] .messenger-topbar,
+:root[data-theme="sunset"] .chat-category-tabs,
+:root[data-theme="sunset"] .messenger-main-area,
+:root[data-theme="sunset"] #main-view-chats,
+:root[data-theme="sunset"] .conversation-preview,
+:root[data-theme="sunset"] #mls-message-form,
+:root[data-theme="sunset"] .settings-theme-panel,
+:root[data-theme="sunset"] .settings-info-panel,
+:root[data-theme="sunset"] .settings-privacy-panel,
+:root[data-theme="sunset"] .device-management-panel,
+:root[data-theme="sunset"] .history-backup-panel,
+:root[data-theme="graphite"] .messenger-bottom-nav,
+:root[data-theme="graphite"] .chat-sidebar,
+:root[data-theme="graphite"] .messenger-topbar,
+:root[data-theme="graphite"] .chat-category-tabs,
+:root[data-theme="graphite"] .messenger-main-area,
+:root[data-theme="graphite"] #main-view-chats,
+:root[data-theme="graphite"] .conversation-preview,
+:root[data-theme="graphite"] #mls-message-form,
+:root[data-theme="graphite"] .settings-theme-panel,
+:root[data-theme="graphite"] .settings-info-panel,
+:root[data-theme="graphite"] .settings-privacy-panel,
+:root[data-theme="graphite"] .device-management-panel,
+:root[data-theme="graphite"] .history-backup-panel {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-panel);
+}
+:root[data-theme="ocean"] .conversation-button,
+:root[data-theme="ocean"] .messenger-item,
+:root[data-theme="ocean"] .message-placeholder,
+:root[data-theme="ocean"] .contact-add-form,
+:root[data-theme="ocean"] .mls-message-form,
+:root[data-theme="ocean"] .mls-message-form textarea,
+:root[data-theme="ocean"] input,
+:root[data-theme="ocean"] textarea,
+:root[data-theme="ocean"] select,
+:root[data-theme="amethyst"] .conversation-button,
+:root[data-theme="amethyst"] .messenger-item,
+:root[data-theme="amethyst"] .message-placeholder,
+:root[data-theme="amethyst"] .contact-add-form,
+:root[data-theme="amethyst"] .mls-message-form,
+:root[data-theme="amethyst"] .mls-message-form textarea,
+:root[data-theme="amethyst"] input,
+:root[data-theme="amethyst"] textarea,
+:root[data-theme="amethyst"] select,
+:root[data-theme="sunset"] .conversation-button,
+:root[data-theme="sunset"] .messenger-item,
+:root[data-theme="sunset"] .message-placeholder,
+:root[data-theme="sunset"] .contact-add-form,
+:root[data-theme="sunset"] .mls-message-form,
+:root[data-theme="sunset"] .mls-message-form textarea,
+:root[data-theme="sunset"] input,
+:root[data-theme="sunset"] textarea,
+:root[data-theme="sunset"] select,
+:root[data-theme="graphite"] .conversation-button,
+:root[data-theme="graphite"] .messenger-item,
+:root[data-theme="graphite"] .message-placeholder,
+:root[data-theme="graphite"] .contact-add-form,
+:root[data-theme="graphite"] .mls-message-form,
+:root[data-theme="graphite"] .mls-message-form textarea,
+:root[data-theme="graphite"] input,
+:root[data-theme="graphite"] textarea,
+:root[data-theme="graphite"] select {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-input);
+}
+:root[data-theme="ocean"] .conversation-button,
+:root[data-theme="ocean"] .messenger-item,
+:root[data-theme="ocean"] .message-placeholder,
+:root[data-theme="amethyst"] .conversation-button,
+:root[data-theme="amethyst"] .messenger-item,
+:root[data-theme="amethyst"] .message-placeholder,
+:root[data-theme="sunset"] .conversation-button,
+:root[data-theme="sunset"] .messenger-item,
+:root[data-theme="sunset"] .message-placeholder,
+:root[data-theme="graphite"] .conversation-button,
+:root[data-theme="graphite"] .messenger-item,
+:root[data-theme="graphite"] .message-placeholder {
+  color: var(--ink);
+}
+:root[data-theme="ocean"] .conversation-button.is-active,
+:root[data-theme="ocean"] .bottom-nav-item.is-active,
+:root[data-theme="amethyst"] .conversation-button.is-active,
+:root[data-theme="amethyst"] .bottom-nav-item.is-active,
+:root[data-theme="sunset"] .conversation-button.is-active,
+:root[data-theme="sunset"] .bottom-nav-item.is-active,
+:root[data-theme="graphite"] .conversation-button.is-active,
+:root[data-theme="graphite"] .bottom-nav-item.is-active {
+  color: var(--sky-dark);
+  background: var(--theme-active);
+  border-color: var(--sky);
+}
+:root[data-theme="ocean"] #message-history,
+:root[data-theme="amethyst"] #message-history,
+:root[data-theme="sunset"] #message-history,
+:root[data-theme="graphite"] #message-history {
+  background-image: none;
+  background-color: var(--theme-soft);
+}
+:root[data-theme="ocean"] .message-placeholder.is-mine,
+:root[data-theme="amethyst"] .message-placeholder.is-mine,
+:root[data-theme="sunset"] .message-placeholder.is-mine,
+:root[data-theme="graphite"] .message-placeholder.is-mine {
+  background: var(--theme-bubble);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .conversation-copy strong,
+:root[data-theme="graphite"] .messenger-brand-copy strong,
+:root[data-theme="graphite"] .chat-sidebar .main-view-heading h2,
+:root[data-theme="graphite"] .conversation-heading-copy h3,
+:root[data-theme="graphite"] .message-body,
+:root[data-theme="graphite"] .settings-nav-item,
+:root[data-theme="graphite"] .settings-theme-option {
+  color: var(--ink);
+}
+:root[data-theme="graphite"] .settings-theme-option {
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme="graphite"] .settings-theme-option.is-selected {
+  border-color: var(--sky);
+  background: var(--theme-active);
+}
+:root[data-theme="ocean"] .settings-theme-option,
+:root[data-theme="amethyst"] .settings-theme-option,
+:root[data-theme="sunset"] .settings-theme-option {
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme="ocean"] .settings-theme-option.is-selected,
+:root[data-theme="amethyst"] .settings-theme-option.is-selected,
+:root[data-theme="sunset"] .settings-theme-option.is-selected {
+  border-color: var(--sky);
+  background: var(--theme-active);
+}
+:root[data-theme="ocean"] .small-action,
+:root[data-theme="ocean"] .install-button,
+:root[data-theme="amethyst"] .small-action,
+:root[data-theme="amethyst"] .install-button,
+:root[data-theme="sunset"] .small-action,
+:root[data-theme="sunset"] .install-button {
+  background: var(--sky);
+}
+:root[data-theme="graphite"] .small-action,
+:root[data-theme="graphite"] .install-button {
+  color: #14202d;
+  background: var(--sky);
+}
+:root[data-theme="graphite"] .item-meta,
+:root[data-theme="graphite"] .settings-theme-option small,
+:root[data-theme="graphite"] .conversation-copy .item-meta,
+:root[data-theme="graphite"] .conversation-heading-copy p {
+  color: var(--muted);
+}
+:root[data-theme="graphite"] .settings-language-control {
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme="graphite"] .settings-language-control select {
+  color: var(--ink);
+  background: var(--theme-input);
+}
+:root[data-theme="graphite"] .messenger-search {
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+:root[data-theme="graphite"] .messenger-search input {
+  color: var(--ink);
+  background: transparent;
+}
+@media (max-width: 760px) {
+  .settings-theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
