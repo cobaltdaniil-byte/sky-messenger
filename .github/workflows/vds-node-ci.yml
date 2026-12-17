@@ -23,6 +23,7 @@ on:
       - "migrations/**"
       - "scripts/check_migration.py"
       - "scripts/check_admin_migration.py"
+      - "scripts/check_stories_migration.py"
       - "scripts/check-mls-postgres-transport.mjs"
       - "scripts/test-mobile-layout.mjs"
       - "scripts/test-local-worker-auth-e2e.mjs"
