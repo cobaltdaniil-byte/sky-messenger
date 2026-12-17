@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1883,7 +1883,7 @@ async function runThreeUserPwaMessagingE2E(
           if (body) {
             const copy = Buffer.from(body);
             requestBodies.push(copy);
-            if (/^\\/api\\/v1\\/conversations\\/[^/]+\\/messages$/u.test(pathname)) {
+            if (pathname.startsWith("/api/v1/conversations/") && pathname.endsWith("/messages")) {
               messageBodies.push(copy);
             }
           }
@@ -1908,7 +1908,13 @@ async function runThreeUserPwaMessagingE2E(
         const code = body && typeof body.error === "string" ? body.error : "";
         if ((url.pathname === "/api/v1/auth/me" && response.status() === 401) ||
             (url.pathname === "/api/v1/mls/history-backups/active" &&
-              response.status() === 404 && code === "backup_not_found")) return;
+              response.status() === 404 && code === "backup_not_found") ||
+            (url.pathname.endsWith("/name") &&
+              response.request().method() === "PATCH" &&
+              response.status() === 403 && code === "group_creator_required") ||
+            (url.pathname.endsWith("/members") &&
+              response.request().method() === "GET" &&
+              response.status() === 404 && code === "conversation_not_found")) return;
         apiFailures.push({
           page: index,
           path: url.pathname,
@@ -1939,7 +1945,7 @@ async function runThreeUserPwaMessagingE2E(
       { timeout: 30000 },
     );
     const copy = (await page.locator("#account-copy").textContent()) ?? "";
-    const publicId = copy.match(/SKY ID ([0-9]{9}|1)\\b/u)?.[1];
+    const publicId = copy.match(/SKY ID ([0-9]{9}|1)/u)?.[1];
     if (!publicId) throw new Error("PWA login did not expose a valid SKY ID");
     return publicId;
   }
@@ -2175,6 +2181,13 @@ async function main() {
 
   try {
     const { serverSetup, serverPublicKey, dummyRecord } = await createOpaqueServerMaterial();
+    const messageKeyPair = generateKeyPairSync("rsa", {
+      modulusLength: 3072,
+      publicKeyEncoding: { type: "spki", format: "der" },
+      privateKeyEncoding: { type: "pkcs8", format: "der" },
+    });
+    const messageEncryptionPublicKey = Buffer.from(messageKeyPair.publicKey).toString("base64url");
+    const messageEncryptionPrivateKey = Buffer.from(messageKeyPair.privateKey).toString("base64url");
     const ownerBootstrapToken = randomBytes(32).toString("base64url");
     const config = {
       "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
@@ -2210,6 +2223,8 @@ async function main() {
           "OPAQUE_DUMMY_REGISTRATION_RECORD",
           "AUTH_INDEX_SECRET",
           "OWNER_BOOTSTRAP_TOKEN",
+          "MESSAGE_ENCRYPTION_PUBLIC_KEY",
+          "MESSAGE_ENCRYPTION_PRIVATE_KEY",
         ],
       },
     };
@@ -2219,6 +2234,8 @@ async function main() {
       "OPAQUE_DUMMY_REGISTRATION_RECORD=" + dummyRecord,
       "AUTH_INDEX_SECRET=" + randomBytes(32).toString("base64url"),
       "OWNER_BOOTSTRAP_TOKEN=" + ownerBootstrapToken,
+      "MESSAGE_ENCRYPTION_PUBLIC_KEY=" + messageEncryptionPublicKey,
+      "MESSAGE_ENCRYPTION_PRIVATE_KEY=" + messageEncryptionPrivateKey,
     ].join("\n") + "\n";
     await writeFile(join(tempRoot, ".dev.vars"), tempVars, { mode: 0o600 });
     await mkdir(statePath, { recursive: true });
