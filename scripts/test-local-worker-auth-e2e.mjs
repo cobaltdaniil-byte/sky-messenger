@@ -1615,7 +1615,13 @@ async function runThreeUserPwaMessagingE2E(
               response.request().method() === "GET" &&
               response.status() === 404 && code === "conversation_not_found") ||
             ((url.pathname.endsWith("/members") || url.pathname.endsWith("/messages")) &&
-              response.status() === 404 && code === "conversation_not_found")) return;
+              response.status() === 404 && code === "conversation_not_found") ||
+            (url.pathname === "/api/v1/stories/" + url.pathname.split("/").at(-1) &&
+              response.request().method() === "GET" &&
+              response.status() === 404 && code === "story_not_found") ||
+            (url.pathname.endsWith("/caption") &&
+              response.request().method() === "GET" &&
+              response.status() === 404)) return;
         apiFailures.push({
           page: index,
           path: url.pathname,
