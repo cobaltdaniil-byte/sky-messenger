@@ -23,7 +23,7 @@ const MESSAGES: Record<SkyLanguage, Record<string, string>> = {
     "settings.intro": "Управляй профилем, темами и безопасностью SKY.",
     "themes.heading": "Настройки тем", "themes.description": "Оформление применяется ко всему мессенджеру, включая переписки.",
     "themes.title": "Оформление", "themes.help": "Выбери внешний вид SKY. Настройка сохранится на этом устройстве.",
-    "language.title": "Язык приложения", "language.description": "Выбери язык интерфейса SKY.",
+    "language.title": "Язык приложения", "language.description": "Выбери язык интерфейса SKY.", "language.label": "Язык интерфейса",
     "language.note": "Навигация и основные разделы настроек переведены. Остальные экраны будут локализованы постепенно.",
     "bot.title.catalog": "Каталог ботов", "bot.title.chats": "Мои диалоги",
     "bot.title.manage": "BotFather", "bot.subtitle.catalog": "Найди бота и начни диалог",
@@ -43,7 +43,7 @@ const MESSAGES: Record<SkyLanguage, Record<string, string>> = {
     "settings.intro": "Manage your profile, themes and SKY security.",
     "themes.heading": "Theme settings", "themes.description": "The appearance applies across SKY, including conversations.",
     "themes.title": "Appearance", "themes.help": "Choose how SKY looks. This setting is saved on this device.",
-    "language.title": "App language", "language.description": "Choose the SKY interface language.",
+    "language.title": "App language", "language.description": "Choose the SKY interface language.", "language.label": "Interface language",
     "language.note": "Navigation and the main settings sections are translated. Other screens will be localized gradually.",
     "bot.title.catalog": "Bot directory", "bot.title.chats": "My bot chats",
     "bot.title.manage": "BotFather", "bot.subtitle.catalog": "Find a bot and start a conversation",
@@ -63,7 +63,7 @@ const MESSAGES: Record<SkyLanguage, Record<string, string>> = {
     "settings.intro": "Verwalte dein Profil, das Design und die SKY-Sicherheit.",
     "themes.heading": "Designeinstellungen", "themes.description": "Das Design gilt für den gesamten Messenger einschließlich der Chats.",
     "themes.title": "Darstellung", "themes.help": "Wähle das Erscheinungsbild von SKY. Die Einstellung wird auf diesem Gerät gespeichert.",
-    "language.title": "App-Sprache", "language.description": "Wähle die Sprache der SKY-Oberfläche.",
+    "language.title": "App-Sprache", "language.description": "Wähle die Sprache der SKY-Oberfläche.", "language.label": "Oberflächensprache",
     "language.note": "Navigation und die wichtigsten Einstellungsbereiche sind übersetzt. Weitere Ansichten folgen schrittweise.",
     "bot.title.catalog": "Bot-Verzeichnis", "bot.title.chats": "Meine Bot-Chats",
     "bot.title.manage": "BotFather", "bot.subtitle.catalog": "Finde einen Bot und starte einen Chat",
@@ -83,7 +83,7 @@ const MESSAGES: Record<SkyLanguage, Record<string, string>> = {
     "settings.intro": "Profilini, temaları ve SKY güvenliğini yönet.",
     "themes.heading": "Tema ayarları", "themes.description": "Görünüm, sohbetler dahil tüm mesajlaşma uygulamasına uygulanır.",
     "themes.title": "Görünüm", "themes.help": "SKY görünümünü seç. Bu ayar bu cihazda saklanır.",
-    "language.title": "Uygulama dili", "language.description": "SKY arayüzünün dilini seç.",
+    "language.title": "Uygulama dili", "language.description": "SKY arayüzünün dilini seç.", "language.label": "Arayüz dili",
     "language.note": "Gezinme ve temel ayarlar bölümleri çevrildi. Diğer ekranlar aşamalı olarak yerelleştirilecek.",
     "bot.title.catalog": "Bot kataloğu", "bot.title.chats": "Bot sohbetlerim",
     "bot.title.manage": "BotFather", "bot.subtitle.catalog": "Bir bot bul ve sohbet başlat",
@@ -103,7 +103,7 @@ const MESSAGES: Record<SkyLanguage, Record<string, string>> = {
     "settings.intro": "管理你的个人资料、主题和 SKY 安全设置。",
     "themes.heading": "主题设置", "themes.description": "此外观设置适用于整个 Messenger，包括聊天。",
     "themes.title": "外观", "themes.help": "选择 SKY 的外观。设置将保存在此设备上。",
-    "language.title": "应用语言", "language.description": "选择 SKY 界面语言。",
+    "language.title": "应用语言", "language.description": "选择 SKY 界面语言。", "language.label": "界面语言",
     "language.note": "导航和主要设置页面已翻译。其他页面将逐步本地化。",
     "bot.title.catalog": "机器人目录", "bot.title.chats": "我的机器人对话",
     "bot.title.manage": "BotFather", "bot.subtitle.catalog": "查找机器人并开始对话",
@@ -139,5 +139,9 @@ export function applySkyLanguage(language: SkyLanguage): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
     const key = element.dataset.i18n;
     if (key) element.textContent = translateSkyText(key, language);
+  }
+  for (const element of document.querySelectorAll<HTMLElement>("[data-i18n-aria-label]")) {
+    const key = element.dataset.i18nAriaLabel;
+    if (key) element.setAttribute("aria-label", translateSkyText(key, language));
   }
 }
