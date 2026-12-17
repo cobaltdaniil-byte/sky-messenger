@@ -5483,7 +5483,7 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
         ? "Можно добавить ещё одного участника."
         : "Других контактов для добавления пока нет.";
     } else if (result.isCreatorDevice) {
-      groupMembersStatus.textContent = "Управление участниками доступно на устройстве, где создана группа.";
+      groupMembersStatus.textContent = "Управление участниками доступно создателю группы.";
     } else {
       groupMembersStatus.textContent = "Управление участниками недоступно на этом устройстве.";
     }
@@ -5499,11 +5499,10 @@ async function refreshGroupMembers(conversationId: string): Promise<void> {
       if (groupMemberAddForm) groupMemberAddForm.hidden = true;
       const detail = publicError(error);
       groupMembersStatus.textContent = "Не удалось обновить список участников: " + detail;
-      // Keep the composer available for diagnostics. Sending remains guarded
-      // by the MLS membership check in the submit handler.
-      updateMlsComposerAvailability(activeMlsJoined);
-      if (!activeMlsJoined) {
-        setMlsMessageStatus("ОШИБКА GROUP_ROSTER_LOOKUP: " + detail, "error");
+      // Cloud message delivery is independent of the legacy MLS roster.
+      updateMlsComposerAvailability(true);
+      if (mlsMessageStatus) {
+        mlsMessageStatus.textContent = "Не удалось обновить список участников: " + detail;
       }
     }
   } finally {

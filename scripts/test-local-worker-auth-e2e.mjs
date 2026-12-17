@@ -2063,8 +2063,8 @@ async function runThreeUserPwaMessagingE2E(
     await pageA.waitForFunction(
       (publicId) => {
         const members = [...document.querySelectorAll("#group-members-list .group-member-item")];
-        return members.some((item) => item.textContent?.includes("SKY ID " + publicId)) &&
-          document.querySelector("#group-members-status")?.textContent?.includes("Участник добавлен в группу.") === true;
+        return members.length === 3 &&
+          members.some((item) => item.textContent?.includes("SKY ID " + publicId));
       },
       accountCId,
       { timeout: 15000 },
