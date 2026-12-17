@@ -238,7 +238,7 @@ async function loadAccessibleStory(
       story.content_type, story.content_envelope_json, story.thumbnail_envelope_json,
       story.caption_envelope_json, story.audience_mode, story.byte_size,
       story.created_at, story.expires_at,
-      author.public_id AS author_public_id,
+      story.author_public_id_at_creation AS author_public_id,
       author.display_name AS author_display_name,
       author.is_verified AS author_verified,
       avatar.updated_at AS author_avatar_updated_at
@@ -675,13 +675,14 @@ export async function handleStoriesRequest(
     const statements = [
       env.DB.prepare(`
         INSERT INTO stories (
-          story_uuid, author_account_uuid, story_kind, content_type,
-          content_envelope_json, thumbnail_envelope_json, caption_envelope_json,
-          audience_mode, byte_size, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          story_uuid, author_account_uuid, author_public_id_at_creation,
+          story_kind, content_type, content_envelope_json, thumbnail_envelope_json,
+          caption_envelope_json, audience_mode, byte_size, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         body.storyId as string,
         account.accountUuid,
+        account.publicId,
         kind,
         contentType,
         JSON.stringify(body.contentEnvelope),
