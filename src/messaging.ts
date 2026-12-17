@@ -1114,7 +1114,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }, 201);
   }
 
-  const groupInviteLinksMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/invite-links$/i);
+  const groupInviteLinksMatch = path.match(/^conversations\/([0-9a-f-]+)\/invite-links$/i);
   if (groupInviteLinksMatch && validUuid(groupInviteLinksMatch[1])) {
     const conversationId = groupInviteLinksMatch[1].toLowerCase();
     const creator = await env.DB.prepare(`
@@ -1192,7 +1192,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, inviteLinkId: linkId, inviteUrl, expiresAt, maxUses: 100 }, 201);
   }
 
-  const groupInviteLinkRevokeMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/invite-links\\/([0-9a-f-]+)$/i);
+  const groupInviteLinkRevokeMatch = path.match(/^conversations\/([0-9a-f-]+)\/invite-links\/([0-9a-f-]+)$/i);
   if (groupInviteLinkRevokeMatch && validUuid(groupInviteLinkRevokeMatch[1]) && validUuid(groupInviteLinkRevokeMatch[2])) {
     const conversationId = groupInviteLinkRevokeMatch[1].toLowerCase();
     const inviteLinkId = groupInviteLinkRevokeMatch[2].toLowerCase();
@@ -1213,7 +1213,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, inviteLinkId, revoked: true });
   }
 
-  const groupJoinRequestsMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/join-requests$/i);
+  const groupJoinRequestsMatch = path.match(/^conversations\/([0-9a-f-]+)\/join-requests$/i);
   if (groupJoinRequestsMatch && validUuid(groupJoinRequestsMatch[1])) {
     const conversationId = groupJoinRequestsMatch[1].toLowerCase();
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
@@ -1239,7 +1239,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ ok: true, conversationId, requests: rows.results });
   }
 
-  const groupJoinRequestDecisionMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/join-requests\\/([0-9a-f-]+)$/i);
+  const groupJoinRequestDecisionMatch = path.match(/^conversations\/([0-9a-f-]+)\/join-requests\/([0-9a-f-]+)$/i);
   if (groupJoinRequestDecisionMatch && validUuid(groupJoinRequestDecisionMatch[1]) && validUuid(groupJoinRequestDecisionMatch[2])) {
     const conversationId = groupJoinRequestDecisionMatch[1].toLowerCase();
     const requestId = groupJoinRequestDecisionMatch[2].toLowerCase();
