@@ -2690,12 +2690,12 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
       revokeButton.disabled = deviceManagementBusy;
       revokeButton.addEventListener("click", async () => {
         if (deviceManagementBusy || !window.confirm(
-          "Отозвать это устройство? Его сессия завершится, а доступ к новым MLS-доставкам будет закрыт.",
+          "Отозвать это устройство? Его сессия завершится, и оно потеряет доступ к перепискам аккаунта.",
         )) return;
         await revokeManagedDevice(device.id);
       });
       item.append(revokeButton);
-    } else if (device.revokedAt !== null && !device.isCurrentDevice && mlsGroupManager) {
+    } else if (device.revokedAt !== null && !device.isCurrentDevice && mlsGroupManager && !CLOUD_MESSAGE_MODE) {
       const retryButton = document.createElement("button");
       retryButton.type = "button";
       retryButton.className = "small-action device-mls-retry-button";
@@ -2771,8 +2771,10 @@ async function refreshDeviceManagement(): Promise<void> {
       device.revokedAt !== null && !device.isCurrentDevice
     );
     const automaticChecks: string[] = [];
-    for (const device of revokedDevices) {
-      automaticChecks.push(await attemptManagedDeviceMlsCleanup(device.id));
+    if (!CLOUD_MESSAGE_MODE) {
+      for (const device of revokedDevices) {
+        automaticChecks.push(await attemptManagedDeviceMlsCleanup(device.id));
+      }
     }
     if (deviceManagementStatus) {
       const inventorySummary = devices.length === 1
@@ -2820,7 +2822,9 @@ async function revokeManagedDevice(deviceId: string): Promise<void> {
       inventoryWarning = " Список устройств не удалось обновить: " + publicError(error) + ".";
     }
 
-    const cleanupSummary = await attemptManagedDeviceMlsCleanup(deviceId);
+    const cleanupSummary = CLOUD_MESSAGE_MODE
+      ? "Доступ к облачным перепискам на этом устройстве закрыт."
+      : await attemptManagedDeviceMlsCleanup(deviceId);
     if (deviceManagementStatus) {
       const revokedSummary = result.alreadyRevoked
         ? "Устройство уже отозвано на сервере; его авторизационная сессия завершена."
