@@ -365,7 +365,7 @@ async function decryptStoryAsset(
     keyId,
     {
       storyId: story.story_uuid,
-      authorAccountUuid: story.author_account_uuid,
+      authorPublicId: story.author_public_id,
       assetKind,
     },
     envelope,
@@ -490,9 +490,7 @@ export async function handleStoriesRequest(
         viewerCount: row.viewer_count === null ? null : Number(row.viewer_count),
         contentUrl: "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/content",
         thumbnailUrl: row.story_kind === "text" ? null :
-          row.story_kind === "photo"
-            ? "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/content"
-            : "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/thumbnail",
+          "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/thumbnail",
         captionUrl: Number(row.has_caption) === 1
           ? "/api/v1/stories/" + encodeURIComponent(String(row.story_uuid)) + "/caption"
           : null,
@@ -588,11 +586,11 @@ export async function handleStoriesRequest(
     if (!env.MESSAGE_ENCRYPTION_PRIVATE_KEY || !env.MESSAGE_ENCRYPTION_PUBLIC_KEY) {
       return json({ error: "story_encryption_unavailable", message: "Загрузка историй временно недоступна." }, 503);
     }
-    if (kind !== "video" && body.thumbnailEnvelope !== undefined && body.thumbnailEnvelope !== null) {
-      return json({ error: "unexpected_story_thumbnail", message: "Миниатюра используется только для видео." }, 400);
+    if (kind === "text" && body.thumbnailEnvelope !== undefined && body.thumbnailEnvelope !== null) {
+      return json({ error: "unexpected_story_thumbnail", message: "Текстовой истории миниатюра не нужна." }, 400);
     }
-    if (kind === "video" && !body.thumbnailEnvelope) {
-      return json({ error: "story_thumbnail_required", message: "Для видео нужна миниатюра первого кадра." }, 400);
+    if (kind !== "text" && !body.thumbnailEnvelope) {
+      return json({ error: "story_thumbnail_required", message: "Для фото и видео нужна миниатюра." }, 400);
     }
 
     let eligibleAudience: string[] = [];
@@ -615,7 +613,7 @@ export async function handleStoriesRequest(
       contentBytes = await decryptCloudMedia(
         env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
         keyId,
-        { storyId: body.storyId, authorAccountUuid: account.accountUuid, assetKind: "content" },
+        { storyId: body.storyId, authorPublicId: account.publicId, assetKind: "content" },
         body.contentEnvelope,
       );
       contentByteSize = contentBytes.byteLength;
@@ -633,7 +631,7 @@ export async function handleStoriesRequest(
         thumbnailBytes = await decryptCloudMedia(
           env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
           keyId,
-          { storyId: body.storyId, authorAccountUuid: account.accountUuid, assetKind: "thumbnail" },
+          { storyId: body.storyId, authorPublicId: account.publicId, assetKind: "thumbnail" },
           body.thumbnailEnvelope,
         );
         if (!hasJpegSignature(thumbnailBytes)) {
@@ -644,7 +642,7 @@ export async function handleStoriesRequest(
         captionBytes = await decryptCloudMedia(
           env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
           keyId,
-          { storyId: body.storyId, authorAccountUuid: account.accountUuid, assetKind: "caption" },
+          { storyId: body.storyId, authorPublicId: account.publicId, assetKind: "caption" },
           body.captionEnvelope,
         );
         if (!decodeStoryText(captionBytes, 500)) {
