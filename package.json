@@ -30,7 +30,8 @@
     "check:local-auth-e2e": "node scripts/test-local-worker-auth-e2e.mjs",
     "server:start": "tsx server/index.ts",
     "db:migrate:postgres": "tsx server/migrate-postgres.ts",
-    "db:import:d1": "tsx server/import-d1-export.ts"
+    "db:import:d1": "tsx server/import-d1-export.ts",
+    "stories:cleanup": "node scripts/cleanup-expired-stories.mjs"
   },
   "dependencies": {
     "@capacitor/android": "9.1.1",
