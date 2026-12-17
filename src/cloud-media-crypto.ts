@@ -1,12 +1,11 @@
 const ENCODER = new TextEncoder();
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEDIA_ALGORITHM = "RSA-OAEP-256+A256GCM";
 const MAX_MEDIA_BYTES = 6 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES = 256 * 1024;
 
 export interface CloudMediaContext {
   storyId: string;
-  authorAccountUuid: string;
+  authorPublicId: string;
   assetKind: "content" | "thumbnail" | "caption";
 }
 
@@ -48,7 +47,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 function validateContext(context: CloudMediaContext): void {
   if (!context ||
       !UUID_PATTERN.test(context.storyId) ||
-      !UUID_PATTERN.test(context.authorAccountUuid) ||
+      !(/^(?:1|[0-9]{9})$/u).test(context.authorPublicId) ||
       !["content", "thumbnail", "caption"].includes(context.assetKind)) {
     throw new Error("Invalid cloud-media context");
   }
@@ -60,7 +59,7 @@ function associatedData(context: CloudMediaContext): Uint8Array {
     "SKY-CLOUD-MEDIA",
     "v1",
     context.storyId.toLowerCase(),
-    context.authorAccountUuid.toLowerCase(),
+    context.authorPublicId,
     context.assetKind,
   ].join("\n"));
 }
