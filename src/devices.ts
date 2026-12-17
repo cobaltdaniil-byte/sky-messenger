@@ -118,8 +118,24 @@ export async function handleDeviceRequest(
 
   if (endpoint === "") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+
+    // Nginx sets X-Real-IP at the VDS edge. Do not trust arbitrary
+    // X-Forwarded-For values supplied by the browser.
+    const observedIp = request.headers.get("x-real-ip")?.trim() ?? "";
+    const clientIp = observedIp.split(",")[0]?.trim() ?? "";
+    if (account.deviceId && clientIp.length <= 64 && /^[0-9a-f:.]+$/i.test(clientIp)) {
+      await env.DB.prepare(`
+        UPDATE account_devices
+        SET ip_address = ?
+        WHERE account_uuid = ? AND device_uuid = ? AND revoked_at IS NULL
+      `).bind(clientIp, account.accountUuid, account.deviceId).run();
+    }
+
     const listed = await env.DB.prepare(`
-      SELECT device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at
+      SELECT
+        device_uuid, signing_key_fingerprint, created_at, last_seen_at, revoked_at,
+        device_label, browser_name, platform_name, timezone_name, ip_address,
+        location_latitude, location_longitude, location_updated_at
       FROM account_devices
       WHERE account_uuid = ?
       ORDER BY created_at DESC, device_uuid ASC
@@ -129,6 +145,14 @@ export async function handleDeviceRequest(
       created_at: number;
       last_seen_at: number;
       revoked_at: number | null;
+      device_label: string;
+      browser_name: string;
+      platform_name: string;
+      timezone_name: string;
+      ip_address: string | null;
+      location_latitude: number | null;
+      location_longitude: number | null;
+      location_updated_at: number | null;
     }>();
     return json({
       devices: (listed.results ?? []).map((device) => ({
@@ -138,8 +162,74 @@ export async function handleDeviceRequest(
         lastSeenAt: device.last_seen_at,
         revokedAt: device.revoked_at,
         isCurrentDevice: device.device_uuid === account.deviceId,
+        deviceName: device.device_label,
+        browser: device.browser_name,
+        platform: device.platform_name,
+        timezone: device.timezone_name,
+        ipAddress: device.ip_address,
+        locationLatitude: device.location_latitude,
+        locationLongitude: device.location_longitude,
+        locationUpdatedAt: device.location_updated_at,
       })),
     });
+  }
+
+  const metadataMatch = endpoint.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i);
+  if (metadataMatch) {
+    if (request.method !== "PATCH") return json({ error: "method_not_allowed" }, 405);
+    const deviceId = metadataMatch[1]!;
+    const body = await readJsonObject(request, 2048);
+    if (!body) return json({ error: "invalid_device_metadata" }, 400);
+    const allowedKeys = new Set(["name", "browser", "platform", "timezone", "latitude", "longitude"]);
+    if (Object.keys(body).some((key) => !allowedKeys.has(key))) {
+      return json({ error: "invalid_device_metadata" }, 400);
+    }
+
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    const addText = (key: string, column: string, maxLength: number): boolean => {
+      if (!Object.prototype.hasOwnProperty.call(body, key)) return true;
+      const value = body[key];
+      if (typeof value !== "string" || value.length > maxLength || /[\u0000-\u001f\u007f]/u.test(value)) {
+        return false;
+      }
+      assignments.push(column + " = ?");
+      values.push(value.trim());
+      return true;
+    };
+    if (!addText("name", "device_label", 80) ||
+        !addText("browser", "browser_name", 80) ||
+        !addText("platform", "platform_name", 80) ||
+        !addText("timezone", "timezone_name", 80)) {
+      return json({ error: "invalid_device_metadata" }, 400);
+    }
+
+    const hasLatitude = Object.prototype.hasOwnProperty.call(body, "latitude");
+    const hasLongitude = Object.prototype.hasOwnProperty.call(body, "longitude");
+    if (hasLatitude !== hasLongitude) return json({ error: "invalid_device_location" }, 400);
+    if (hasLatitude && hasLongitude) {
+      const latitude = body.latitude;
+      const longitude = body.longitude;
+      if (typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+          typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return json({ error: "invalid_device_location" }, 400);
+      }
+      assignments.push("location_latitude = ?", "location_longitude = ?", "location_updated_at = ?");
+      values.push(latitude, longitude, Date.now());
+    }
+    if (assignments.length === 0) return json({ error: "empty_device_metadata" }, 400);
+
+    const updated = await env.DB.prepare(
+      "UPDATE account_devices SET " + assignments.join(", ") +
+      " WHERE account_uuid = ? AND device_uuid = ? AND revoked_at IS NULL",
+    ).bind(...values, account.accountUuid, deviceId).run();
+    const saved = await env.DB.prepare(`
+      SELECT device_uuid FROM account_devices
+      WHERE account_uuid = ? AND device_uuid = ? AND revoked_at IS NULL
+    `).bind(account.accountUuid, deviceId).first<{ device_uuid: string }>();
+    if (!saved) return json({ error: "device_not_found" }, 404);
+    void updated;
+    return json({ ok: true, updated: true, deviceId });
   }
 
   const revokeMatch = endpoint.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})[/]revoke$/i);
