@@ -5,6 +5,14 @@ export interface ManagedDevice {
   lastSeenAt: number;
   revokedAt: number | null;
   isCurrentDevice: boolean;
+  deviceName?: string;
+  browser?: string;
+  platform?: string;
+  timezone?: string;
+  ipAddress?: string | null;
+  locationLatitude?: number | null;
+  locationLongitude?: number | null;
+  locationUpdatedAt?: number | null;
 }
 
 export interface DeviceRevocationResult {
@@ -54,6 +62,33 @@ function expectTimestamp(record: ApiRecord, key: string): number {
   return value;
 }
 
+function optionalString(record: ApiRecord, key: string): string | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректные сведения об устройстве.");
+  }
+  return value;
+}
+
+function optionalNullableString(record: ApiRecord, key: string): string | null | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) return value;
+  if (typeof value !== "string") {
+    throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректный IP-адрес устройства.");
+  }
+  return value;
+}
+
+function optionalNullableNumber(record: ApiRecord, key: string): number | null | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) return value;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректное местоположение устройства.");
+  }
+  return value;
+}
+
 function parseDevice(value: unknown): ManagedDevice {
   const device = asRecord(value);
   const revokedAt = device.revokedAt;
@@ -71,6 +106,14 @@ function parseDevice(value: unknown): ManagedDevice {
     lastSeenAt: expectTimestamp(device, "lastSeenAt"),
     revokedAt,
     isCurrentDevice: device.isCurrentDevice,
+    deviceName: optionalString(device, "deviceName"),
+    browser: optionalString(device, "browser"),
+    platform: optionalString(device, "platform"),
+    timezone: optionalString(device, "timezone"),
+    ipAddress: optionalNullableString(device, "ipAddress"),
+    locationLatitude: optionalNullableNumber(device, "locationLatitude"),
+    locationLongitude: optionalNullableNumber(device, "locationLongitude"),
+    locationUpdatedAt: optionalNullableNumber(device, "locationUpdatedAt"),
   };
 }
 
@@ -113,6 +156,39 @@ export function createDeviceManagementApi(fetcher: typeof fetch = fetch) {
         throw new DeviceManagementApiError(502, "invalid_response", "Сервер вернул некорректный список устройств.");
       }
       return body.devices.map(parseDevice);
+    },
+
+    async updateDevice(deviceId: string, changes: {
+      name?: string;
+      browser?: string;
+      platform?: string;
+      timezone?: string;
+      latitude?: number;
+      longitude?: number;
+    }): Promise<void> {
+      if (!DEVICE_ID_PATTERN.test(deviceId)) {
+        throw new DeviceManagementApiError(400, "invalid_device_id", "Идентификатор устройства некорректен.");
+      }
+      let response: Response;
+      try {
+        response = await fetcher(`/api/v1/devices/${deviceId}`, {
+          method: "PATCH",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(changes),
+        });
+      } catch {
+        throw new DeviceManagementApiError(0, "device_api_unavailable", "Не удалось сохранить сведения об устройстве. Проверь соединение.");
+      }
+      const body = await parseResponse(response);
+      if (body.ok !== true || body.updated !== true || body.deviceId !== deviceId) {
+        throw new DeviceManagementApiError(502, "invalid_response", "Сервер не подтвердил сохранение сведений об устройстве.");
+      }
     },
 
     async revokeDevice(deviceId: string): Promise<DeviceRevocationResult> {
