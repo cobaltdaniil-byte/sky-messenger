@@ -144,3 +144,14 @@ UX:
 - VDS deployment workflow `50107907745` succeeded for application commit `7f1742e0e1eadee6964e4518e2df92d7a61b0f78`. Verified PostgreSQL backup: `/var/backups/sky-messenger/pre-migration-20261217T165950Z-7f1742e.dump` (808534 bytes; SHA-256 `b51e1c42be84b685c7f6e0d4a27b9de56565b424da31fc12afa7a7a49d9acb27`). PostgreSQL schema: 40 migrations, 58 security triggers, 5 preserved accounts.
 - Deploy verification: `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed`, and `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
 - Full VDS Node regression workflow `50107907577` was still running when this checkpoint was written. Do not mark the complete regression suite as green until that run finishes.
+
+
+## 10. Полная тёмная тема для вторичных экранов — 17 декабря 2026 г.
+
+- В Graphite и других не-светлых палитрах согласованы цвета вкладок BotFather («Каталог», «Мои диалоги», BotFather), диалога BotFather, предупреждения об отсутствии E2EE, входящих/исходящих сообщений и поля ввода бота.
+- Согласованы фон и контраст текста заголовка диалога/группы, панели участников, истории звонков, жалобы на пользователя, меню действий профиля и диалогов профиля.
+- «+» и «↻» Stories сохранены. Отдельной кнопки «Обновить фон» в текущем интерфейсе нет; не удалялся существующий selector фона текста/подписи в редакторе историй.
+- Тест mobile layout дополнен DOM-фикстурами и computed-style assertions для перечисленных поверхностей в dark и graphite. Фикстура отправки теперь соответствует production ID mls-message-send.
+- Code/deploy commit: 71cbc68cd3882b8a1ad39aba20b03dee34244b69. VDS deployment run 50111646998 — SUCCESS; DEPLOYMENT_OK https://msg.cobaltinc.ru/, STATIC_CACHE_POLICY_OK, внешняя проверка TURN прошла. Проверены 40 PostgreSQL migrations, 58 triggers и 5 сохранённых аккаунтов; до deployment создан backup pre-migration-20261217T171729Z-71cbc68.dump (850662 bytes; SHA-256 4587d5a3b99407dfdbcff96903e3148e43e0f6ac779a7346fea2f59f3fcbf64b).
+- Validation run 50111646879 на этом commit выполняется в момент записи; до завершения не отмечать полный регрессионный набор как SUCCESS.
+
