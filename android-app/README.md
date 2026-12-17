@@ -11,11 +11,22 @@ The Android client is being migrated to a fully native Kotlin application.
 - Network requests are made by a native HTTPS client with Android's platform TLS validation.
 - Release signing remains tied to the existing protected SKY signing certificate. A replacement key must never be generated for an in-place update.
 
-## Current migration status
+## Current migration status — 17 December 2026
 
-The native launcher and server health check are the first foundation step only. It is **not yet a usable messenger**. OPAQUE registration/login, encrypted local storage, MLS state and message processing, native chat screens, calls, and notifications still require migration and interoperability testing.
+The native Kotlin application now has an implemented Cloud Chat path for existing direct and group conversations:
 
-Do not distribute this foundation build as an update to the user's installed messenger. Do not increment the release version or build a release APK until the native authentication and MLS paths and the data migration path have passed their acceptance tests.
+- Loads cloud-message encryption configuration from the deployed SKY VDS.
+- Encrypts each message before the request using AES-256-GCM and wraps the data key for the VDS with RSA-OAEP/SHA-256.
+- Sends only the encrypted envelope through the authenticated HTTPS API.
+- Loads server-synchronized history and read/delivery receipt counts.
+- Reads old authenticated local SQLCipher history only when the legacy database already exists; it does not initialize, reset or delete that store as part of opening a cloud conversation.
+
+Cloud Chats are not end-to-end encrypted: the VDS owns the RSA private key and decrypts message content for synchronization between devices. The app must not describe this as E2EE or a Secret Chat.
+
+This source integration is not yet validated on the Samsung Galaxy S24 FE. Current native CI must complete successfully before the new path is considered compile/test verified. Native group creation and membership-management UI, live updates/push, calls, and several other stages remain unfinished.
+
+Do not distribute this build as an update to the user's installed messenger. Do not create a release APK until CI, physical-device smoke tests and in-place signature/data-preservation checks have passed. The signed release APK remains stage 23 and must remain the last step.
+
 
 ## Build
 

@@ -134,3 +134,24 @@
 - Added a workflow pre-step that enables `/dev/kvm` permissions when the device is present. If KVM is unavailable, it explicitly exports `ANDROID_I_WANT_MY_TCG=yes`, which is required by Emulator 37.3+ for software TCG startup.
 - Stage 10 remains open until the disposable AndroidKeyStore instrumentation test actually runs and passes. A separate Galaxy S24 FE test with a new temporary device scope is still required. No live KeyPackage publish and no user identity/alias is touched.
 - This correction changes only native Android CI and its work log. No Web/PWA/desktop, VDS/server/API/database, DNS, production, `main`, user data or release APK changes. APK remains stage 23.
+
+
+## Telegram-style Cloud Chat conversion — 17 December 2026
+
+Owner direction: simplify ordinary SKY messages to account-scoped Cloud Chats. The server may decrypt messages for device synchronization; this must not be described as end-to-end encryption.
+
+Native implementation commits in native/android-kotlin-foundation-2026-12-14:
+- d86a54f0ff5b43d2d6c556b3b70e0526bc5feaa9 — added SkyCloudMessageCrypto using Android/JCA RSA-OAEP with SHA-256/MGF1-SHA256 and AES-256-GCM. Added tests for VDS-compatible decryption, AAD binding, invalid context/key IDs and maximum Unicode message size.
+- 854278d371c70ccf56249ffda0354a9cb7c47dd5 — added native HTTPS repository methods for cloud-message config, history, send and read receipts. API requests carry only the opaque encrypted envelope.
+- 3e0bc16a3a5071f8d74a295d1690a0d8609f2002 — switched the native conversation screen from MLS send/receive handshakes to the cloud-message API for direct and existing group conversations. The UI explains that the VDS decrypts messages for synchronization and Cloud Chats are not E2EE.
+- caabd42437e0ca5fa4c62474be256d6cead83d9a — added a read-only check for an existing legacy SQLCipher store. It does not create a directory/database, derive storage keys, or access AndroidKeyStore aliases.
+- 2df3600ff24e1edf985d0f7ead6848fbdfbb6c90 — added a local read-only history accessor; no network, ratchet changes or database writes.
+- 5da04db2fd88c64daffec2e17a55b0acae5139bc — merged authenticated local legacy history into the cloud conversation view, de-duplicating by client message ID and preserving chronological order.
+- ca3b0f83e5b38c09b741da288ca9887eae257039 — removed the user-facing MLS storage setup control from normal privacy settings; the old store and keys remain untouched.
+
+Validation state:
+- Native compile workflow run 50021998578 for a preceding source increment was cancelled by subsequent small commits before reaching Kotlin compilation. A fresh workflow for the current HEAD is required; do not mark the new cloud implementation CI-verified until it completes successfully.
+- No APK was packaged or signed, no app was installed or updated on the phone, no user account was used to send a live message, no AndroidKeyStore alias or SQLCipher file was deleted/rewritten, and no server/VDS/database/schema/production change was made from this native branch.
+- The backend/cloud API was separately deployed on the VDS from feature/vds-node-migration; backend validation included three-user direct/group browser E2E. Native Android still needs CI, a device smoke test on Samsung Galaxy S24 FE, and an in-place upgrade/data-preservation check.
+- Known limitation: legacy server-side MLS ciphertext that is not present in the phone's local SQLCipher history remains stored but cannot be decrypted by the cloud-message server. It is rendered as an archived/legacy entry rather than deleted. Group creation/member-management UI, native live-event refresh, calls, and final APK remain incomplete.
+- APK remains Stage 23 and must not be packaged before device/upgrade validation.
