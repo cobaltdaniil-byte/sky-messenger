@@ -14,14 +14,15 @@ test("SKY branding is consistent across the web app and PWA shell", () => {
   const sendMark = read("public/sky-send-dove-v17.svg");
   const serviceWorker = read("public/sw.js");
 
-  assert.match(html, /<title>SKY — мессенджер<\\/title>/u);
-  assert.match(html, /name="application-name" content="SKY"/u);
-  assert.match(html, /name="apple-mobile-web-app-title" content="SKY"/u);
-  assert.match(html, /href="\\/favicon.svg"/u);
-  assert.match(main, /sky-brand-mark\\.svg/u);
-  assert.match(main, /sky-send-dove-v17\\.svg\\?rev=18/u);
+  assert.ok(html.includes("<title>SKY — мессенджер</title>"));
+  assert.ok(html.includes('name="application-name" content="SKY"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-title" content="SKY"'));
+  assert.ok(html.includes('href="/favicon.svg"'));
+  assert.ok(main.includes("sky-brand-mark.svg"));
+  assert.ok(main.includes("sky-send-dove-v17.svg?rev=18"));
   assert.doesNotMatch(main, /KOBA/u);
   assert.doesNotMatch(localization, /KOBA/u);
+  assert.ok(!main.includes("sky-send-dove-v16.svg"));
 
   assert.equal(manifest.name, "SKY — защищённый мессенджер");
   assert.equal(manifest.short_name, "SKY");
@@ -32,13 +33,13 @@ test("SKY branding is consistent across the web app and PWA shell", () => {
       ["/icon-512.svg", "image/svg+xml"],
     ],
   );
-  assert.match(favicon, /sky-bg/u);
-  assert.match(brandMark, /aria-label="Голубь SKY"/u);
-  assert.match(sendMark, /aria-label="Голубь SKY"/u);
+  assert.ok(favicon.includes("sky-bg"));
+  assert.ok(brandMark.includes('aria-label="Голубь SKY"'));
+  assert.ok(sendMark.includes('aria-label="Голубь SKY"'));
 
-  assert.match(serviceWorker, /sky-static-v22/u);
+  assert.ok(serviceWorker.includes("sky-static-v22"));
   for (const asset of ["/icon-192.svg", "/icon-512.svg", "/sky-brand-mark.svg", "/sky-send-dove-v17.svg"]) {
     assert.ok(serviceWorker.includes(asset), "PWA cache should precache " + asset);
   }
-  assert.doesNotMatch(serviceWorker, /sky-send-dove-v16\\.svg/u);
+  assert.ok(!serviceWorker.includes("sky-send-dove-v16.svg"));
 });
