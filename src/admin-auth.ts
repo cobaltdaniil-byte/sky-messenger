@@ -450,7 +450,7 @@ async function finishAdminRegistration(request: Request, env: Env): Promise<Resp
       return fail(409, "invitation_already_used", "Приглашение уже использовано или истекло.");
     }
     const admin = await configured.db.prepare(`
-      SELECT admin_id, display_name, role
+      SELECT admin_id AS "adminId", display_name AS "displayName", role
       FROM admin_principals WHERE admin_id = ? AND disabled_at IS NULL
     `).bind(invite.admin_id).first<AuthenticatedAdmin>();
     if (!admin) return fail(409, "registration_conflict", "Не удалось завершить создание администратора.");
@@ -617,7 +617,7 @@ async function finishAdminLogin(request: Request, env: Env): Promise<Response> {
       return fail(503, "session_unavailable", "Не удалось создать защищённую сессию администратора.");
     }
     const admin = await configured.db.prepare(`
-      SELECT admin_id, display_name, role
+      SELECT admin_id AS "adminId", display_name AS "displayName", role
       FROM admin_principals
       WHERE admin_id = ? AND disabled_at IS NULL
     `).bind(challenge.admin_id).first<AuthenticatedAdmin>();
