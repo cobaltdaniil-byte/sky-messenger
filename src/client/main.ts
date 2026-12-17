@@ -7286,8 +7286,11 @@ async function sendCloudMessageFromComposer(): Promise<void> {
     submittedText,
   );
   await messagingApi.sendEncryptedMessage(conversationId, clientMessageId, envelope);
-  if (activeConversationId !== conversationId) return;
+  // Clear only the exact submitted text after the server confirms the write.
+  // The user may have switched chats while encryption/network I/O was pending;
+  // in that case never refresh or repaint the newly active conversation here.
   if (input.value === submittedText) input.value = "";
+  if (activeConversationId !== conversationId) return;
   setMlsMessageStatus("Сообщение отправлено. Доставляем собеседнику.");
   await refreshCloudMessages(conversationId);
   const conversation = loadedConversations.find((item) =>
