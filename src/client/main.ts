@@ -4786,6 +4786,70 @@ function renderOwnedBots(bots: OwnedBotEntry[]): void {
     appendText(card, "p", bot.description || "Без описания.", "bot-owned-description");
     appendText(card, "p", "ID: " + bot.botId + " · Лимит: " + bot.rateLimitPerMinute + " запросов/мин", "item-meta");
     if (bot.commands.length) appendText(card, "p", "Команды: " + bot.commands.map((command) => "/" + command).join(", "), "item-meta");
+
+    const editDetails = document.createElement("details");
+    editDetails.className = "bot-owned-edit-details";
+    const editSummary = appendText(editDetails, "summary", "Изменить профиль и команды");
+    editSummary.className = "bot-owned-edit-summary";
+    const editForm = document.createElement("form");
+    editForm.className = "bot-owned-edit-form";
+
+    const addEditField = (labelText: string, value: string, fieldType: "input" | "textarea", maxLength: number) => {
+      const label = document.createElement("label");
+      label.textContent = labelText;
+      const field = document.createElement(fieldType === "input" ? "input" : "textarea") as HTMLInputElement | HTMLTextAreaElement;
+      if (fieldType === "input") (field as HTMLInputElement).type = "text";
+      field.value = value;
+      field.maxLength = maxLength;
+      field.autocomplete = "off";
+      label.append(field);
+      editForm.append(label);
+      return field;
+    };
+
+    const editName = addEditField("Имя бота", bot.name, "input", 64) as HTMLInputElement;
+    editName.required = true;
+    const editUsername = addEditField("Username", bot.username, "input", 32) as HTMLInputElement;
+    editUsername.required = true;
+    editUsername.pattern = "[a-z][a-z0-9_]{0,28}bot";
+    const editDescription = addEditField("Описание", bot.description, "textarea", 500) as HTMLTextAreaElement;
+    editDescription.rows = 3;
+    const editCommands = addEditField("Команды через запятую", bot.commands.join(", "), "input", 1400) as HTMLInputElement;
+    editCommands.placeholder = "start, help, settings";
+    const editHint = appendText(editForm, "p",
+      "Username должен начинаться с латинской буквы и заканчиваться на bot. Команды — латиницей, до 32 символов каждая.",
+      "privacy-note");
+    editHint.setAttribute("aria-live", "polite");
+    const editSave = appendText(editForm, "button", "Сохранить изменения", "install-button") as HTMLButtonElement;
+    editSave.type = "submit";
+    editForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const commands = editCommands.value.split(",")
+        .map((command) => command.trim().replace(/^\\/+/, "").toLowerCase())
+        .filter(Boolean);
+      if (commands.length > 40 || commands.some((command) => !/^[a-z0-9_]{1,32}$/u.test(command))) {
+        editHint.textContent = "Проверь список команд: допустимо до 40 команд, каждая — латинские буквы, цифры и подчёркивание, до 32 символов.";
+        return;
+      }
+      editSave.disabled = true;
+      editHint.textContent = "Сохраняем изменения…";
+      try {
+        await botsApi.updateBot(bot.id, {
+          name: editName.value.trim(),
+          username: editUsername.value.trim().replace(/^@/u, "").toLowerCase(),
+          description: editDescription.value.trim(),
+          commands,
+        });
+        if (botOwnerStatus) botOwnerStatus.textContent = "Профиль и команды бота обновлены.";
+        await refreshBotSection();
+      } catch (error) {
+        editHint.textContent = publicError(error);
+        editSave.disabled = false;
+      }
+    });
+    editDetails.append(editForm);
+    card.append(editDetails);
+
     const actions = document.createElement("div");
     actions.className = "bot-owned-actions";
     if (bot.status !== "blocked") {
