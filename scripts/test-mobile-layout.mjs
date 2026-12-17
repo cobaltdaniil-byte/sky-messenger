@@ -43,11 +43,13 @@ assert.ok(serverSource.includes('relative.startsWith("assets/")') && serverSourc
   "stable public assets must be revalidated while hashed build assets may remain immutable");
 assert.ok(serverSource.includes('".svg": "image/svg+xml"'),
   "VDS must serve the vector dove with the correct SVG MIME type");
-assert.ok(stylesSource.includes("#mls-message-send.install-button.mls-send-button {") &&
-  stylesSource.includes("width: 42px;") && stylesSource.includes("height: 42px;"),
-  "send control must keep the compact reference-matched circular size");
-assert.ok(stylesSource.includes(':root[data-theme="dark"] #mls-message-send.install-button.mls-send-button'),
-  "dark theme must give the send control its glass-blue treatment");
+assert.ok(stylesSource.includes(".mls-message-form .mls-send-button.install-button {") &&
+  stylesSource.includes("width: 44px;") && stylesSource.includes("height: 44px;"),
+  "ordinary chat and BotFather must share the same 44px circular send control");
+assert.ok(stylesSource.includes(':root[data-theme="dark"] .mls-message-form .mls-send-button.install-button'),
+  "dark theme must give both send controls the same glass-blue treatment");
+assert.ok(stylesSource.includes(".bot-message-history {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 8px;"),
+  "incoming and outgoing bot messages must use one fixed vertical gap");
 assert.ok(appSource.includes('avatarWrap.className = "conversation-avatar-wrap"') &&
   appSource.includes('(avatarWrap ?? button).append(badge)'),
   "unread count must be attached to the avatar, not appended after the SKY ID");
@@ -155,7 +157,7 @@ const fixture = `<!doctype html>
               <p class="bot-trust-note">Этот чат не использует сквозное шифрование.</p>
               <div class="bot-command-shortcuts"></div>
               <div class="bot-message-history"><article class="bot-message"><p>Привет</p><small>BotFather</small></article><article class="bot-message is-mine"><p>Тест</p><small>Ты</small></article></div>
-              <form class="bot-message-form"></form>
+              <form class="mls-message-form bot-message-form"><button class="install-button mls-send-button" id="bot-message-send" type="button" aria-label="Отправить сообщение боту"><img class="mls-send-dove" src="/sky-send-dove-v16.svg" alt="" aria-hidden="true"></button></form>
             </section>
             <section class="sky-dialog-card" hidden><header class="sky-dialog-header"><h2>Профиль</h2></header><p class="sky-dialog-copy">Детали профиля</p></section>
             <section class="profile-dialog-card" hidden><header class="profile-dialog-header"><h2>Профиль</h2></header></section>
@@ -193,10 +195,12 @@ try {
       route.fulfill({ status: 200, contentType: "image/svg+xml", body: doveAsset }),
     );
     await page.setContent(fixture, { waitUntil: "domcontentloaded" });
-    await page.locator(".mls-send-dove").evaluate(async (image) => {
-      await image.decode();
-      if (!(image instanceof HTMLImageElement) || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
-        throw new Error("The official SKY dove did not decode as a complete image.");
+    await page.locator(".mls-send-dove").evaluateAll(async (images) => {
+      for (const image of images) {
+        await image.decode();
+        if (!(image instanceof HTMLImageElement) || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+          throw new Error("The official SKY dove did not decode as a complete image.");
+        }
       }
     });
     await page.addStyleTag({ content: css });
@@ -389,7 +393,8 @@ try {
         const themeReport = await page.evaluate((selectedTheme) => {
           document.documentElement.dataset.theme = selectedTheme;
           const history = document.querySelector("#message-history");
-          const send = document.querySelector(".mls-send-button");
+          const send = document.querySelector("#mls-message-send");
+          const botSend = document.querySelector("#bot-message-send");
           const background = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
           const color = (selector) => getComputedStyle(document.querySelector(selector)).color;
           return {
@@ -397,6 +402,12 @@ try {
             sendBackground: getComputedStyle(send).backgroundImage,
             dove: send.querySelector("img")?.getAttribute("src"),
             sendSize: Math.round(send.getBoundingClientRect().width),
+            botSendBackground: getComputedStyle(botSend).backgroundImage,
+            botSendDove: botSend.querySelector("img")?.getAttribute("src"),
+            botSendSize: Math.round(Number.parseFloat(getComputedStyle(botSend).width)),
+            botMessageGap: getComputedStyle(document.querySelector(".bot-message-history")).rowGap,
+            botIncomingAlign: getComputedStyle(document.querySelector(".bot-message-history .bot-message:not(.is-mine)")).alignSelf,
+            botOutgoingAlign: getComputedStyle(document.querySelector(".bot-message-history .bot-message.is-mine")).alignSelf,
             plusControls: {
               addContactBackground: background(".add-contact-button"),
               addContactBorder: getComputedStyle(document.querySelector(".add-contact-button")).borderTopWidth,
@@ -473,6 +484,20 @@ try {
         assert.ok(themeReport.sendBackground.includes("gradient"),
           `${theme} official send button has no themed surface at ${width}px`);
         assert.equal(themeReport.dove, "/sky-send-dove-v16.svg", "send button must retain the official dove");
+        assert.ok(themeReport.botSendBackground.includes("gradient"),
+          `${theme} BotFather send button must retain the shared blue treatment at ${width}px`);
+        assert.equal(themeReport.botSendBackground, themeReport.sendBackground,
+          `${theme} BotFather and ordinary chat send buttons must have identical surfaces at ${width}px`);
+        assert.equal(themeReport.botSendDove, themeReport.dove,
+          "BotFather must use the same official dove icon as ordinary chats");
+        assert.equal(themeReport.botSendSize, themeReport.sendSize || 44,
+          "BotFather send button must use the same 44px dimensions");
+        assert.equal(themeReport.botMessageGap, "8px",
+          "incoming and outgoing BotFather messages must have the same 8px vertical gap");
+        assert.equal(themeReport.botIncomingAlign, "flex-start",
+          "BotFather replies must align consistently to the left");
+        assert.equal(themeReport.botOutgoingAlign, "flex-end",
+          "user messages must align consistently to the right");
         if (mode === "open-chat") {
           assert.ok(themeReport.sendSize >= 44,
             `send button must remain touch-sized at ${width}px: ${JSON.stringify(themeReport)}`);

@@ -506,7 +506,8 @@ app.innerHTML = `
                     <div class="mls-message-actions">
                       <button class="install-button mls-send-button" id="bot-message-send" type="submit"
                         aria-label="Отправить сообщение боту">
-                        <span aria-hidden="true">➤</span><span class="visually-hidden">Отправить</span>
+                        <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" />
+                        <span class="visually-hidden">Отправить</span>
                       </button>
                     </div>
                   </form>

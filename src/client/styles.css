@@ -6093,9 +6093,9 @@ body.admin-portal .pwa-install-panel { display: none !important; }
 }
 
 
-/* Reference-matched compact SKY send button. Use the ID selector so generic
-   .install-button rules cannot stretch or flatten the circular control. */
-#mls-message-send.install-button.mls-send-button {
+/* Shared SKY send control: ordinary chats and BotFather use the same dove,
+   blue glass button, dimensions and disabled/hover states. */
+.mls-message-form .mls-send-button.install-button {
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -6116,8 +6116,8 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   line-height: normal;
   overflow: hidden;
 }
-#mls-message-send.install-button.mls-send-button::before { display: none; }
-#mls-message-send .mls-send-dove {
+.mls-message-form .mls-send-button.install-button::before { display: none; }
+.mls-message-form .mls-send-button .mls-send-dove {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -6130,31 +6130,31 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   transform: translate(-50%, -50%);
   filter: drop-shadow(0 1px 1px rgba(0,52,100,.22));
 }
-#mls-message-send.install-button.mls-send-button:disabled {
+.mls-message-form .mls-send-button.install-button:disabled {
   opacity: 1;
   cursor: not-allowed;
   background: radial-gradient(circle at 32% 24%, #74d6ff 0%, #27aef4 38%, #0784df 72%, #086bc1 100%);
 }
-#mls-message-send.install-button.mls-send-button:hover:not(:disabled) {
+.mls-message-form .mls-send-button.install-button:hover:not(:disabled) {
   background: radial-gradient(circle at 32% 24%, #8be0ff 0%, #37b9ff 38%, #0b91ed 72%, #0876d0 100%);
 }
-:root[data-theme="dark"] #mls-message-send.install-button.mls-send-button {
+:root[data-theme="dark"] .mls-message-form .mls-send-button.install-button {
   border: 1px solid rgba(222,247,255,.9);
   background: radial-gradient(circle at 33% 22%, #f1fcff 0%, #b6e8ff 19%, #68b4e1 47%, #276c9f 78%, #16456e 100%);
   box-shadow: 0 0 0 1px rgba(184,230,255,.18), 0 0 16px rgba(127,205,250,.52), inset 0 2px 5px rgba(255,255,255,.85), inset 0 -3px 6px rgba(4,29,55,.35);
 }
-:root[data-theme="dark"] #mls-message-send .mls-send-dove {
+:root[data-theme="dark"] .mls-message-form .mls-send-button .mls-send-dove {
   filter: drop-shadow(0 1px 2px rgba(6,26,47,.4));
 }
 @media (max-width: 760px) {
-  #mls-message-send.install-button.mls-send-button {
-    width: 42px;
-    min-width: 42px;
-    max-width: 42px;
-    height: 42px;
-    min-height: 42px;
+  .mls-message-form .mls-send-button.install-button {
+    width: 44px;
+    min-width: 44px;
+    max-width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
-  #mls-message-send .mls-send-dove { width: 31px; height: 31px; }
+  .mls-message-form .mls-send-button .mls-send-dove { width: 31px; height: 31px; }
 }
 
 
@@ -7161,7 +7161,10 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   line-height: 1.45;
 }
 .bot-message-history {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
   min-height: 0;
   max-height: none;
   padding: 14px 18px;
@@ -7170,6 +7173,7 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   display: grid;
   gap: 5px;
   width: fit-content;
+  margin: 0;
   max-width: min(78%, 560px);
   padding: 10px 13px;
   border: 1px solid #e0eaf0;
@@ -7180,11 +7184,12 @@ body.admin-portal .pwa-install-panel { display: none !important; }
   overflow-wrap: anywhere;
 }
 .bot-message.is-mine {
-  justify-self: end;
+  align-self: flex-end;
   border-color: #cce6f6;
   border-radius: 15px 15px 5px 15px;
   background: #dff1fc;
 }
+.bot-message:not(.is-mine) { align-self: flex-start; }
 .bot-message p {
   margin: 0;
   white-space: pre-wrap;
@@ -9189,7 +9194,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 
 
 /* Keep the primary send action comfortably touch-sized on every viewport. */
-#mls-message-send.install-button.mls-send-button {
+.mls-message-form .mls-send-button.install-button {
   width: 44px;
   min-width: 44px;
   max-width: 44px;
