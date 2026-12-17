@@ -132,3 +132,15 @@ UX:
 - PostgreSQL backup verified before DDL: `/var/backups/sky-messenger/pre-migration-20261217T161042Z-a1d0467.dump`, 807462 bytes; SHA-256 `4f39494a8732cb53239f4f8fe80fd953e970900b114bbf3813486b11eeb1bca9`.
 - PostgreSQL has 39 migrations and 5 preserved accounts; no D1 snapshot imported and no account/message reset.
 - VDS app restarted; authenticated TURN relay test passed; deploy log confirms `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+
+
+
+
+## 9. BotFather dialog and VDS publication — 17 December 2026
+
+- BotFather in «Боты → Каталог» opens as a dedicated chat surface. Commands: `/newbot`, `/mybots`, `/help`, `/cancel`. The guided creation flow asks for the display name, unique username, optional description, and access type.
+- Newly created bots default to private. Owners can explicitly select public access; public bots remain absent from the shared catalogue until an administrator publishes them. Private bots cannot be listed publicly.
+- The one-time token is shown in the BotFather conversation with a copy action. Bot API chats remain separate from ordinary user chats and preserve their disclosed non-E2EE boundary.
+- VDS deployment workflow `50107907745` succeeded for application commit `7f1742e0e1eadee6964e4518e2df92d7a61b0f78`. Verified PostgreSQL backup: `/var/backups/sky-messenger/pre-migration-20261217T165950Z-7f1742e.dump` (808534 bytes; SHA-256 `b51e1c42be84b685c7f6e0d4a27b9de56565b424da31fc12afa7a7a49d9acb27`). PostgreSQL schema: 40 migrations, 58 security triggers, 5 preserved accounts.
+- Deploy verification: `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed`, and `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Full VDS Node regression workflow `50107907577` was still running when this checkpoint was written. Do not mark the complete regression suite as green until that run finishes.
