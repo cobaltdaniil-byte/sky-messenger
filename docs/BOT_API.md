@@ -88,3 +88,6 @@ Keep `SKY_BOT_TOKEN` in the process environment or a secret manager. Never place
 
 
 The intended broader platform scope and remaining capability gaps are tracked in [BOT_PLATFORM_PARITY_PLAN.md](./BOT_PLATFORM_PARITY_PLAN.md). The user-facing web area now separates **Каталог / Мои диалоги / Мои боты**, but these navigation improvements do not imply that missing API capabilities (keyboards, media, webhooks, group bots, Mini Apps, inline mode and deep links) have already been implemented.
+
+
+Bot command names are also exposed as quick-insert chips in the user chat. This is only a command-entry aid: the current text transport does not yet support Telegram-style reply/inline keyboards or callback queries.

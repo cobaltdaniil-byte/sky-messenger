@@ -19,7 +19,7 @@ This is a working text/polling MVP, not Telegram Bot API parity.
 |---|---|---|
 | Discovery | Searchable catalogue, bot profile, avatar/about, command list, Start/restart | Catalogue exists; profile/search/avatar still incomplete |
 | Bot management | BotFather-style create, rename, username/about, command scope, privacy, token revoke/rotate, delete/archive, logs | Create/status/token/limited metadata update available; UX and lifecycle incomplete |
-| Bot chat | Slash-command menu, command suggestions, reply keyboards, inline keyboards, callback queries, edit/delete bot messages | Plain text only |
+| Bot chat | Slash-command menu, command suggestions, reply keyboards, inline keyboards, callback queries, edit/delete bot messages | Command quick-insert chips only; keyboards/callbacks/edit/delete not implemented |
 | Attachments | Photos, videos, documents, audio, voice, stickers, locations, contacts, files | Not implemented |
 | Delivery | Long polling and webhook delivery, retry/backoff, update offset, delivery diagnostics | Polling + ack; no webhook or operator diagnostics |
 | Deep links | `sky.me/<bot>?start=<payload>`, start payload validation and routing | Not implemented |

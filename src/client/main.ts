@@ -246,8 +246,8 @@ app.innerHTML = `
                 <p class="form-message bot-list-status" id="bot-list-status" role="status" aria-live="polite"></p>
                   <div class="main-view-heading">
                 <div>
-                  <h2>Чаты</h2>
-                  <p>Личные и групповые переписки</p>
+                  <h2 id="chat-list-title">Чаты</h2>
+                  <p id="chat-list-subtitle">Личные и групповые переписки</p>
                 </div>
                 <button class="add-contact-button" id="contact-add-open" type="button"
                   aria-label="Найти контакт по SKY ID" title="Добавить контакт">
@@ -470,6 +470,7 @@ app.innerHTML = `
                     <span class="bot-account-badge">БОТ</span>
                   </header>
                   <p class="bot-trust-note">Этот диалог не является сквозно зашифрованным. Текст хранится на сервере SKY и передаётся боту; его могут читать владелец бота и операторы сервиса с доступом к серверным данным. Не отправляй пароли, коды и личные секреты.</p>
+                  <div class="bot-command-shortcuts" id="bot-command-shortcuts" hidden aria-label="Команды бота"></div>
                   <div class="message-history bot-message-history" id="bot-message-history"
                     aria-live="polite" aria-label="Сообщения бота">
                     <p class="empty-state">Загружаем переписку…</p>
@@ -1269,6 +1270,10 @@ const mainSearchToggle = document.querySelector<HTMLButtonElement>("#main-search
 const unreadChatBadge = document.querySelector<HTMLElement>("#unread-chat-badge");
 const chatsNavButton = document.querySelector<HTMLButtonElement>('[data-main-nav="chats"]');
 const botRailButton = document.querySelector<HTMLButtonElement>("[data-rail-bots]");
+const contactAddOpenButton = document.querySelector<HTMLButtonElement>("#contact-add-open");
+const chatListTitle = document.querySelector<HTMLElement>("#chat-list-title");
+const chatListSubtitle = document.querySelector<HTMLElement>("#chat-list-subtitle");
+const botCommandShortcuts = document.querySelector<HTMLElement>("#bot-command-shortcuts");
 const storiesRailButton = document.querySelector<HTMLButtonElement>("[data-rail-stories]");
 const settingsSectionButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-target]")];
 const settingsSectionPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-section]")];
@@ -3502,6 +3507,19 @@ function syncBotViewNavigation(): void {
   if (botOwnerStudio) botOwnerStudio.hidden = activeChatCategory !== "bots" || activeBotView !== "manage";
   if (conversationList) conversationList.hidden = activeChatCategory === "bots" && activeBotView === "manage";
   if (botDirectoryNote) botDirectoryNote.hidden = activeChatCategory !== "bots" || activeBotView === "manage";
+  if (contactAddOpenButton) contactAddOpenButton.hidden = activeChatCategory === "bots";
+  if (chatListTitle && activeChatCategory === "bots") {
+    chatListTitle.textContent = activeBotView === "catalog" ? "Каталог ботов" : activeBotView === "chats" ? "Мои диалоги" : "Мои боты";
+  } else if (chatListTitle) {
+    chatListTitle.textContent = "Чаты";
+  }
+  if (chatListSubtitle && activeChatCategory === "bots") {
+    chatListSubtitle.textContent = activeBotView === "catalog"
+      ? "Найди бота и начни диалог"
+      : activeBotView === "chats" ? "Боты, с которыми ты уже общаешься" : "Создавай и настраивай своих ботов";
+  } else if (chatListSubtitle) {
+    chatListSubtitle.textContent = "Личные и групповые переписки";
+  }
 }
 function setActiveBotView(view: "catalog" | "chats" | "manage"): void {
   activeBotView = view;
@@ -4753,6 +4771,12 @@ async function refreshBotSection(): Promise<void> {
         description.textContent = bot.description;
         copy.append(description);
       }
+      if (bot.commands.length) {
+        const commandSummary = document.createElement("span");
+        commandSummary.className = "item-meta bot-command-summary";
+        commandSummary.textContent = bot.commands.slice(0, 4).map((command) => "/" + command).join("  ");
+        copy.append(commandSummary);
+      }
       button.append(avatarWrap, copy);
       conversationList.append(button);
     }
@@ -4824,6 +4848,26 @@ async function startBotConversation(botId: string): Promise<void> {
   }
 }
 
+function renderBotCommandShortcuts(commands: string[]): void {
+  if (!botCommandShortcuts) return;
+  botCommandShortcuts.replaceChildren();
+  for (const rawCommand of commands.slice(0, 16)) {
+    const command = rawCommand.trim().replace(/^\/+/, "");
+    if (!/^[a-zA-Z0-9_]{1,32}$/u.test(command)) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "bot-command-chip";
+    button.textContent = "/" + command;
+    button.addEventListener("click", () => {
+      if (!botMessageInput) return;
+      botMessageInput.value = "/" + command;
+      botMessageInput.focus();
+    });
+    botCommandShortcuts.append(button);
+  }
+  botCommandShortcuts.hidden = botCommandShortcuts.childElementCount === 0;
+}
+
 async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (!botConversationPreview || !botMessageHistory || !botConversationTitle) return;
   if (botMessagePollingTimer !== null) {
@@ -4839,6 +4883,9 @@ async function openBotConversation(chat: BotChatSummary): Promise<void> {
   if (chatEmptyPanel) chatEmptyPanel.hidden = true;
   messengerApp?.classList.add("has-open-conversation");
   botConversationTitle.textContent = chat.bot_name || "Бот SKY";
+  const botProfile = loadedBots.find((item) => item.botId === chat.bot_id) ??
+    loadedOwnedBots.find((item) => item.botId === chat.bot_id);
+  renderBotCommandShortcuts(botProfile?.commands ?? []);
   if (botConversationAvatar) {
     botConversationAvatar.textContent = "⌘";
     botConversationAvatar.setAttribute("aria-label", "Автоматизированный бот");
@@ -4996,8 +5043,8 @@ storiesRailButton?.addEventListener("click", () => {
   showMainView("chats");
   setActiveChatCategory("all");
   storiesRailActive = true;
-  storiesRailButton.classList.add("is-active");
-  storiesRailButton.setAttribute("aria-current", "page");
+  storiesRailButton?.classList.add("is-active");
+  storiesRailButton?.setAttribute("aria-current", "page");
   storiesPanel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 });
 groupCreateToggle?.addEventListener("click", () => {
@@ -7688,6 +7735,9 @@ groupInfoTrigger?.addEventListener("keydown", (event) => {
 conversationAvatar?.addEventListener("click", openActiveConversationProfile);
 
 profileAvatarChoose?.addEventListener("click", () => profileAvatarFile?.click());
+document.querySelectorAll<HTMLButtonElement>(".settings-photo-trigger").forEach((button) => {
+  button.addEventListener("click", () => profileAvatarFile?.click());
+});
 profileAvatarFile?.addEventListener("change", async () => {
   const file = profileAvatarFile.files?.[0];
   const publicId = activeAccountPublicId;

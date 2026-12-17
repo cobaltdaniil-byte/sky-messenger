@@ -8279,3 +8279,11 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .settings-notification-row button { grid-column:2; justify-self:start; }
   .bot-platform-tabs { margin-right:8px; margin-left:8px; }
 }
+
+.bot-command-shortcuts { display:flex; flex-wrap:wrap; gap:7px; padding:9px 14px; border-bottom:1px solid #e8f0f5; background:#fbfdff; }
+.bot-command-shortcuts[hidden] { display:none !important; }
+.bot-command-chip { min-height:32px; padding:6px 11px; border:1px solid #d5eaf5; border-radius:999px; color:#1686bf; background:#f0f9ff; cursor:pointer; font:inherit; font-size:.78rem; font-weight:750; }
+.bot-command-chip:hover { background:#e3f4ff; border-color:#9bd2ef; }
+.bot-command-summary { color:#3992bf; white-space:normal; overflow-wrap:anywhere; }
+:root[data-theme="dark"] .bot-command-shortcuts { border-color:#29465e; background:#112a43; }
+:root[data-theme="dark"] .bot-command-chip { color:#b6e4ff; border-color:#315a74; background:#183d58; }
