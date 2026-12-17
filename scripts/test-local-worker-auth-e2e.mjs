@@ -1780,8 +1780,16 @@ async function runThreeUserPwaMessagingE2E(
   }
 
   async function sendAndReceive(sender, receivers, text) {
-    await sender.locator("#mls-message-input").fill(text);
-    await sender.locator("#mls-message-send").click();
+    const composer = sender.locator("#mls-message-input");
+    const lines = text.split("\\n");
+    await composer.fill(lines[0] ?? "");
+    for (const line of lines.slice(1)) {
+      await composer.press("Shift+Enter");
+      await composer.type(line);
+    }
+    assert.equal(await composer.inputValue(), text,
+      "Shift+Enter must insert a newline without submitting the draft");
+    await composer.press("Enter");
     const senderArticle = sender.locator("#message-history article").filter({ hasText: text });
     await senderArticle.waitFor({ state: "visible", timeout: 20000 });
     await sender.waitForFunction(
@@ -2036,7 +2044,7 @@ async function runThreeUserPwaMessagingE2E(
       openConversation(pageB, directAB.conversationId),
     ]);
     stage.value = "exchange encrypted direct messages";
-    const directMessage = "PWA cloud direct message A to B";
+    const directMessage = "PWA cloud direct message A\\nto B";
     const directReply = "PWA cloud direct reply B to A";
     await sendAndReceive(pageA, [pageB], directMessage);
     await sendAndReceive(pageB, [pageA], directReply);
