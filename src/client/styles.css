@@ -8892,3 +8892,133 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 .botfather-catalog-entry { border: 1px solid var(--line); }
 .botfather-catalog-avatar { display: grid; place-items: center; font-weight: 800; }
 .admin-bot-visibility { display: block; margin-top: 6px; color: var(--muted); }
+
+
+/* Complete secondary-surface coverage for every non-light SKY palette.
+   Keep the same palette tokens on bot chats, groups, calls and profile/report UI. */
+:root[data-theme]:not([data-theme="light"]) .conversation-header,
+:root[data-theme]:not([data-theme="light"]) .bot-conversation-preview,
+:root[data-theme]:not([data-theme="light"]) .bot-message-form,
+:root[data-theme]:not([data-theme="light"]) .group-members-panel,
+:root[data-theme]:not([data-theme="light"]) #group-members-panel,
+:root[data-theme]:not([data-theme="light"]) .calls-history-panel,
+:root[data-theme]:not([data-theme="light"]) .user-report-panel,
+:root[data-theme]:not([data-theme="light"]) .sky-dialog-card,
+:root[data-theme]:not([data-theme="light"]) .profile-dialog-card,
+:root[data-theme]:not([data-theme="light"]) .profile-actions-menu {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-panel);
+  box-shadow: none;
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-directory-note,
+:root[data-theme]:not([data-theme="light"]) .bot-trust-note,
+:root[data-theme]:not([data-theme="light"]) .bot-command-shortcuts,
+:root[data-theme]:not([data-theme="light"]) .group-member-item,
+:root[data-theme]:not([data-theme="light"]) .group-join-request-item,
+:root[data-theme]:not([data-theme="light"]) .group-member-add-form,
+:root[data-theme]:not([data-theme="light"]) .group-create-status:not(:empty),
+:root[data-theme]:not([data-theme="light"]) .group-create-help:not(:empty),
+:root[data-theme]:not([data-theme="light"]) .call-history-item,
+:root[data-theme]:not([data-theme="light"]) .profile-actions-menu button {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-message {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-panel);
+  box-shadow: 0 3px 12px rgba(0,0,0,.12);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-message.is-mine {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-bubble);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-message small,
+:root[data-theme]:not([data-theme="light"]) .bot-trust-note,
+:root[data-theme]:not([data-theme="light"]) .bot-directory-note,
+:root[data-theme]:not([data-theme="light"]) .group-members-status,
+:root[data-theme]:not([data-theme="light"]) .group-invite-link-status,
+:root[data-theme]:not([data-theme="light"]) .group-join-requests-status,
+:root[data-theme]:not([data-theme="light"]) .calls-history-note,
+:root[data-theme]:not([data-theme="light"]) .call-history-outcome,
+:root[data-theme]:not([data-theme="light"]) .call-history-time,
+:root[data-theme]:not([data-theme="light"]) .user-report-panel > p,
+:root[data-theme]:not([data-theme="light"]) .user-report-form label,
+:root[data-theme]:not([data-theme="light"]) .profile-dialog-label,
+:root[data-theme]:not([data-theme="light"]) .profile-detail-caption,
+:root[data-theme]:not([data-theme="light"]) .sky-dialog-copy {
+  color: var(--muted);
+}
+
+:root[data-theme]:not([data-theme="light"]) .group-members-heading h4,
+:root[data-theme]:not([data-theme="light"]) .group-member-item strong,
+:root[data-theme]:not([data-theme="light"]) .group-join-request-item strong,
+:root[data-theme]:not([data-theme="light"]) .calls-history-panel h3,
+:root[data-theme]:not([data-theme="light"]) .user-report-panel h3,
+:root[data-theme]:not([data-theme="light"]) .sky-dialog-header h2,
+:root[data-theme]:not([data-theme="light"]) .profile-dialog-header h2 {
+  color: var(--ink);
+}
+
+:root[data-theme]:not([data-theme="light"]) .call-history-icon {
+  color: var(--sky);
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+
+:root[data-theme]:not([data-theme="light"]) .profile-actions-menu button:hover,
+:root[data-theme]:not([data-theme="light"]) .group-member-item:hover,
+:root[data-theme]:not([data-theme="light"]) .group-join-request-item:hover {
+  background: var(--theme-active);
+}
+
+:root[data-theme]:not([data-theme="light"]) .profile-menu-trigger,
+:root[data-theme]:not([data-theme="light"]) .dialog-close-button {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-soft);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-conversation-avatar {
+  color: var(--sky);
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-command-chip {
+  color: var(--sky);
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+
+:root[data-theme]:not([data-theme="light"]) .bot-command-chip:hover {
+  background: var(--theme-soft);
+  border-color: var(--sky);
+}
+
+/* Stories controls stay visible as a simple plus and a refresh action in dark palettes. */
+:root[data-theme]:not([data-theme="light"]) .stories-heading .stories-refresh {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .story-create,
+:root[data-theme]:not([data-theme="light"]) .story-bubble {
+  color: var(--muted);
+}
+:root[data-theme]:not([data-theme="light"]) .story-create-circle,
+:root[data-theme]:not([data-theme="light"]) .story-bubble-circle {
+  color: var(--sky);
+  border-color: var(--line);
+  background: var(--theme-active);
+}
+:root[data-theme]:not([data-theme="light"]) .story-create-plus {
+  color: var(--sky);
+}
