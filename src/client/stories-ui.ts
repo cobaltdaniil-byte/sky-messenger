@@ -303,6 +303,7 @@ export function mountStoriesUI(
         </label>
         <label id="story-text-background-label">Фон текстовой истории
           <select id="story-text-background">
+            <option value="none">Без фона</option>
             <option value="blue" selected>Голубой</option>
             <option value="violet">Фиолетовый</option>
             <option value="dark">Тёмный</option>
@@ -954,39 +955,54 @@ export function mountStoriesUI(
 
   function resetEditor(): void {
     revokePreview();
-    preview.replaceChildren(element("span", "", selectedKind === "text" ? "Текстовая история" : "Выбери фото или видео"));
     selectedFile = null;
     fileInput.value = "";
-    publishButton.disabled = selectedKind === "media";
+    cameraInput.value = "";
+    textInput.value = "";
+    captionInput.value = "";
+    photoFrame.value = "portrait";
+    photoFocusX.value = "50";
+    photoFocusY.value = "50";
+    captionPosition.value = "bottom";
+    captionSize.value = "normal";
+    textBackground.value = "none";
+    photoTools.hidden = true;
+    preview.replaceChildren(element("span", "", "Выбери фото или видео"));
+    preview.classList.remove("is-text");
+    delete preview.dataset.frame;
+    updatePresentationPreview();
+    publishButton.disabled = true;
   }
 
   composer.querySelector("[data-close-composer]")?.addEventListener("click", () => composer.close());
   for (const button of composer.querySelectorAll<HTMLButtonElement>("[data-story-kind]")) {
     button.addEventListener("click", () => setKind(button.dataset.storyKind === "text" ? "text" : "media"));
   }
-  textInput.addEventListener("input", () => {
-    const text = textInput.value.trim();
-    preview.replaceChildren(element("span", "story-editor-text-preview", text || "Твоя текстовая история"));
-    publishButton.disabled = !text;
-  });
-  audienceMode.addEventListener("change", renderSelectedAudience);
-  exclusionAddButton.addEventListener("click", () => void addExclusion());
+  cameraButton.addEventListener("click", () => cameraInput.click());
+  galleryButton.addEventListener("click", () => fileInput.click());
 
-  fileInput.addEventListener("change", () => {
-    const file = fileInput.files?.[0] ?? null;
+  function renderSelectedFile(file: File | null): void {
     selectedFile = file;
     revokePreview();
     preview.replaceChildren();
+    preview.classList.remove("is-text");
+    delete preview.dataset.frame;
+
     if (!file) {
+      photoTools.hidden = true;
       publishButton.disabled = true;
       preview.append(element("span", "", "Выбери фото или видео"));
       return;
     }
+
     if (file.type.startsWith("image/")) {
       previewUrl = safeObjectUrl(file);
       const image = element("img", "story-editor-image");
       image.src = previewUrl;
+      image.alt = "Предпросмотр кадра истории";
       preview.append(image);
+      photoTools.hidden = false;
+      updatePhotoCropPreview();
     } else if (file.type.startsWith("video/")) {
       previewUrl = safeObjectUrl(file);
       const video = element("video", "story-editor-image");
@@ -995,14 +1011,40 @@ export function mountStoriesUI(
       video.playsInline = true;
       video.controls = true;
       preview.append(video);
+      photoTools.hidden = true;
+      preview.dataset.frame = "original";
     } else {
+      photoTools.hidden = true;
       preview.append(element("span", "", "Этот тип файла не поддерживается"));
       publishButton.disabled = true;
       return;
     }
+    updatePresentationPreview();
     publishButton.disabled = false;
     setEditorStatus(file.name + " · " + Math.ceil(file.size / 1024) + " КБ");
+  }
+
+  fileInput.addEventListener("change", () => {
+    renderSelectedFile(fileInput.files?.[0] ?? null);
+    if (fileInput.files?.[0]) cameraInput.value = "";
   });
+  cameraInput.addEventListener("change", () => {
+    renderSelectedFile(cameraInput.files?.[0] ?? null);
+    if (cameraInput.files?.[0]) fileInput.value = "";
+  });
+
+  textInput.addEventListener("input", () => {
+    renderTextPreview();
+  });
+  captionInput.addEventListener("input", () => updatePresentationPreview());
+  captionPosition.addEventListener("change", () => updatePresentationPreview());
+  captionSize.addEventListener("change", () => updatePresentationPreview());
+  textBackground.addEventListener("change", () => updatePresentationPreview());
+  photoFrame.addEventListener("change", () => updatePhotoCropPreview());
+  photoFocusX.addEventListener("input", () => updatePhotoCropPreview());
+  photoFocusY.addEventListener("input", () => updatePhotoCropPreview());
+  audienceMode.addEventListener("change", renderSelectedAudience);
+  exclusionAddButton.addEventListener("click", () => void addExclusion());
 
   publishButton.addEventListener("click", async () => {
     if (!accountPublicId || publishButton.disabled) return;
@@ -1023,7 +1065,12 @@ export function mountStoriesUI(
       } else {
         if (!selectedFile) throw new Error("Сначала выбери фото или видео.");
         if (selectedFile.type.startsWith("image/")) {
-          const prepared = await preparePhoto(selectedFile);
+          const prepared = await preparePhoto(
+            selectedFile,
+            photoFrame.value as StoryPhotoFrame,
+            Number(photoFocusX.value),
+            Number(photoFocusY.value),
+          );
           kind = "photo";
           contentType = "image/jpeg";
           content = prepared.content;
@@ -1049,6 +1096,7 @@ export function mountStoriesUI(
         content: await bytesOf(content),
         thumbnail: thumbnail ? await bytesOf(thumbnail) : null,
         caption: captionInput.value.trim() || null,
+        presentation: currentPresentation(),
         audienceMode: audienceMode.value === "selected" ? "selected" : "contacts",
         ...(selectedIds ? { audiencePublicIds: selectedIds } : {}),
       });
