@@ -132,7 +132,7 @@ export const storiesApi = {
     if (!/^(?:1|[0-9]{9})$/u.test(input.authorPublicId)) {
       throw new Error("Не удалось подтвердить SKY ID автора истории.");
     }
-    const config: CloudMessageCryptoConfig = await messagingApi.cryptoConfig();
+    const config: CloudMessageCryptoConfig = await messagingApi.messageEncryptionConfig();
     const storyId = uuid();
     const contentEnvelope = await encryptCloudMedia(
       config.publicKey,
