@@ -736,6 +736,9 @@ export function mountStoriesUI(
   async function loadStoryContent(story: StoryEntry): Promise<void> {
     viewerContent.replaceChildren(element("span", "story-viewer-loading", "Загрузка…"));
     viewerCaption.textContent = "";
+    delete viewerCaption.dataset.position;
+    delete viewerCaption.dataset.size;
+    delete viewerCaption.dataset.background;
     viewerList.hidden = true;
     viewerList.replaceChildren();
     viewerOwnerActions.replaceChildren();
@@ -773,9 +776,22 @@ export function mountStoriesUI(
       } else {
         const text = await content.text();
         const textStory = element("div", "story-viewer-text", text);
+        textStory.dataset.position = caption?.position ?? "center";
+        textStory.dataset.size = caption?.size ?? "normal";
+        textStory.dataset.background = caption?.background ?? "blue";
         viewerContent.append(textStory);
       }
-      viewerCaption.textContent = caption ?? "";
+      if (story.kind === "text") {
+        viewerCaption.textContent = "";
+        delete viewerCaption.dataset.position;
+        delete viewerCaption.dataset.size;
+        delete viewerCaption.dataset.background;
+      } else {
+        viewerCaption.textContent = caption?.text ?? "";
+        viewerCaption.dataset.position = caption?.position ?? "bottom";
+        viewerCaption.dataset.size = caption?.size ?? "normal";
+        viewerCaption.dataset.background = caption?.background ?? "none";
+      }
       const own = story.authorPublicId === accountPublicId;
       viewerReplyForm.hidden = own;
       if (!own) {
