@@ -1,4 +1,5 @@
 import "./styles.css";
+import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
 // [deploy-vds] Publish the CI-verified Stories, Settings and Bot navigation UI.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
@@ -13,6 +14,8 @@ function readSavedSkyTheme(): SkyTheme {
   }
 }
 document.documentElement.dataset.theme = readSavedSkyTheme();
+let activeSkyLanguage: SkyLanguage = getSavedSkyLanguage();
+applySkyLanguage(activeSkyLanguage);
 
 import {
   adminConsoleApi,
@@ -232,14 +235,14 @@ app.innerHTML = `
                 </section>
                 
                 <nav class="chat-category-tabs" id="chat-category-tabs" aria-label="Категории переписок">
-                <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true">Общие</button>
-                <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы">Группы</button>
-                <button class="chat-category" type="button" data-chat-category="bots">Боты</button>
+                <button class="chat-category is-active" type="button" data-chat-category="all" aria-current="true" data-i18n="category.all">Общие</button>
+                <button class="chat-category" type="button" data-chat-category="groups" disabled aria-label="Группы — ожидается настройка тестовой базы" data-i18n="category.groups">Группы</button>
+                <button class="chat-category" type="button" data-chat-category="bots" data-i18n="category.bots">Боты</button>
                 </nav>
                 <nav class="bot-platform-tabs" id="bot-platform-tabs" aria-label="Разделы ботов" hidden>
-                  <button class="bot-platform-tab is-active" type="button" data-bot-view="catalog" aria-pressed="true">Каталог</button>
-                  <button class="bot-platform-tab" type="button" data-bot-view="chats" aria-pressed="false">Мои диалоги</button>
-                  <button class="bot-platform-tab" type="button" data-bot-view="manage" aria-pressed="false">Мои боты</button>
+                  <button class="bot-platform-tab is-active" type="button" data-bot-view="catalog" aria-pressed="true" data-i18n="bot.catalog">Каталог</button>
+                  <button class="bot-platform-tab" type="button" data-bot-view="chats" aria-pressed="false" data-i18n="bot.chats">Мои диалоги</button>
+                  <button class="bot-platform-tab" type="button" data-bot-view="manage" aria-pressed="false" data-i18n="bot.father">BotFather</button>
                 </nav>
                 <p class="bot-directory-note" id="bot-directory-note" hidden>
                   Бот-чаты не используют сквозное шифрование: текст хранится на сервере SKY и доступен боту, его владельцу и операторам сервиса с доступом к серверным данным.
@@ -247,8 +250,8 @@ app.innerHTML = `
                 <p class="form-message bot-list-status" id="bot-list-status" role="status" aria-live="polite"></p>
                   <div class="main-view-heading">
                 <div>
-                  <h2 id="chat-list-title">Чаты</h2>
-                  <p id="chat-list-subtitle">Личные и групповые переписки</p>
+                  <h2 id="chat-list-title" data-i18n="chatList.title">Чаты</h2>
+                  <p id="chat-list-subtitle" data-i18n="chatList.subtitle">Личные и групповые переписки</p>
                 </div>
                 <button class="add-contact-button" id="contact-add-open" type="button"
                   aria-label="Найти контакт по SKY ID" title="Добавить контакт">
@@ -291,9 +294,9 @@ app.innerHTML = `
               <section class="bot-owner-studio" id="bot-owner-studio" hidden aria-label="Управление моими ботами">
                 <div class="bot-studio-heading">
                   <div>
-                    <p class="eyebrow">BOTFATHER SKY</p>
-                    <h3>Мои боты</h3>
-                    <p>Создавай ботов, получай токен и подключай собственную программу через Bot API.</p>
+                    <p class="eyebrow">ОФИЦИАЛЬНЫЙ ПОМОЩНИК SKY</p>
+                    <h3>BotFather <span class="botfather-verified-badge" role="img" aria-label="Официальный проверенный BotFather SKY" title="Официальный BotFather SKY">✓</span></h3>
+                    <p>Здесь можно создавать ботов, менять их профиль, команды и получать токен для подключения через Bot API.</p>
                   </div>
                 </div>
                 <form class="bot-create-form" id="bot-create-form">
@@ -548,15 +551,15 @@ app.innerHTML = `
 
             
 <section class="main-view settings-view" id="main-view-profile" data-main-view="profile" hidden>
-  <div class="profile-heading"><div><p class="eyebrow">ПРОФИЛЬ И ПАРАМЕТРЫ</p><h2 id="account-heading">Настройки</h2><p class="section-copy" id="account-copy">Управляй профилем, чатами и безопасностью SKY.</p></div></div>
+  <div class="profile-heading"><div><p class="eyebrow">ПРОФИЛЬ И ПАРАМЕТРЫ</p><h2 id="account-heading">Настройки</h2><p class="section-copy" id="account-copy">Управляй профилем, темами и безопасностью SKY.</p></div></div>
   <nav class="settings-nav" aria-label="Разделы настроек" role="tablist">
-    <button class="settings-nav-item is-active" type="button" role="tab" aria-selected="true" aria-controls="settings-section-account" data-settings-target="account"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span><span>Аккаунт</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-chats" data-settings-target="chats"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span><span>Чаты</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-privacy" data-settings-target="privacy"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><span>Конфиденциальность</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-notifications" data-settings-target="notifications"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></svg></span><span>Уведомления</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-storage" data-settings-target="storage"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg></span><span>Данные и память</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-devices" data-settings-target="devices"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span>Устройства</span></button>
-    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-language" data-settings-target="language"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><span>Язык</span></button>
+    <button class="settings-nav-item is-active" type="button" role="tab" aria-selected="true" aria-controls="settings-section-account" data-settings-target="account"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span><span data-i18n="settings.account">Аккаунт</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-chats" data-settings-target="chats"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span><span data-i18n="settings.themes">Темы</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-privacy" data-settings-target="privacy"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><span data-i18n="settings.privacy">Конфиденциальность</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-notifications" data-settings-target="notifications"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></svg></span><span data-i18n="settings.notifications">Уведомления</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-storage" data-settings-target="storage"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg></span><span data-i18n="settings.storage">Данные и память</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-devices" data-settings-target="devices"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span data-i18n="settings.devices">Устройства</span></button>
+    <button class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="settings-section-language" data-settings-target="language"><span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><span data-i18n="settings.language">Язык</span></button>
   </nav>
   <section class="settings-page" id="settings-section-account" data-settings-section="account" role="tabpanel">
 <section class="profile-avatar-panel settings-profile-hero" id="profile-avatar-panel" aria-label="Мой профиль">
@@ -587,11 +590,11 @@ app.innerHTML = `
                 </div>
                 <button class="text-button settings-logout-button" id="logout-button" type="button">Выйти из аккаунта на этом устройстве</button>
               </section></section>
-  <section class="settings-page" id="settings-section-chats" data-settings-section="chats" role="tabpanel" hidden><div class="settings-page-intro"><h3>Настройки чатов</h3><p>Оформление применяется ко всему мессенджеру, включая переписки.</p></div><section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+  <section class="settings-page" id="settings-section-chats" data-settings-section="chats" role="tabpanel" hidden><div class="settings-page-intro"><h3 data-i18n="themes.heading">Настройки тем</h3><p data-i18n="themes.description">Оформление применяется ко всему мессенджеру, включая переписки.</p></div><section class="settings-theme-panel" aria-labelledby="settings-theme-title">
                 <div class="settings-section-heading">
                   <div>
-                    <h3 id="settings-theme-title">Оформление</h3>
-                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                    <h3 id="settings-theme-title" data-i18n="themes.title">Оформление</h3>
+                    <p data-i18n="themes.help">Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
                   </div>
                 </div>
                 <div class="settings-theme-options" role="group" aria-label="Тема приложения">
@@ -662,9 +665,18 @@ app.innerHTML = `
                 </div>
               </section></section>
   <section class="settings-page" id="settings-section-language" data-settings-section="language" role="tabpanel" hidden>
-    <section class="settings-info-panel settings-language-panel"><div class="settings-section-heading"><div><h3>Язык приложения</h3><p>Язык интерфейса SKY.</p></div></div>
-      <div class="settings-language-current"><span class="settings-language-flag" aria-hidden="true">А</span><div><strong>Русский</strong><p>Текущий язык приложения</p></div><span class="settings-language-check" aria-label="Выбран">✓</span></div>
-      <p class="privacy-note">Другие языки появятся после полной локализации интерфейса.</p>
+    <section class="settings-info-panel settings-language-panel">
+      <div class="settings-section-heading"><div><h3 data-i18n="language.title">Язык приложения</h3><p data-i18n="language.description">Выбери язык интерфейса SKY.</p></div></div>
+      <label class="settings-language-control" for="settings-language-select">
+        <span class="settings-language-flag" aria-hidden="true">文</span>
+        <span class="settings-language-label">Язык интерфейса</span>
+        <select id="settings-language-select" aria-label="Язык интерфейса SKY">
+          <option value="ru">Русский</option><option value="en">English</option>
+          <option value="de">Deutsch</option><option value="tr">Türkçe</option>
+          <option value="zh">中文（简体）</option>
+        </select>
+      </label>
+      <p class="privacy-note" data-i18n="language.note">Навигация и основные разделы настроек переведены. Остальные экраны будут локализованы постепенно.</p>
     </section>
   </section>
 </section>
@@ -834,38 +846,34 @@ app.innerHTML = `
               </svg>
               <strong>SKY</strong>
             </div>
-            <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты">
+            <button class="bottom-nav-item is-active" type="button" data-main-nav="chats" aria-current="page" aria-label="Чаты" data-i18n-aria-label="nav.chats">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2Z"/></svg></span>
-              <span>Чаты</span>
+              <span data-i18n="nav.chats">Чаты</span>
               <span class="nav-unread-badge" id="unread-chat-badge" hidden></span>
             </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="profile" aria-label="Настройки">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54A.49.49 0 0 0 13.88 2h-3.84a.49.49 0 0 0-.49.42L9.19 4.96a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.64 8.48a.5.5 0 0 0 .12.64L4.79 10.7a6.9 6.9 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.5.39 1.04.71 1.63.94l.36 2.54a.49.49 0 0 0 .49.42h3.84a.49.49 0 0 0 .49-.42l.36-2.54c.59-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/></svg></span>
-              <span>Настройки</span>
-            </button>
-            <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы">
+            <button class="bottom-nav-item rail-groups-button" type="button" data-rail-groups disabled aria-label="Группы" data-i18n-aria-label="nav.groups">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
-              <span>Группы</span>
+              <span data-i18n="nav.groups">Группы</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="calls" aria-label="Звонки">
+            <button class="bottom-nav-item" type="button" data-main-nav="calls" aria-label="Звонки" data-i18n-aria-label="nav.calls">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.8a15 15 0 0 0 4.7 4.7L15 13l5 2v4a2 2 0 0 1-2.2 2A17.8 17.8 0 0 1 3 6.2 2 2 0 0 1 5 4Z"/></svg></span>
-              <span>Звонки</span>
+              <span data-i18n="nav.calls">Звонки</span>
             </button>
-            <button class="bottom-nav-item rail-stories-button" type="button" data-rail-stories aria-label="Истории" title="Открыть истории">
-              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></span>
-              <span>Истории</span>
-            </button>
-            <button class="bottom-nav-item rail-bots-button" type="button" data-rail-bots aria-label="Боты" title="Открыть каталог ботов">
+            <button class="bottom-nav-item rail-bots-button" type="button" data-rail-bots aria-label="Боты" title="Открыть каталог ботов" data-i18n-aria-label="nav.bots">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></span>
-              <span>Боты</span>
+              <span data-i18n="nav.bots">Боты</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты">
+            <button class="bottom-nav-item" type="button" data-main-nav="contacts" aria-label="Контакты" data-i18n-aria-label="nav.contacts">
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 15a5 5 0 0 1 3.5 4.7"/></svg></span>
-              <span>Контакты</span>
+              <span data-i18n="nav.contacts">Контакты</span>
             </button>
             <button class="bottom-nav-item admin-nav-item" type="button" data-main-nav="admin" aria-label="Админ-панель" hidden>
               <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
               <span>Админка</span>
+            </button>
+            <button class="bottom-nav-item settings-nav-bottom" type="button" data-main-nav="profile" aria-label="Настройки" data-i18n-aria-label="nav.settings">
+              <span class="bottom-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54A.49.49 0 0 0 13.88 2h-3.84a.49.49 0 0 0-.49.42L9.19 4.96a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.64 8.48a.5.5 0 0 0 .12.64L4.79 10.7a6.9 6.9 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.5.39 1.04.71 1.63.94l.36 2.54a.49.49 0 0 0 .49.42h3.84a.49.49 0 0 0 .49-.42l.36-2.54c.59-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/></svg></span>
+              <span data-i18n="nav.settings">Настройки</span>
             </button>
           </nav>
         </div>
@@ -1274,15 +1282,15 @@ const botRailButton = document.querySelector<HTMLButtonElement>("[data-rail-bots
 const chatListTitle = document.querySelector<HTMLElement>("#chat-list-title");
 const chatListSubtitle = document.querySelector<HTMLElement>("#chat-list-subtitle");
 const botCommandShortcuts = document.querySelector<HTMLElement>("#bot-command-shortcuts");
-const storiesRailButton = document.querySelector<HTMLButtonElement>("[data-rail-stories]");
 const settingsSectionButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-target]")];
 const settingsSectionPanels = [...document.querySelectorAll<HTMLElement>("[data-settings-section]")];
 const settingsNotificationButton = document.querySelector<HTMLButtonElement>("#settings-notification-enable");
 const settingsNotificationStatus = document.querySelector<HTMLElement>("#settings-notification-status");
+const settingsLanguageSelect = document.querySelector<HTMLSelectElement>("#settings-language-select");
+if (settingsLanguageSelect) settingsLanguageSelect.value = activeSkyLanguage;
 const botPlatformTabs = document.querySelector<HTMLElement>("#bot-platform-tabs");
 const botViewButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-bot-view]")];
 let activeBotView: "catalog" | "chats" | "manage" = "catalog";
-let storiesRailActive = false;
 let activeChatCategory: "all" | "groups" | "bots" = "all";
 const mainNavButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-main-nav]")];
 const mainViewPanels = [...document.querySelectorAll<HTMLElement>("[data-main-view]")];
@@ -1779,9 +1787,6 @@ function syncSettingsNotificationStatus(): void {
   settingsNotificationStatus.textContent = permission === "granted" ? "Браузер разрешил SKY показывать уведомления." : permission === "denied" ? "Уведомления запрещены в настройках браузера." : "Разрешение ещё не запрошено.";
 }
 function showMainView(name: MainViewName): void {
-  storiesRailActive = false;
-  storiesRailButton?.classList.remove("is-active");
-  storiesRailButton?.removeAttribute("aria-current");
   if (name === "profile") showSettingsSection("account");
   if (name !== "chats") setMainSearchOpen(false);
   const activePanel = mainViewPanels.find((panel) => panel.dataset.mainView === name) ?? null;
@@ -1807,7 +1812,6 @@ function showMainView(name: MainViewName): void {
   }
   const botsActive = name === "chats" && activeChatCategory === "bots";
   botRailButton?.classList.toggle("is-active", botsActive);
-  storiesRailButton?.classList.toggle("is-active", name === "chats" && storiesRailActive);
   if (botsActive) botRailButton?.setAttribute("aria-current", "page");
   else botRailButton?.removeAttribute("aria-current");
   if (storiesPanel) storiesPanel.hidden = name !== "chats";
@@ -1887,7 +1891,7 @@ function showAccount(name: string, id: string, message: string, role: "owner" | 
   if (recoveryRoot) recoveryRoot.hidden = true;
 
   if (accountPanel) accountPanel.hidden = false;
-  if (accountHeading) accountHeading.textContent = "Настройки";
+  if (accountHeading) accountHeading.textContent = translateSkyText("settings.title", activeSkyLanguage);
   if (accountCopy) {
     accountCopy.replaceChildren(document.createTextNode(`${name} · SKY ID ${id} · Управляй данными аккаунта и его защитой.`));
     if (verified) accountCopy.append(createVerifiedBadge());
@@ -2763,6 +2767,30 @@ function formatDeviceTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
+function detectDeviceBrowser(): string {
+  const ua = navigator.userAgent;
+  if (/YaBrowser\\//iu.test(ua)) return "Yandex Browser";
+  if (/EdgA?\\//iu.test(ua) || /EdgiOS\\//iu.test(ua)) return "Microsoft Edge";
+  if (/SamsungBrowser\\//iu.test(ua)) return "Samsung Internet";
+  if (/OPR\\//iu.test(ua)) return "Opera";
+  if (/Firefox\\//iu.test(ua)) return "Firefox";
+  if (/Chrome\\//iu.test(ua) && !/Chromium\\//iu.test(ua)) return "Google Chrome";
+  if (/Safari\\//iu.test(ua) && /Version\\//iu.test(ua)) return "Safari";
+  return "Браузер не определён";
+}
+
+function detectDevicePlatform(): string {
+  const ua = navigator.userAgent;
+  const platform = navigator.platform || "";
+  if (/Android/iu.test(ua)) return "Android";
+  if (/iPhone|iPad|iPod/iu.test(ua) || /iPhone|iPad|iPod/iu.test(platform)) return "iOS / iPadOS";
+  if (/Windows/iu.test(ua) || /^Win/iu.test(platform)) return "Windows";
+  if (/Mac OS X|Macintosh/iu.test(ua) || /^Mac/iu.test(platform)) return "macOS";
+  if (/CrOS/iu.test(ua)) return "ChromeOS";
+  if (/Linux/iu.test(ua) || /^Linux/iu.test(platform)) return "Linux";
+  return platform || "Платформа не определена";
+}
+
 function renderManagedDevices(devices: ManagedDevice[]): void {
   if (!deviceManagementList) return;
   deviceManagementList.replaceChildren();
@@ -2774,7 +2802,14 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
     return;
   }
 
-  for (const device of devices) {
+  const orderedDevices = [...devices].sort((left, right) => {
+    if (left.isCurrentDevice !== right.isCurrentDevice) return left.isCurrentDevice ? -1 : 1;
+    const leftRevoked = left.revokedAt !== null;
+    const rightRevoked = right.revokedAt !== null;
+    if (leftRevoked !== rightRevoked) return leftRevoked ? 1 : -1;
+    return right.lastSeenAt - left.lastSeenAt;
+  });
+  for (const device of orderedDevices) {
     const item = document.createElement("article");
     item.className = "messenger-item device-item";
     item.dataset.deviceId = device.id;
@@ -2783,7 +2818,9 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
     const heading = document.createElement("div");
     heading.className = "device-item-heading";
     const title = document.createElement("strong");
-    title.textContent = device.isCurrentDevice ? "Это текущее устройство" : "Устройство аккаунта";
+    title.textContent = device.deviceName?.trim() ||
+      [device.platform, device.browser].filter((value) => Boolean(value)).join(" · ") ||
+      (device.isCurrentDevice ? "Текущее устройство" : "Устройство аккаунта");
     heading.append(title);
 
     const state = document.createElement("span");
@@ -2800,6 +2837,96 @@ function renderManagedDevices(devices: ManagedDevice[]): void {
     }
     heading.append(state);
     item.append(heading);
+
+    const addDeviceMeta = (label: string, value: string): void => {
+      const row = document.createElement("span");
+      row.className = "item-meta device-detail";
+      row.textContent = label + ": " + value;
+      item.append(row);
+    };
+    addDeviceMeta("Браузер", device.browser || "пока не определён");
+    addDeviceMeta("Компьютер / платформа", device.platform || "пока не определена");
+    addDeviceMeta("Часовой пояс", device.timezone || "не передан");
+    addDeviceMeta("IP (виден серверу)", device.ipAddress || "появится при следующем открытии раздела на этом устройстве");
+    if (typeof device.locationLatitude === "number" && typeof device.locationLongitude === "number") {
+      const locationText = device.locationLatitude.toFixed(4) + ", " + device.locationLongitude.toFixed(4) +
+        (device.locationUpdatedAt ? " · " + formatDeviceTimestamp(device.locationUpdatedAt) : "");
+      addDeviceMeta("Местоположение (GPS, с разрешения)", locationText);
+    } else {
+      addDeviceMeta("Физическое местоположение", "не предоставлено");
+    }
+
+    if (device.revokedAt === null) {
+      const nameForm = document.createElement("form");
+      nameForm.className = "device-name-form";
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.maxLength = 80;
+      nameInput.autocomplete = "off";
+      nameInput.className = "device-name-input";
+      nameInput.placeholder = "Например, Рабочий ноутбук";
+      nameInput.setAttribute("aria-label", "Имя устройства");
+      nameInput.value = device.deviceName ?? "";
+      const nameSave = document.createElement("button");
+      nameSave.type = "submit";
+      nameSave.className = "small-action";
+      nameSave.textContent = "Сохранить имя";
+      nameForm.append(nameInput, nameSave);
+      nameForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        nameSave.disabled = true;
+        try {
+          await deviceManagementApi.updateDevice(device.id, { name: nameInput.value.trim() });
+          if (deviceManagementStatus) deviceManagementStatus.textContent = "Имя устройства сохранено.";
+          await refreshDeviceManagement();
+        } catch (error) {
+          if (deviceManagementStatus) deviceManagementStatus.textContent = publicError(error);
+        } finally {
+          nameSave.disabled = false;
+        }
+      });
+      item.append(nameForm);
+    }
+
+    if (device.isCurrentDevice && device.revokedAt === null) {
+      const locationButton = document.createElement("button");
+      locationButton.type = "button";
+      locationButton.className = "small-action device-location-button";
+      locationButton.textContent = "Определить местоположение";
+      locationButton.disabled = !navigator.geolocation;
+      locationButton.title = "Запрашивает разрешение браузера и не запускается автоматически";
+      locationButton.addEventListener("click", () => {
+        if (!navigator.geolocation) {
+          if (deviceManagementStatus) deviceManagementStatus.textContent = "Этот браузер не поддерживает определение местоположения.";
+          return;
+        }
+        locationButton.disabled = true;
+        if (deviceManagementStatus) deviceManagementStatus.textContent = "Ожидаем разрешение браузера на определение местоположения…";
+        navigator.geolocation.getCurrentPosition(async (position) => {
+          try {
+            await deviceManagementApi.updateDevice(device.id, {
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+            });
+            await refreshDeviceManagement();
+            if (deviceManagementStatus) deviceManagementStatus.textContent = "Местоположение устройства сохранено.";
+          } catch (error) {
+            if (deviceManagementStatus) deviceManagementStatus.textContent = publicError(error);
+          } finally {
+            locationButton.disabled = false;
+          }
+        }, (error) => {
+          const message = error.code === error.PERMISSION_DENIED
+            ? "Разрешение на геолокацию не предоставлено."
+            : error.code === error.POSITION_UNAVAILABLE
+              ? "Браузер не смог определить местоположение."
+              : "Истекло время ожидания геолокации.";
+          if (deviceManagementStatus) deviceManagementStatus.textContent = message;
+          locationButton.disabled = false;
+        }, { enableHighAccuracy: true, timeout: 15_000, maximumAge: 300_000 });
+      });
+      item.append(locationButton);
+    }
 
     const fingerprint = document.createElement("span");
     fingerprint.className = "item-meta";
@@ -2900,6 +3027,15 @@ async function refreshDeviceManagement(): Promise<void> {
   setDeviceManagementBusy(true);
   if (deviceManagementStatus) deviceManagementStatus.textContent = "Обновляем список устройств…";
   try {
+    try {
+      await deviceManagementApi.updateDevice(activeDeviceSession.deviceId, {
+        browser: detectDeviceBrowser(),
+        platform: detectDevicePlatform(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+      });
+    } catch {
+      // Device metadata is optional; the device/session list must remain available.
+    }
     const devices = await deviceManagementApi.listDevices();
     renderManagedDevices(devices);
     const revokedDevices = devices.filter((device) =>
@@ -3375,6 +3511,14 @@ for (const button of settingsSectionButtons) {
         section === "storage" || section === "devices" || section === "language") showSettingsSection(section);
   });
 }
+settingsLanguageSelect?.addEventListener("change", () => {
+  const value = settingsLanguageSelect.value;
+  if (value !== "ru" && value !== "en" && value !== "de" && value !== "tr" && value !== "zh") return;
+  activeSkyLanguage = value;
+  saveSkyLanguage(activeSkyLanguage);
+  applySkyLanguage(activeSkyLanguage);
+  syncBotViewNavigation();
+});
 settingsNotificationButton?.addEventListener("click", async () => {
   if (!("Notification" in window)) return syncSettingsNotificationStatus();
   try { await Notification.requestPermission(); } finally { syncSettingsNotificationStatus(); }
@@ -3509,16 +3653,18 @@ function syncBotViewNavigation(): void {
   if (botDirectoryNote) botDirectoryNote.hidden = activeChatCategory !== "bots" || activeBotView === "manage";
   if (contactAddOpenButton) contactAddOpenButton.hidden = activeChatCategory === "bots";
   if (chatListTitle && activeChatCategory === "bots") {
-    chatListTitle.textContent = activeBotView === "catalog" ? "Каталог ботов" : activeBotView === "chats" ? "Мои диалоги" : "Мои боты";
+    const titleKey = activeBotView === "catalog" ? "bot.title.catalog" : activeBotView === "chats" ? "bot.title.chats" : "bot.title.manage";
+    chatListTitle.textContent = translateSkyText(titleKey, activeSkyLanguage);
   } else if (chatListTitle) {
-    chatListTitle.textContent = "Чаты";
+    chatListTitle.textContent = translateSkyText("chatList.title", activeSkyLanguage);
   }
   if (chatListSubtitle && activeChatCategory === "bots") {
-    chatListSubtitle.textContent = activeBotView === "catalog"
-      ? "Найди бота и начни диалог"
-      : activeBotView === "chats" ? "Боты, с которыми ты уже общаешься" : "Создавай и настраивай своих ботов";
+    const subtitleKey = activeBotView === "catalog"
+      ? "bot.subtitle.catalog"
+      : activeBotView === "chats" ? "bot.subtitle.chats" : "bot.subtitle.manage";
+    chatListSubtitle.textContent = translateSkyText(subtitleKey, activeSkyLanguage);
   } else if (chatListSubtitle) {
-    chatListSubtitle.textContent = "Личные и групповые переписки";
+    chatListSubtitle.textContent = translateSkyText("chatList.subtitle", activeSkyLanguage);
   }
 }
 function setActiveBotView(view: "catalog" | "chats" | "manage"): void {
@@ -3534,6 +3680,7 @@ for (const button of botViewButtons) {
 }
 let groupConversationsAvailable = false;
 let loadedConversations: ConversationEntry[] = [];
+let activeStoryAuthorPublicIds = new Set<string>();
 let loadedContacts: ContactEntry[] = [];
 let acceptedContacts: ContactEntry[] = [];
 let groupCreationBusy = false;
@@ -5037,16 +5184,6 @@ botRailButton?.addEventListener("click", () => {
   showMainView("chats");
   setActiveChatCategory("bots");
 });
-storiesRailButton?.addEventListener("click", () => {
-  if (conversationPreview && !conversationPreview.hidden) closeConversation();
-  if (botConversationPreview && !botConversationPreview.hidden) closeBotConversation();
-  showMainView("chats");
-  setActiveChatCategory("all");
-  storiesRailActive = true;
-  storiesRailButton?.classList.add("is-active");
-  storiesRailButton?.setAttribute("aria-current", "page");
-  storiesPanel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-});
 groupCreateToggle?.addEventListener("click", () => {
   if (groupCreateToggle.disabled || !groupCreateForm) return;
   groupCreateForm.hidden = !groupCreateForm.hidden;
@@ -5369,6 +5506,11 @@ function renderConversations(conversations: ConversationEntry[]): void {
     button.dataset.conversationId = conversation.conversation_uuid;
     button.dataset.conversationKind = conversation.kind;
     button.classList.toggle("is-active", activeConversationId === conversation.conversation_uuid);
+    const avatarWrap = button.querySelector<HTMLElement>(".conversation-avatar-wrap");
+    avatarWrap?.classList.toggle(
+      "has-active-story",
+      !isGroup && Boolean(conversation.other_public_id && activeStoryAuthorPublicIds.has(conversation.other_public_id)),
+    );
 
     const avatar = button.querySelector<HTMLElement>(".conversation-list-avatar");
     if (avatar) {
@@ -8585,6 +8727,10 @@ window.addEventListener("pagehide", () => {
 });
 
 const storiesUI = mountStoriesUI(storiesPanel, {
+  onAuthorsChange: (publicIds) => {
+    activeStoryAuthorPublicIds = new Set(publicIds);
+    if (loadedConversations.length > 0) renderConversations(loadedConversations);
+  },
   onReply: async (publicId, text) => {
     const opened = await messagingApi.openDirect(publicId);
     await refreshMessenger();
