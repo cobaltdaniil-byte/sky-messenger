@@ -186,6 +186,23 @@ jobs:
           set -o pipefail
           gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources
 
+      - name: Enable KVM for Android emulator or opt in to TCG fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -c /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 0666 /dev/kvm
+          fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM is accessible to the runner; Android Emulator will use hardware acceleration."
+          else
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+            echo "::warning::KVM is unavailable; explicitly allowing Android Emulator 37.3+ software TCG mode."
+          fi
+
       - name: Run OpenMLS AndroidKeyStore integration test on a disposable emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:

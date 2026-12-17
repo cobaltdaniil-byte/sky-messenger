@@ -125,3 +125,12 @@
 - В run `49786025094` уже прошли Rust/OpenMLS/SQLCipher tests и OPAQUE Rust + ARM64 JNI build. Сейчас выполняется x86_64 JNI build; Kotlin/AndroidKeyStore этапы ещё впереди.
 - После успешного CI всё ещё нужна физическая проверка Galaxy S24 FE.
 - Ни Web/PWA/desktop, VDS/server/API/schema/production, `main`, live KeyPackage publish, существующая пользовательская identity/AndroidKeyStore aliases и release APK не затрагиваются. APK остаётся этапом 23.
+
+
+## Android emulator 37.3.10 CI startup correction — 17 December 2026
+
+- Native run `49786025094` checked code HEAD `8f32b3c17736c730a9bfee7492436154cd0993f2`. Rust/OpenMLS + SQLCipher tests, OPAQUE Rust tests, ARM64 and x86_64 JNI builds, read-only VDS OPAQUE pin retrieval, native-only WebView/Capacitor guard, Kotlin compatibility tests and Android source compilation all passed.
+- The only failed step was emulator startup, before the instrumentation test ran. The action detected no accessible KVM device and appended `-accel off`; Android Emulator `37.3.10.0` exited with `Software CPU emulation (-accel off) is not supported`. ADB never saw `emulator-5554`; this is not a failed AndroidKeyStore/OpenMLS assertion.
+- Added a workflow pre-step that enables `/dev/kvm` permissions when the device is present. If KVM is unavailable, it explicitly exports `ANDROID_I_WANT_MY_TCG=yes`, which is required by Emulator 37.3+ for software TCG startup.
+- Stage 10 remains open until the disposable AndroidKeyStore instrumentation test actually runs and passes. A separate Galaxy S24 FE test with a new temporary device scope is still required. No live KeyPackage publish and no user identity/alias is touched.
+- This correction changes only native Android CI and its work log. No Web/PWA/desktop, VDS/server/API/database, DNS, production, `main`, user data or release APK changes. APK remains stage 23.
