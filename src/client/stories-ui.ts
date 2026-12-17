@@ -79,6 +79,7 @@ function createSquareThumbnail(source: CanvasImageSource, width: number, height:
   return canvasBlob(canvas, 0.82);
 }
 
+// Keep crop source coordinates identical to the live object-position preview.
 type StoryPhotoFrame = "original" | "portrait" | "square";
 
 async function preparePhoto(
