@@ -1768,117 +1768,55 @@ WHERE conversation_uuid = ?
     return json({ ok: true, conversationId, description });
   }
 
-  const groupMembersMatch = path.match(/^conversations\/([0-9a-f-]+)\/members$/i);
+  const groupMembersMatch = path.match(/^conversations\\/([0-9a-f-]+)\\/members$/i);
   if (groupMembersMatch && validUuid(groupMembersMatch[1])) {
     const conversationId = groupMembersMatch[1].toLowerCase();
-    if (!account.deviceId) {
-      return json({ error: "registered_device_required", message: "Сначала подтверди это устройство." }, 409);
-    }
-    // An invitee may need the roster before its account-level membership is
-    // reconciled. A targeted pending invite OR an active device already joined
-    // to this MLS group is sufficient for read-only roster access. Never infer
-    // access from a client-supplied conversation ID alone.
-    const accountIsMember = await member(env, conversationId, account.accountUuid);
-    const accountHasPendingInvite = await pendingGroupInvite(env, conversationId, account.accountUuid);
-    const joinedDevice = account.deviceId
-      ? await env.DB!.prepare(`
-          SELECT 1 AS ok
-          FROM conversation_group_devices joined
-          INNER JOIN account_devices device
-            ON device.device_uuid = joined.device_uuid
-           AND device.account_uuid = joined.account_uuid
-           AND device.revoked_at IS NULL
-          INNER JOIN conversations conversation
-            ON conversation.conversation_uuid = joined.conversation_uuid
-           AND conversation.kind = 'group'
-          WHERE joined.conversation_uuid = ?
-            AND joined.account_uuid = ?
-            AND joined.device_uuid = ?
-          LIMIT 1
-        `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
-      : null;
-    if (!accountIsMember && !accountHasPendingInvite && !joinedDevice) {
+    let accountIsMember = await member(env, conversationId, account.accountUuid);
+    const accountHasLegacyInvite = await pendingGroupInvite(env, conversationId, account.accountUuid);
+    const legacyJoined = await env.DB!.prepare(`
+      SELECT 1 AS ok FROM conversation_group_devices
+      WHERE conversation_uuid = ? AND account_uuid = ? LIMIT 1
+    `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
+    if (!accountIsMember && !accountHasLegacyInvite && !legacyJoined) {
       return json({ error: "conversation_not_found", message: "Группа не найдена." }, 404);
     }
-
-    // Repair an account-level membership row only when the server already has
-    // proof of an explicit pending invite or an active device joined to this
-    // exact group. This keeps the group list and roster authorization in sync.
     if (!accountIsMember) {
       try {
         await env.DB!.prepare(`
-          INSERT OR IGNORE INTO conversation_members
-            (conversation_uuid, account_uuid, joined_at)
+          INSERT OR IGNORE INTO conversation_members (conversation_uuid, account_uuid, joined_at)
           SELECT ?, ?, ?
           WHERE EXISTS (
-            SELECT 1 FROM conversation_group_pending_invites pending
-            WHERE pending.conversation_uuid = ? AND pending.account_uuid = ?
+            SELECT 1 FROM conversations c
+            WHERE c.conversation_uuid = ? AND c.kind = 'group'
           )
-          OR EXISTS (
-            SELECT 1 FROM conversation_group_devices joined
-            INNER JOIN account_devices device
-              ON device.device_uuid = joined.device_uuid
-             AND device.account_uuid = joined.account_uuid
-             AND device.revoked_at IS NULL
-            WHERE joined.conversation_uuid = ?
-              AND joined.account_uuid = ?
-          )
-        `).bind(
-          conversationId, account.accountUuid, Date.now(),
-          conversationId, account.accountUuid,
-          conversationId, account.accountUuid,
-        ).run();
+        `).bind(conversationId, account.accountUuid, Date.now(), conversationId).run();
+        accountIsMember = await member(env, conversationId, account.accountUuid);
       } catch {
-        return json({ error: "group_membership_reconciliation_unavailable", message: "Не удалось восстановить доступ к списку участников группы." }, 503);
+        return json({ error: "group_membership_reconciliation_unavailable" }, 503);
       }
     }
 
-    type GroupMetadata = {
-      created_by: string;
-      group_name: string;
-      description: string;
-      created_by_device_uuid: string;
-      // SQLite returns EXISTS as 0/1; PostgreSQL returns booleans.
-      creator_device_active: number | boolean;
-      creator_device_joined: number | boolean;
-    };
-    const loadGroup = () => env.DB!.prepare(`
-      SELECT c.created_by, g.group_name, g.description, g.created_by_device_uuid,
-        EXISTS (
-          SELECT 1 FROM account_devices device
-          WHERE device.device_uuid = g.created_by_device_uuid
-            AND device.account_uuid = c.created_by
-            AND device.revoked_at IS NULL
-        ) AS creator_device_active,
-        EXISTS (
-          SELECT 1 FROM conversation_group_devices joined
-          WHERE joined.conversation_uuid = c.conversation_uuid
-            AND joined.account_uuid = c.created_by
-            AND joined.device_uuid = g.created_by_device_uuid
-        ) AS creator_device_joined
-      FROM conversations c
-      INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
-      WHERE c.conversation_uuid = ? AND c.kind = 'group'
-    `).bind(conversationId).first<GroupMetadata>();
-
+    type GroupMetadata = { created_by: string; group_name: string; description: string };
     let group: GroupMetadata | null;
     try {
-      group = await loadGroup();
+      group = await env.DB!.prepare(`
+        SELECT c.created_by, g.group_name, g.description
+        FROM conversations c
+        INNER JOIN conversation_groups g ON g.conversation_uuid = c.conversation_uuid
+        WHERE c.conversation_uuid = ? AND c.kind = 'group'
+      `).bind(conversationId).first<GroupMetadata>();
     } catch {
       return json({ error: "group_schema_not_ready", message: "Групповые функции пока не включены на сервере." }, 503);
     }
     if (!group) return json({ error: "group_not_found", message: "Группа не найдена." }, 404);
-
-    const creatorDevice = group.created_by === account.accountUuid &&
-      group.created_by_device_uuid === account.deviceId &&
-      Boolean(group.creator_device_active) &&
-      Boolean(group.creator_device_joined);
+    // Group ownership is account-scoped, not tied to the first phone/browser.
+    const creatorDevice = group.created_by === account.accountUuid;
 
     if (request.method === "GET") {
       try {
         const adminRolesAvailable = await groupAdminRolesAvailable(env);
-        const memberRowsPromise = adminRolesAvailable
-          ? env.DB.prepare(`
+        const members = adminRolesAvailable
+          ? await env.DB!.prepare(`
               SELECT account.public_id, account.display_name,
                 account.is_verified AS is_verified,
                 avatar.updated_at AS avatar_updated_at,
@@ -1892,24 +1830,13 @@ WHERE conversation_uuid = ?
                   WHEN admin.account_uuid IS NOT NULL THEN 'admin'
                   ELSE 'member'
                 END AS role,
-                CASE
-                  WHEN EXISTS (
-                    SELECT 1 FROM conversation_group_devices joined
-                    WHERE joined.conversation_uuid = member.conversation_uuid
-                      AND joined.account_uuid = member.account_uuid
-                  ) THEN 'joined'
-                  WHEN pending.account_uuid IS NOT NULL THEN 'pending'
-                  ELSE 'not_joined'
-                END AS status
+                'joined' AS status
               FROM conversation_members member
               INNER JOIN accounts account ON account.account_uuid = member.account_uuid
               LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = account.account_uuid
               LEFT JOIN conversation_group_admins admin
                 ON admin.conversation_uuid = member.conversation_uuid
                AND admin.account_uuid = member.account_uuid
-              LEFT JOIN conversation_group_pending_invites pending
-                ON pending.conversation_uuid = member.conversation_uuid
-               AND pending.account_uuid = member.account_uuid
               WHERE member.conversation_uuid = ?
               ORDER BY member.joined_at, account.public_id
             `).bind(group.created_by, conversationId).all<{
@@ -1919,9 +1846,9 @@ WHERE conversation_uuid = ?
               avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "admin" | "member";
-              status: "joined" | "pending" | "not_joined";
+              status: "joined";
             }>()
-          : env.DB.prepare(`
+          : await env.DB!.prepare(`
               SELECT account.public_id, account.display_name,
                 account.is_verified AS is_verified,
                 avatar.updated_at AS avatar_updated_at,
@@ -1931,21 +1858,10 @@ WHERE conversation_uuid = ?
                   WHERE alias.account_uuid = account.account_uuid
                 ), '[]') AS identity_public_ids_json,
                 CASE WHEN account.account_uuid = ? THEN 'owner' ELSE 'member' END AS role,
-                CASE
-                  WHEN EXISTS (
-                    SELECT 1 FROM conversation_group_devices joined
-                    WHERE joined.conversation_uuid = member.conversation_uuid
-                      AND joined.account_uuid = member.account_uuid
-                  ) THEN 'joined'
-                  WHEN pending.account_uuid IS NOT NULL THEN 'pending'
-                  ELSE 'not_joined'
-                END AS status
+                'joined' AS status
               FROM conversation_members member
               INNER JOIN accounts account ON account.account_uuid = member.account_uuid
               LEFT JOIN account_profile_avatars avatar ON avatar.account_uuid = account.account_uuid
-              LEFT JOIN conversation_group_pending_invites pending
-                ON pending.conversation_uuid = member.conversation_uuid
-               AND pending.account_uuid = member.account_uuid
               WHERE member.conversation_uuid = ?
               ORDER BY member.joined_at, account.public_id
             `).bind(group.created_by, conversationId).all<{
@@ -1955,81 +1871,20 @@ WHERE conversation_uuid = ?
               avatar_updated_at: number | string | null;
               identity_public_ids_json: string;
               role: "owner" | "member";
-              status: "joined" | "pending" | "not_joined";
+              status: "joined";
             }>();
-        const pendingInvitePromise = env.DB.prepare(`
-          SELECT account.public_id, account.display_name,
-            CASE
-              WHEN pending.device_uuid IS NULL THEN 'waiting_for_key_package'
-              ELSE 'waiting_for_welcome_ack'
-            END AS stage,
-            CASE
-              WHEN conversation.created_by = pending.account_uuid
-                OR EXISTS (
-                  SELECT 1 FROM conversation_group_devices prior
-                  WHERE prior.conversation_uuid = pending.conversation_uuid
-                    AND prior.account_uuid = pending.account_uuid
-                )
-                OR EXISTS (
-                  SELECT 1 FROM mls_device_revocation_coordinators revoked
-                  WHERE revoked.conversation_uuid = pending.conversation_uuid
-                    AND revoked.account_uuid = pending.account_uuid
-                    AND revoked.committed_at IS NOT NULL
-                )
-              THEN 1 ELSE 0
-            END AS device_rejoin
-          FROM conversation_group_pending_invites pending
-          INNER JOIN accounts account ON account.account_uuid = pending.account_uuid
-          INNER JOIN conversations conversation
-            ON conversation.conversation_uuid = pending.conversation_uuid
-          WHERE pending.conversation_uuid = ?
-        `).bind(conversationId).first<{
-          public_id: string;
-          display_name: string;
-          stage: "waiting_for_key_package" | "waiting_for_welcome_ack";
-          device_rejoin: number | boolean;
-        }>();
-        const adminDevicePromise = adminRolesAvailable
-          ? env.DB.prepare(`
-              SELECT 1 AS ok
-              FROM conversation_group_admins admin
-              INNER JOIN conversation_group_devices joined
-                ON joined.conversation_uuid = admin.conversation_uuid
-               AND joined.account_uuid = admin.account_uuid
-              INNER JOIN account_devices device
-                ON device.device_uuid = joined.device_uuid
-               AND device.account_uuid = joined.account_uuid
-               AND device.revoked_at IS NULL
-              WHERE admin.conversation_uuid = ?
-                AND admin.account_uuid = ?
-                AND joined.device_uuid = ?
-              LIMIT 1
-            `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
-          : Promise.resolve(null);
-        const joinedDevicePromise = account.deviceId
-          ? env.DB.prepare(`
-              SELECT 1 AS ok FROM conversation_group_devices
-              WHERE conversation_uuid = ? AND account_uuid = ? AND device_uuid = ?
-            `).bind(conversationId, account.accountUuid, account.deviceId).first<{ ok: number }>()
-          : Promise.resolve(null);
-        const joinedAccountPromise = env.DB.prepare(`
-          SELECT 1 AS ok FROM conversation_group_devices
-          WHERE conversation_uuid = ? AND account_uuid = ?
-          LIMIT 1
-        `).bind(conversationId, account.accountUuid).first<{ ok: number }>();
-        const [memberRows, pendingInvite, adminDevice, joinedDevice, joinedAccount] = await Promise.all([
-          memberRowsPromise,
-          pendingInvitePromise,
-          adminDevicePromise,
-          joinedDevicePromise,
-          joinedAccountPromise,
-        ]);
+        const isAdmin = adminRolesAvailable
+          ? await env.DB!.prepare(`
+              SELECT 1 AS ok FROM conversation_group_admins
+              WHERE conversation_uuid = ? AND account_uuid = ? LIMIT 1
+            `).bind(conversationId, account.accountUuid).first<{ ok: number }>()
+          : null;
         return json({
           ok: true,
           conversationId,
           groupName: group.group_name,
           description: group.description,
-          members: memberRows.results.map((row) => {
+          members: members.results.map((row) => {
             let identityPublicIds: string[] = [];
             try {
               const parsed: unknown = JSON.parse(row.identity_public_ids_json);
@@ -2043,18 +1898,13 @@ WHERE conversation_uuid = ?
             }
             return { ...row, identity_public_ids: identityPublicIds };
           }),
-          pendingInvite: pendingInvite ? {
-            publicId: pendingInvite.public_id,
-            displayName: pendingInvite.display_name,
-            stage: pendingInvite.stage,
-            deviceRejoin: Boolean(pendingInvite.device_rejoin),
-          } : null,
+          pendingInvite: null,
           isCreatorDevice: creatorDevice,
-          isJoinedDevice: Boolean(joinedDevice),
-          isJoinedAccount: Boolean(joinedAccount),
-          canInvite: creatorDevice && pendingInvite === null,
+          isJoinedDevice: accountIsMember,
+          isJoinedAccount: accountIsMember,
+          canInvite: creatorDevice,
           canManageAdmins: creatorDevice && adminRolesAvailable,
-          canEditDetails: creatorDevice || Boolean(adminDevice),
+          canEditDetails: creatorDevice || Boolean(isAdmin),
         });
       } catch {
         return json({ error: "group_members_unavailable", message: "Не удалось загрузить список участников группы." }, 503);
