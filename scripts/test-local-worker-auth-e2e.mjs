@@ -606,6 +606,8 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       "Legacy recovery enrollment must complete through the authenticated challenge endpoint",
     );
 
+    await page.locator('[data-settings-target="account"]').click();
+    await page.locator("#logout-button").waitFor({ state: "visible", timeout: 10000 });
     await page.locator("#logout-button").click();
     await page.locator("#account-panel").waitFor({ state: "hidden", timeout: 15000 });
     const cookiesAfterLogout = await context.cookies(baseUrl);

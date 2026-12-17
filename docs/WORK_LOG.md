@@ -2566,3 +2566,6 @@
 
 
 - CI E2E aligned with settings IA: backup UI is verified after navigating Profile → «Данные и память», rather than expecting it on the profile landing page. The production backup behavior and endpoint assertions remain unchanged.
+
+
+- CI E2E now returns from «Данные и память» to the «Аккаунт» tab before testing the logout button. This follows the new settings navigation as a real user would and does not change application behavior.
