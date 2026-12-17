@@ -1,6 +1,9 @@
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 const MAX_MESSAGE_LENGTH = 12_000;
+// JSON escaping can expand control characters before Base64URL encoding. Keep
+// the envelope bound above the worst-case 12,000 UTF-16 code-unit payload.
+const MAX_CIPHERTEXT_LENGTH = 100_000;
 const MESSAGE_ALGORITHM = "RSA-OAEP-256+A256GCM";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
@@ -80,7 +83,9 @@ export function isCloudMessageEnvelope(value: unknown): value is CloudMessageEnv
     typeof envelope.wrappedKey === "string" &&
     /^[A-Za-z0-9_-]{500,600}$/u.test(envelope.wrappedKey) &&
     typeof envelope.ciphertext === "string" &&
-    /^[A-Za-z0-9_-]{22,24000}$/u.test(envelope.ciphertext);
+    envelope.ciphertext.length >= 22 &&
+    envelope.ciphertext.length <= MAX_CIPHERTEXT_LENGTH &&
+    /^[A-Za-z0-9_-]+$/u.test(envelope.ciphertext);
 }
 
 export async function getCloudMessageKeyId(publicKeyEncoded: string): Promise<string> {
