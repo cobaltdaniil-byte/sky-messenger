@@ -8287,3 +8287,113 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 .bot-command-summary { color:#3992bf; white-space:normal; overflow-wrap:anywhere; }
 :root[data-theme="dark"] .bot-command-shortcuts { border-color:#29465e; background:#112a43; }
 :root[data-theme="dark"] .bot-command-chip { color:#b6e4ff; border-color:#315a74; background:#183d58; }
+
+
+/* SKY profile polish: a subtle green ring marks contacts with active Stories. */
+.conversation-avatar-wrap.has-active-story > .conversation-list-avatar {
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.28),
+    0 0 0 2px #22c55e,
+    0 0 0 4px rgba(34,197,94,.18);
+}
+
+/* Keep Settings at the bottom of the vertical navigation rail. */
+.messenger-bottom-nav .settings-nav-bottom { margin-top: auto; }
+
+/* BotFather is a first-party SKY system helper, visually distinct from user bots. */
+.botfather-verified-badge {
+  display: inline-grid;
+  width: 19px;
+  height: 19px;
+  margin-left: 5px;
+  place-items: center;
+  vertical-align: 2px;
+  border-radius: 50%;
+  color: #fff;
+  background: #229ed9;
+  box-shadow: 0 1px 5px rgba(34,158,217,.25);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+/* Compact, responsive language selector. */
+.settings-language-control {
+  display: grid;
+  grid-template-columns: 42px minmax(0,1fr) minmax(150px,240px);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #dfeaf2;
+  border-radius: 14px;
+  background: #f8fbfe;
+}
+.settings-language-label { color: #31566d; font-size: .84rem; font-weight: 750; }
+.settings-language-control select {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 34px 8px 12px;
+  border: 1px solid #d6e5ef;
+  border-radius: 11px;
+  color: #294d64;
+  background: #fff;
+  font: inherit;
+  font-size: .84rem;
+  font-weight: 650;
+}
+.device-detail { overflow-wrap: anywhere; }
+.device-name-form {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+.device-name-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--line, #dce8f0);
+  border-radius: 10px;
+  color: var(--ink, #25465b);
+  background: var(--surface, #fff);
+  font: inherit;
+  font-size: .8rem;
+}
+.device-name-form .small-action,
+.device-location-button { width: fit-content; }
+:root[data-theme="dark"] .settings-language-control {
+  border-color: #29455d;
+  background: #142d45;
+}
+:root[data-theme="dark"] .settings-language-label { color: #d3e5f1; }
+:root[data-theme="dark"] .settings-language-control select {
+  border-color: #35566d;
+  color: #e0edf7;
+  background: #102640;
+}
+:root[data-theme="dark"] .device-name-input {
+  border-color: #35566d;
+  color: #e0edf7;
+  background: #102640;
+}
+:root[data-theme="dark"] .botfather-verified-badge {
+  color: #fff;
+  background: #168ac0;
+}
+@media (max-width: 620px) {
+  .settings-language-control {
+    grid-template-columns: 38px minmax(0,1fr);
+    gap: 9px;
+  }
+  .settings-language-control .settings-language-flag { width: 38px; height: 38px; }
+  .settings-language-control select {
+    grid-column: 1 / -1;
+  }
+  .device-name-form {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .device-name-form .small-action,
+  .device-location-button { width: 100%; }
+}
