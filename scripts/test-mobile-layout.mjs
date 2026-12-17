@@ -15,6 +15,12 @@ const serverSource = readFileSync(join(process.cwd(), "server/index.ts"), "utf8"
 assert.match(appSource, /SKY_THEME_STORAGE_KEY/, "theme preference must be persisted locally");
 assert.match(appSource, /data-theme-choice="light"/, "light theme must be available");
 assert.match(appSource, /data-theme-choice="dark"/, "dark theme must be available");
+assert.ok(
+  appSource.includes("function bindEnterToSubmit") &&
+  appSource.includes("bindEnterToSubmit(mlsMessageInput, mlsMessageForm)") &&
+  appSource.includes("bindEnterToSubmit(botMessageInput, botMessageForm)"),
+  "Enter sends ordinary chat and bot messages; Shift+Enter remains a newline",
+);
 assert.match(
   appSource,
   /src="\/sky-send-dove-v16\.svg(?:\?[^"]*)?"/u,
