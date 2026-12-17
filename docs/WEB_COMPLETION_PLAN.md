@@ -124,3 +124,11 @@ UX:
 - Активная история контакта отмечает зелёным кольцом его аватар в списке личных чатов. Отдельная кнопка «Истории» из левой навигации убрана; сама Stories-лента сохранена.
 - Миграция 0039 добавляет только поля метаданных устройств; destructive/reset операций нет.
 - Кодовый checkpoint: `0a7b435b595fe9b1665c96ed9e34b4ab9d1d4350`. Полный CI run `50096060188` — SUCCESS (TypeScript, PostgreSQL/миграции, PWA build, three-user E2E, mobile layout). Публикация на VDS ожидает отдельный deployment workflow с backup и `DEPLOYMENT_OK`.
+
+
+### VDS publication — 17 December 2026
+
+- Deploy workflow `50097293074` SUCCESS on `a1d04671e101f8d5e0727ec3b26e65d89e6f3672`.
+- PostgreSQL backup verified before DDL: `/var/backups/sky-messenger/pre-migration-20261217T161042Z-a1d0467.dump`, 807462 bytes; SHA-256 `4f39494a8732cb53239f4f8fe80fd953e970900b114bbf3813486b11eeb1bca9`.
+- PostgreSQL has 39 migrations and 5 preserved accounts; no D1 snapshot imported and no account/message reset.
+- VDS app restarted; authenticated TURN relay test passed; deploy log confirms `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
