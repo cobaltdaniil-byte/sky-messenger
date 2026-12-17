@@ -33,7 +33,8 @@ import { deviceRegistration, type ActiveDeviceSession } from "./device-registrat
 import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
-import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry } from "./messaging-api.js";
+import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
+import { encryptCloudMessage } from "../cloud-message-crypto.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
@@ -1398,13 +1399,10 @@ function openLiveEventsSocket(): void {
       }
     }, 25_000);
 
-    // Keep an account-wide stock of device-bound KeyPackages ready before a chat is opened.
-    void replenishMlsKeyPackagePool();
-    // Reconcile active and background inboxes missed while this browser was offline or asleep.
-    void refreshMessenger().then(() => syncBackgroundMlsConversations());
-    if (activeConversation) {
-      void runAutomaticMlsConversationSetup(activeConversation.conversation_uuid);
-    }
+    // Reconcile the chat list and refresh an open cloud conversation after reconnect.
+    void refreshMessenger().then(() => {
+      if (activeConversationId) void refreshCloudMessages(activeConversationId);
+    });
   });
 
   socket.addEventListener("message", (message) => {
@@ -1430,23 +1428,11 @@ function openLiveEventsSocket(): void {
          value.type !== "receipt.updated") ||
         !(value.conversationId === null || typeof value.conversationId === "string")) return;
 
-    if (shouldReconcileMlsGroupsAfterAccountWideChange(
-      value.type,
-      value.conversationId,
-    )) {
-      // Publishing a device KeyPackage invalidates the account-wide view.
-      // Wake the sibling device's group coordinator immediately; waiting only
-      // for an unrelated conversation event can leave a rejoin without Welcome.
-      void replenishMlsKeyPackagePool();
-      scheduleAccountWideMlsGroupReconciliation();
-      return;
-    }
-
     if (value.type === "receipt.updated") {
       if (typeof value.conversationId === "string" &&
           activeConversationId === value.conversationId &&
           activeConversation && isActiveConversationViewVisible()) {
-        void refreshActiveMlsMessageReceipts();
+        void refreshCloudMessages(value.conversationId);
       }
       return;
     }
@@ -1502,10 +1488,10 @@ function openLiveEventsSocket(): void {
             await messengerRefresh;
             await refreshAvailableMlsKeyPackages();
           }
-          await runAutomaticMlsConversationSetup(value.conversationId as string);
+          await refreshCloudMessages(value.conversationId as string);
         })();
       } else {
-        void messengerRefresh.then(() => syncBackgroundMlsConversation(value.conversationId as string));
+        void messengerRefresh.then(() => refreshUnreadConversationBadges());
       }
     }
   });
@@ -1577,9 +1563,8 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
-  // Publish a small stock of signed, device-bound KeyPackages as soon as the
-  // account device is ready. The peer never needs to open a conversation first.
-  void replenishMlsKeyPackagePool();
+  // Device registration remains available for device inventory and calls.
+  // Cloud chat messaging does not wait for MLS KeyPackages or device Welcome.
   await refreshDeviceManagement();
 
   let localRestoredCount: number | null = null;
@@ -7254,219 +7239,145 @@ mlsMessageInput?.addEventListener("input", () => {
   });
 });
 
-let mlsMessageActionInFlight = false;
+let cloudMessageCryptoConfig: CloudMessageCryptoConfig | null = null;
+let cloudMessageActionInFlight = false;
 
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
-  if (mlsMessageActionInFlight) return;
-  mlsMessageActionInFlight = true;
-  setMlsMessageStatus("Нажатие принято. Проверяем защищённое подключение…");
-  void sendMlsMessageFromComposer()
+  if (cloudMessageActionInFlight) return;
+  cloudMessageActionInFlight = true;
+  if (mlsMessageSend) mlsMessageSend.disabled = true;
+  setMlsMessageStatus("Отправляем сообщение…");
+  void sendCloudMessageFromComposer()
     .catch((error) => {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_SEND_HANDLER: " + publicError(error),
-        "error",
-      );
+      setMlsMessageStatus("Не удалось отправить сообщение: " + publicError(error), "error");
     })
     .finally(() => {
-      mlsMessageActionInFlight = false;
+      cloudMessageActionInFlight = false;
+      if (mlsMessageSend) mlsMessageSend.disabled = false;
     });
 }
 
-// Handle pointer/touch clicks directly. The form submit listener remains for
-// keyboard submission, but browser-native form validation can no longer make
-// a visible Send-button click appear to do nothing.
 mlsMessageSend?.addEventListener("click", triggerMlsMessageSend);
 mlsMessageForm?.addEventListener("submit", triggerMlsMessageSend);
 
-async function sendMlsMessageFromComposer(): Promise<void> {
-  const manager = mlsGroupManager;
-  const conversationId = activeConversationId;
-  if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
-
-  const text = mlsMessageInput.value;
-  if (text.trim().length === 0) {
-    setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
-    mlsMessageInput.focus();
-    return;
-  }
-  if (!manager) {
-    setMlsMessageStatus(
-      "ОШИБКА MLS_DEVICE_NOT_READY: защищённое устройство не подтверждено. Перезайди в аккаунт, чтобы восстановить MLS-доступ.",
-      "error",
-    );
-    return;
-  }
-  if (isMlsSendBusy(conversationId)) {
-    setMlsMessageStatus(
-      "ОШИБКА MLS_SEND_BUSY: отправка в этой группе уже выполняется. Дождись её завершения.",
-      "error",
-    );
-    return;
-  }
-  if (isMlsInvitationBusy(conversationId) && activeMlsJoined) {
-    setMlsMessageStatus(
-      "ОШИБКА MLS_INVITATION_BUSY: эта группа сейчас подключает участника. Сообщение пока не отправлено.",
-      "error",
-    );
-    return;
-  }
-  if (pendingMlsDraftSendConversationId === conversationId) {
-    try {
-      await persistPendingMlsDraft(conversationId, text);
-      if (activeConversationId === conversationId && activeConversation) {
-        setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
-      }
-    } catch (error) {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_DRAFT_SAVE_FAILED: не удалось зашифрованно сохранить текст на устройстве. " +
-        formatMlsDiagnosticError(error),
-        "error",
-      );
-    }
-    return;
-  }
-
-  if (!activeMlsJoined) {
-    const queueDirect = canQueueDirectConversationMessage();
-    const queueGroup = canQueuePendingGroupMessage();
-    if (queueDirect || queueGroup) {
-      // Direct chats and eligible group members may keep one local send intent
-      // while the exact device is waiting for its Welcome. Group drafts are
-      // never encrypted or delivered until sync confirms this device has joined.
-      try {
-        await persistPendingMlsDraft(conversationId, text);
-      } catch (error) {
-        setMlsMessageStatus(
-          "ОШИБКА MLS_DRAFT_SAVE_FAILED: текст не сохранён. Отправка не начнётся, пока черновик не будет безопасно записан. " +
-          formatMlsDiagnosticError(error),
-          "error",
-        );
-        return;
-      }
-      if (activeConversationId !== conversationId || !activeConversation) return;
-      pendingMlsDraftSendConversationId = conversationId;
-      updateMlsComposerAvailability(false);
-      setMlsMessageStatus(pendingMlsDraftStatus(activeConversation));
-      return;
-    }
-
+function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string): {
+  messages: MlsConversationDisplayMessage[];
+  authors: Map<string, MlsMessageAuthor>;
+} {
+  const archived = restoredHistoryMessages.get(conversationId) ?? [];
+  const archivedIds = new Set(archived.map((message) => message.deliveryId));
+  const messages: MlsConversationDisplayMessage[] = [];
+  const authors = new Map<string, MlsMessageAuthor>();
+  const encoder = new TextEncoder();
+  for (const row of rows) {
+    if (row.legacy_encrypted && archivedIds.has(row.client_message_id)) continue;
+    const isLegacy = row.legacy_encrypted || row.text === null;
+    const body = isLegacy
+      ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
+      : row.text;
+    messages.push({
+      deliveryId: row.client_message_id,
+      direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
+      createdAt: Number(row.created_at),
+      message: encoder.encode(body),
+      authenticatedData: new Uint8Array(0),
+      senderLeafIndex: 0,
+      archived: isLegacy,
+      ...(!isLegacy ? {
+        receiptSummary: {
+          clientMessageId: row.client_message_id,
+          recipientCount: Math.max(1, Number(activeConversation?.member_count ?? 2) - 1),
+          deliveredCount: Number(row.delivered_count),
+          readCount: Number(row.read_count),
+        },
+      } : {}),
+    });
     if (activeConversation?.kind === "group") {
-      const pendingInvite = activeGroupMembersResult?.pendingInvite;
-      const code = getGroupMlsSendBlockCode({
-        rosterVerified: activeGroupRosterVerified,
-        pendingInvitePublicId: pendingInvite?.publicId ?? null,
-        activeAccountPublicId,
-        pendingRejoin: activeGroupPendingRejoin,
-      });
-      const reasonByCode: Record<typeof code, string> = {
-        GROUP_ROSTER_NOT_VERIFIED: "сервер ещё не подтвердил состав участников этой группы",
-        GROUP_INVITATION_IN_PROGRESS: "сейчас в группе подключается другой участник; после его защищённого подключения этот запрос на Welcome будет повторён автоматически",
-        MLS_DEVICE_REJOIN_PENDING: "это устройство ожидает нового персонального приглашения Welcome от другого устройства этого аккаунта",
-        MLS_WELCOME_PENDING: "защищённое приглашение ещё не принято этим устройством",
-        MLS_DEVICE_NOT_JOINED: "это устройство ещё не вступило в защищённую MLS-группу",
-      };
-      const reason = reasonByCode[code];
-      setMlsMessageStatus(
-        "ОШИБКА " + code + ": сообщение не отправлено, потому что " + reason +
-        ". Текст оставлен в поле. Дождись подключения или обнови группу.",
-        "error",
+      const sender = activeGroupMembersResult?.members.find(
+        (member) => member.public_id === row.sender_public_id,
       );
-    } else {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_NOT_JOINED: защищённое подключение ещё не завершено. Сообщение не отправлено; текст оставлен в поле.",
-        "error",
-      );
+      if (sender) {
+        authors.set(row.client_message_id, {
+          displayName: sender.display_name,
+          publicId: row.sender_public_id,
+          avatarUpdatedAt: sender.avatar_updated_at === null || sender.avatar_updated_at === undefined
+            ? null : Number(sender.avatar_updated_at),
+          verified: Number(sender.is_verified) === 1,
+          isSelf: Number(row.sender_is_self) === 1,
+        });
+      }
     }
+  }
+  return { messages, authors };
+}
+
+async function refreshCloudMessages(conversationId: string): Promise<void> {
+  const rows = await messagingApi.messages(conversationId);
+  if (activeConversationId !== conversationId || !activeConversation) return;
+  const { messages, authors } = cloudMessageDisplayRows(rows, conversationId);
+  const archived = restoredHistoryMessages.get(conversationId) ?? [];
+  const display = mergeMlsConversationMessages(messages, archived);
+  try {
+    renderMlsMessages(display, authors);
+  } finally {
+    // The renderer has copied text into DOM nodes. Wipe transient message buffers.
+    for (const message of messages) {
+      message.message.fill(0);
+      message.authenticatedData.fill(0);
+    }
+  }
+  try {
+    await messagingApi.markRead(conversationId);
+  } catch {
+    // Message history remains visible when receipt updates are temporarily unavailable.
+  }
+  void refreshUnreadConversationBadges();
+}
+
+async function sendCloudMessageFromComposer(): Promise<void> {
+  const conversationId = activeConversationId;
+  const senderPublicId = activeAccountPublicId;
+  const input = mlsMessageInput;
+  if (!conversationId || !senderPublicId || !input) return;
+  const submittedText = input.value;
+  if (!submittedText.trim()) {
+    setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
+    input.focus();
     return;
   }
-
-  const directConversation = activeConversation?.kind === "direct";
-  let plaintext = new Uint8Array(0);
-  mlsSendInFlight.add(conversationId);
-  updateMlsComposerAvailability(activeMlsJoined);
-  let queued = false;
-  try {
-    // Serialize only this conversation against its own inbox sync.
-    await waitForMlsConversationSyncIdle(conversationId);
-    if (activeConversationId !== conversationId || mlsGroupManager !== manager) return;
-
-    if (!activeMlsJoined) {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_MEMBERSHIP_CHANGED: устройство потеряло подтверждённое членство во время отправки. Повтори попытку после переподключения.",
-        "error",
-      );
-      return;
-    }
-
-    // Read the field after the sync wait so text typed during reconciliation
-    // is not lost when the message is queued.
-    const submissionText = mlsMessageInput.value;
-    if (submissionText.trim().length === 0) {
-      setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
-      return;
-    }
-    plaintext = new TextEncoder().encode(submissionText);
-    setMlsMessageStatus(directConversation
-      ? "Отправляем сообщение…"
-      : "Шифруем сообщение для участников группы…");
-    await queueMlsConversationMessage(manager, conversationId, plaintext);
-    queued = true;
-    pendingMlsDraftSendConversationId = null;
-    try {
-      await removePendingMlsDraft(conversationId);
-    } catch (cleanupError) {
-      // The MLS outbox already contains the encrypted message; report cleanup
-      // separately rather than presenting a successful local queue as a send failure.
-      console.warn("[SKY] Could not remove the consumed pending message draft:", publicError(cleanupError));
-    }
-    mlsMessageInput.value = "";
-    setMlsMessageStatus(directConversation
-      ? "Сообщение отправляется…"
-      : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
-    try {
-      const delivered = await flushMlsConversationOutbox(manager, conversationId);
-      if (activeConversationId === conversationId) {
-        setMlsMessageStatus(directConversation
-          ? "Сообщение отправлено. Ждём подтверждения собеседника."
-          : "Сервер принял зашифрованные пакеты. Отправлено пакетов: " + delivered + ". Ожидаем подтверждение участников.");
-        updateMlsComposerAvailability(activeMlsJoined);
-        await syncActiveMlsConversation();
-      }
-    } catch (deliveryError) {
-      if (activeConversationId === conversationId) {
-        const detail = publicError(deliveryError);
-        if (isRetryableMlsOutboxError(deliveryError)) {
-          scheduleMlsOutboxRetry(conversationId);
-          setMlsMessageStatus(
-            "ОШИБКА MLS_DELIVERY_RETRY: сервер пока не подтвердил доставку. SKY повторит отправку. Причина: " + detail,
-            "error",
-          );
-        } else {
-          setMlsMessageStatus(
-            "ОШИБКА MLS_DELIVERY_REJECTED: сервер отклонил зашифрованный пакет. Причина: " + detail,
-            "error",
-          );
-        }
-      }
-    }
-  } catch (error) {
-    if (activeConversationId === conversationId) {
-      const detail = publicError(error);
-      setMlsMessageStatus(
-        "ОШИБКА MLS_SEND_FAILED: " +
-        (queued ? "пакет сохранён на устройстве, но отправка не завершена. " : "не удалось сформировать зашифрованное сообщение. ") +
-        "Причина: " + detail,
-        "error",
-      );
-      if (queued && isRetryableMlsOutboxError(error)) scheduleMlsOutboxRetry(conversationId);
-    }
-  } finally {
-    plaintext.fill(0);
-    mlsSendInFlight.delete(conversationId);
-    updateMlsComposerAvailability(activeMlsJoined);
-    flushPendingActiveMlsSync();
+  if (submittedText.length > 12_000) {
+    setMlsMessageStatus("Сообщение слишком длинное. Максимум — 12 000 символов.", "error");
+    return;
   }
+  const clientMessageId = crypto.randomUUID().replace(/-/gu, "");
+  const config = cloudMessageCryptoConfig ?? await messagingApi.messageEncryptionConfig();
+  if (config.version !== 1 || config.algorithm !== "RSA-OAEP-256+A256GCM") {
+    throw new Error("Сервер использует неподдерживаемый формат шифрования.");
+  }
+  cloudMessageCryptoConfig = config;
+  const envelope = await encryptCloudMessage(
+    config.publicKey,
+    config.keyId,
+    { conversationId, clientMessageId, senderPublicId },
+    submittedText,
+  );
+  await messagingApi.sendEncryptedMessage(conversationId, clientMessageId, envelope);
+  if (activeConversationId !== conversationId) return;
+  if (input.value === submittedText) input.value = "";
+  setMlsMessageStatus("Сообщение отправлено. Доставляем собеседнику.");
+  await refreshCloudMessages(conversationId);
+  const conversation = loadedConversations.find((item) =>
+    item.conversation_uuid === conversationId);
+  if (conversation) {
+    conversation.latest_message_at = Date.now();
+    loadedConversations.sort((left, right) =>
+      (right.latest_message_at ?? right.created_at) -
+      (left.latest_message_at ?? left.created_at),
+    );
+    renderConversations(loadedConversations);
+  }
+  setMlsMessageStatus("Сообщение отправлено.");
 }
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
@@ -7571,7 +7482,13 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     button.classList.toggle("is-active", button.dataset.conversationId === conversation.conversation_uuid);
   }
   messageHistory.replaceChildren();
-  updateMlsComposerAvailability(false);
+  if (mlsMessageForm) mlsMessageForm.hidden = false;
+  if (mlsMessageInput) {
+    mlsMessageInput.disabled = false;
+    mlsMessageInput.placeholder = "Напиши сообщение…";
+  }
+  if (mlsMessageSend) mlsMessageSend.disabled = false;
+  if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
   if (!mlsGroupManager) {
     if (mlsSetupStatus) mlsSetupStatus.textContent =
@@ -7604,27 +7521,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     conversation.kind === "group" ? refreshGroupMembers(conversation.conversation_uuid) : Promise.resolve(),
   ]);
   if (activeConversationId !== conversation.conversation_uuid) return;
-  try {
-    const savedDraft = await loadPendingMlsDraft(conversation.conversation_uuid);
-    if (savedDraft && activeConversationId === conversation.conversation_uuid &&
-        mlsMessageInput && mlsMessageInput.value.trim().length === 0) {
-      mlsMessageInput.value = savedDraft;
-      pendingMlsDraftSendConversationId = conversation.conversation_uuid;
-      setMlsMessageStatus(pendingMlsDraftStatus(conversation));
-    }
-  } catch (error) {
-    if (activeConversationId === conversation.conversation_uuid) {
-      setMlsMessageStatus(
-        "ОШИБКА MLS_DRAFT_RESTORE_FAILED: сохранённый текст не удалось прочитать. " +
-        formatMlsDiagnosticError(error),
-        "error",
-      );
-    }
-  }
-  // Complete device discovery, KeyPackage exchange and Welcome delivery silently.
-  await runAutomaticMlsConversationSetup(conversation.conversation_uuid);
-
-
+  await refreshCloudMessages(conversation.conversation_uuid);
 }
 
 document.addEventListener("visibilitychange", () => {
