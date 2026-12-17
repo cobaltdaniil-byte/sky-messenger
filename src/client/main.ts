@@ -2,6 +2,7 @@ import "./styles.css";
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark";
+const CLOUD_MESSAGE_MODE = true;
 const SKY_THEME_STORAGE_KEY = "sky-messenger-theme";
 function readSavedSkyTheme(): SkyTheme {
   try {
@@ -4812,6 +4813,7 @@ function clearAllMlsOutboxRetryTimers(): void {
 let lastMlsOutboxRecoverySweepAt = 0;
 
 async function retryLoadedMlsConversationOutboxes(force = false): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || !navigator.onLine) return;
   const now = Date.now();
@@ -4831,6 +4833,7 @@ async function retryLoadedMlsConversationOutboxes(force = false): Promise<void> 
 }
 
 function retryDueMlsOutboxes(): void {
+  if (CLOUD_MESSAGE_MODE) return;
   const manager = mlsGroupManager;
   if (!manager || !navigator.onLine) return;
   const now = Date.now();
@@ -5010,6 +5013,7 @@ function isMlsInvitationBusy(conversationId: string | null | undefined): boolean
 }
 
 function flushPendingActiveMlsSync(): void {
+  if (CLOUD_MESSAGE_MODE) return;
   const pendingConversationId = pendingActiveMlsSyncConversationId;
   if (!pendingConversationId ||
       isMlsSendBusy(pendingConversationId) ||
@@ -5684,6 +5688,7 @@ async function inviteMlsKeyPackage(
   requestedConversationId?: string,
   backgroundSyncOwnsIdleSlot = false,
 ): Promise<boolean> {
+  if (CLOUD_MESSAGE_MODE) return false;
   const currentManager = mlsGroupManager;
   const requireActiveContext = requestedConversationId === undefined;
   const conversationId = requestedConversationId ?? activeConversation?.conversation_uuid;
@@ -5784,6 +5789,7 @@ function queueBackgroundGroupInvitation(
   conversationId: string,
   backgroundSyncOwnsIdleSlot = false,
 ): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return Promise.resolve();
   const existingTask = backgroundGroupInvitationTasks.get(conversationId);
   if (existingTask) return existingTask;
 
@@ -5864,6 +5870,7 @@ function queueBackgroundDirectDeviceInvitation(
   conversationId: string,
   backgroundSyncOwnsIdleSlot = false,
 ): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return Promise.resolve();
   const existingTask = backgroundDirectDeviceInvitationTasks.get(conversationId);
   if (existingTask) return existingTask;
 
@@ -6001,6 +6008,7 @@ function scheduleAccountWideMlsGroupReconciliation(): void {
 }
 
 async function refreshAvailableMlsKeyPackages(): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   const canCoordinateDirectDeviceJoin =
@@ -6122,6 +6130,7 @@ async function refreshAvailableMlsKeyPackages(): Promise<void> {
 }
 
 async function publishActiveMlsKeyPackage(): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   const manager = mlsGroupManager;
   const conversation = activeConversation;
   if (!manager || !conversation || activeInvitationRole !== "recipient" ||
@@ -6338,7 +6347,7 @@ async function retryMlsConversationOutboxAutomatically(
   manager: MlsGroupManager,
   conversationId: string,
 ): Promise<void> {
-  if (!navigator.onLine || mlsOutboxRetryInFlight.has(conversationId)) return;
+  if (CLOUD_MESSAGE_MODE || !navigator.onLine || mlsOutboxRetryInFlight.has(conversationId)) return;
   const scheduled = mlsOutboxRetrySchedules.get(conversationId);
   if (scheduled && Date.now() < scheduled.retryAt) return;
 
@@ -6375,6 +6384,7 @@ async function retryMlsConversationOutboxAutomatically(
 }
 
 async function syncBackgroundMlsConversation(conversationId: string): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   const manager = mlsGroupManager;
   if (!manager || !activeDeviceSession || document.visibilityState !== "visible" ||
       !navigator.onLine) return;
@@ -6441,6 +6451,7 @@ function syncBackgroundMlsConversations(): void {
 }
 
 async function syncActiveMlsConversation(): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   await mlsSyncRunner.run(async () => {
     const manager = mlsGroupManager;
     const conversation = activeConversation;
@@ -6697,6 +6708,7 @@ function retryDueMlsConversationSyncs(): void {
 
 /** Runs the direct-chat MLS handshake and recovery entirely in the background. */
 async function runAutomaticMlsConversationSetup(conversationId: string): Promise<void> {
+  if (CLOUD_MESSAGE_MODE) return;
   const conversation = activeConversation;
   const manager = mlsGroupManager;
   if (!manager || !conversation || activeConversationId !== conversationId ||
