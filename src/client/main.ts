@@ -579,81 +579,7 @@ app.innerHTML = `
     </div>
   </div>
   <p class="form-message settings-avatar-status" id="profile-avatar-status" role="status" aria-live="polite">Фотография отображается в твоём профиле и переписках. Подойдут JPEG, PNG или WebP.</p>
-</section></section>
-  <section class="settings-page" id="settings-section-chats" data-settings-section="chats" role="tabpanel" hidden><div class="settings-page-intro"><h3>Настройки чатов</h3><p>Оформление применяется ко всему мессенджеру, включая переписки.</p></div><section class="settings-theme-panel" aria-labelledby="settings-theme-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-theme-title">Оформление</h3>
-                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
-                  </div>
-                </div>
-                <div class="settings-theme-options" role="group" aria-label="Тема приложения">
-                  <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
-                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Светлая</strong><small>Небесная</small></span>
-                  </button>
-                  <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
-                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
-                  </button>
-                </div>
-                <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
-              </section></section>
-  <section class="settings-page" id="settings-section-privacy" data-settings-section="privacy" role="tabpanel" hidden><section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
-                <div class="settings-section-heading">
-                  <div>
-                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
-                    <p>Личные данные не должны становиться частью публичного профиля.</p>
-                  </div>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
-                  <div>
-                    <strong>Номер телефона</strong>
-                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
-                  </div>
-                  <span class="settings-state-label">Скрыт</span>
-                </div>
-                <div class="settings-privacy-row">
-                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
-                  <div>
-                    <strong>Пароль и фраза восстановления</strong>
-                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
-                  </div>
-                  <span class="settings-state-label">Защищены</span>
-                </div>
-              </section></section>
-  <section class="settings-page" id="settings-section-notifications" data-settings-section="notifications" role="tabpanel" hidden>
-    <section class="settings-info-panel settings-notifications-panel"><div class="settings-section-heading"><div><h3>Уведомления браузера</h3><p>Управление разрешением на показ системных уведомлений в этом браузере.</p></div></div>
-      <div class="settings-notification-row"><span class="settings-notification-symbol" aria-hidden="true">♢</span><div><strong>Разрешение уведомлений</strong><p id="settings-notification-status" role="status" aria-live="polite">Проверяем разрешение браузера…</p></div><button class="small-action" id="settings-notification-enable" type="button">Разрешить</button></div>
-      <p class="privacy-note">Разрешение браузера само по себе не включает доставку push. Системная доставка новых сообщений подключается отдельно и не меняет настройки конфиденциальности переписок.</p>
-    </section>
-  </section>
-  <section class="settings-page" id="settings-section-storage" data-settings-section="storage" role="tabpanel" hidden><div class="settings-page-intro"><h3>Данные и память</h3><p>Резервная копия переписок и восстановление истории.</p></div><section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
-                <div class="history-backup-heading">
-                  <h3 id="history-backup-title">Резервная копия истории</h3>
-                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
-                </div>
-                <div class="history-backup-actions">
-                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
-                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
-                </div>
-                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
-                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
-              </section></section>
-  <section class="settings-page" id="settings-section-devices" data-settings-section="devices" role="tabpanel" hidden><div class="settings-page-intro"><h3>Устройства</h3><p>Сессии и устройства, подключённые к твоему аккаунту.</p></div><section class="device-management-panel" aria-labelledby="device-management-title">
-                <div class="device-management-heading">
-                  <div>
-                    <h3 id="device-management-title">Устройства</h3>
-                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
-                  </div>
-                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
-                </div>
-                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
-                <div class="device-management-list" id="device-management-list">
-                  <p class="empty-state">Список появится после подтверждения устройства.</p>
-                </div>
-              </section><section class="settings-session-panel" aria-labelledby="settings-session-title">
+</section><section class="settings-session-panel" aria-labelledby="settings-session-title">
                 <div>
                   <h3 id="settings-session-title">Сеанс на этом устройстве</h3>
                   <p>Для быстрого входа SKY хранит здесь только неэкспортируемый мастер-ключ с локальной проверкой. Пароль и фраза восстановления не сохраняются. Используй эту функцию только на личном устройстве.</p>
@@ -1355,7 +1281,81 @@ let activeAdminPanel = "overview";
 // A just-verified recovery phrase may prepare a local draft beside archived history.
 // This is memory-only and never authorizes MLS delivery before a fresh Welcome.
 let recoveryProofAllowsLocalDrafts = false;
-let activeDeviceSession: ActiveDeviceSession | null = null;
+let activeDeviceSession: ActiveDeviceSession | null</section>
+  <section class="settings-page" id="settings-section-chats" data-settings-section="chats" role="tabpanel" hidden><div class="settings-page-intro"><h3>Настройки чатов</h3><p>Оформление применяется ко всему мессенджеру, включая переписки.</p></div><section class="settings-theme-panel" aria-labelledby="settings-theme-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-theme-title">Оформление</h3>
+                    <p>Выбери внешний вид SKY. Настройка сохранится на этом устройстве.</p>
+                  </div>
+                </div>
+                <div class="settings-theme-options" role="group" aria-label="Тема приложения">
+                  <button class="settings-theme-option is-selected" type="button" data-theme-choice="light" aria-pressed="true">
+                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong>Светлая</strong><small>Небесная</small></span>
+                  </button>
+                  <button class="settings-theme-option" type="button" data-theme-choice="dark" aria-pressed="false">
+                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span><strong>Тёмная</strong><small>Звёздная</small></span>
+                  </button>
+                </div>
+                <p class="form-message settings-theme-status" id="settings-theme-status" role="status" aria-live="polite"></p>
+              </section></section>
+  <section class="settings-page" id="settings-section-privacy" data-settings-section="privacy" role="tabpanel" hidden><section class="settings-privacy-panel" aria-labelledby="settings-privacy-title">
+                <div class="settings-section-heading">
+                  <div>
+                    <h3 id="settings-privacy-title">Конфиденциальность</h3>
+                    <p>Личные данные не должны становиться частью публичного профиля.</p>
+                  </div>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌁</span>
+                  <div>
+                    <strong>Номер телефона</strong>
+                    <p>Хранится в зашифрованном приватном профиле и не показывается собеседникам в чатах или в публичной карточке.</p>
+                  </div>
+                  <span class="settings-state-label">Скрыт</span>
+                </div>
+                <div class="settings-privacy-row">
+                  <span class="settings-privacy-icon" aria-hidden="true">⌑</span>
+                  <div>
+                    <strong>Пароль и фраза восстановления</strong>
+                    <p>Не отображаются в настройках и не сохраняются приложением в открытом виде.</p>
+                  </div>
+                  <span class="settings-state-label">Защищены</span>
+                </div>
+              </section></section>
+  <section class="settings-page" id="settings-section-notifications" data-settings-section="notifications" role="tabpanel" hidden>
+    <section class="settings-info-panel settings-notifications-panel"><div class="settings-section-heading"><div><h3>Уведомления браузера</h3><p>Управление разрешением на показ системных уведомлений в этом браузере.</p></div></div>
+      <div class="settings-notification-row"><span class="settings-notification-symbol" aria-hidden="true">♢</span><div><strong>Разрешение уведомлений</strong><p id="settings-notification-status" role="status" aria-live="polite">Проверяем разрешение браузера…</p></div><button class="small-action" id="settings-notification-enable" type="button">Разрешить</button></div>
+      <p class="privacy-note">Разрешение браузера само по себе не включает доставку push. Системная доставка новых сообщений подключается отдельно и не меняет настройки конфиденциальности переписок.</p>
+    </section>
+  </section>
+  <section class="settings-page" id="settings-section-storage" data-settings-section="storage" role="tabpanel" hidden><div class="settings-page-intro"><h3>Данные и память</h3><p>Резервная копия переписок и восстановление истории.</p></div><section class="history-backup-panel" id="history-backup-panel" aria-labelledby="history-backup-title">
+                <div class="history-backup-heading">
+                  <h3 id="history-backup-title">Резервная копия истории</h3>
+                  <p>Копия содержит завершённые сообщения в зашифрованном виде. Состояние MLS-групп и ключи устройств в неё не входят.</p>
+                </div>
+                <div class="history-backup-actions">
+                  <button class="small-action" id="history-backup-save" type="button" disabled>Создать копию на сервере</button>
+                  <button class="small-action" id="history-backup-download" type="button" disabled>Скачать и восстановить историю</button>
+                </div>
+                <p class="form-message" id="history-backup-status" role="status" aria-live="polite">После подтверждения устройства можно создать копию или восстановить сохранённую историю.</p>
+                <p class="privacy-note">После проверки архивные сообщения появятся в соответствующих переписках как история только для чтения. Старые MLS-состояния и ratchets не импортируются; для продолжения отправки это устройство отдельно принимает новое приглашение в MLS-группу.</p>
+              </section></section>
+  <section class="settings-page" id="settings-section-devices" data-settings-section="devices" role="tabpanel" hidden><div class="settings-page-intro"><h3>Устройства</h3><p>Сессии и устройства, подключённые к твоему аккаунту.</p></div><section class="device-management-panel" aria-labelledby="device-management-title">
+                <div class="device-management-heading">
+                  <div>
+                    <h3 id="device-management-title">Устройства</h3>
+                    <p>Проверь, какие устройства имеют доступ к аккаунту. Отзыв завершает их сессию и отключает MLS-доставку.</p>
+                  </div>
+                  <button class="small-action" id="device-management-refresh" type="button" disabled>Обновить</button>
+                </div>
+                <p class="form-message" id="device-management-status" role="status" aria-live="polite">Загружаем устройства после подтверждения ключа…</p>
+                <div class="device-management-list" id="device-management-list">
+                  <p class="empty-state">Список появится после подтверждения устройства.</p>
+                </div>
+              </section> = null;
 let mlsGroupManager: MlsGroupManager | null = null;
 let activeMlsReceiptTransport: Pick<MlsTransportApi, "markConversationRead" | "getMessageReceiptSummaries" | "getUnreadConversationCounts" | "getAvailableKeyPackageCount"> | null = null;
 let activeMlsReadReceiptFingerprint = "";
