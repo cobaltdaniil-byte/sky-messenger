@@ -2569,3 +2569,6 @@
 
 
 - CI E2E now returns from «Данные и память» to the «Аккаунт» tab before testing the logout button. This follows the new settings navigation as a real user would and does not change application behavior.
+
+
+- CI E2E device registry assertions now navigate Profile → «Устройства» before checking the current device. This explicitly follows the dedicated settings tab and does not change device registration logic.

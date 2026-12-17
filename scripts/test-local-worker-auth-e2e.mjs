@@ -675,6 +675,7 @@ async function runPwaBrowserE2E(baseUrl, login, password, phoneNumber, markRecov
       { timeout: 30000 },
     );
     await passwordPage.locator('[data-main-nav="profile"]').click();
+    await passwordPage.locator('[data-settings-target="devices"]').click();
     const passwordCurrentDevice = passwordPage.locator(
       "#device-management-list .device-item[data-current-device='true']",
     );
