@@ -600,7 +600,7 @@ test("application MLS group manager prepares one-time packages, joins, persists 
       /simulated ACK failure before server commit/u,
       "a lost Welcome ACK must not undo the locally committed group state",
     );
-    assert.equal(deliveryPollCursors.at(-1), undefined,
+    assert.equal(deliveryPollCursors.at(-1), null,
       "the exact Welcome payload lookup must ignore an already-advanced ordinary inbox cursor");
     const pollsAfterCommittedAckResponseLoss = deliveryPollCursors.length;
     const joinedRecordId = await managerB.acceptWelcomeDelivery(conversationId, welcomeDeliveryId, welcomeCursor);
