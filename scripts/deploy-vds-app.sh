@@ -216,7 +216,7 @@ cat > /etc/systemd/system/sky-stories-cleanup.timer <<'TIMER'
 Description=Run SKY Stories cleanup every 15 minutes
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*-*-* *:00/15:00
 Persistent=true
 Unit=sky-stories-cleanup.service
 
