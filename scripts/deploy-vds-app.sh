@@ -7,6 +7,7 @@ APP_DIR="/opt/sky-messenger/vds-migration"
 DB_ENV="/etc/sky-messenger/database.env"
 AUTH_ENV="/etc/sky-messenger/auth.env"
 TURN_ENV="/etc/sky-messenger/turn.env"
+MESSAGE_ENV="/etc/sky-messenger/message.env"
 DOMAIN="msg.cobaltinc.ru"
 EXPECTED_IPV4="194.147.114.241"
 SERVICE_FILE="/etc/systemd/system/sky-messenger.service"
@@ -64,6 +65,12 @@ sudo -u skyapp -H -- bash -lc '
 # Generate a new VDS-only OPAQUE identity once. The helper is deliberately idempotent and never prints values.
 node "$APP_DIR/scripts/provision-vds-auth.mjs"
 [[ -s "$AUTH_ENV" ]] || fail "VDS authentication file was not created."
+node "$APP_DIR/scripts/provision-vds-message-crypto.mjs"
+[[ -s "$MESSAGE_ENV" ]] || fail "VDS message encryption key file was not created."
+chown root:skyapp "$MESSAGE_ENV"
+chmod 0640 "$MESSAGE_ENV"
+[[ "$(stat -c '%a' "$MESSAGE_ENV")" == "640" ]] || fail "message.env must have mode 0640."
+[[ "$(stat -c '%U:%G' "$MESSAGE_ENV")" == "root:skyapp" ]] || fail "message.env must be owned by root:skyapp."
 [[ "$(stat -c '%a' "$AUTH_ENV")" == "640" ]] || fail "auth.env must have mode 0640."
 [[ "$(stat -c '%U:%G' "$AUTH_ENV")" == "root:skyapp" ]] || fail "auth.env must be owned by root:skyapp."
 
@@ -158,6 +165,7 @@ Environment=PORT=3000
 Environment=AUTH_ENABLED=true
 EnvironmentFile=/etc/sky-messenger/database.env
 EnvironmentFile=/etc/sky-messenger/auth.env
+EnvironmentFile=/etc/sky-messenger/message.env
 EnvironmentFile=/etc/sky-messenger/turn.env
 EnvironmentFile=-/etc/sky-messenger/push.env
 ExecStart=/usr/bin/node --import tsx ./server/index.ts
