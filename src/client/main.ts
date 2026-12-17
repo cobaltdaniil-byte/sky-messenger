@@ -5297,7 +5297,8 @@ async function handleBotFatherInput(rawText: string): Promise<void> {
     return;
   }
 
-  if (text.startsWith("/") && botFatherFlow.step !== "idle") {
+  if (text.startsWith("/") && botFatherFlow.step !== "idle" &&
+      !(botFatherFlow.step === "description" && command === "/skip")) {
     appendBotFatherMessage("bot", "Сейчас заполняем данные бота. Напиши ответ на текущий вопрос или /cancel для отмены.");
     return;
   }
@@ -5435,6 +5436,7 @@ async function openBotConversation(chat: BotChatSummary): Promise<void> {
   delete botConversationPreview.dataset.botFather;
   const trustNote = botConversationPreview.querySelector<HTMLElement>(".bot-trust-note");
   if (trustNote) trustNote.textContent = BOT_CHAT_PRIVACY_NOTE;
+  if (botMessageInput) botMessageInput.placeholder = "Сообщение боту…";
   if (botMessagePollingTimer !== null) {
     window.clearInterval(botMessagePollingTimer);
     botMessagePollingTimer = null;
