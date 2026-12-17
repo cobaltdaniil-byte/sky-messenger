@@ -1,6 +1,6 @@
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish Enter-to-send, transparent plus controls and animated Stories refresh.
+// [deploy-vds] Publish aligned BotFather bubbles and the shared blue dove send button in every theme.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
