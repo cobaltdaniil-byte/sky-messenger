@@ -328,6 +328,20 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+            if (granted) {
+                account?.let { SkyNativeFirebaseMessaging.register(this, it.id) }
+            } else {
+                Toast.makeText(
+                    this,
+                    "Системные уведомления отключены. Разрешите их в настройках Android для SKY.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            return
+        }
         if (requestCode == VOICE_RECORD_PERMISSION_REQUEST) {
             val conversationId = pendingVoiceConversationId
             pendingVoiceConversationId = null
