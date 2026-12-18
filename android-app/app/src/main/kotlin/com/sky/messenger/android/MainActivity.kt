@@ -3,6 +3,8 @@ package com.sky.messenger.android
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Bitmap
@@ -25,12 +27,14 @@ import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
 import android.widget.Toast
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import java.util.UUID
 import java.util.concurrent.Executors
 
 /** Native-only SKY shell. No WebView, Capacitor, or browser assets. */
 class MainActivity : Activity() {
-    private enum class Tab { CHATS, CONTACTS, CALLS, SETTINGS }
+    private enum class Tab { CHATS, GROUPS, CALLS, BOTS, CONTACTS, SETTINGS }
     private data class Colors(val bg: Int, val card: Int, val text: Int, val muted: Int, val accent: Int, val soft: Int, val status: Int)
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -45,6 +49,15 @@ class MainActivity : Activity() {
     private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
+    private var ownedBots: List<SkyNativeBot> = emptyList()
+    private var publicBots: List<SkyNativePublicBot> = emptyList()
+    private var botChats: List<SkyNativeBotChat> = emptyList()
+    private var botsLoading = false
+    private var botsError: String? = null
+    private var selectedBotChat: SkyNativeBotChat? = null
+    private var botMessages: List<SkyNativeBotMessage> = emptyList()
+    private var botMessageDraft = ""
+    private var botChatLoading = false
     private var stories: List<SkyNativeStory> = emptyList()
     private var storiesLoading = false
     private var storiesError: String? = null
@@ -115,6 +128,7 @@ class MainActivity : Activity() {
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
         if (settingsPage != null) { settingsPage = null; render() }
+        else if (selectedBotChat != null) { selectedBotChat = null; botMessages = emptyList(); render() }
         else if (selectedConversation != null) { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() }
         else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
         else super.onBackPressed()
@@ -137,11 +151,14 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (account == null) authScreen(body)
         else if (settingsPage != null) settingsDetail(body, settingsPage!!)
+        else if (selectedBotChat != null) botChatScreen(body, selectedBotChat!!)
         else if (selectedConversation != null) conversationScreen(body, selectedConversation!!)
         else when (tab) {
             Tab.CHATS -> chats(body)
-            Tab.CONTACTS -> contactList(body)
+            Tab.GROUPS -> groups(body)
             Tab.CALLS -> calls(body)
+            Tab.BOTS -> bots(body)
+            Tab.CONTACTS -> contactList(body)
             Tab.SETTINGS -> settings(body)
         }
         scroll.addView(body)
@@ -154,15 +171,18 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(15), dp(18), dp(12)) }
         val title = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         title.addView(txt("SKY", 11f, c.accent, true))
-        val pageTitle = settingsPage ?: selectedConversation?.let { it.groupName ?: it.otherDisplayName ?: "Переписка" } ?: when (tab) {
+        val pageTitle = settingsPage ?: selectedBotChat?.botName ?: selectedConversation?.let { it.groupName ?: it.otherDisplayName ?: "Переписка" } ?: when (tab) {
             Tab.CHATS -> "Сообщения"
-            Tab.CONTACTS -> "Контакты"
+            Tab.GROUPS -> "Группы"
             Tab.CALLS -> "Звонки"
+            Tab.BOTS -> "Боты"
+            Tab.CONTACTS -> "Контакты"
             Tab.SETTINGS -> "Настройки"
         }
         title.addView(txt(pageTitle, 25f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (settingsPage != null) row.addView(headerAction("‹") { settingsPage = null; render() })
+        else if (selectedBotChat != null) row.addView(headerAction("‹") { selectedBotChat = null; botMessages = emptyList(); render() })
         else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() })
         else if (tab != Tab.SETTINGS) {
             row.addView(headerAction("⌕") { Toast.makeText(this, "Поиск подключим к каталогу SKY", Toast.LENGTH_SHORT).show() })
@@ -172,22 +192,41 @@ class MainActivity : Activity() {
     }
 
     private fun bottomBar(): View {
-        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(7), dp(7), dp(7), dp(7)); setBackgroundColor(c.card); elevation = dp(12).toFloat() }
-        val items = listOf(Triple(Tab.CHATS,"▤","Чаты"), Triple(Tab.CONTACTS,"♙","Контакты"), Triple(Tab.CALLS,"◉","Звонки"), Triple(Tab.SETTINGS,"⚙","Настройки"))
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(6), dp(4), dp(6)); setBackgroundColor(c.card); elevation = dp(12).toFloat() }
+        val items = listOf(
+            Triple(Tab.CHATS, "▤", "Чаты"),
+            Triple(Tab.GROUPS, "◌", "Группы"),
+            Triple(Tab.CALLS, "◉", "Звонки"),
+            Triple(Tab.BOTS, "✣", "Боты"),
+            Triple(Tab.CONTACTS, "♙", "Контакты"),
+            Triple(Tab.SETTINGS, "⚙", "Настройки"),
+        )
         items.forEach { item ->
-            val selected = tab == item.first && settingsPage == null
+            val selected = tab == item.first && settingsPage == null && selectedConversation == null && selectedBotChat == null
             val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                setPadding(dp(3), dp(6), dp(3), dp(5))
-                background = rounded(if (selected) c.soft else Color.TRANSPARENT, 15)
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(1), dp(6), dp(1), dp(5))
+                background = rounded(if (selected) c.soft else Color.TRANSPARENT, 13)
                 setOnClickListener {
-                    tab = item.first; settingsPage = null; selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render()
-                    if (tab == Tab.CONTACTS) loadContacts()
-                    if (tab == Tab.CHATS) loadConversations()
+                    tab = item.first
+                    settingsPage = null
+                    selectedConversation = null
+                    selectedBotChat = null
+                    cloudMessages = emptyList()
+                    botMessages = emptyList()
+                    conversationLoadError = null
+                    render()
+                    when (tab) {
+                        Tab.CHATS, Tab.GROUPS -> loadConversations()
+                        Tab.CONTACTS -> loadContacts()
+                        Tab.BOTS -> loadBots()
+                        else -> Unit
+                    }
                 }
             }
-            cell.addView(txt(item.second, 21f, if (selected) c.accent else c.muted, true))
-            cell.addView(txt(item.third, 10f, if (selected) c.accent else c.muted, selected))
+            cell.addView(txt(item.second, 19f, if (selected) c.accent else c.muted, true))
+            cell.addView(txt(item.third, 9f, if (selected) c.accent else c.muted, selected))
             bar.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
         return bar
@@ -197,12 +236,11 @@ class MainActivity : Activity() {
         storyStrip(parent)
         parent.addView(hero("Ваше пространство общения", "Личные сообщения, группы и важные контакты — в одном месте.", "✦"))
         parent.addView(heading("Недавние чаты"))
-        if (conversations.isEmpty()) parent.addView(emptyState("Пока нет переписок",
-            if (SkySessionStore(this).read() == null) "После входа в аккаунт SKY здесь появятся ваши личные и групповые чаты." else "Когда появятся переписки, они будут отображаться здесь."))
-        else conversations.forEach { item ->
-            val name = item.groupName ?: item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
-            val subtitle = if (item.kind == "group") "Группа · " + item.memberCount + " участников" else "Личная переписка"
-            parent.addView(row(initials(name), name, subtitle) { openConversation(item) })
+        val directs = conversations.filter { it.kind == "direct" }
+        if (directs.isEmpty()) parent.addView(emptyState("Пока нет личных переписок", "Найди пользователя по SKY ID в разделе «Контакты» и открой личный чат."))
+        else directs.forEach { item ->
+            val name = item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
+            parent.addView(row(initials(name), name, "Личная переписка · @" + (item.otherPublicId ?: "SKY")) { openConversation(item) })
         }
         parent.addView(heading("Подключение"))
         parent.addView(info("Сервер SKY", serverStatus, "Защищённое HTTPS-соединение"))
@@ -376,6 +414,9 @@ class MainActivity : Activity() {
         val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка SKY"
         val subtitle = if (conversation.kind == "group") "Группа · ${conversation.memberCount} участников" else "Личная переписка · SKY"
         parent.addView(info(name, subtitle, "ОБЛАЧНЫЙ ЧАТ"))
+        if (conversation.kind == "group") {
+            parent.addView(primary("Управление группой") { showGroupManager(conversation) })
+        }
         parent.addView(info(
             "Облачное шифрование SKY",
             "Сообщение шифруется перед отправкой и хранится на сервере в зашифрованном виде. Для синхронизации сервер расшифровывает его и передаёт по HTTPS. Это не сквозное E2EE.",
@@ -433,6 +474,7 @@ class MainActivity : Activity() {
     }
 
     private fun prepareNotifications(currentAccount: SkyNativeAccount) {
+        if (!SkyNativeFirebaseMessaging.isConfigured()) return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -941,6 +983,584 @@ class MainActivity : Activity() {
         "session_missing", "not_authenticated" -> "Сессия истекла. Войди в аккаунт снова."
         "network_unavailable" -> "Нет соединения с сервером."
         else -> error.message ?: "Не удалось выполнить действие с историей."
+    }
+
+
+    private fun groups(parent: LinearLayout) {
+        parent.addView(hero("Группы SKY", "Общие переписки, приглашения и управление участниками.", "◌"))
+        parent.addView(primary("Создать группу") { showCreateGroupDialog() })
+        parent.addView(primary("Вступить по ссылке") { showRedeemGroupInviteDialog() })
+        parent.addView(heading("Мои группы"))
+        val groups = conversations.filter { it.kind == "group" }
+        if (groups.isEmpty()) parent.addView(emptyState("Пока нет групп", "Создай группу с одним из своих контактов или вступи по ссылке."))
+        else groups.forEach { item ->
+            val name = item.groupName ?: "Группа SKY"
+            parent.addView(row("◌", name, item.memberCount.toString() + " участников") { openConversation(item) })
+        }
+    }
+
+    private fun showCreateGroupDialog() {
+        val name = EditText(this).apply { hint = "Название группы"; singleLine = true }
+        val member = EditText(this).apply { hint = "SKY ID первого участника"; inputType = InputType.TYPE_CLASS_NUMBER; singleLine = true }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(name)
+            addView(member)
+            addView(txt("Добавь участника из принятых контактов. Остальных можно пригласить ссылкой после создания.", 12f, c.muted, false))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Новая группа").setView(form)
+            .setNegativeButton("Отмена", null).setPositiveButton("Создать", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val groupName = name.text.toString().trim()
+                val publicId = member.text.toString().trim()
+                if (groupName.isBlank() || publicId.isBlank()) {
+                    Toast.makeText(this, "Заполни название и SKY ID.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                worker.execute {
+                    try {
+                        val id = SkyNativeGroupsRepository(this).createGroup(publicId, groupName)
+                        val fresh = SkyNativeMessagingRepository(this).conversations()
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            conversations = fresh
+                            val conversation = fresh.firstOrNull { it.id == id }
+                            if (conversation != null) openConversation(conversation) else { tab = Tab.GROUPS; render() }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRedeemGroupInviteDialog() {
+        val field = EditText(this).apply { hint = "Ссылка-приглашение или токен"; minLines = 2 }
+        val dialog = AlertDialog.Builder(this).setTitle("Вступить в группу").setView(field)
+            .setNegativeButton("Отмена", null).setPositiveButton("Отправить запрос", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = field.text.toString().trim()
+                val token = raw.substringAfter("#join=", raw).substringBefore("&").trim()
+                if (!Regex("^[A-Za-z0-9_-]{43}$").matches(token)) {
+                    field.error = "Ссылка не распознана."
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                worker.execute {
+                    try {
+                        val result = SkyNativeGroupsRepository(this).redeemInviteLink(token)
+                        val fresh = SkyNativeMessagingRepository(this).conversations()
+                        runOnUiThread {
+                            conversations = fresh
+                            render()
+                            Toast.makeText(this, "Запрос отправлен: " + result.second, Toast.LENGTH_LONG).show()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showGroupManager(conversation: SkyNativeConversation) {
+        worker.execute {
+            try {
+                val info = SkyNativeGroupsRepository(this).info(conversation.id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val actions = mutableListOf("Участники (" + info.members.size + ")", "Создать ссылку-приглашение")
+                    if (info.canEditDetails) {
+                        actions.add("Изменить название")
+                        actions.add("Изменить описание")
+                    }
+                    if (info.isCreator) actions.add("Запросы на вступление")
+                    AlertDialog.Builder(this).setTitle(info.groupName)
+                        .setMessage(info.description.ifBlank { "Групповая переписка SKY" })
+                        .setItems(actions.toTypedArray()) { _, index ->
+                            when (index) {
+                                0 -> showGroupMembers(info)
+                                1 -> showGroupInviteExpiry(conversation.id)
+                                2 -> if (info.canEditDetails) showGroupRename(conversation, info.groupName) else Unit
+                                3 -> if (info.canEditDetails) showGroupDescription(conversation, info.description) else Unit
+                                4 -> if (info.isCreator) showGroupJoinRequests(conversation.id) else Unit
+                            }
+                        }.setNegativeButton("Готово", null).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun showGroupMembers(info: SkyNativeGroupInfo) {
+        if (info.members.isEmpty()) return
+        val rows = info.members.map { member ->
+            member.displayName + " · @" + member.publicId +
+                (if (member.verified) " ✓" else "") +
+                " · " + if (member.role == "owner") "создатель" else if (member.role == "admin") "администратор" else "участник"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Участники группы")
+            .setItems(rows) { _, index ->
+                val member = info.members[index]
+                if (member.role == "owner") return@setItems
+                val options = mutableListOf<String>()
+                if (info.canManageAdmins) options.add(if (member.role == "admin") "Снять администратора" else "Назначить администратором")
+                if (info.isCreator) options.add("Удалить из группы")
+                if (options.isEmpty()) return@setItems
+                AlertDialog.Builder(this).setTitle(member.displayName)
+                    .setItems(options.toTypedArray()) { _, choice ->
+                        when (options[choice]) {
+                            "Назначить администратором", "Снять администратора" ->
+                                updateGroupAdmin(info.conversationId, member.publicId, member.role != "admin")
+                            "Удалить из группы" -> confirmRemoveGroupMember(info.conversationId, member)
+                        }
+                    }.setNegativeButton("Отмена", null).show()
+            }.setPositiveButton("Готово", null).show()
+    }
+
+    private fun updateGroupAdmin(conversationId: String, publicId: String, admin: Boolean) {
+        worker.execute {
+            try {
+                SkyNativeGroupsRepository(this).setAdmin(conversationId, publicId, admin)
+                val info = SkyNativeGroupsRepository(this).info(conversationId)
+                runOnUiThread { if (!isFinishing && !isDestroyed) showGroupMembers(info) }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun confirmRemoveGroupMember(conversationId: String, member: SkyNativeGroupMember) {
+        AlertDialog.Builder(this).setTitle("Удалить участника?")
+            .setMessage(member.displayName + " больше не сможет читать и отправлять сообщения в этой группе.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                worker.execute {
+                    try {
+                        SkyNativeGroupsRepository(this).removeMember(conversationId, member.publicId)
+                        val info = SkyNativeGroupsRepository(this).info(conversationId)
+                        runOnUiThread { if (!isFinishing && !isDestroyed) showGroupMembers(info) }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.show()
+    }
+
+    private fun showGroupInviteExpiry(conversationId: String) {
+        val hours = listOf(24, 168, 720)
+        AlertDialog.Builder(this).setTitle("Срок действия ссылки")
+            .setItems(arrayOf("24 часа", "7 дней", "30 дней")) { _, index ->
+                worker.execute {
+                    try {
+                        val link = SkyNativeGroupsRepository(this).createInviteLink(conversationId, hours[index])
+                        runOnUiThread {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Приглашение в группу SKY")
+                                putExtra(Intent.EXTRA_TEXT, link.url)
+                            }
+                            AlertDialog.Builder(this).setTitle("Ссылка создана").setMessage(link.url)
+                                .setPositiveButton("Поделиться") { _, _ -> startActivity(Intent.createChooser(share, "Пригласить в группу")) }
+                                .setNeutralButton("Копировать") { _, _ ->
+                                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("SKY invite", link.url))
+                                    Toast.makeText(this, "Ссылка скопирована.", Toast.LENGTH_SHORT).show()
+                                }.setNegativeButton("Готово", null).show()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun showGroupJoinRequests(conversationId: String) {
+        worker.execute {
+            try {
+                val requests = SkyNativeGroupsRepository(this).pendingRequests(conversationId)
+                runOnUiThread {
+                    if (requests.isEmpty()) {
+                        Toast.makeText(this, "Ожидающих запросов нет.", Toast.LENGTH_SHORT).show()
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(this).setTitle("Запросы на вступление")
+                        .setItems(requests.map { it.displayName + " · @" + it.publicId }.toTypedArray()) { _, index ->
+                            val request = requests[index]
+                            AlertDialog.Builder(this).setTitle(request.displayName)
+                                .setMessage("Одобрить запрос на вступление?")
+                                .setNegativeButton("Отклонить") { _, _ -> decideJoinRequest(conversationId, request, false) }
+                                .setPositiveButton("Добавить") { _, _ -> decideJoinRequest(conversationId, request, true) }.show()
+                        }.setPositiveButton("Готово", null).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun decideJoinRequest(conversationId: String, request: SkyNativeGroupJoinRequest, approve: Boolean) {
+        worker.execute {
+            try {
+                SkyNativeGroupsRepository(this).decideRequest(conversationId, request.id, approve)
+                showGroupJoinRequests(conversationId)
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun showGroupRename(conversation: SkyNativeConversation, current: String) {
+        val field = EditText(this).apply { setText(current); singleLine = true }
+        AlertDialog.Builder(this).setTitle("Название группы").setView(field)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                worker.execute {
+                    try {
+                        SkyNativeGroupsRepository(this).rename(conversation.id, field.text.toString())
+                        refreshConversationsAfterGroupChange()
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.show()
+    }
+
+    private fun showGroupDescription(conversation: SkyNativeConversation, current: String) {
+        val field = EditText(this).apply { setText(current); minLines = 3; maxLines = 5 }
+        AlertDialog.Builder(this).setTitle("Описание группы").setView(field)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                worker.execute {
+                    try {
+                        SkyNativeGroupsRepository(this).updateDescription(conversation.id, field.text.toString())
+                        runOnUiThread { Toast.makeText(this, "Описание сохранено.", Toast.LENGTH_SHORT).show() }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.show()
+    }
+
+    private fun refreshConversationsAfterGroupChange() {
+        try {
+            val fresh = SkyNativeMessagingRepository(this).conversations()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                conversations = fresh
+                render()
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun groupErrorText(error: Exception): String = when ((error as? SkyNativeMessagingException)?.code) {
+        "registered_device_required" -> "Сначала зарегистрируй устройство в настройках."
+        "group_creator_required" -> "Это действие доступно только создателю группы."
+        "group_admins_unavailable" -> "Управление администраторами ещё не включено на сервере."
+        "group_invite_unavailable" -> "Ссылки-приглашения сейчас недоступны."
+        "group_invite_expired_or_revoked" -> "Ссылка приглашения истекла или отозвана."
+        "group_already_member" -> "Ты уже состоишь в этой группе."
+        "group_join_request_failed" -> "Не удалось отправить запрос на вступление."
+        "group_not_found", "conversation_not_found" -> "Группа не найдена или доступ к ней закрыт."
+        "session_missing", "not_authenticated" -> "Сессия истекла. Войди снова."
+        "network_unavailable" -> "Нет соединения с сервером."
+        else -> error.message ?: "Не удалось выполнить действие с группой."
+    }
+
+    private fun bots(parent: LinearLayout) {
+        parent.addView(hero("Боты SKY", "BotFather, личные боты и общедоступный каталог.", "✣"))
+        parent.addView(row("BF", "BotFather", "Создание и управление своими ботами", "Открыть") { showBotFather() })
+        botsError?.let { parent.addView(info("Боты", it, "Проверка")) }
+        parent.addView(heading("Мои боты"))
+        parent.addView(primary(if (botsLoading) "Обновляем…" else "Создать бота") { showCreateBotDialog() })
+        if (ownedBots.isEmpty()) parent.addView(emptyState("Ты ещё не создал ботов", "Нажми «Создать бота». Username должен заканчиваться на bot."))
+        else ownedBots.forEach { bot ->
+            val visibility = if (bot.visibility == "private") "Личный" else "Общедоступный"
+            val state = if (bot.status == "active") "Включён" else "Выключен"
+            parent.addView(row("✣", bot.name, "@" + (bot.username ?: bot.botId) + " · " + visibility + " · " + state) { showOwnedBotActions(bot) })
+        }
+        parent.addView(heading("Диалоги с ботами"))
+        if (botChats.isEmpty()) parent.addView(emptyState("Диалогов пока нет", "Открой бота из каталога или своих ботов, чтобы начать общение."))
+        else botChats.forEach { chat ->
+            parent.addView(row("✣", chat.botName, chat.botDescription.ifBlank { "Диалог с ботом" }) { openBotChat(chat) })
+        }
+        parent.addView(heading("Каталог ботов"))
+        if (publicBots.isEmpty()) parent.addView(emptyState("Каталог пока пуст", "Здесь появятся общедоступные боты, опубликованные в каталоге SKY."))
+        else publicBots.forEach { bot ->
+            parent.addView(row("✣", bot.name, "@" + (bot.username ?: bot.botId) + " · " + bot.description) { startBotFromCatalog(bot.botId) })
+        }
+        parent.addView(primary("Обновить ботов") { loadBots() })
+    }
+
+    private fun showBotFather() {
+        AlertDialog.Builder(this).setTitle("BotFather · SKY")
+            .setMessage("Здесь создаются и настраиваются боты SKY. Username должен начинаться с латинской буквы и заканчиваться на bot. При создании будет выдан токен — он показывается только один раз.")
+            .setPositiveButton("Создать бота") { _, _ -> showCreateBotDialog() }
+            .setNeutralButton("Мои боты") { _, _ -> loadBots() }
+            .setNegativeButton("Готово", null).show()
+    }
+
+    private fun showCreateBotDialog() {
+        val name = EditText(this).apply { hint = "Имя бота"; singleLine = true }
+        val username = EditText(this).apply { hint = "username_bot"; singleLine = true }
+        val description = EditText(this).apply { hint = "Описание"; minLines = 2; maxLines = 3 }
+        val commands = EditText(this).apply { hint = "Команды через запятую (start, help)" }
+        val visibility = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Личный", "Общедоступный"))
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(name); addView(username); addView(description); addView(visibility); addView(commands)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Создать бота").setView(form)
+            .setNegativeButton("Отмена", null).setPositiveButton("Создать", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val botName = name.text.toString().trim()
+                val botUsername = username.text.toString().trim()
+                val botDescription = description.text.toString().trim()
+                val botCommands = commands.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
+                val access = if (visibility.selectedItemPosition == 1) "public" else "private"
+                if (botName.isBlank() || botUsername.isBlank()) {
+                    Toast.makeText(this, "Укажи имя и username.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                worker.execute {
+                    try {
+                        val created = SkyNativeBotsRepository(this).createBot(botName, botUsername, botDescription, access, botCommands)
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            showNewBotToken(created)
+                            loadBots()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showNewBotToken(created: SkyNativeCreatedBot) {
+        AlertDialog.Builder(this).setTitle("Бот создан")
+            .setMessage(created.bot.name + "\n@" + (created.bot.username ?: created.bot.botId) +
+                "\n\nТокен показывается один раз. Сохрани его:\n\n" + created.token)
+            .setPositiveButton("Копировать токен") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("SKY bot token", created.token))
+                Toast.makeText(this, "Токен скопирован.", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showOwnedBotActions(bot: SkyNativeBot) {
+        val options = listOf(
+            "Открыть диалог",
+            if (bot.visibility == "private") "Сделать общедоступным" else "Сделать личным",
+            if (bot.status == "active") "Выключить бота" else "Включить бота",
+            "Заменить токен",
+        )
+        AlertDialog.Builder(this).setTitle(bot.name).setItems(options.toTypedArray()) { _, index ->
+            when (index) {
+                0 -> startBotFromCatalog(bot.botId)
+                1 -> updateOwnedBot(bot, JSONObject().put("visibility", if (bot.visibility == "private") "public" else "private"))
+                2 -> updateOwnedBot(bot, JSONObject().put("status", if (bot.status == "active") "disabled" else "active"))
+                3 -> rotateBotToken(bot)
+            }
+        }.setNegativeButton("Готово", null).show()
+    }
+
+    private fun updateOwnedBot(bot: SkyNativeBot, updates: JSONObject) {
+        worker.execute {
+            try {
+                SkyNativeBotsRepository(this).updateBot(bot.id, updates)
+                loadBots()
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun rotateBotToken(bot: SkyNativeBot) {
+        worker.execute {
+            try {
+                val token = SkyNativeBotsRepository(this).rotateToken(bot.id)
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Новый токен")
+                        .setMessage("Старый токен отозван. Сохрани новый — повторно получить его нельзя:\n\n" + token)
+                        .setPositiveButton("Копировать") { _, _ ->
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("SKY bot token", token))
+                        }.setNegativeButton("Закрыть", null).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun startBotFromCatalog(botId: String) {
+        worker.execute {
+            try {
+                val repository = SkyNativeBotsRepository(this)
+                val chat = repository.startChat(botId)
+                val messages = repository.messages(chat.chatId)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    selectedBotChat = chat
+                    botMessages = messages
+                    tab = Tab.BOTS
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun openBotChat(chat: SkyNativeBotChat) {
+        botChatLoading = true
+        selectedBotChat = chat
+        botMessages = emptyList()
+        render()
+        worker.execute {
+            try {
+                val result = SkyNativeBotsRepository(this).messages(chat.chatId)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || selectedBotChat?.chatId != chat.chatId) return@runOnUiThread
+                    botMessages = result
+                    botChatLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    botChatLoading = false
+                    Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun botChatScreen(parent: LinearLayout, chat: SkyNativeBotChat) {
+        parent.addView(info(chat.botName, chat.botDescription.ifBlank { "Диалог с ботом SKY" }, "БОТ"))
+        parent.addView(primary("Обновить сообщения") {
+            botChatLoading = true
+            render()
+            worker.execute {
+                try {
+                    val result = SkyNativeBotsRepository(this).messages(chat.chatId)
+                    runOnUiThread { botMessages = result; botChatLoading = false; render() }
+                } catch (error: Exception) {
+                    runOnUiThread { botChatLoading = false; Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show(); render() }
+                }
+            }
+        })
+        if (botChatLoading) parent.addView(info("Бот", "Обновляем сообщения…", "SKY"))
+        botMessages.forEach { message ->
+            val card = vCard().apply {
+                background = rounded(if (message.sender == "user") c.soft else c.card, 15)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            card.addView(txt(if (message.sender == "user") "Вы" else chat.botName, 11f, c.accent, true))
+            card.addView(txt(message.text, 14f, c.text, false).apply { setPadding(0, dp(4), 0, 0) })
+            parent.addView(card)
+        }
+        val editor = EditText(this).apply {
+            hint = "Сообщение боту"
+            setText(botMessageDraft)
+            minLines = 1
+            maxLines = 4
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { botMessageDraft = s?.toString().orEmpty() }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        parent.addView(editor)
+        parent.addView(primary("Отправить") {
+            val text = editor.text.toString()
+            if (text.isNotBlank()) sendBotMessage(chat, text)
+        })
+    }
+
+    private fun sendBotMessage(chat: SkyNativeBotChat, text: String) {
+        botChatLoading = true
+        botMessageDraft = text
+        render()
+        worker.execute {
+            try {
+                val repository = SkyNativeBotsRepository(this)
+                repository.sendMessage(chat.chatId, text)
+                val result = repository.messages(chat.chatId)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || selectedBotChat?.chatId != chat.chatId) return@runOnUiThread
+                    botMessages = result
+                    botMessageDraft = ""
+                    botChatLoading = false
+                    loadBots()
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    botChatLoading = false
+                    Toast.makeText(this, botErrorText(error), Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun loadBots() {
+        if (botsLoading || SkySessionStore(this).read() == null) return
+        botsLoading = true
+        botsError = null
+        if (tab == Tab.BOTS && selectedBotChat == null) render()
+        worker.execute {
+            try {
+                val repository = SkyNativeBotsRepository(this)
+                val mine = repository.ownedBots()
+                val catalog = repository.catalog()
+                val chats = repository.chats()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    ownedBots = mine
+                    publicBots = catalog
+                    botChats = chats
+                    botsLoading = false
+                    botsError = null
+                    if (tab == Tab.BOTS) render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    botsLoading = false
+                    botsError = botErrorText(error)
+                    if (tab == Tab.BOTS) render()
+                }
+            }
+        }
+    }
+
+    private fun botErrorText(error: Exception): String = when ((error as? SkyNativeMessagingException)?.code) {
+        "bot_creation_rate_limited" -> "Можно создать не более пяти ботов в час."
+        "invalid_bot_username", "bot_username_taken" -> "Этот username некорректен или уже занят."
+        "invalid_bot_visibility" -> "Выбери личный или общедоступный доступ."
+        "invalid_bot_token_response" -> "Сервер не вернул токен бота."
+        "bot_chat_not_found", "bot_not_found" -> "Бот или диалог больше недоступен."
+        "session_missing", "not_authenticated" -> "Сессия истекла. Войди снова."
+        "network_unavailable" -> "Нет соединения с сервером."
+        else -> error.message ?: "Не удалось выполнить действие с ботом."
     }
 
     private fun contactList(parent: LinearLayout) {
