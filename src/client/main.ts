@@ -4967,7 +4967,10 @@ function retryDueMlsOutboxes(): void {
 
 window.addEventListener("online", retryDueMlsOutboxes);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") retryDueMlsOutboxes();
+  if (document.visibilityState === "visible") {
+    retryDueMlsOutboxes();
+    scheduleUnreadConversationBadgeRefresh();
+  }
 });
 function mlsMessagesFingerprint(messages: MlsConversationDisplayMessage[]): string {
   return messages.map((message) => [
