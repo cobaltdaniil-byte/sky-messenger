@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -211,8 +212,23 @@ class MainActivity : Activity() {
         window.statusBarColor = c.status
         window.navigationBarColor = c.card
         window.decorView.systemUiVisibility = if (theme == "dark") 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(c.bg) }
-        root.addView(header())
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(c.bg)
+            // Android 15+ enforces edge-to-edge for this target SDK.
+            // Keep SKY content clear of system bars and leave a deliberate
+            // 30dp breathing space below the status bar.
+            setOnApplyWindowInsetsListener { view, insets ->
+                val systemBars = insets.getInsets(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+                )
+                view.setPadding(0, systemBars.top + dp(30), 0, systemBars.bottom)
+                insets
+            }
+        }
+        // The conversation toolbar belongs to the authenticated app only.
+        // Never show chat actions while the user is still on the sign-in screen.
+        if (account != null) root.addView(header())
         val scroll = ScrollView(this).apply { isFillViewport = true; setPadding(dp(18), dp(8), dp(18), dp(18)); clipToPadding = false }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (account == null) authScreen(body)
