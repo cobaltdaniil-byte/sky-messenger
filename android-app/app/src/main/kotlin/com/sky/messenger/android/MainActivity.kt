@@ -3229,7 +3229,7 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val result = SkyNativeMessagingRepository(this).contacts()
-                runOnUiThread { contacts = result; loading = false; if (tab == Tab.CONTACTS && settingsPage == null) render() }
+                runOnUiThread { contacts = result; loading = false; if ((tab == Tab.CONTACTS && settingsPage == null) || settingsPage == "Заблокированные контакты") render() }
             } catch (_: Exception) { runOnUiThread { loading = false } }
         }
     }
