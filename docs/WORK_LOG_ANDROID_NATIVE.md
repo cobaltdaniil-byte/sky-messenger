@@ -225,3 +225,12 @@ Validation state:
 - Source commits: `93fca6f10a98e8761809fa34bb25abd3da3a7d37` (member profile wiring) and `c34f18b0de5420d70a51ec3941fe035e726792a0` (remove duplicate author label).
 - Audited the existing VDS messaging contract for Stage 16. The inspected `GET/POST /api/v1/conversations/:id/messages` route supports encrypted text envelopes and history/receipts; no established attachment upload/download or voice-message API was found in the checked VDS source. Stage 16 is recorded as blocked pending an owner-approved server/API capability. No routes, database schema, VDS files or production were changed, and no placeholder attachment UI was added.
 - CI for exact source commit `c34f18b0de5420d70a51ec3941fe035e726792a0` is queued as run `50245719280`; await a successful result before marking native compilation verified.
+
+
+## Native privacy and call settings follow-up — 18 December 2026
+
+- The privacy screen now links to the existing registered-device management page (list, current-device registration, and revoke flow) instead of saying the API is unavailable. It also opens a dedicated blocked-contacts page backed by the existing contacts endpoint; users can review blocked accounts and confirm an unblock action.
+- Calls and video settings no longer expose a local noise-suppression toggle that did not control the audio engine. The page now describes the actual WebRTC controls and hardware echo/noise suppression requested by `JavaAudioDeviceModule` where supported by the device.
+- Source commits: `ef8953adcebde2aa71dc0887b9141f2abaf44687` (privacy-to-devices navigation), `2bf191ed77ff7bec50bd60297a2e712293fb79c1` (blocked contacts screen), and `6be78ef1b0b209d60fee19e67d3a31625a043ed9` (accurate call settings).
+- PIN and biometric application lock are still explicitly pending; the UI does not claim that they already work. No backend, VDS, API, database or production changes were made.
+- Native CI for the latest source is queued/running; no release APK has been produced.
