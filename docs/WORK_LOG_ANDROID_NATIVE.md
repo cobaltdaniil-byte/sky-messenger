@@ -303,3 +303,12 @@ Validation state:
 - Added post-build checks for the exact application ID, version code/name and release certificate before publishing the 30-day artifact `SKY-native-android-update-apk`.
 - The original signing key and passwords are not committed to GitHub source. The VDS retrieval is read-only; there are no VDS, database, Web/PWA, production or main-branch changes.
 - This change configures an in-place update build; Android upgrade/data preservation is not yet device-verified. The exact-source CI run and installation over the existing Samsung app must pass before calling the update ready.
+
+
+## OPAQUE Android login DTO compatibility fix — 18 December 2026
+
+- Diagnosed the user's login failure: the Kotlin client sends `clientLoginState`, `loginResponse`, `clientRegistrationState` and `registrationResponse` in camelCase, but the Rust JNI DTOs `FinishLoginInput` and `FinishRegistrationInput` were deserializing with Serde's default snake_case field names. JNI therefore returned `opaque_request_invalid` before OPAQUE verification.
+- Added explicit `#[serde(rename_all = "camelCase")]` to both DTOs and regression tests that deserialize the exact Android JSON payload shape.
+- This is Android-native client/JNI only. No server, API, VDS, database, Web/PWA, account record, or user data changes.
+- Advanced the release to `2.0.6` / `versionCode 1006` so it installs over the already shared `2.0.5` build without an Android downgrade.
+- Exact-source CI must pass Rust tests, Kotlin unit tests, native release build, VDS signing-key verification, package identity verification and original certificate verification before the corrected APK is shared.
