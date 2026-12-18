@@ -48,6 +48,7 @@ import { createAccountKeyStoreProof, verifyAccountKeyStoreProof } from "./key-en
 import { getAuthAvailability } from "./auth-availability.js";
 import { authFlow } from "./auth-flow.js";
 import { deviceRegistration, type ActiveDeviceSession } from "./device-registration.js";
+import { androidNativePushPlugin } from "./android-native-runtime.js";
 import { deviceManagementApi, type ManagedDevice } from "./device-management-api.js";
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
@@ -1699,6 +1700,52 @@ function stopLiveEvents(): void {
   pauseLiveEvents();
 }
 
+let nativePushSyncInFlight = false;
+let nativePushSyncPendingToken: string | null = null;
+let nativePushTokenSyncedDeviceId: string | null = null;
+
+async function syncAndroidPushToken(token?: string): Promise<void> {
+  if (!androidNativePushPlugin || !activeAccountPublicId || !activeDeviceSession) return;
+  if (token) nativePushSyncPendingToken = token;
+  if (nativePushSyncInFlight) return;
+  nativePushSyncInFlight = true;
+  try {
+    const session = activeDeviceSession;
+    const accountId = activeAccountPublicId;
+    const registrationToken = nativePushSyncPendingToken ??
+      (await androidNativePushPlugin.getToken()).token;
+    nativePushSyncPendingToken = null;
+    if (!/^[A-Za-z0-9:_-]{20,4096}$/u.test(registrationToken)) {
+      throw new Error("Firebase вернул некорректный токен устройства.");
+    }
+    if (activeDeviceSession !== session || activeAccountPublicId !== accountId) return;
+    const response = await fetch("/api/v1/devices/push-token", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+      body: JSON.stringify({ token: registrationToken }),
+    });
+    const body = await response.json().catch(() => null) as { registered?: unknown; error?: unknown } | null;
+    if (!response.ok || body?.registered !== true) {
+      const code = typeof body?.error === "string" ? body.error : "push_token_registration_failed";
+      throw new Error("Сервер не зарегистрировал Firebase-токен: " + code);
+    }
+    nativePushTokenSyncedDeviceId = session.deviceId;
+  } finally {
+    nativePushSyncInFlight = false;
+    if (nativePushSyncPendingToken) {
+      void syncAndroidPushToken().catch((error) => {
+        console.warn("[SKY] FCM token refresh sync failed:", publicError(error));
+      });
+    }
+  }
+}
+
 async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey): Promise<void> {
   clearRestoredHistoryMessages();
   activeMlsReceiptTransport = null;
@@ -1721,6 +1768,9 @@ async function ensureActiveDevice(accountPublicId: string, masterKey: CryptoKey)
   mlsGroupManager = null;
   stopLiveEvents();
   activeDeviceSession = await deviceRegistration.ensureRegistered(accountPublicId, masterKey);
+  void syncAndroidPushToken().catch((error) => {
+    console.warn("[SKY] FCM token registration failed:", publicError(error));
+  });
   activeMlsReceiptTransport = createMlsTransportApi(fetch, activeDeviceSession);
   startLiveEvents(accountPublicId);
   mlsGroupManager = createMlsGroupManager({ session: activeDeviceSession, masterKey });
@@ -1824,6 +1874,33 @@ function showSettingsSection(section: "account" | "chats" | "privacy" | "notific
 }
 function syncSettingsNotificationStatus(): void {
   if (!settingsNotificationButton || !settingsNotificationStatus) return;
+  if (androidNativePushPlugin) {
+    settingsNotificationButton.disabled = true;
+    settingsNotificationButton.textContent = "Проверяем";
+    settingsNotificationStatus.textContent = "Проверяем Firebase и разрешение Android…";
+    void androidNativePushPlugin.getNotificationPermission().then(({ granted, configured }) => {
+      if (!settingsNotificationButton || !settingsNotificationStatus) return;
+      if (!configured) {
+        settingsNotificationButton.disabled = true;
+        settingsNotificationButton.textContent = "Firebase не подключён";
+        settingsNotificationStatus.textContent = "В эту сборку APK не добавлена конфигурация Firebase.";
+        return;
+      }
+      settingsNotificationButton.disabled = granted;
+      settingsNotificationButton.textContent = granted ? "Разрешено" : "Разрешить";
+      settingsNotificationStatus.textContent = granted
+        ? (nativePushTokenSyncedDeviceId === activeDeviceSession?.deviceId
+          ? "Системные уведомления Firebase включены для этого устройства."
+          : "Разрешение есть. Регистрируем устройство для получения push…")
+        : "Разреши SKY показывать системные уведомления Android.";
+    }).catch((error) => {
+      if (!settingsNotificationButton || !settingsNotificationStatus) return;
+      settingsNotificationButton.disabled = true;
+      settingsNotificationButton.textContent = "Недоступно";
+      settingsNotificationStatus.textContent = "Не удалось проверить Firebase: " + publicError(error);
+    });
+    return;
+  }
   if (!("Notification" in window)) {
     settingsNotificationButton.disabled = true;
     settingsNotificationStatus.textContent = "Этот браузер не поддерживает системные уведомления.";
@@ -3615,6 +3692,26 @@ settingsLanguageSelect?.addEventListener("change", () => {
   syncBotViewNavigation();
 });
 settingsNotificationButton?.addEventListener("click", async () => {
+  if (androidNativePushPlugin) {
+    try {
+      const current = await androidNativePushPlugin.getNotificationPermission();
+      if (!current.configured) {
+        syncSettingsNotificationStatus();
+        return;
+      }
+      const result = await androidNativePushPlugin.requestNotificationPermission();
+      if (result.granted) {
+        await syncAndroidPushToken();
+      }
+    } catch (error) {
+      if (settingsNotificationStatus) {
+        settingsNotificationStatus.textContent = "Не удалось включить уведомления: " + publicError(error);
+      }
+    } finally {
+      syncSettingsNotificationStatus();
+    }
+    return;
+  }
   if (!("Notification" in window)) return syncSettingsNotificationStatus();
   try { await Notification.requestPermission(); } finally { syncSettingsNotificationStatus(); }
 });
@@ -9466,25 +9563,49 @@ const storiesUI = mountStoriesUI(storiesPanel, {
   },
 });
 
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.addEventListener("message", (event) => {
-    const value = event.data;
-    if (!value || value.type !== "sky-open-conversation" ||
-        typeof value.conversationId !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.conversationId)) return;
-    void (async () => {
-      await refreshMessenger();
-      const conversation = loadedConversations.find((item) =>
-        item.conversation_uuid === value.conversationId,
-      );
-      if (conversation) await openConversation(conversation);
-    })().catch((error) => {
-      console.warn("[SKY] Could not open notified conversation:", publicError(error));
-    });
+function openNotifiedConversation(conversationId: unknown): void {
+  if (typeof conversationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) return;
+  void (async () => {
+    await refreshMessenger();
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId,
+    );
+    if (conversation) await openConversation(conversation);
+  })().catch((error) => {
+    console.warn("[SKY] Could not open notified conversation:", publicError(error));
   });
 }
 
-void bootstrapApplication();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    const value = event.data;
+    if (!value || value.type !== "sky-open-conversation") return;
+    openNotifiedConversation(value.conversationId);
+  });
+}
+
+if (androidNativePushPlugin) {
+  void androidNativePushPlugin.addListener("tokenReceived", ({ token }) => {
+    if (typeof token !== "string") return;
+    void syncAndroidPushToken(token).catch((error) => {
+      console.warn("[SKY] Refreshed FCM token was not registered:", publicError(error));
+    });
+  });
+  void androidNativePushPlugin.addListener("notificationOpened", ({ conversationId }) => {
+    openNotifiedConversation(conversationId);
+  });
+}
+
+void bootstrapApplication().then(async () => {
+  if (!androidNativePushPlugin) return;
+  try {
+    const launch = await androidNativePushPlugin.getLaunchNotification();
+    if (launch.conversationId) openNotifiedConversation(launch.conversationId);
+  } catch (error) {
+    console.warn("[SKY] Could not read notification launch data:", publicError(error));
+  }
+});
 
 if (!isSkyNativeAndroidApp && "serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
