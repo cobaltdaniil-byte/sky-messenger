@@ -71,7 +71,7 @@ export function isEncryptedEnvelope(value: unknown): value is EncryptedEnvelope 
     typeof envelope.nonce === "string" &&
     /^[A-Za-z0-9_-]{16}$/.test(envelope.nonce) &&
     typeof envelope.ciphertext === "string" &&
-    /^[A-Za-z0-9_-]{22,90000}$/.test(envelope.ciphertext)
+    /^[A-Za-z0-9_-]{22,600000}$/.test(envelope.ciphertext)
   );
 }
 

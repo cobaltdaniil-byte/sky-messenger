@@ -2643,7 +2643,7 @@ WHERE conversation_uuid = ?
       if (await isDirectConversationBlocked(env.DB, conversationId, account.accountUuid)) {
         return json({ error: "contact_blocked", message: "Отправка сообщений заблокирована." }, 403);
       }
-      const body = await readJsonObject(request, 128 * 1024);
+      const body = await readJsonObject(request, 768 * 1024);
       if (!body || typeof body.clientMessageId !== "string" ||
         !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId) ||
         !isEncryptedEnvelope(body.envelope)) return json({ error: "invalid_encrypted_message" }, 400);
