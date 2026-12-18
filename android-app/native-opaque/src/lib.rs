@@ -122,6 +122,7 @@ struct StartRegistrationOutput {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FinishRegistrationInput {
     password: String,
     client_registration_state: String,
@@ -144,6 +145,7 @@ struct StartLoginOutput {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FinishLoginInput {
     password: String,
     client_login_state: String,
@@ -543,6 +545,28 @@ mod tests {
             "CSzjsLsSUhBTUcW-lf067FsAnmL45JcbGv8aT-OgGDn-vOb1Y0sndbW-vceTtszybWnBkpmFg_X9FzTiZOmEDQ",
             "The native recovery signature must match the browser's Ed25519 signature."
         );
+    }
+
+    #[test]
+    fn android_finish_registration_payload_uses_camel_case() {
+        let input: FinishRegistrationInput = serde_json::from_str(
+            r#"{"password":"test","clientRegistrationState":"state","registrationResponse":"response"}"#,
+        )
+        .expect("Android camelCase registration payload must deserialize");
+        assert_eq!(input.password, "test");
+        assert_eq!(input.client_registration_state, "state");
+        assert_eq!(input.registration_response, "response");
+    }
+
+    #[test]
+    fn android_finish_login_payload_uses_camel_case() {
+        let input: FinishLoginInput = serde_json::from_str(
+            r#"{"password":"test","clientLoginState":"state","loginResponse":"response"}"#,
+        )
+        .expect("Android camelCase login payload must deserialize");
+        assert_eq!(input.password, "test");
+        assert_eq!(input.client_login_state, "state");
+        assert_eq!(input.login_response, "response");
     }
 
     #[test]
