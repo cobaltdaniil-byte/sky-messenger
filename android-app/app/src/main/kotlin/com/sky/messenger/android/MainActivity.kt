@@ -44,6 +44,7 @@ import android.text.style.ForegroundColorSpan
 import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
+import android.widget.PopupMenu
 import org.json.JSONObject
 import org.json.JSONArray
 import org.webrtc.SurfaceViewRenderer
@@ -113,6 +114,7 @@ class MainActivity : Activity() {
     private var botsLoading = false
     private var botsError: String? = null
     private var selectedBotChat: SkyNativeBotChat? = null
+    private var botFatherOpen = false
     private var botMessages: List<SkyNativeBotMessage> = emptyList()
     private var botMessageDraft = ""
     private var botChatLoading = false
@@ -327,6 +329,10 @@ class MainActivity : Activity() {
                 selectedContactProfile = null
                 render()
             }
+            botFatherOpen -> {
+                botFatherOpen = false
+                render()
+            }
             selectedBotChat != null -> {
                 selectedBotChat = null
                 botMessages = emptyList()
@@ -422,6 +428,7 @@ class MainActivity : Activity() {
             if (account == null) authScreen(body)
             else if (settingsPage != null) settingsDetail(body, settingsPage!!)
             else if (selectedContactProfile != null) contactProfileScreen(body, selectedContactProfile!!)
+            else if (botFatherOpen) botFatherScreen(body)
             else if (selectedBotChat != null) botChatScreen(body, selectedBotChat!!)
             else when (tab) {
                 Tab.CHATS -> chats(body)
@@ -455,6 +462,15 @@ class MainActivity : Activity() {
         if (selectedContactProfile != null) {
             row.addView(headerAction("‹") { selectedContactProfile = null; render() })
             row.addView(txt("Профиль", 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            val more = headerAction("⋯") { }
+            more.setOnClickListener { showContactProfileMenu(more, selectedContactProfile!!) }
+            row.addView(more)
+            return row
+        }
+        if (botFatherOpen) {
+            row.addView(headerAction("‹") { botFatherOpen = false; render() })
+            row.addView(txt("BotFather", 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            row.addView(headerAction("＋") { showCreateBotDialog() })
             return row
         }
         if (selectedBotChat != null) {
@@ -590,6 +606,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     tab = item.first
                     mainContentScrollY = 0
+                    botFatherOpen = false
                     settingsPage = null
                     selectedConversation = null
                     selectedContactProfile = null
@@ -2053,11 +2070,36 @@ class MainActivity : Activity() {
     }
 
     private fun showBotFather() {
-        AlertDialog.Builder(this).setTitle("BotFather · SKY")
-            .setMessage("Здесь создаются и настраиваются боты SKY. Username должен начинаться с латинской буквы и заканчиваться на bot. При создании будет выдан токен — он показывается только один раз.")
-            .setPositiveButton("Создать бота") { _, _ -> showCreateBotDialog() }
-            .setNeutralButton("Мои боты") { _, _ -> loadBots() }
-            .setNegativeButton("Готово", null).show()
+        botFatherOpen = true
+        tab = Tab.BOTS
+        mainContentScrollY = 0
+        render()
+        loadBots()
+    }
+
+    private fun botFatherScreen(parent: LinearLayout) {
+        parent.addView(hero("BotFather", "Создавай и управляй ботами SKY в одном месте.", "BF"))
+        parent.addView(info(
+            "Как создать бота",
+            "Укажи название и username. Username должен заканчиваться на bot. Выбери личный или общедоступный доступ. Токен показывается один раз — сохрани его в надёжном месте.",
+            "Создание",
+        ))
+        parent.addView(primary("Создать бота") { showCreateBotDialog() })
+        parent.addView(heading("Мои боты"))
+        if (ownedBots.isEmpty()) {
+            parent.addView(emptyState("Пока нет своих ботов", "Нажми «Создать бота», чтобы выпустить первого бота."))
+        } else {
+            ownedBots.forEach { bot ->
+                val visibility = if (bot.visibility == "private") "Личный" else "Общедоступный"
+                val state = if (bot.status == "active") "Включён" else "Выключен"
+                parent.addView(row("✣", bot.name, "@" + (bot.username ?: bot.botId) + " · " + visibility + " · " + state) {
+                    showOwnedBotActions(bot)
+                })
+            }
+        }
+        if (botsLoading) info("Обновляем список", "Получаем актуальный список твоих ботов.", "BotFather")
+        botsError?.let { info("Боты", it, "Проверка") }
+        parent.addView(secondaryAction("Обновить список ботов") { loadBots() })
     }
 
     private fun showCreateBotDialog() {
@@ -2782,6 +2824,40 @@ class MainActivity : Activity() {
         loadProfileAvatar(profile.publicId)
     }
 
+    private fun showContactProfileMenu(anchor: View, profile: SkyNativeContactProfile) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, "Сохранить в телефонную книгу")
+        val incoming = contacts.any {
+            it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming"
+        }
+        val outgoing = contacts.any {
+            it.publicId == profile.publicId && it.status == "pending" && it.direction != "incoming"
+        }
+        when {
+            profile.blockedByMe -> popup.menu.add(0, 5, 1, "Разблокировать")
+            incoming -> popup.menu.add(0, 3, 1, "Принять запрос")
+            outgoing -> popup.menu.add(0, 4, 1, "Отменить запрос")
+            profile.isContact -> popup.menu.add(0, 6, 1, "Удалить из контактов")
+            !profile.blockedByThem -> popup.menu.add(0, 2, 1, "Добавить контакт")
+        }
+        if (!profile.blockedByMe && !profile.blockedByThem) {
+            popup.menu.add(0, 7, 2, "Заблокировать")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> saveProfileToPhoneBook(profile)
+                2 -> performContactAction("request", profile.publicId)
+                3 -> performContactAction("accept", profile.publicId)
+                4 -> performContactAction("cancel", profile.publicId)
+                5 -> performContactAction("unblock", profile.publicId)
+                6 -> confirmContactAction("delete", profile.publicId)
+                7 -> confirmContactAction("block", profile.publicId)
+            }
+            true
+        }
+        popup.show()
+    }
+
     private fun contactProfileScreen(parent: LinearLayout, profile: SkyNativeContactProfile) {
         val profileCard = vCard().apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -2809,14 +2885,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, dp(4))
         }
-        actions.addView(profileAction("✉", "Сообщение") { createDirectConversation(profile.publicId) },
+        actions.addView(profileAction(R.drawable.ic_action_send, "Сообщение") { createDirectConversation(profile.publicId) },
             LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
-        actions.addView(profileAction("☎", "Аудио") { startProfileCall(profile, "audio") },
+        actions.addView(profileAction(R.drawable.ic_action_audio, "Аудио") { startProfileCall(profile, "audio") },
             LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
-        actions.addView(profileAction("▣", "Видео") { startProfileCall(profile, "video") },
+        actions.addView(profileAction(R.drawable.ic_action_video, "Видео") { startProfileCall(profile, "video") },
             LinearLayout.LayoutParams(0, dp(76), 1f))
         parent.addView(actions)
-        parent.addView(primary("Сохранить в телефонную книгу") { saveProfileToPhoneBook(profile) })
         val relation = when {
             profile.blockedByMe -> "Пользователь заблокирован тобой."
             profile.blockedByThem -> "Этот пользователь ограничил взаимодействие с тобой."
@@ -2827,23 +2902,7 @@ class MainActivity : Activity() {
         }
         parent.addView(info("Статус контакта", relation, "SKY"))
         parent.addView(info("Публичный идентификатор", profile.publicId, "SKY ID"))
-        val incoming = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" }
-        val outgoing = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction != "incoming" }
-        if (profile.blockedByMe) {
-            parent.addView(primary("Разблокировать") { performContactAction("unblock", profile.publicId) })
-        } else if (!profile.blockedByThem) {
-            if (incoming) {
-                parent.addView(primary("Принять запрос") { performContactAction("accept", profile.publicId) })
-                parent.addView(primary("Отклонить запрос") { performContactAction("decline", profile.publicId) })
-            } else if (profile.isContact) {
-                parent.addView(primary("Удалить из контактов") { confirmContactAction("delete", profile.publicId) })
-            } else if (outgoing) {
-                parent.addView(primary("Отменить запрос") { performContactAction("cancel", profile.publicId) })
-            } else {
-                parent.addView(primary("Добавить в контакты") { performContactAction("request", profile.publicId) })
-            }
-            parent.addView(primary("Заблокировать") { confirmContactAction("block", profile.publicId) })
-        }
+
     }
 
     private fun startProfileCall(profile: SkyNativeContactProfile, media: String) {
@@ -3919,17 +3978,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun profileAction(symbol: String, label: String, click: () -> Unit): View =
+    private fun profileAction(drawableId: Int, label: String, click: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(6), dp(10), dp(6), dp(8))
             background = rounded(c.soft, 17)
-            addView(txt(symbol, 21f, c.accent, true).apply { gravity = Gravity.CENTER })
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(drawableId)
+                setColorFilter(c.accent)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = label
+            }, LinearLayout.LayoutParams(dp(25), dp(25)))
             addView(txt(label, 11f, c.text, true).apply {
                 gravity = Gravity.CENTER
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
-                setPadding(0, dp(3), 0, 0)
+                setPadding(0, dp(5), 0, 0)
             })
             setOnClickListener { click() }
         }
