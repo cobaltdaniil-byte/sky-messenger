@@ -451,7 +451,11 @@ class SkyNativeCallManager(
         }) ?: throw IllegalStateException("Не удалось создать WebRTC соединение.")
         call.peer = peer
         call.audioTrack?.let { peer.addTrack(it, listOf("sky-media")) }
-        call.videoTrack?.let { peer.addTrack(it, listOf("sky-media")) }
+        call.videoTrack?.let {
+            peer.addTrack(it, listOf("sky-media"))
+            val renderer = localRenderer
+            if (renderer != null) main.post { it.addSink(renderer) }
+        }
         return peer
     }
 

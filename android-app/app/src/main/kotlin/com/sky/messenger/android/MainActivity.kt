@@ -2805,6 +2805,7 @@ class MainActivity : Activity() {
         const val EXTRA_PUSH_CONVERSATION_ID = "sky.push.conversation_id"
         const val EXTRA_PUSH_MESSAGE_ID = "sky.push.message_id"
         private const val NOTIFICATION_PERMISSION_REQUEST = 708
+        private const val CALL_PERMISSION_REQUEST = 709
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
