@@ -58,3 +58,23 @@ self.addEventListener("fetch", (event) => {
 });
 
 // SKY branding release: use the selected dove mark and PWA assets. [deploy-vds]
+
+
+// A page-triggered notification opens the exact chat when the user returns to SKY.
+self.addEventListener("notificationclick", (event) => {
+  const data = event.notification?.data;
+  const conversationId = data && typeof data.conversationId === "string"
+    ? data.conversationId : null;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if ("focus" in client) {
+        client.postMessage({ type: "sky-open-conversation", conversationId });
+        await client.focus();
+        return;
+      }
+    }
+    await self.clients.openWindow("/");
+  })());
+});

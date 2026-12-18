@@ -153,7 +153,7 @@ jobs:
             const migrations = await pool.query(
               "SELECT version FROM sky_schema_migrations ORDER BY version"
             );
-            assert.equal(migrations.rowCount, 40, "all 40 migrations must be applied");
+            assert.equal(migrations.rowCount, 41, "all 41 migrations must be applied");
             const triggers = await pool.query(
               "SELECT COUNT(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal"
             );
@@ -201,7 +201,18 @@ jobs:
                 AND column_name IN ('visibility', 'catalog_published')
             `);
             assert.equal(botVisibility.rowCount, 2, "bot visibility and catalogue moderation columns must exist");
-            console.log("PostgreSQL schema verified: 40 migrations, 58 security triggers, 32 critical tables, 8 device metadata columns and 2 bot visibility columns.");
+            const voiceMediaColumns = await pool.query(`
+              SELECT column_name
+              FROM information_schema.columns
+              WHERE table_schema = current_schema()
+                AND table_name = 'encrypted_messages'
+                AND column_name IN (
+                  'media_id', 'media_content_type', 'media_duration_ms',
+                  'media_size_bytes', 'media_envelope_json'
+                )
+            `);
+            assert.equal(voiceMediaColumns.rowCount, 5, "encrypted message voice-media metadata columns must exist");
+            console.log("PostgreSQL schema verified: 41 migrations, 58 security triggers, 32 critical tables, 8 device metadata columns, 2 bot visibility columns and encrypted voice-media columns.");
           } finally {
             await pool.end();
           }
