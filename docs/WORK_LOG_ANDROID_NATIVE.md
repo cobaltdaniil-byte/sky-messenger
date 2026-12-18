@@ -312,3 +312,12 @@ Validation state:
 - This is Android-native client/JNI only. No server, API, VDS, database, Web/PWA, account record, or user data changes.
 - Advanced the release to `2.0.6` / `versionCode 1006` so it installs over the already shared `2.0.5` build without an Android downgrade.
 - Exact-source CI must pass Rust tests, Kotlin unit tests, native release build, VDS signing-key verification, package identity verification and original certificate verification before the corrected APK is shared.
+
+
+## Authentication-screen toolbar and Android system-bar spacing — 18 December 2026
+
+- Clarified the device test state: the user confirmed the installed app is still 2.0.5 / versionCode 1005. The intermediate 2.0.6 artifact had been built but its download link had not been delivered; therefore the camelCase OPAQUE DTO fix had not yet been tested on the Samsung device. Do not claim that authentication is fixed until a newer APK is installed and login is verified on-device.
+- Hid the general chat header (SKY page title, contact search and plus action) whenever account == null; it is rendered only after authentication. The bottom navigation remains authenticated-only as before.
+- Added native Android WindowInsets handling at the root view. Content now starts after the status-bar inset plus an additional 30dp, and respects the navigation-bar inset at the bottom. This avoids drawing the login screen under the clock, mobile signal and battery indicators on edge-to-edge Android versions.
+- Kept the change confined to MainActivity.kt; no Web/PWA, server, VDS, API, database, production account data, signing key or main-branch changes.
+- Advanced the next in-place release to 2.0.7 / versionCode 1007, retaining com.sky.messenger.app and the existing VDS release certificate. Exact-source CI run 50257948351 is the release gate; do not share the APK until it succeeds and its package/version/signature/artifact are verified.
