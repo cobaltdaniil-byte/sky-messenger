@@ -324,6 +324,18 @@ class SkyNativeMessagingRepository(context: Context) {
         ).also { require(UUID_PATTERN.matches(it.messageId)) }
     }
 
+
+    /** Confirms that this registered Android device received a generic FCM wake-up. */
+    fun markMessageDelivered(conversationId: String, messageId: String) {
+        require(UUID_PATTERN.matches(conversationId) && UUID_PATTERN.matches(messageId)) {
+            "invalid_delivery_receipt_context"
+        }
+        post(
+            "/api/v1/conversations/" + conversationId + "/messages/" + messageId + "/delivered",
+            JSONObject(),
+        )
+    }
+
     fun markConversationRead(conversationId: String) {
         require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
         post("/api/v1/conversations/" + conversationId + "/read", JSONObject())

@@ -154,6 +154,36 @@ class SkyNativeDeviceRegistrationRepository(context: Context) {
         }
     }
 
+
+    /** Saves the FCM token encrypted and scoped to the currently registered device. */
+    fun registerPushToken(accountPublicId: String, token: String): Boolean {
+        if (!ACCOUNT_PATTERN.matches(accountPublicId) ||
+            token.length !in 20..4096 ||
+            !Regex("^[A-Za-z0-9:_-]+$").matches(token)) {
+            throw SkyNativeDeviceRegistrationException("invalid_push_token")
+        }
+        ensureRegistered(accountPublicId)
+        val session = sessionStore.read()
+            ?: throw SkyNativeDeviceRegistrationException("session_missing")
+        val response = postJson(
+            "/api/v1/devices/push-token",
+            JSONObject().put("token", token),
+            session,
+        )
+        if (!response.optBoolean("ok") || !response.optBoolean("registered")) {
+            throw SkyNativeDeviceRegistrationException("push_token_registration_failed")
+        }
+        return true
+    }
+
+    /** Removes this device's stored push token without revoking its identity. */
+    fun removePushToken(): Boolean {
+        val session = sessionStore.read()
+            ?: throw SkyNativeDeviceRegistrationException("session_missing")
+        val response = postJson("/api/v1/devices/push-token/remove", JSONObject(), session)
+        return response.optBoolean("ok") && response.optBoolean("removed")
+    }
+
     /** Reads the authenticated account's registered-device list. */
     fun listDevices(accountPublicId: String): List<SkyNativeRegisteredDevice> {
         if (!ACCOUNT_PATTERN.matches(accountPublicId)) {
