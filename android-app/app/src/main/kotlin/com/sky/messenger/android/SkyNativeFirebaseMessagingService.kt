@@ -51,37 +51,110 @@ internal object SkyNativeFirebaseMessaging {
     }
 
     /** Initialize the default Firebase app before Android starts the background FCM service. */
+    private const val STATUS_PREFS = "sky_native_push_status_v1"
+    private const val STATUS_KEY = "registration_status"
+    private const val LAST_RECEIVED_KEY = "last_received_at"
+
+    private fun saveStatus(context: Context, status: String) {
+        context.applicationContext.getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(STATUS_KEY, status)
+            .apply()
+    }
+
+    fun statusLabel(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+        val state = when (prefs.getString(STATUS_KEY, "not_started")) {
+            "not_configured" -> "Firebase не настроен в APK"
+            "ready" -> "Firebase запущен, токен ещё не зарегистрирован"
+            "registering" -> "Регистрируем push-токен на сервере"
+            "registered" -> "Push-токен зарегистрирован на сервере"
+            "token_error" -> "Firebase не смог получить push-токен"
+            "server_error" -> "Сервер не принял push-токен"
+            else -> "Ожидаем инициализацию Firebase"
+        }
+        val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        val permission = if (permissionGranted) {
+            "разрешение Android выдано"
+        } else {
+            "уведомления запрещены в Android"
+        }
+        val lastReceivedAt = prefs.getLong(LAST_RECEIVED_KEY, 0L)
+        val lastReceived = if (lastReceivedAt > 0L) {
+            "последний push " + java.text.SimpleDateFormat(
+                "HH:mm dd.MM",
+                java.util.Locale.getDefault(),
+            ).format(java.util.Date(lastReceivedAt))
+        } else {
+            "push ещё не приходил"
+        }
+        return "$state · $permission · $lastReceived"
+    }
+
+    fun recordReceived(context: Context) {
+        context.applicationContext.getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(LAST_RECEIVED_KEY, System.currentTimeMillis())
+            .apply()
+    }
+
     fun initialize(context: Context) {
-        firebaseApp(context.applicationContext)
+        val app = firebaseApp(context.applicationContext)
+        if (app == null) {
+            saveStatus(context, "not_configured")
+        } else {
+            val current = context.applicationContext
+                .getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+                .getString(STATUS_KEY, "not_started")
+            if (current == "not_started" || current == "not_configured") {
+                saveStatus(context, "ready")
+            }
+        }
         ensureChannel(context.applicationContext)
     }
 
     fun register(context: Context, accountPublicId: String) {
-        if (firebaseApp(context.applicationContext) == null) return
-        FirebaseMessaging.getInstance().token
+        val app = firebaseApp(context.applicationContext)
+        if (app == null) {
+            saveStatus(context, "not_configured")
+            return
+        }
+        saveStatus(context, "registering")
+        FirebaseMessaging.getInstance(app).token
             .addOnSuccessListener { token ->
-                if (token.isNullOrBlank()) return@addOnSuccessListener
+                if (token.isNullOrBlank()) {
+                    saveStatus(context, "token_error")
+                    return@addOnSuccessListener
+                }
                 worker.execute {
                     try {
                         SkyNativeDeviceRegistrationRepository(context.applicationContext)
                             .registerPushToken(accountPublicId, token)
+                        saveStatus(context, "registered")
                     } catch (_: Exception) {
-                        // Token refresh and the next app launch retry registration.
+                        saveStatus(context, "server_error")
                     }
                 }
+            }
+            .addOnFailureListener {
+                saveStatus(context, "token_error")
             }
     }
 
     fun refreshFromStoredSession(context: Context, refreshedToken: String) {
         if (refreshedToken.isBlank()) return
+        saveStatus(context, "registering")
         worker.execute {
             try {
                 val account = SkyNativeAuthRepository(context.applicationContext).currentAccount()
                     ?: return@execute
                 SkyNativeDeviceRegistrationRepository(context.applicationContext)
                     .registerPushToken(account.id, refreshedToken)
+                saveStatus(context, "registered")
             } catch (_: Exception) {
-                // A user who is logged out must not register an accountless token.
+                saveStatus(context, "server_error")
             }
         }
     }
@@ -177,6 +250,7 @@ class SkyNativeFirebaseMessagingService : FirebaseMessagingService() {
         val conversationId = data["conversationId"] ?: return
         val messageId = data["messageId"] ?: return
         if (!UUID_PATTERN.matches(conversationId) || !UUID_PATTERN.matches(messageId)) return
+        SkyNativeFirebaseMessaging.recordReceived(applicationContext)
 
         if (MainActivity.isInForeground) {
             sendBroadcast(
